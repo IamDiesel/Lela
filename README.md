@@ -93,7 +93,7 @@ The following parts are **not** covered by it and keep their own licences:
 | `lib/libhelix-aac` | Helix AAC decoder by RealNetworks, taken unchanged from ESP8266Audio | RPSL / RCSL, see the header of each file and `lib/libhelix-aac/README.md` |
 | `lib/quirc` | QR code recognition by Daniel Beer | ISC, see `lib/quirc/README.md` |
 | Sensor start sequence in `CameraTab5Sc202cs.h` | Espressif `esp_cam_sensor` | Apache-2.0 |
-| Icon font `lela_icons.c` | Generated from Material Design Icons | see [MaterialDesign-Webfont](https://github.com/Templarian/MaterialDesign-Webfont) |
+| Icon font `lela_icons.c` | Generated from Material Design Icons | Apache-2.0 (Pictogrammers Free License), see [MaterialDesign-Webfont](https://github.com/Templarian/MaterialDesign-Webfont) |
 
 Libraries fetched by PlatformIO (LVGL, M5GFX, M5Unified, ArduinoJson and others) are not
 part of this repository and come under their own licences. Map tiles are loaded from
