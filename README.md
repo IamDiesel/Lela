@@ -33,6 +33,7 @@ Each item has a write-up with the findings, what is proven and what is still ope
 - **JPEG header validation:** the IDF JPEG driver trusts length fields in the image. A bounded pre-check rejects corrupt frames; a host test with 400,000 randomly damaged headers shows about a third would otherwise run the parser out of bounds.
 - **I2S start guard:** the driver waits for a hardware acknowledge without a timeout, which froze the device on roughly every third push-to-talk. A linker wrap (`--wrap=i2s_channel_enable`) adds a time-limited check.
 - **Silent speaker after warm restart:** register dumps are identical in the good and the silent state. The workaround is a self-triggered power cycle of about 3 s, woken by the RTC minute alarm.
+- **Display flicker and version pinning:** on newer Arduino cores the Tab5 panel flickers even with M5Stack's own examples ([M5GFX #185](https://github.com/m5stack/M5GFX/issues/185)). The second commit of this project already moves the platform from 55.03.35 to 54.03.21 to get around display flicker and Wi-Fi bugs. Platform, LVGL, M5GFX and M5Unified are pinned to exact versions since then. The price: later ESP-IDF fixes, such as the one for the PPA erratum, are out of reach and had to be worked around inside the project.
 - **Session resume:** after an unplanned restart the baby monitor mode and view are restored, with protection against crash loops.
 
 Write-ups (German): [docs/ENGINEERING_NOTES.de.md](docs/ENGINEERING_NOTES.de.md).

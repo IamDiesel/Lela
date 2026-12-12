@@ -45,3 +45,20 @@ Dieses Dokument sammelt die Untersuchungen zu Hängern, Abstürzen und Hardware-
 **Diagnose-Werkzeuge** (`DIAG_TEST_TOOLS` in `DebugFlags.h`, Einstellungen › System › Diagnose): Reset-Knöpfe für die Audio-Kette (`AudioCodecTab5`), Registerauszug bei jedem Start, Leitungsmessung, Hörtest, „Erster Ton“, Frequenztest, „Stromlos“ (Kaltstart von Hand), „Absturz auslösen“ (zweimal tippen) und `[Ton]`-Zeilen im Log. Vor einem Release `DIAG_TEST_TOOLS` auf 0 setzen; `ColdRestart` gehört nicht dazu und bleibt aktiv.
 
 **Dateien:** `src/system/ColdRestart.*` (Stromlos-Neustart, Uhr-Trick, Schleifenschutz), `src/system/CrashDiag.*` (Reset-Grund, RTC-Block, Übergabe über den Stromausfall), Aufruf in `main.cpp` direkt nach `M5.begin()`. Ausführliche Untersuchung mit Wahrheitstabelle: Projekt-Notiz `audio_warmstart_2026-11-14.md`.
+
+### Displayflackern und Versionsbindung
+
+**Problem.** Mit neueren Ständen des Arduino-Cores flackert das Display des Tab5, auch mit den Beispielen von M5Stack selbst. Das betrifft nicht nur dieses Projekt:
+
+* [M5GFX Issue #185](https://github.com/m5stack/M5GFX/issues/185): Mit `platform-espressif32` 55.03.36 blinkt das Display dauerhaft, mit 55.03.35 läuft derselbe Code. Gemeldet mit dem M5GFX-Beispiel „BarGraph“ und genau den hier verwendeten Bibliotheksständen (M5Unified 0.2.13, M5GFX 0.2.19).
+* [M5Stack-Forum, „Display flicker issue“](https://community.m5stack.com/topic/8176/m5tab5-display-flicker-issue-is-this-a-manufacturing-defect): Ein fabrikneues Tab5 flackert mit dem offiziellen Beispiel und den jeweils neuesten Bibliotheken; behoben erst mit dem Entwicklungszweig von M5GFX.
+* Andere Tab5-Projekte binden die Plattform aus demselben Grund auf einen alten Stand, zum Beispiel [M5Tab-Macintosh](https://github.com/amcchord/M5Tab-Macintosh).
+
+**Verlauf in diesem Projekt.** Der erste Commit (02.05.2026) nutzte die Plattform 55.03.35. Schon der zweite Commit am Folgetag (`c25e88f`, „Circumvent WiFi and Screenflickering Bugs -> Core Version“) geht auf 54.03.21 zurück. Seitdem sind Plattform, LVGL (8.3.11), M5GFX (0.2.19) und M5Unified (0.2.13) exakt festgelegt; andere Kombinationen führten wieder zu Flackern.
+
+**Folgen der Bindung.**
+* Ein Sprung auf eine neuere ESP-IDF-Version würde spätere Fehler entschärfen (zum Beispiel den PPA-Hänger, den Espressif ab IDF 5.5.3 umgeht), kollidiert aber mit dieser Bindung. Deshalb sind `PpaGeometry`, `Dma2dGuard` und `I2sRxStartGuard` im Projekt selbst gelöst.
+* Der Eingriff `use_dma2d = false` im DSI-Panel von M5GFX (`tools/patch_m5gfx.py`) galt als Risiko, weil genau dieser Schalter das Flackern zurückbringen könnte. Für diesen Fall liegt das Original als `Panel_DSI.cpp.orig` daneben.
+* Auch ein Wechsel der Plattform-Quelle (Registry statt Git-Adresse) wurde deshalb nicht nebenbei gemacht, siehe `src/doc/performance.md`.
+
+Die Ursache des Flackerns selbst ist in diesem Projekt nicht untersucht; es wird durch die Versionsbindung umgangen. Herleitung der Abwägungen: `src/doc/video_refactoring.md`, Abschnitte 2.8 und 2.12.
