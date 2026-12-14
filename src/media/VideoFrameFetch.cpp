@@ -69,7 +69,8 @@ inline bool timeIsUp(uint32_t deadlineMs) {
 
 VideoFetchStatus VideoFrameFetch_Get(const HttpUrlParts& target, const char* uuid,
                                      uint8_t* dst, size_t capacity, uint32_t timeoutMs,
-                                     const volatile bool* running, VideoFetchResult* result) {
+                                     const volatile bool* running, VideoFetchResult* result,
+                                     const char* authUser, const char* authPass) {
     *result = VideoFetchResult();
 
     const uint32_t startUs  = micros();
@@ -83,14 +84,31 @@ VideoFetchStatus VideoFrameFetch_Get(const HttpUrlParts& target, const char* uui
 
     // HTTP/1.0 mit "Connection: close": die Antwort kommt ohne Chunked-
     // Kodierung, die Bilddaten stehen also unverpackt im Strom.
-    char request[420];
-    const int requestLen = snprintf(request, sizeof(request),
-                                    "GET %s HTTP/1.0\r\n"
-                                    "Host: %s:%u\r\n"
-                                    "uuid: %s\r\n"
-                                    "versionApp: 2.48\r\n"
-                                    "Connection: close\r\n\r\n",
-                                    target.path, target.host, (unsigned)target.port, uuid);
+    char request[640];
+    int requestLen = snprintf(request, sizeof(request),
+                              "GET %s HTTP/1.0\r\n"
+                              "Host: %s:%u\r\n",
+                              target.path, target.host, (unsigned)target.port);
+    if (requestLen > 0 && (size_t)requestLen < sizeof(request) && uuid && uuid[0]) {
+        const int n = snprintf(request + requestLen, sizeof(request) - (size_t)requestLen,
+                               "uuid: %s\r\nversionApp: 2.48\r\n", uuid);
+        requestLen = (n > 0) ? (requestLen + n) : (int)sizeof(request);
+    }
+    const char* effUser = (authUser && authUser[0]) ? authUser : target.user;
+    const char* effPass = (authUser && authUser[0]) ? (authPass ? authPass : "") : target.pass;
+    if (requestLen > 0 && (size_t)requestLen < sizeof(request) && effUser && effUser[0]) {
+        char b64[180];
+        if (HttpUrl_BuildBasicAuth(effUser, effPass, b64, sizeof(b64))) {
+            const int n = snprintf(request + requestLen, sizeof(request) - (size_t)requestLen,
+                                   "Authorization: %s\r\n", b64);
+            requestLen = (n > 0) ? (requestLen + n) : (int)sizeof(request);
+        }
+    }
+    if (requestLen > 0 && (size_t)requestLen < sizeof(request)) {
+        const int n = snprintf(request + requestLen, sizeof(request) - (size_t)requestLen,
+                               "Connection: close\r\n\r\n");
+        requestLen = (n > 0) ? (requestLen + n) : (int)sizeof(request);
+    }
     if (requestLen <= 0 || (size_t)requestLen >= sizeof(request) ||
         client.write((const uint8_t*)request, (size_t)requestLen) != (size_t)requestLen) {
         client.stop();

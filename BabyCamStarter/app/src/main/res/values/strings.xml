@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BabyCam-Starter</string>
+    <string name="notif_channel_id">babycam_starter_service</string>
+    <string name="notif_channel_name">BabyCam-Starter Dienst</string>
+    <string name="notif_title">BabyCam-Starter aktiv</string>
+    <string name="notif_text_running">HTTP-Server läuft auf Port %1$d</string>
+    <string name="notif_text_error">Fehler auf Port %1$d: %2$s</string>
+
+    <string name="section_status">Status</string>
+    <string name="section_actions">Aktionen</string>
+    <string name="section_settings">Einstellungen</string>
+    <string name="section_permissions">Berechtigungen &amp; System</string>
+
+    <string name="btn_start_service">Dienst starten</string>
+    <string name="btn_stop_service">Dienst stoppen</string>
+    <string name="btn_test_launch">BabyCam jetzt testen</string>
+    <string name="btn_copy_token">Kopieren</string>
+    <string name="btn_new_token">Neu würfeln</string>
+    <string name="btn_save">Speichern &amp; Dienst neu laden</string>
+    <string name="btn_grant">Freigeben</string>
+    <string name="btn_open_settings">Öffnen</string>
+
+    <string name="label_port">HTTP-Port (Standard 8082)</string>
+    <string name="label_token">Zugriffstoken (Header: X-Token)</string>
+    <string name="label_allowed_ip">Erlaubte Client-IP (optional, leer = jedes private LAN)</string>
+    <string name="cb_auto_boot">Dienst nach Neustart automatisch starten</string>
+    <string name="cb_launch_boot">BabyCam nach Neustart direkt öffnen</string>
+
+    <string name="hint_device_setup">Hinweise für zuverlässigen Dauerbetrieb:\n• Displaysperre auf dem Kamera-Handy auf „Keine“ stellen.\n• Bei Samsung unter Einstellungen › Gerätewartung / Akku › Grenzen für Hintergrundnutzung diese App zu „Nie automatisch in Standby“ hinzufügen.\n• Endpunkte: POST /launch (mit X-Token) und GET /status (mit X-Token).</string>
+</resources>

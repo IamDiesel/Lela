@@ -1,4 +1,5 @@
 #include "HaDialogAdd.h"
+#include "I18n.h"
 #include "HaTheme.h"
 #include "UiTheme.h"
 #include "ViewHomeAssistant.h"
@@ -44,16 +45,16 @@ static bool isMapTypeSelected() {
 
 static void updateMapPreview(const String& input) {
     if (HaDialogAdd::target_folder) {
-        lv_label_set_text(lbl_preview, "Karten koennen nicht in einen Ordner gelegt werden.");
+        lv_label_set_text(lbl_preview, tr(StrId::HaMapFolderErr));
         lv_obj_set_style_text_color(lbl_preview, lv_color_hex(HaTheme::themed(0xE74C3C)), 0);
         return;
     }
     String text;
     if (input.indexOf('.') > 0) {
         const String name = HaWebsocketLogic_GetEntityName(input);
-        text = "Karte mit " + (name.length() ? name : input) + " + Zuhause\nWeitere Tracker: Bearbeiten > Reiter Karte";
+        text = String(name.length() ? name : input) + " + zone.home\n" + tr(StrId::HaMapHomeOnlyDesc);
     } else {
-        text = "Karte: ersten Tracker suchen (z.B. lola)\nZuhause (zone.home) kommt automatisch dazu";
+        text = tr(StrId::HaMapSearchHint);
     }
     lv_label_set_text(lbl_preview, text.c_str());
     lv_obj_set_style_text_color(lbl_preview, lv_color_hex(HaTheme::themed(0x3498DB)), 0);
@@ -114,13 +115,13 @@ static void updateAddWidgetPreview() {
     }
     
     if (input_txt.length() == 0 && e_type != "folder") {
-        lv_label_set_text(lbl_preview, "Vorschau: ...");
+        lv_label_set_text(lbl_preview, tr(StrId::HaPreviewDots));
         lv_obj_set_style_text_color(lbl_preview, UiTheme::c().text, 0);
         return;
     }
     
     if (e_type == "folder") {
-        lv_label_set_text(lbl_preview, "Status: Leerer Ordner wird angelegt");
+        lv_label_set_text(lbl_preview, tr(StrId::HaEmptyFolderStatus));
         lv_obj_set_style_text_color(lbl_preview, lv_color_hex(HaTheme::themed(0x3498DB)), 0);
         return;
     }
@@ -129,19 +130,18 @@ static void updateAddWidgetPreview() {
     bool exists = HaWebsocketLogic_EntityExists(e_id); 
     String ha_name = HaWebsocketLogic_GetEntityName(e_id);
     
-    String previewText = "ID wird: " + e_id + "\n";
+    String previewText = "ID: " + e_id + "\n";
     if (!exists && !HaEntityCatalog::IsReady()) {
         // Liste aller Entitaeten noch nicht da - kein "Unbekannt" anzeigen,
         // das waere irrefuehrend. Die Vorschau aktualisiert sich nach dem Laden.
-        previewText += HaEntityCatalog::IsLoading() ? "Status: Entitaetsliste wird geladen ..."
-                                                     : "Status: Entitaetsliste nicht verfuegbar (HA getrennt?)";
+        previewText += tr(HaEntityCatalog::IsLoading() ? StrId::HaListLoading : StrId::HaListUnavailable);
         lv_obj_set_style_text_color(lbl_preview, UiTheme::c().muted, 0);
     } else if (exists) {
-        previewText += "Status: Gefunden in HA! " LV_SYMBOL_OK;
+        previewText += String(tr(StrId::HaFoundInHa)) + " " LV_SYMBOL_OK;
         if (ha_name.length() > 0) previewText += " (" + ha_name + ")";
         lv_obj_set_style_text_color(lbl_preview, lv_color_hex(HaTheme::themed(0x2ECC71)), 0); 
     } else {
-        previewText += "Status: Unbekannt " LV_SYMBOL_CLOSE " (Trotzdem moeglich)";
+        previewText += String(tr(StrId::HaUnknownInHa)) + " " LV_SYMBOL_CLOSE;
         lv_obj_set_style_text_color(lbl_preview, lv_color_hex(HaTheme::themed(0xE74C3C)), 0); 
     }
     lv_label_set_text(lbl_preview, previewText.c_str());
@@ -171,11 +171,7 @@ void HaDialogAdd::showAddWidgetDialog(HAFolderWidget* folder) {
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
     lv_obj_t* lbl = lv_label_create(panel);
-    if (target_folder) {
-        lv_label_set_text(lbl, "Widget in Ordner einfuegen");
-    } else {
-        lv_label_set_text(lbl, "Neues Widget Manuell Erstellen");
-    }
+    lv_label_set_text(lbl, tr(target_folder ? StrId::HaAddToFolderTitle : StrId::HaNewWidgetTitle));
     lv_obj_set_style_text_font(lbl, &lv_font_montserrat_24, 0);
     lv_obj_align(lbl, LV_ALIGN_TOP_MID, 0, 10);
 
@@ -198,12 +194,12 @@ void HaDialogAdd::showAddWidgetDialog(HAFolderWidget* folder) {
 
     ta_widget_entity = lv_textarea_create(panel);
     lv_obj_set_size(ta_widget_entity, 600, 80);
-    lv_textarea_set_placeholder_text(ta_widget_entity, "Name (z.B. Deckenlampe)");
+    lv_textarea_set_placeholder_text(ta_widget_entity, tr(StrId::HaWidgetNamePh));
     lv_obj_set_style_text_font(ta_widget_entity, &lv_font_montserrat_24, 0);
     lv_obj_align(ta_widget_entity, LV_ALIGN_TOP_MID, 0, 140);
 
     lbl_preview = lv_label_create(panel);
-    lv_label_set_text(lbl_preview, "Vorschau: ...");
+    lv_label_set_text(lbl_preview, tr(StrId::HaPreviewDots));
     lv_obj_set_style_text_font(lbl_preview, &lv_font_montserrat_16, 0);
     lv_obj_align(lbl_preview, LV_ALIGN_TOP_MID, 0, 240);
     lv_obj_set_style_text_align(lbl_preview, LV_TEXT_ALIGN_CENTER, 0);
@@ -318,7 +314,7 @@ void HaDialogAdd::showAddWidgetDialog(HAFolderWidget* folder) {
                 def.type = w_type;
                 def.x = 20; def.y = 20; def.w = 160; def.h = 105;
                 def.name = friendly_name; 
-                if (kind == HaWidgetKind::Folder && def.name == "") def.name = "Neuer Ordner";
+                if (kind == HaWidgetKind::Folder && def.name == "") def.name = tr(StrId::HaNewFolderName);
                 def.mdi_icon = cached_icon; 
                 def.color_on = "";
                 def.color_off = "";

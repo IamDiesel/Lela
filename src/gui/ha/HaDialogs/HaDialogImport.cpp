@@ -1,4 +1,5 @@
 #include "HaDialogImport.h"
+#include "I18n.h"
 #include "HaTheme.h"
 #include "UiTheme.h"
 #include "ViewHomeAssistant.h"
@@ -96,14 +97,14 @@ void HaDialogImport::showDashboardSelectionPopup() {
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_GESTURE_BUBBLE); 
 
     lv_obj_t* lbl = lv_label_create(panel);
-    lv_label_set_text(lbl, "1. Waehle das Dashboard:");
+    lv_label_set_text(lbl, tr(StrId::HaImportDashStep1));
     lv_obj_set_style_text_font(lbl, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(lbl, UiTheme::c().text, 0);
     lv_obj_align(lbl, LV_ALIGN_TOP_MID, 0, 20);
 
     dd_dashboards = lv_roller_create(panel);
     String options = "";
-    if (availableDashboardTitles.empty()) options = "Keine Dashboards gefunden";
+    if (availableDashboardTitles.empty()) options = tr(StrId::HaImportNoDash);
     else {
         for (int i = 0; i < availableDashboardTitles.size(); i++) {
             options += availableDashboardTitles[i];
@@ -125,14 +126,14 @@ void HaDialogImport::showDashboardSelectionPopup() {
         playToneI2S(800, 100, true);
         uint16_t sel = lv_roller_get_selected(dd_dashboards);
         if (sel < availableDashboardUrls.size()) {
-            showLoadingPopup("Lade Raeume..."); 
+            showLoadingPopup(tr(StrId::HaLoadRooms)); 
             HaWebsocketLogic_RequestDashboardViews(availableDashboardUrls[sel]); 
         }
         lv_obj_del_async(import_overlay); 
         import_overlay = nullptr;
     }, LV_EVENT_CLICKED, NULL);
     lv_obj_t* lbl_ok = lv_label_create(btn_ok);
-    lv_label_set_text(lbl_ok, "Weiter");
+    lv_label_set_text(lbl_ok, tr(StrId::Next));
     lv_obj_set_style_text_font(lbl_ok, &lv_font_montserrat_24, 0);
     lv_obj_center(lbl_ok);
 
@@ -146,7 +147,7 @@ void HaDialogImport::showDashboardSelectionPopup() {
         import_overlay = nullptr;
     }, LV_EVENT_CLICKED, NULL);
     lv_obj_t* lbl_cancel = lv_label_create(btn_cancel);
-    lv_label_set_text(lbl_cancel, "Abbrechen");
+    lv_label_set_text(lbl_cancel, tr(StrId::Cancel));
     lv_obj_set_style_text_font(lbl_cancel, &lv_font_montserrat_24, 0);
     lv_obj_center(lbl_cancel);
 }
@@ -162,14 +163,14 @@ void HaDialogImport::showViewSelectionPopup() {
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_GESTURE_BUBBLE); 
 
     lv_obj_t* lbl = lv_label_create(panel);
-    lv_label_set_text(lbl, "2. Waehle den HA-Tab (View):");
+    lv_label_set_text(lbl, tr(StrId::HaImportTabStep2));
     lv_obj_set_style_text_font(lbl, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(lbl, UiTheme::c().text, 0);
     lv_obj_align(lbl, LV_ALIGN_TOP_MID, 0, 20);
 
     dd_views = lv_roller_create(panel);
     String options = "";
-    if (availableViewTitles.empty()) options = "Keine Tabs gefunden";
+    if (availableViewTitles.empty()) options = tr(StrId::HaImportNoTabs);
     else {
         for (int i = 0; i < availableViewTitles.size(); i++) {
             options += availableViewTitles[i];
@@ -191,7 +192,7 @@ void HaDialogImport::showViewSelectionPopup() {
         playToneI2S(800, 100, true);
         uint16_t sel = lv_roller_get_selected(dd_views);
         if (sel < availableViewTitles.size()) {
-            showLoadingPopup("Importiere Widgets..."); 
+            showLoadingPopup(tr(StrId::HaImportWidgets)); 
             
             uint16_t act_tab = lv_tabview_get_tab_act(ViewHomeAssistant::tabview);
             if(act_tab >= HaConfigLogic::dashboards.size()) act_tab = 0;
@@ -203,7 +204,7 @@ void HaDialogImport::showViewSelectionPopup() {
         view_overlay = nullptr;
     }, LV_EVENT_CLICKED, NULL);
     lv_obj_t* lbl_ok = lv_label_create(btn_ok);
-    lv_label_set_text(lbl_ok, "Importieren");
+    lv_label_set_text(lbl_ok, tr(StrId::HaImportAction));
     lv_obj_set_style_text_font(lbl_ok, &lv_font_montserrat_24, 0);
     lv_obj_center(lbl_ok);
 
@@ -217,7 +218,7 @@ void HaDialogImport::showViewSelectionPopup() {
         view_overlay = nullptr;
     }, LV_EVENT_CLICKED, NULL);
     lv_obj_t* lbl_cancel = lv_label_create(btn_cancel);
-    lv_label_set_text(lbl_cancel, "Abbrechen");
+    lv_label_set_text(lbl_cancel, tr(StrId::Cancel));
     lv_obj_set_style_text_font(lbl_cancel, &lv_font_montserrat_24, 0);
     lv_obj_center(lbl_cancel);
 }
@@ -251,7 +252,7 @@ void HaDialogImport::showImportErrorPopup() {
     }, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t* lbl_ok = lv_label_create(btn_ok);
-    lv_label_set_text(lbl_ok, "Verstanden");
+    lv_label_set_text(lbl_ok, tr(StrId::Understand));
     lv_obj_center(lbl_ok);
 }
 
@@ -259,7 +260,7 @@ void HaDialogImport::checkPendingEvents() {
     // Zeitueberschreitung: HA antwortet nicht (Verbindung weg, Anfrage verloren).
     if (loading_overlay != nullptr && millis() - loading_since > IMPORT_TIMEOUT_MS) {
         cancelImport();
-        importErrorMessage = "Keine Antwort von Home Assistant.\nBitte spaeter erneut versuchen.";
+        importErrorMessage = tr(StrId::HaImportErr);
         pendingImportError = true;
     }
 

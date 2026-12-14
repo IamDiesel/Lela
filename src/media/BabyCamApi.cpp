@@ -38,6 +38,12 @@ static const uint32_t HEARTBEAT_INTERVAL_MS = 8000;
 static const uint16_t REMOTE_START_PORT     = 8081;
 static const uint32_t REMOTE_START_RETRY_MS = 10000;
 static const uint32_t CAMERA_BOOT_MS        = 3000;
+static const uint32_t APP_LAUNCH_RETRY_MS   = 15000;
+static const uint32_t APP_BOOT_MS           = 3500;
+
+static portMUX_TYPE s_starterMux = portMUX_INITIALIZER_UNLOCKED;
+static int  s_starterPort        = CAM_STARTER_PORT_DEFAULT;
+static char s_starterToken[96]   = {0};
 
 // ------------------------------------------------------------------------------
 // V-05: Zwischenspeicher fuer die Statusantwort
@@ -166,6 +172,42 @@ static bool requestCameraMode() {
     const bool started = (code == HTTP_CODE_OK) && http.getString().startsWith("OK");
     http.end();
     return started;
+}
+
+// Zweite Stufe des Fernstarts: Oeffnet die BabyCam-App selbst ueber die
+// Hilfsapp "BabyCam-Starter" auf dem Kamera-Handy (POST /launch).
+static bool requestAppLaunch() {
+    int  port = 0;
+    char token[96] = {0};
+    portENTER_CRITICAL(&s_starterMux);
+    port = s_starterPort;
+    snprintf(token, sizeof(token), "%s", s_starterToken);
+    portEXIT_CRITICAL(&s_starterMux);
+
+    if (port <= 0 || WiFi.status() != WL_CONNECTED || streamIp.length() == 0) {
+        return false;
+    }
+
+    HTTPClient http;
+    http.setReuse(false);
+    http.setTimeout(HTTP_TIMEOUT_MS);
+    http.setConnectTimeout(HTTP_TIMEOUT_MS);
+
+    char url[96];
+    snprintf(url, sizeof(url), "http://%s:%d/launch", streamIp.c_str(), port);
+    if (!http.begin(url)) return false;
+
+    if (token[0] != '\0') {
+        http.addHeader("X-Token", token);
+    }
+    const int code = http.POST("");
+    http.end();
+
+    if (code == HTTP_CODE_OK) return true;
+    if (code > 0) {
+        Serial.printf("[BabyCamApi] BabyCam-Starter lehnte ab: HTTP %d\n", code);
+    }
+    return false;
 }
 
 // ------------------------------------------------------------------------------
@@ -307,6 +349,10 @@ static void sendOffline() {
 // Hintergrundtask
 // ------------------------------------------------------------------------------
 static void apiTask(void*) {
+    static uint32_t lastRemoteStart = 0;
+    static uint32_t lastAppLaunch   = 0;
+    static uint8_t  menuRetriesLeft = 0;
+
     while (true) {
         const bool online = isBabyApiActive && wifiStarted &&
                             WiFi.status() == WL_CONNECTED;
@@ -322,6 +368,7 @@ static void apiTask(void*) {
 
             s_lastHeartbeat = 0;
             s_lastStatusPoll = 0;
+            menuRetriesLeft = 0;
             // Anstehende Kommandos verwerfen, sie waeren ohnehin nicht zustellbar.
             ApiCmd drop;
             while (xQueueReceive(s_cmdQ, &drop, 0) == pdTRUE) {}
@@ -357,18 +404,42 @@ static void apiTask(void*) {
             const int code = sendPost("/api/v1/client/online", payload);
 
             // Kamera-Server nicht erreichbar (negativer Code = keine Verbindung):
-            // Vielleicht steht die App nur im Hauptmenue - dann die Kamera-
-            // Ansicht selbst starten. Hoechstens alle REMOTE_START_RETRY_MS.
-            static uint32_t lastRemoteStart = 0;
-            if (code < 0 && (lastRemoteStart == 0 || now - lastRemoteStart > REMOTE_START_RETRY_MS)) {
-                lastRemoteStart = now;
-                if (requestCameraMode()) {
-                    Serial.println("[BabyCamApi] Kamera-App stand im Hauptmenue - Kamera-Ansicht aus der Ferne gestartet.");
-                    // Neue Sitzung, sobald der Kamera-Server laeuft - nicht erst
-                    // mit dem naechsten regulaeren Heartbeat.
-                    s_registered    = false;
-                    s_lastHeartbeat = now - HEARTBEAT_INTERVAL_MS + CAMERA_BOOT_MS;
-                    continue;
+            // Stufe 1: Vielleicht steht BabyCam im Hauptmenue (Port 8081).
+            // Stufe 2: Falls auch 8081 zu ist, BabyCam-Starter auf dem Handy
+            //          aufrufen, damit sich BabyCam ins Hauptmenue oeffnet.
+            if (code >= 0) {
+                menuRetriesLeft = 0;
+            } else {
+                if (menuRetriesLeft > 0 || lastRemoteStart == 0 || (now - lastRemoteStart) > REMOTE_START_RETRY_MS) {
+                    lastRemoteStart = now;
+                    if (requestCameraMode()) {
+                        menuRetriesLeft = 0;
+                        Serial.println("[BabyCamApi] Kamera-App stand im Hauptmenue - Kamera-Ansicht aus der Ferne gestartet.");
+                        // Neue Sitzung, sobald der Kamera-Server laeuft - nicht erst
+                        // mit dem naechsten regulaeren Heartbeat.
+                        s_registered    = false;
+                        s_lastHeartbeat = now - HEARTBEAT_INTERVAL_MS + CAMERA_BOOT_MS;
+                        continue;
+                    }
+                    if (menuRetriesLeft > 0) {
+                        menuRetriesLeft--;
+                        if (menuRetriesLeft > 0) {
+                            s_registered    = false;
+                            s_lastHeartbeat = now - HEARTBEAT_INTERVAL_MS + APP_BOOT_MS;
+                            continue;
+                        }
+                    }
+                }
+
+                if (menuRetriesLeft == 0 && (lastAppLaunch == 0 || (now - lastAppLaunch) > APP_LAUNCH_RETRY_MS)) {
+                    lastAppLaunch = now;
+                    if (requestAppLaunch()) {
+                        Serial.println("[BabyCamApi] Kamera-App war aus - ueber BabyCam-Starter geoeffnet.");
+                        menuRetriesLeft = 2;
+                        s_registered    = false;
+                        s_lastHeartbeat = now - HEARTBEAT_INTERVAL_MS + APP_BOOT_MS;
+                        continue;
+                    }
                 }
             }
 
@@ -408,7 +479,16 @@ static void apiTask(void*) {
     }
 }
 
+void BabyCamApi_SetStarterConfig(int port, const char* token) {
+    const int validPort = (port >= 1024 && port <= 65535) ? port : 0;
+    portENTER_CRITICAL(&s_starterMux);
+    s_starterPort = validPort;
+    snprintf(s_starterToken, sizeof(s_starterToken), "%s", token ? token : "");
+    portEXIT_CRITICAL(&s_starterMux);
+}
+
 void BabyCamApi_Init() {
+    BabyCamApi_SetStarterConfig(camStarterPort, camStarterToken.c_str());
     if (s_task) return;
 
     s_cmdQ = xQueueCreate(12, sizeof(ApiCmd));

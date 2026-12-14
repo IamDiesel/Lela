@@ -5,4 +5,5 @@ class ViewPopups {
 public:
     static void init();
     static void update();
+    static void refreshLanguage();
 };

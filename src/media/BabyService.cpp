@@ -3,10 +3,12 @@
 // ==============================================================================
 
 #include "BabyService.h"
+#include "I18n.h"
 #include "SharedData.h"
 #include "VideoLogic.h"
 #include "AudioStreamLogic.h"
 #include "BabyCamApi.h"
+#include "CameraProfiles.h"
 #include "HeapMonitor.h"
 #include "secrets.h"          // Vorgabe fuer die Kamera-IP
 #include <Preferences.h>
@@ -49,6 +51,7 @@ static int      s_pipFps          = PIP_FPS_DEFAULT;
 static String   s_pipRes;                    // Einstellung, "" = automatisch
 static String   s_babyRes;                   // Einstellung der Baby-Ansicht
 static String   s_appliedRes;                // zuletzt an die Kamera gesendet
+static String   s_lastCamStatus;             // zuletzt gesehener camStatus (fuer PLAY-Uebergang)
 static String   s_knownRes;                  // letzte bekannte Kameraliste ('\n')
 static String   s_knownResIp;                // Kamera-IP, zu der s_knownRes gehoert
 static bool     s_videoRestart = false;      // neue Kamera-IP: Empfang neu aufbauen
@@ -78,10 +81,10 @@ BabyMode BabyMode_From(bool video, bool audio) {
 
 const char* BabyMode_Name(BabyMode m) {
     switch (m) {
-        case BabyMode::Off:        return "Aus";
-        case BabyMode::AudioOnly:  return "Audio";
-        case BabyMode::Video:      return "Video";
-        case BabyMode::VideoAudio: return "Video+Audio";
+        case BabyMode::Off:        return tr(StrId::ModeOff);
+        case BabyMode::AudioOnly:  return tr(StrId::ModeAudio);
+        case BabyMode::Video:      return tr(StrId::ModeVideo);
+        case BabyMode::VideoAudio: return tr(StrId::ModeVideoAudio);
     }
     return "?";
 }
@@ -139,6 +142,7 @@ static void rememberResolutionList() {
     if (list == s_knownRes && s_knownResIp == streamIp) return;
     s_knownRes   = list;
     s_knownResIp = streamIp;
+    s_appliedRes = "";   // geaenderte Kameraliste (z.B. Linsenwechsel) -> neu abgleichen
     Preferences p;
     p.begin(NVS_PIP, false);
     p.putString(KEY_RES_LIST, s_knownRes);
@@ -230,8 +234,22 @@ static void applyOutput() {
 // Fremde Kameras (Expertenmodus) haben keine BabyCam-API; ihre Aufloesung
 // steht in der URL.
 static void reconcileResolution(bool wantVideo) {
-    if (!wantVideo || !BabyCamApi_IsSessionReady()) { s_appliedRes = ""; return; }
+    if (!wantVideo || !CameraProfiles_ActiveCaps().hasResolutionApi || !BabyCamApi_IsSessionReady()) {
+        s_appliedRes    = "";
+        s_lastCamStatus = "";
+        return;
+    }
     if (useCustomUrls) return;
+    if (!BabyCamApi_HasSessionStatus()) return;
+
+    // Kehrt die Kamera aus PAUSE nach PLAY zurueck (z.B. manueller Schalter),
+    // darf die Zielaufloesung einmal neu abgeglichen werden. Waehrend PAUSE
+    // keine Aufloesungsumschaltung anstossen.
+    if (camStatus == "PLAY" && s_lastCamStatus != "PLAY") {
+        s_appliedRes = "";
+    }
+    s_lastCamStatus = camStatus;
+    if (camStatus == "PAUSE") return;
 
     String target;
     if (s_babyViewVisible)      target = effectiveBabyRes();
@@ -239,7 +257,6 @@ static void reconcileResolution(bool wantVideo) {
     else                        return;   // kein Abnehmer: nichts umstellen
 
     if (target.length() == 0 || target == s_appliedRes) return;
-    if (!BabyCamApi_HasSessionStatus()) return;
 
     const char* forWhom = s_babyViewVisible ? "Baby-Ansicht" : "Overlay";
     s_appliedRes = target;
@@ -255,6 +272,9 @@ static void reconcileResolution(bool wantVideo) {
     Serial.printf("[Baby] Kamera-Aufloesung %s -> %s (eingestellt: %s, fuer %s)\n",
                   currentCamRes.c_str(), target.c_str(),
                   wanted.length() > 0 ? wanted.c_str() : "automatisch", forWhom);
+    // Kurz vor der Umschaltung neue Einzelabrufe pausieren (im Strom-Modus
+    // ohne Wirkung), damit die Kamera ungestoert durch stopPreview/startPreview geht.
+    VideoLogic_HoldFetch(800);
     BabyCamApi_SetResolution(w, h);
 }
 
@@ -347,6 +367,7 @@ void BabyService_Init() {
     s_audioWantSent   = false;
     s_audioCmdMs      = 0;
     s_appliedRes      = "";
+    s_lastCamStatus   = "";
 
     // Schreibbar oeffnen: ein lesendes begin() auf einen noch nie benutzten
     // Namensraum schlaegt fehl und meldet "nvs_open failed: NOT_FOUND".
@@ -374,15 +395,17 @@ void BabyService_Init() {
 
 void BabyService_Update() {
     const BabyMode eff = effectiveMode();
+    const CameraCapabilities caps = CameraProfiles_ActiveCaps();
     updateMemoryValve(BabyMode_HasVideo(eff));
     const bool wantVideo = BabyMode_HasVideo(eff) && !s_memPaused;
-    const bool wantAudio = BabyMode_HasAudio(eff);
+    const bool wantAudio = BabyMode_HasAudio(eff) && caps.hasAudio;
 
-    // 1. Kamerasitzung (Heartbeat und Statusabfrage in BabyCamApi). Ohne sie
-    //    schliesst die Kamera Video- und Audio-Sockets. Die offene Baby-Ansicht
-    //    braucht sie auch im Modus "Aus" fuer Akkustand und Einstellungen.
-    isBabyApiActive = !suspended() && (eff != BabyMode::Off || s_babyViewVisible);
-    rememberResolutionList();
+    // 1. Kamerasitzung (Heartbeat und Statusabfrage in BabyCamApi). Nur fuer
+    //    BabyCam-Profile noetig.
+    isBabyApiActive = caps.hasBabyCamApi && !suspended() && (eff != BabyMode::Off || s_babyViewVisible);
+    if (caps.hasResolutionApi) {
+        rememberResolutionList();
+    }
 
     // 2. Videoempfang. Start/Stop sind idempotent und billig, siehe V-03 in
     //    VideoLogic: der Start holt sich so automatisch nach, sobald ein
@@ -530,4 +553,14 @@ void BabyService_SetPipFps(int fps) {
 
 int BabyService_GetPipFps() {
     return s_pipFps;
+}
+
+void BabyService_OnProfileChanged() {
+    camBatteryPercent = -1;
+    s_appliedRes = "";
+    s_lastCamStatus = "";
+    VideoLogic_ResetLastFrameSize();
+    VideoLogic_OnProfileChanged();
+    s_videoRestart = true;
+    AudioStreamLogic_ApplyConfig();
 }

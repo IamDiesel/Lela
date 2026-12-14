@@ -1,4 +1,5 @@
 #include "HaDialogVacuum.h"
+#include "I18n.h"
 #include "HaTheme.h"
 #include "UiTheme.h"
 #include "ViewHomeAssistant.h"
@@ -52,7 +53,7 @@ void HaDialogVacuum::showVacuumDialog(HAWidget* w) {
     lv_obj_set_style_bg_color(btn_start, lv_color_hex(0x27AE60), 0);
     
     lv_obj_t* lbl_start = lv_label_create(btn_start);
-    lv_label_set_text(lbl_start, LV_SYMBOL_PLAY " Start");
+    lv_label_set_text(lbl_start, (String(LV_SYMBOL_PLAY " ") + tr(StrId::HaVacStart)).c_str());
     lv_obj_set_style_text_color(lbl_start, lv_color_white(), 0);
     lv_obj_center(lbl_start);
     
@@ -66,7 +67,7 @@ void HaDialogVacuum::showVacuumDialog(HAWidget* w) {
     lv_obj_set_style_bg_color(btn_pause, lv_color_hex(0xF39C12), 0);
     
     lv_obj_t* lbl_pause = lv_label_create(btn_pause);
-    lv_label_set_text(lbl_pause, LV_SYMBOL_PAUSE " Pause");
+    lv_label_set_text(lbl_pause, (String(LV_SYMBOL_PAUSE " ") + tr(StrId::HaVacPause)).c_str());
     lv_obj_set_style_text_color(lbl_pause, lv_color_white(), 0);
     lv_obj_center(lbl_pause);
     
@@ -80,7 +81,7 @@ void HaDialogVacuum::showVacuumDialog(HAWidget* w) {
     lv_obj_set_style_bg_color(btn_stop, lv_color_hex(0xC0392B), 0);
     
     lv_obj_t* lbl_stop = lv_label_create(btn_stop);
-    lv_label_set_text(lbl_stop, LV_SYMBOL_STOP " Stop");
+    lv_label_set_text(lbl_stop, (String(LV_SYMBOL_STOP " ") + tr(StrId::HaVacStop)).c_str());
     lv_obj_set_style_text_color(lbl_stop, lv_color_white(), 0);
     lv_obj_center(lbl_stop);
     
@@ -96,7 +97,7 @@ void HaDialogVacuum::showVacuumDialog(HAWidget* w) {
     lv_obj_set_style_bg_color(btn_locate, lv_color_hex(0x8E44AD), 0);
     
     lv_obj_t* lbl_locate = lv_label_create(btn_locate);
-    lv_label_set_text(lbl_locate, LV_SYMBOL_BELL " Lokalisieren");
+    lv_label_set_text(lbl_locate, (String(LV_SYMBOL_BELL " ") + tr(StrId::HaVacLocate)).c_str());
     lv_obj_set_style_text_color(lbl_locate, lv_color_white(), 0);
     lv_obj_center(lbl_locate);
     
@@ -110,7 +111,7 @@ void HaDialogVacuum::showVacuumDialog(HAWidget* w) {
     lv_obj_set_style_bg_color(btn_home, lv_color_hex(0x2980B9), 0);
     
     lv_obj_t* lbl_home = lv_label_create(btn_home);
-    lv_label_set_text(lbl_home, LV_SYMBOL_HOME " Zurueck zur Basis");
+    lv_label_set_text(lbl_home, (String(LV_SYMBOL_HOME " ") + tr(StrId::HaVacHome)).c_str());
     lv_obj_set_style_text_color(lbl_home, lv_color_white(), 0);
     lv_obj_center(lbl_home);
     
@@ -121,7 +122,7 @@ void HaDialogVacuum::showVacuumDialog(HAWidget* w) {
     btn_y += 90;
     
     lv_obj_t* lbl_fan = lv_label_create(panel);
-    lv_label_set_text(lbl_fan, "Saugkraft:");
+    lv_label_set_text(lbl_fan, tr(StrId::HaVacFan));
     lv_obj_align(lbl_fan, LV_ALIGN_TOP_LEFT, 10, btn_y + 10);
 
     lv_obj_t* dd_fan = lv_dropdown_create(panel);

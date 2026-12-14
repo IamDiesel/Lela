@@ -1,4 +1,5 @@
 #include "EditTabDisplay.h"
+#include "I18n.h"
 #include "UIHelper.h"
 #include "HaDialogEdit.h"
 #include "MdiMapper.h"
@@ -20,7 +21,7 @@ void EditTabDisplay::updateColorBtn(lv_obj_t* btn, String hexColor, const char* 
         lv_obj_set_style_text_color(label, HaTheme::onColor(rgb), 0);
     } else {
         lv_obj_set_style_bg_color(btn, HaTheme::control(), 0);
-        lv_label_set_text_fmt(label, "%s Standard", prefix); 
+        lv_label_set_text_fmt(label, "%s %s", prefix, tr(StrId::Standard)); 
         lv_obj_set_style_text_color(label, UiTheme::c().text, 0);
     }
 }
@@ -29,11 +30,11 @@ void EditTabDisplay::updateColorBtn(lv_obj_t* btn, String hexColor, const char* 
 void EditTabDisplay::updateAdaptHint() {
     if (!lbl_adapt_hint || !lv_obj_is_valid(lbl_adapt_hint)) return;
     if (!HaTheme::autoAdapt()) {
-        lv_label_set_text(lbl_adapt_hint, "Gegenfarben sind global aus (Einstellungen > Anzeige).");
+        lv_label_set_text(lbl_adapt_hint, tr(StrId::HaDispAdaptOffHint));
         return;
     }
     if (!selected_adapt) {
-        lv_label_set_text(lbl_adapt_hint, "Die Farben gelten unveraendert in beiden Farbschemata.");
+        lv_label_set_text(lbl_adapt_hint, tr(StrId::HaDispAdaptUnchangedHint));
         return;
     }
     // "#RRGGBB" der Gegenfarbe, oder "Standard" ohne eigene Farbe.
@@ -42,22 +43,22 @@ void EditTabDisplay::updateAdaptHint() {
             const uint32_t rgb = strtol(hex.substring(1).c_str(), NULL, 16);
             snprintf(out, n, "#%06lX", (unsigned long)HaTheme::lightOf(rgb));
         } else {
-            snprintf(out, n, "Standard");
+            snprintf(out, n, "%s", tr(StrId::Standard));
         }
     };
-    char on[12], off[12];
+    char on[16], off[16];
     lightText(selected_color_on, on, sizeof(on));
     lightText(selected_color_off, off, sizeof(off));
-    lv_label_set_text_fmt(lbl_adapt_hint, "Im hellen Schema: Aktiv %s, Inaktiv %s", on, off);
+    lv_label_set_text_fmt(lbl_adapt_hint, tr(StrId::HaDispAdaptLightFmt), on, off);
 }
 
 void EditTabDisplay::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
-    UIHelper::createLabel(parent, "Name:", &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, 10, 10);
+    UIHelper::createLabel(parent, tr(StrId::HaDispName), &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, 10, 10);
     ta_name = UIHelper::createTextarea(parent, 700, 40, LV_ALIGN_TOP_LEFT, 100, 0, w->getName().c_str());
     HaDialogEdit::bindKeyboard(ta_name, LV_KEYBOARD_MODE_TEXT_LOWER);
 
-    UIHelper::createLabel(parent, "Suche:", &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, 10, 60);
-    ta_icon_search = UIHelper::createTextarea(parent, 700, 40, LV_ALIGN_TOP_LEFT, 100, 50, last_search_term.c_str(), "z.B. arrow");
+    UIHelper::createLabel(parent, tr(StrId::HaDispSearch), &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, 10, 60);
+    ta_icon_search = UIHelper::createTextarea(parent, 700, 40, LV_ALIGN_TOP_LEFT, 100, 50, last_search_term.c_str(), tr(StrId::HaDispSearchPh));
     HaDialogEdit::bindKeyboard(ta_icon_search, LV_KEYBOARD_MODE_TEXT_LOWER);
     
     lv_obj_add_event_cb(ta_icon_search, [](lv_event_t* e) {
@@ -72,7 +73,7 @@ void EditTabDisplay::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) 
             return;
         }
         
-        String results = "--- Suchergebnisse ---"; 
+        String results = tr(StrId::HaDispSearchHdr); 
         int count = 0;
         for (int c = 1; c < num_icon_categories; c++) {
             String opts = String(icon_categories[c].options); 
@@ -91,14 +92,14 @@ void EditTabDisplay::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) 
             if (count >= 50) break;
         }
         
-        if (count == 0) results += "\nKeine Treffer";
+        if (count == 0) results += String("\n") + tr(StrId::HaDispNoHits);
         if (tab->dd_icon && lv_obj_is_valid(tab->dd_icon)) {
             lv_dropdown_set_options(tab->dd_icon, results.c_str()); 
             lv_dropdown_set_selected(tab->dd_icon, count > 0 ? 1 : 0);
         }
     }, LV_EVENT_VALUE_CHANGED, this);
 
-    UIHelper::createLabel(parent, "Bereich:", &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, 10, 110);
+    UIHelper::createLabel(parent, tr(StrId::HaDispCategory), &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, 10, 110);
     String cat_opts = "";
     for(int i = 0; i < num_icon_categories; i++) { 
         cat_opts += icon_categories[i].name; 
@@ -117,7 +118,7 @@ void EditTabDisplay::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) 
         }
     }, this);   // user_data = dieser Reiter. Ohne ihn liest der Callback einen Nullzeiger.
 
-    UIHelper::createLabel(parent, "Icon:", &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, 10, 160);
+    UIHelper::createLabel(parent, tr(StrId::HaDispIcon), &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, 10, 160);
     dd_icon = UIHelper::createDropdown(parent, 700, 40, LV_ALIGN_TOP_LEFT, 100, 150, "", 0);
     
     int sel_cat = 0, sel_icon = 1;
@@ -143,38 +144,38 @@ void EditTabDisplay::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) 
         lv_event_send(ta_icon_search, LV_EVENT_VALUE_CHANGED, NULL);
     }
 
-    UIHelper::createLabel(parent, "Personalisierte Farben:", nullptr, LV_ALIGN_TOP_LEFT, 10, 205, 0x00A0FF);
+    UIHelper::createLabel(parent, tr(StrId::HaDispCustomColors), nullptr, LV_ALIGN_TOP_LEFT, 10, 205, 0x00A0FF);
     
     selected_color_on = w->getColorOn(); 
     selected_color_off = w->getColorOff();
 
-    btn_color_on = UIHelper::createButton(parent, 350, 50, LV_ALIGN_TOP_LEFT, 10, 230, 0x555555, "Laden...", [](lv_event_t* e){ 
+    btn_color_on = UIHelper::createButton(parent, 350, 50, LV_ALIGN_TOP_LEFT, 10, 230, 0x555555, tr(StrId::LoadingDots), [](lv_event_t* e){ 
         EditTabDisplay* tab = (EditTabDisplay*)lv_event_get_user_data(e);
         playToneI2S(800, 100, true); 
         HaColorPicker::show(tab->selected_color_on, [tab](String color) {
             tab->selected_color_on = color; 
-            updateColorBtn(tab->btn_color_on, tab->selected_color_on, "Aktiv:");
+            updateColorBtn(tab->btn_color_on, tab->selected_color_on, tr(StrId::HaDispActiveCol));
             tab->updateAdaptHint();
         });
     }, this);
     
-    btn_color_off = UIHelper::createButton(parent, 350, 50, LV_ALIGN_TOP_LEFT, 380, 230, 0x555555, "Laden...", [](lv_event_t* e){ 
+    btn_color_off = UIHelper::createButton(parent, 350, 50, LV_ALIGN_TOP_LEFT, 380, 230, 0x555555, tr(StrId::LoadingDots), [](lv_event_t* e){ 
         EditTabDisplay* tab = (EditTabDisplay*)lv_event_get_user_data(e);
         playToneI2S(800, 100, true); 
         HaColorPicker::show(tab->selected_color_off, [tab](String color) {
             tab->selected_color_off = color; 
-            updateColorBtn(tab->btn_color_off, tab->selected_color_off, "Inaktiv:");
+            updateColorBtn(tab->btn_color_off, tab->selected_color_off, tr(StrId::HaDispInactiveCol));
             tab->updateAdaptHint();
         });
     }, this);
 
-    updateColorBtn(btn_color_on, selected_color_on, "Aktiv:"); 
-    updateColorBtn(btn_color_off, selected_color_off, "Inaktiv:");
+    updateColorBtn(btn_color_on, selected_color_on, tr(StrId::HaDispActiveCol)); 
+    updateColorBtn(btn_color_off, selected_color_off, tr(StrId::HaDispInactiveCol));
 
     // Automatische Gegenfarbe fuer dieses Widget (global abschaltbar unter
     // Einstellungen > Anzeige). Aus = gewaehlte Farben gelten in beiden Schemata.
     selected_adapt = w->getColorAdapt();
-    cb_adapt = UIHelper::createCheckbox(parent, "Im hellen Schema Gegenfarbe verwenden", &lv_font_montserrat_16,
+    cb_adapt = UIHelper::createCheckbox(parent, tr(StrId::HaDispAdaptCheck), &lv_font_montserrat_16,
                                         LV_ALIGN_TOP_LEFT, 10, 295, selected_adapt, [](lv_event_t* e) {
         EditTabDisplay* tab = (EditTabDisplay*)lv_event_get_user_data(e);
         if (!tab || !tab->cb_adapt) return;
@@ -195,7 +196,8 @@ void EditTabDisplay::saveConfig(HAWidget* w) {
         lv_dropdown_get_selected_str(dd_icon, buf, sizeof(buf));
         String sel_icon = String(buf);
         if (sel_icon != "--- Unveraendert ---") {
-            if (sel_icon.startsWith("Standard") || sel_icon.startsWith("---") || sel_icon.startsWith("Keine Treffer")) {
+            if (sel_icon.startsWith("Standard") || sel_icon.startsWith(tr(StrId::Standard)) ||
+                sel_icon.startsWith("---") || sel_icon.startsWith(tr(StrId::HaDispNoHits))) {
                 w->setMdiIcon("");
             } else {
                 int space_idx = sel_icon.indexOf(' ');

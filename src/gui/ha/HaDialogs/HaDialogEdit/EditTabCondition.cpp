@@ -1,26 +1,27 @@
 #include "EditTabCondition.h"
+#include "I18n.h"
 #include "UIHelper.h"
 #include "HaDialogEdit.h"
 #include "HaWebsocketLogic.h"
 
 void EditTabCondition::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
-    UIHelper::createLabel(parent, "Sichtbarkeit:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 10);
-    dd_cond_type = UIHelper::createDropdown(parent, 250, 40, LV_ALIGN_TOP_LEFT, 160, 5, "AND (Alle erfuellt)\nOR (Eine erfuellt)", w->getConditionsType() == "OR" ? 1 : 0);
+    UIHelper::createLabel(parent, tr(StrId::HaCondVisibility), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 10);
+    dd_cond_type = UIHelper::createDropdown(parent, 250, 40, LV_ALIGN_TOP_LEFT, 160, 5, tr(StrId::HaCondTypeOpts), w->getConditionsType() == "OR" ? 1 : 0);
 
     String c1_ent = "", c1_op = "==", c1_val = "";
     if (w->getConditions().size() > 0) {
         c1_ent = w->getConditions()[0].entity; c1_op = w->getConditions()[0].op; c1_val = w->getConditions()[0].value;
     }
     
-    UIHelper::createLabel(parent, "Bedingung 1:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 60);
-    ta_cond1_entity = UIHelper::createTextarea(parent, 360, 40, LV_ALIGN_TOP_LEFT, 10, 90, c1_ent.c_str(), "Entitaet (z.B. switch.tv)");
+    UIHelper::createLabel(parent, tr(StrId::HaCond1), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 60);
+    ta_cond1_entity = UIHelper::createTextarea(parent, 360, 40, LV_ALIGN_TOP_LEFT, 10, 90, c1_ent.c_str(), tr(StrId::HaCondEntPh));
     HaDialogEdit::bindKeyboard(ta_cond1_entity, LV_KEYBOARD_MODE_TEXT_LOWER);
     
     int op1_idx = 0;
     if(c1_op=="!=") op1_idx=1; else if(c1_op==">") op1_idx=2; else if(c1_op=="<") op1_idx=3; else if(c1_op==">=") op1_idx=4; else if(c1_op=="<=") op1_idx=5;
     dd_cond1_op = UIHelper::createDropdown(parent, 80, 40, LV_ALIGN_TOP_LEFT, 380, 90, "==\n!=\n>\n<\n>=\n<=", op1_idx);
     
-    ta_cond1_val = UIHelper::createTextarea(parent, 320, 40, LV_ALIGN_TOP_LEFT, 470, 90, c1_val.c_str(), "Wert (z.B. on)");
+    ta_cond1_val = UIHelper::createTextarea(parent, 320, 40, LV_ALIGN_TOP_LEFT, 470, 90, c1_val.c_str(), tr(StrId::HaCondValPh));
     HaDialogEdit::bindKeyboard(ta_cond1_val, LV_KEYBOARD_MODE_TEXT_LOWER);
 
     String c2_ent = "", c2_op = "==", c2_val = "";
@@ -28,15 +29,15 @@ void EditTabCondition::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard
         c2_ent = w->getConditions()[1].entity; c2_op = w->getConditions()[1].op; c2_val = w->getConditions()[1].value;
     }
     
-    UIHelper::createLabel(parent, "Bedingung 2:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 150);
-    ta_cond2_entity = UIHelper::createTextarea(parent, 360, 40, LV_ALIGN_TOP_LEFT, 10, 180, c2_ent.c_str(), "Entitaet (Optional)");
+    UIHelper::createLabel(parent, tr(StrId::HaCond2), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 150);
+    ta_cond2_entity = UIHelper::createTextarea(parent, 360, 40, LV_ALIGN_TOP_LEFT, 10, 180, c2_ent.c_str(), tr(StrId::HaCondEntOptPh));
     HaDialogEdit::bindKeyboard(ta_cond2_entity, LV_KEYBOARD_MODE_TEXT_LOWER);
     
     int op2_idx = 0;
     if(c2_op=="!=") op2_idx=1; else if(c2_op==">") op2_idx=2; else if(c2_op=="<") op2_idx=3; else if(c2_op==">=") op2_idx=4; else if(c2_op=="<=") op2_idx=5;
     dd_cond2_op = UIHelper::createDropdown(parent, 80, 40, LV_ALIGN_TOP_LEFT, 380, 180, "==\n!=\n>\n<\n>=\n<=", op2_idx);
     
-    ta_cond2_val = UIHelper::createTextarea(parent, 320, 40, LV_ALIGN_TOP_LEFT, 470, 180, c2_val.c_str(), "Wert");
+    ta_cond2_val = UIHelper::createTextarea(parent, 320, 40, LV_ALIGN_TOP_LEFT, 470, 180, c2_val.c_str(), tr(StrId::HaCondVal));
     HaDialogEdit::bindKeyboard(ta_cond2_val, LV_KEYBOARD_MODE_TEXT_LOWER);
 
     roller_cond_search = lv_roller_create(parent);

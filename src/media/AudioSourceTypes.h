@@ -26,6 +26,8 @@ struct AudioSourceConfig {
     uint16_t udpPortIn;     // BabyCam -> Tablet (Einstellung)
     uint16_t udpPortOut;    // Tablet -> BabyCam (Einstellung)
     char     url[256];      // HTTP-Quelle
+    char     authUser[48];  // Basic-Auth Benutzer (optional)
+    char     authPass[64];  // Basic-Auth Passwort (optional)
 };
 
 // Senke. Alle Funktionen werden aus dem Empfangs-Task gerufen.

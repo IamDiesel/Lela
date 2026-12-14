@@ -63,6 +63,7 @@
 
 #include "LVGL_Driver.h" 
 #include "SharedData.h"
+#include "I18n.h"
 #include "SystemLogic.h"
 #include "GuiManager.h"
 #include "UiTheme.h"
@@ -342,18 +343,17 @@ void loop() {
                         break;
                     case WifiBootState::Failed:
                         new_state = BOOT_STATE_FAILED;
-                        info = (wifi.count > 1) ? "Kein gemerktes Netz erreichbar. Starte ohne WLAN..."
-                                                : "WLAN braucht zu lange. Starte ohne Verbindung...";
+                        info = (wifi.count > 1) ? tr(StrId::BootWifiUnreachable)
+                                                : tr(StrId::BootWifiAborted);
                         break;
                     case WifiBootState::Aborted:
                         new_state = BOOT_STATE_SKIPPED;
-                        info = "Starte ohne WLAN...";
+                        info = tr(StrId::BootWifiAborted);
                         break;
                     case WifiBootState::Idle:
                         // Keine Startfolge: WLAN aus oder noch kein Netz eingerichtet.
                         new_state = BOOT_STATE_SKIPPED;
-                        info = wifiEnabled ? "Kein WLAN eingerichtet. Starte Dashboard..."
-                                           : "WLAN ist aus. Starte Dashboard...";
+                        info = tr(wifiEnabled ? StrId::NoWlan : StrId::NavStatusWifiOff);
                         break;
                 }
             }

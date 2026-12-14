@@ -1,4 +1,5 @@
 #include "ViewTopbar.h"
+#include "I18n.h"
 #include "SharedData.h"
 #include "BabyService.h"
 #include "CrashDiag.h"
@@ -115,8 +116,7 @@ void ViewTopbar_Create(lv_obj_t* parent, bool themed) {
         lv_obj_set_style_text_color(top_label_audio_warn, s_col.warn, 0);
         lv_obj_set_style_text_align(top_label_audio_warn, LV_TEXT_ALIGN_RIGHT, 0);
         lv_label_set_text(top_label_audio_warn,
-                          LV_SYMBOL_WARNING " Nach Absturz: Ton evtl. stumm\n"
-                          "Einmal stromlos neu starten");
+                          (String(LV_SYMBOL_WARNING) + tr(StrId::TopbarAudioWarn)).c_str());
         lv_obj_align(top_label_audio_warn, LV_ALIGN_TOP_RIGHT, -16, 18);
     } else {
         top_label_audio_warn = nullptr;

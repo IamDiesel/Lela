@@ -1,21 +1,22 @@
 #include "EditTabAction.h"
+#include "I18n.h"
 #include "UIHelper.h"
 #include "HaWebsocketLogic.h"
 #include "HaDialogEdit.h"
 
 void EditTabAction::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
-    UIHelper::createLabel(parent, "Benutzerdefinierte Klick-Aktion (Optional):", nullptr, LV_ALIGN_TOP_LEFT, 10, 10, 0x00A0FF);
+    UIHelper::createLabel(parent, tr(StrId::HaActionHeader), nullptr, LV_ALIGN_TOP_LEFT, 10, 10, 0x00A0FF);
     
-    UIHelper::createLabel(parent, "Domain:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 60);
-    ta_domain = UIHelper::createTextarea(parent, 300, 40, LV_ALIGN_TOP_LEFT, 120, 50, w->getTapDomain().c_str(), "z.B. light");
+    UIHelper::createLabel(parent, tr(StrId::HaActionDomain), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 60);
+    ta_domain = UIHelper::createTextarea(parent, 300, 40, LV_ALIGN_TOP_LEFT, 120, 50, w->getTapDomain().c_str(), tr(StrId::HaActionDomainPh));
     HaDialogEdit::bindKeyboard(ta_domain, LV_KEYBOARD_MODE_TEXT_LOWER);
 
-    UIHelper::createLabel(parent, "Service:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 120);
-    ta_service = UIHelper::createTextarea(parent, 300, 40, LV_ALIGN_TOP_LEFT, 120, 110, w->getTapService().c_str(), "z.B. toggle");
+    UIHelper::createLabel(parent, tr(StrId::HaActionService), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 120);
+    ta_service = UIHelper::createTextarea(parent, 300, 40, LV_ALIGN_TOP_LEFT, 120, 110, w->getTapService().c_str(), tr(StrId::HaActionServicePh));
     HaDialogEdit::bindKeyboard(ta_service, LV_KEYBOARD_MODE_TEXT_LOWER);
 
-    UIHelper::createLabel(parent, "Ziel:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 180);
-    ta_target = UIHelper::createTextarea(parent, 670, 40, LV_ALIGN_TOP_LEFT, 120, 170, w->getTapTarget().c_str(), "Entitaet (z.B. light.flur)");
+    UIHelper::createLabel(parent, tr(StrId::HaActionTarget), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 180);
+    ta_target = UIHelper::createTextarea(parent, 670, 40, LV_ALIGN_TOP_LEFT, 120, 170, w->getTapTarget().c_str(), tr(StrId::HaActionTargetPh));
     HaDialogEdit::bindKeyboard(ta_target, LV_KEYBOARD_MODE_TEXT_LOWER);
 
     roller_search = lv_roller_create(parent);

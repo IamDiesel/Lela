@@ -1,4 +1,5 @@
 #include "HaEditToolbar.h"
+#include "I18n.h"
 #include "HaTheme.h"
 #include "UiTheme.h"
 #include "ViewHomeAssistant.h"
@@ -30,7 +31,7 @@ void HaEditToolbar::show() {
     
     lv_obj_set_style_bg_color(ViewHomeAssistant::btn_edit, lv_color_hex(0x27AE60), 0); 
     lv_obj_set_style_text_color(ViewHomeAssistant::btn_edit, lv_color_white(), 0);   // aktiv: gruen, in beiden Schemata
-    lv_label_set_text(ViewHomeAssistant::label_edit, LV_SYMBOL_SAVE " SPEICHERN");
+    lv_label_set_text(ViewHomeAssistant::label_edit, (String(LV_SYMBOL_SAVE " ") + tr(StrId::HaSaveBtn)).c_str());
 
     btn_tab_left = lv_btn_create(ViewHomeAssistant::screen);
     lv_obj_set_size(btn_tab_left, 80, 50);
@@ -102,12 +103,12 @@ void HaEditToolbar::show() {
         ViewHomeAssistant::captureActiveTabLayout();
         // Der Import uebernimmt Optionen und Grenzen aus der Entitaetsliste.
         HaWebsocketLogic_RequestEntityCatalog();
-        HaDialogImport::showLoadingPopup("Lade Dashboards..."); 
+        HaDialogImport::showLoadingPopup(tr(StrId::HaLoadDashboards)); 
         HaWebsocketLogic_RequestDashboardList(act_tab);
     }, LV_EVENT_CLICKED, NULL);
     
     lv_obj_t* lbl_imp = lv_label_create(btn_import); 
-    lv_label_set_text(lbl_imp, LV_SYMBOL_DOWNLOAD " HA IMPORT"); 
+    lv_label_set_text(lbl_imp, (String(LV_SYMBOL_DOWNLOAD " ") + tr(StrId::HaImportBtn)).c_str()); 
     lv_obj_center(lbl_imp);
 
     btn_delete_tab = lv_btn_create(ViewHomeAssistant::screen);
@@ -120,7 +121,7 @@ void HaEditToolbar::show() {
     }, LV_EVENT_CLICKED, NULL);
     
     lv_obj_t* lbl_del = lv_label_create(btn_delete_tab); 
-    lv_label_set_text(lbl_del, LV_SYMBOL_TRASH " TAB LOESCHEN"); 
+    lv_label_set_text(lbl_del, (String(LV_SYMBOL_TRASH " ") + tr(StrId::HaDelTabBtn)).c_str()); 
     lv_obj_center(lbl_del);
 
     btn_rename_tab = lv_btn_create(ViewHomeAssistant::screen);
@@ -133,7 +134,7 @@ void HaEditToolbar::show() {
     }, LV_EVENT_CLICKED, NULL);
     
     lv_obj_t* lbl_ren = lv_label_create(btn_rename_tab); 
-    lv_label_set_text(lbl_ren, LV_SYMBOL_EDIT " UMBENENNEN"); 
+    lv_label_set_text(lbl_ren, (String(LV_SYMBOL_EDIT " ") + tr(StrId::HaRenameBtn)).c_str()); 
     lv_obj_center(lbl_ren);
 
     btn_add_widget = lv_btn_create(ViewHomeAssistant::screen);
@@ -147,7 +148,7 @@ void HaEditToolbar::show() {
     }, LV_EVENT_CLICKED, NULL);
     
     lv_obj_t* lbl_addw = lv_label_create(btn_add_widget); 
-    lv_label_set_text(lbl_addw, LV_SYMBOL_PLUS " WIDGET ADD"); 
+    lv_label_set_text(lbl_addw, (String(LV_SYMBOL_PLUS " ") + tr(StrId::HaAddWidgetBtn)).c_str()); 
     lv_obj_center(lbl_addw);
 }
 
@@ -156,7 +157,7 @@ void HaEditToolbar::hide() {
     
     lv_obj_set_style_bg_color(ViewHomeAssistant::btn_edit, HaTheme::control(), 0);
     lv_obj_set_style_text_color(ViewHomeAssistant::btn_edit, UiTheme::c().text, 0);
-    lv_label_set_text(ViewHomeAssistant::label_edit, LV_SYMBOL_EDIT " BEARBEITEN");
+    lv_label_set_text(ViewHomeAssistant::label_edit, (String(LV_SYMBOL_EDIT " ") + tr(StrId::HaEditBtn)).c_str());
 
     if (btn_tab_left) { lv_obj_del_async(btn_tab_left); btn_tab_left = nullptr; }
     if (btn_tab_right) { lv_obj_del_async(btn_tab_right); btn_tab_right = nullptr; }

@@ -1,4 +1,5 @@
 #include "EditTabSize.h"
+#include "I18n.h"
 #include "UIHelper.h"
 
 void EditTabSize::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
@@ -13,7 +14,7 @@ void EditTabSize::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
         }
     }, this);
     
-    UIHelper::createLabel(parent, "Breite", &lv_font_montserrat_24, LV_ALIGN_CENTER, 0, -50);
+    UIHelper::createLabel(parent, tr(StrId::HaSizeWidth), &lv_font_montserrat_24, LV_ALIGN_CENTER, 0, -50);
     
     UIHelper::createButton(parent, 80, 80, LV_ALIGN_RIGHT_MID, -40, -50, 0x27AE60, LV_SYMBOL_PLUS, [](lv_event_t* e){ 
         EditTabSize* tab = (EditTabSize*)lv_event_get_user_data(e);
@@ -31,7 +32,7 @@ void EditTabSize::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
         }
     }, this);
     
-    UIHelper::createLabel(parent, "Hoehe", &lv_font_montserrat_24, LV_ALIGN_CENTER, 0, 50);
+    UIHelper::createLabel(parent, tr(StrId::HaSizeHeight), &lv_font_montserrat_24, LV_ALIGN_CENTER, 0, 50);
     
     UIHelper::createButton(parent, 80, 80, LV_ALIGN_RIGHT_MID, -40, 50, 0x27AE60, LV_SYMBOL_PLUS, [](lv_event_t* e){ 
         EditTabSize* tab = (EditTabSize*)lv_event_get_user_data(e);

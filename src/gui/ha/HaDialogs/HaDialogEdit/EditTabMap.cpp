@@ -1,4 +1,5 @@
 #include "EditTabMap.h"
+#include "I18n.h"
 #include "UiTheme.h"
 #include "UIHelper.h"
 #include "HaDialogEdit.h"
@@ -11,11 +12,11 @@
 // Weglaengen zur Auswahl (Minuten). 0 = kein Weg. Obergrenze wie
 // HaTrackHistory::MAX_WINDOW_S (24 h).
 static const int   HOUR_CHOICES_MIN[] = { 0, 5, 15, 30, 60, 180, 360, 720, 1440 };
-static const char* const HOUR_LABELS[] = { "Aus", "5 min", "15 min", "30 min", "1 h", "3 h", "6 h", "12 h", "24 h" };
+static const char* const HOUR_LABELS[] = { nullptr, "5 min", "15 min", "30 min", "1 h", "3 h", "6 h", "12 h", "24 h" };
 
 // Funkstille (Minuten), ab der ein Tracker als veraltet gilt. 0 = aus.
 static const int   STALE_CHOICES_MIN[] = { 0, 5, 10, 15, 30, 60 };
-static const char* const STALE_LABELS[] = { "Aus", "5 min", "10 min", "15 min", "30 min", "60 min" };
+static const char* const STALE_LABELS[] = { nullptr, "5 min", "10 min", "15 min", "30 min", "60 min" };
 
 // Zoomstufen: 12 (Stadtteil) bis 19 (Hausnummer, OSM-Maximum), 20 vergroessert
 // (zweifach, wie die Grenze der HA-Karte).
@@ -25,9 +26,9 @@ static const int ZOOM_MAX = MAP_MAX_VIEW_ZOOM;
 // "1.5 min" / "2 h" fuer Werte, die nicht in der Liste stehen (z. B. aus HA).
 static String formatHours(float hours) {
     const float minutes = hours * 60.0f;
-    char buf[32];
-    if (minutes < 60.0f) snprintf(buf, sizeof(buf), "%.1f min (aktuell)", minutes);
-    else                 snprintf(buf, sizeof(buf), "%.1f h (aktuell)", hours);
+    char buf[40];
+    if (minutes < 60.0f) snprintf(buf, sizeof(buf), "%.1f min%s", minutes, tr(StrId::HaMapCurrentSuffix));
+    else                 snprintf(buf, sizeof(buf), "%.1f h%s", hours, tr(StrId::HaMapCurrentSuffix));
     return String(buf);
 }
 
@@ -55,7 +56,7 @@ void EditTabMap::rebuildChips() {
     lv_obj_clean(chip_box);
 
     if (entities.empty()) {
-        UIHelper::createLabel(chip_box, "(noch keine - unten suchen)", &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, 0, 0, 0x888888);
+        UIHelper::createLabel(chip_box, tr(StrId::HaMapNoneYet), &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, 0, 0, 0x888888);
         return;
     }
 
@@ -139,7 +140,7 @@ void EditTabMap::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
     s_active = this;
 
     // --- Tracker ---
-    UIHelper::createLabel(parent, "Tracker auf der Karte (antippen = entfernen):", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 5);
+    UIHelper::createLabel(parent, tr(StrId::HaMapTrackersLabel), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 5);
 
     chip_box = lv_obj_create(parent);
     lv_obj_set_size(chip_box, 800, 110);
@@ -153,7 +154,7 @@ void EditTabMap::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
     lv_obj_set_scroll_dir(chip_box, LV_DIR_VER);
     rebuildChips();
 
-    ta_search = UIHelper::createTextarea(parent, 500, 44, LV_ALIGN_TOP_LEFT, 10, 155, "", "Tracker suchen (z.B. lola) ...");
+    ta_search = UIHelper::createTextarea(parent, 500, 44, LV_ALIGN_TOP_LEFT, 10, 155, "", tr(StrId::HaMapSearchPh));
     HaDialogEdit::bindKeyboard(ta_search, LV_KEYBOARD_MODE_TEXT_LOWER);
     lv_obj_add_event_cb(ta_search, search_event_cb, LV_EVENT_ALL, this);
 
@@ -166,7 +167,7 @@ void EditTabMap::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
         const float h = HOUR_CHOICES_MIN[i] / 60.0f;
         if (fabsf(h - current) < 0.001f) selected = (int)hour_values.size();
         if (options.length()) options += "\n";
-        options += HOUR_LABELS[i];
+        options += HOUR_LABELS[i] ? HOUR_LABELS[i] : tr(StrId::Off);
         hour_values.push_back(h);
     }
     if (selected < 0) {
@@ -175,7 +176,7 @@ void EditTabMap::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
         hour_values.insert(hour_values.begin(), current);
         selected = 0;
     }
-    UIHelper::createLabel(parent, "Weg anzeigen (Verlauf):", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 230);
+    UIHelper::createLabel(parent, tr(StrId::HaMapTrailLabel), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 230);
     dd_hours = UIHelper::createDropdown(parent, 300, 50, LV_ALIGN_TOP_LEFT, 330, 220, options.c_str(), selected);
 
     // --- Zoom ---
@@ -184,7 +185,7 @@ void EditTabMap::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
     selected = -1;
     const int zoom = map->getMapMaxZoom();
     if (zoom < ZOOM_MIN || zoom > ZOOM_MAX) {
-        options = String(zoom) + " (aktuell)";
+        options = String(zoom) + tr(StrId::HaMapCurrentSuffix);
         zoom_values.push_back(zoom);
         selected = 0;
     }
@@ -192,10 +193,10 @@ void EditTabMap::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
         if (z == zoom) selected = (int)zoom_values.size();
         if (options.length()) options += "\n";
         options += String(z);
-        if (z > MAP_MAX_ZOOM) options += " (2x vergroessert)";
+        if (z > MAP_MAX_ZOOM) options += tr(StrId::HaMapZoom2x);
         zoom_values.push_back(z);
     }
-    UIHelper::createLabel(parent, "Max. Zoomstufe:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 300);
+    UIHelper::createLabel(parent, tr(StrId::HaMapMaxZoomLabel), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 300);
     dd_zoom = UIHelper::createDropdown(parent, 300, 50, LV_ALIGN_TOP_LEFT, 330, 290, options.c_str(), selected);
 
     // --- Funkstille ---
@@ -206,15 +207,15 @@ void EditTabMap::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
     for (size_t i = 0; i < sizeof(STALE_CHOICES_MIN) / sizeof(STALE_CHOICES_MIN[0]); i++) {
         if (STALE_CHOICES_MIN[i] == stale) selected = (int)stale_values.size();
         if (options.length()) options += "\n";
-        options += STALE_LABELS[i];
+        options += STALE_LABELS[i] ? STALE_LABELS[i] : tr(StrId::Off);
         stale_values.push_back(STALE_CHOICES_MIN[i]);
     }
     if (selected < 0) {
-        options = String(stale) + " min (aktuell)\n" + options;
+        options = String(stale) + " min" + tr(StrId::HaMapCurrentSuffix) + "\n" + options;
         stale_values.insert(stale_values.begin(), stale);
         selected = 0;
     }
-    UIHelper::createLabel(parent, "Veraltet nach Funkstille:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 370);
+    UIHelper::createLabel(parent, tr(StrId::HaMapStaleLabel), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 370);
     dd_stale = UIHelper::createDropdown(parent, 300, 50, LV_ALIGN_TOP_LEFT, 330, 360, options.c_str(), selected);
 
     // --- Ausschnitt ---
@@ -222,18 +223,15 @@ void EditTabMap::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
     // Hier laesst er sich nur zuruecksetzen.
     lv_coord_t helpY = 425;
     if (map->hasFixedView()) {
-        const String fixedText = "Fest: Zoom " + String(map->getFixedZoom()) + " (aus Vollbild)";
-        const String viewOptions = fixedText + "\nAutomatisch (alle Tracker)";
-        UIHelper::createLabel(parent, "Ausschnitt:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 440);
+        char fixedBuf[64];
+        snprintf(fixedBuf, sizeof(fixedBuf), tr(StrId::HaMapFixedZoomFmt), map->getFixedZoom());
+        const String viewOptions = String(fixedBuf) + "\n" + tr(StrId::HaMapAutoZoomOpt);
+        UIHelper::createLabel(parent, tr(StrId::HaMapViewportLabel), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, 440);
         dd_view = UIHelper::createDropdown(parent, 400, 50, LV_ALIGN_TOP_LEFT, 330, 430, viewOptions.c_str(), 0);
         helpY = 495;
     }
 
-    UIHelper::createLabel(parent, "Die Karte passt alle Tracker ein, zoomt aber nie naeher heran\n"
-                                  "(16 = Strassen, 19 = Haeuser). Im Vollbild (Karte antippen)\n"
-                                  "geht es mit +/- weiter; beim Schliessen bleibt der Ausschnitt.\n"
-                                  "Meldet ein Tracker laenger nichts (Funkstille), erscheint er halb-\n"
-                                  "durchsichtig an der letzten Position, und sein Weg wird dort unterbrochen.",
+    UIHelper::createLabel(parent, tr(StrId::HaMapHelpText),
                           &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, 10, helpY, 0xAAAAAA);
 
     // Vorschlagsliste zuletzt: liegt ueber allem darunter.

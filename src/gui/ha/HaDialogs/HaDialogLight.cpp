@@ -1,4 +1,5 @@
 #include "HaDialogLight.h"
+#include "I18n.h"
 #include "HaTheme.h"
 #include "UiTheme.h"
 #include "ViewHomeAssistant.h"
@@ -52,15 +53,15 @@ void HaDialogLight::close_event_cb(lv_event_t * e) {
 void HaDialogLight::update_labels_cb(lv_event_t * e) {
     if (slider_bri && lbl_bri_val) {
         const int bri = lv_slider_get_value(slider_bri);
-        lv_label_set_text_fmt(lbl_bri_val, "Helligkeit: %d %%", (int)((bri / 255.0f) * 100.0f));
+        lv_label_set_text_fmt(lbl_bri_val, tr(StrId::HaLightBriFmt), (int)((bri / 255.0f) * 100.0f));
     }
     if (slider_temp && lbl_temp_val) {
         const int mired = lv_slider_get_value(slider_temp);
-        lv_label_set_text_fmt(lbl_temp_val, "Farbtemperatur: %d K", 1000000 / mired);
+        lv_label_set_text_fmt(lbl_temp_val, tr(StrId::HaLightTempFmt), 1000000 / mired);
     }
     if (slider_white && lbl_w_val) {
         const int w_val = lv_slider_get_value(slider_white);
-        lv_label_set_text_fmt(lbl_w_val, "Weiss-Kanal: %d %%", (int)((w_val / 255.0f) * 100.0f));
+        lv_label_set_text_fmt(lbl_w_val, tr(StrId::HaLightWhiteFmt), (int)((w_val / 255.0f) * 100.0f));
     }
 }
 
@@ -155,7 +156,9 @@ void HaDialogLight::show(HAWidget* w) {
     int cur_y = 60;
 
     if (s_bri) {
-        lbl_bri_val = UIHelper::createLabel(panel, (String("Helligkeit: ") + String((int)((init_bri / 255.0f) * 100.0f)) + " %").c_str(), &lv_font_montserrat_16, LV_ALIGN_TOP_MID, 0, cur_y, 0xFFFFFF);
+        char buf[40];
+        snprintf(buf, sizeof(buf), tr(StrId::HaLightBriFmt), (int)((init_bri / 255.0f) * 100.0f));
+        lbl_bri_val = UIHelper::createLabel(panel, buf, &lv_font_montserrat_16, LV_ALIGN_TOP_MID, 0, cur_y, 0xFFFFFF);
         cur_y += 30;
         slider_bri = createLightSlider(panel, cur_y, 1, 255, init_bri, update_labels_cb, send_state_cb);
         cur_y += 60;
@@ -164,7 +167,9 @@ void HaDialogLight::show(HAWidget* w) {
     if (s_tmp) {
         // Regler intern in Mired (153 = 6500 K kalt ... 500 = 2000 K warm),
         // angezeigt in Kelvin.
-        lbl_temp_val = UIHelper::createLabel(panel, (String("Farbtemperatur: ") + String(1000000 / init_temp) + " K").c_str(), &lv_font_montserrat_16, LV_ALIGN_TOP_MID, 0, cur_y, 0xFFFFFF);
+        char buf[40];
+        snprintf(buf, sizeof(buf), tr(StrId::HaLightTempFmt), 1000000 / init_temp);
+        lbl_temp_val = UIHelper::createLabel(panel, buf, &lv_font_montserrat_16, LV_ALIGN_TOP_MID, 0, cur_y, 0xFFFFFF);
         cur_y += 30;
         slider_temp = createLightSlider(panel, cur_y, 153, 500, init_temp, update_labels_cb, send_state_cb);
         cur_y += 60;
@@ -174,7 +179,9 @@ void HaDialogLight::show(HAWidget* w) {
     }
 
     if (is_rgbw) {
-        lbl_w_val = UIHelper::createLabel(panel, (String("Weiss-Kanal: ") + String((int)((init_w / 255.0f) * 100.0f)) + " %").c_str(), &lv_font_montserrat_16, LV_ALIGN_TOP_MID, 0, cur_y, 0xFFFFFF);
+        char buf[40];
+        snprintf(buf, sizeof(buf), tr(StrId::HaLightWhiteFmt), (int)((init_w / 255.0f) * 100.0f));
+        lbl_w_val = UIHelper::createLabel(panel, buf, &lv_font_montserrat_16, LV_ALIGN_TOP_MID, 0, cur_y, 0xFFFFFF);
         cur_y += 30;
         slider_white = createLightSlider(panel, cur_y, 0, 255, init_w, update_labels_cb, send_state_cb);
         cur_y += 60;
@@ -184,7 +191,7 @@ void HaDialogLight::show(HAWidget* w) {
     }
 
     if (s_col) {
-        UIHelper::createLabel(panel, "RGB Farbe", &lv_font_montserrat_16, LV_ALIGN_TOP_MID, 0, cur_y, 0xFFFFFF);
+        UIHelper::createLabel(panel, tr(StrId::HaLightRgbTitle), &lv_font_montserrat_16, LV_ALIGN_TOP_MID, 0, cur_y, 0xFFFFFF);
         cur_y += 30;
         
         color_wheel = lv_colorwheel_create(panel, true);
@@ -197,19 +204,19 @@ void HaDialogLight::show(HAWidget* w) {
         lv_colorwheel_set_mode(color_wheel, LV_COLORWHEEL_MODE_HUE);
 
         // Direkte Wahl des Farbrad-Modus
-        UIHelper::createButton(panel, 130, 50, LV_ALIGN_TOP_MID, 120, cur_y + 15, 0x444444, "Farbton", [](lv_event_t* e){
+        UIHelper::createButton(panel, 130, 50, LV_ALIGN_TOP_MID, 120, cur_y + 15, 0x444444, tr(StrId::HaLightHue), [](lv_event_t* e){
             if (color_wheel) {
                 lv_colorwheel_set_mode(color_wheel, LV_COLORWHEEL_MODE_HUE);
             }
         });
         
-        UIHelper::createButton(panel, 130, 50, LV_ALIGN_TOP_MID, 120, cur_y + 75, 0x444444, "Saettigung", [](lv_event_t* e){
+        UIHelper::createButton(panel, 130, 50, LV_ALIGN_TOP_MID, 120, cur_y + 75, 0x444444, tr(StrId::HaLightSat), [](lv_event_t* e){
             if (color_wheel) {
                 lv_colorwheel_set_mode(color_wheel, LV_COLORWHEEL_MODE_SATURATION);
             }
         });
         
-        UIHelper::createButton(panel, 130, 50, LV_ALIGN_TOP_MID, 120, cur_y + 135, 0x444444, "Intensitaet", [](lv_event_t* e){
+        UIHelper::createButton(panel, 130, 50, LV_ALIGN_TOP_MID, 120, cur_y + 135, 0x444444, tr(StrId::HaLightVal), [](lv_event_t* e){
             if (color_wheel) {
                 lv_colorwheel_set_mode(color_wheel, LV_COLORWHEEL_MODE_VALUE);
             }

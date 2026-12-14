@@ -3,6 +3,7 @@
 // ==============================================================================
 
 #include "SettingsPages.h"
+#include "I18n.h"
 #include "SettingsUi.h"
 #include "UiTheme.h"
 #include "GuiManager.h"
@@ -45,20 +46,20 @@ static void netSwitchChanged(lv_event_t* e) {
 
 void SettingsNet_Build(lv_obj_t* parent) {
     lv_obj_t* pg = page(parent);
-    header(pg, "Verbindungen", "Netzwerk und Einrichtung im Browser");
+    header(pg, tr(StrId::NetPageTitle), tr(StrId::NetPageSub));
 
-    lv_obj_t* card = section(pg, "NETZWERK");
-    Row r = row(card, "WLAN");
+    lv_obj_t* card = section(pg, tr(StrId::NetSecNetwork));
+    Row r = row(card, tr(StrId::NetWlan));
     s_wifiChip = chip(r, "", Chip::Neutral);
     addSwitch(r, wifiEnabled, netSwitchChanged, (void*)"wifiEn");
-    linkRow(card, "WLAN-Netz", wifiSsid.length() ? wifiSsid.c_str() : "Nicht eingerichtet", "Wechseln",
+    linkRow(card, tr(StrId::NetWlanNet), wifiSsid.length() ? wifiSsid.c_str() : tr(StrId::NetNotSet), tr(StrId::NetSwitchBtn),
             openPage, (void*)(uintptr_t)SettingsPage::Wifi);
-    r = row(card, "MQTT");
+    r = row(card, tr(StrId::NetMqtt));
     s_mqttChip = chip(r, "", Chip::Neutral);
     addSwitch(r, mqttEnabled, netSwitchChanged, (void*)"mqttEn");
 
-    card = section(pg, "EINRICHTUNG", "Im Browser lassen sich WLAN, Home Assistant, MQTT, Kamera und Ton einstellen.");
-    linkRow(card, "Web-Setup", "QR-Code mit dem Handy scannen", "Oeffnen",
+    card = section(pg, tr(StrId::NetSecSetup), tr(StrId::NetSecSetupDesc));
+    linkRow(card, tr(StrId::NetWebSetup), tr(StrId::NetWebSetupDesc), tr(StrId::Open),
             openPage, (void*)(uintptr_t)SettingsPage::WebSetup);
 
     refreshNet();
@@ -70,21 +71,21 @@ static void refreshNet() {
 
     char buf[64];
     if (!wifiEnabled) {
-        setChip(s_wifiChip, "Aus", Chip::Neutral);
+        setChip(s_wifiChip, tr(StrId::Off), Chip::Neutral);
     } else if (WiFi.status() == WL_CONNECTED) {
-        snprintf(buf, sizeof(buf), "Verbunden, %d dBm", (int)WiFi.RSSI());
+        snprintf(buf, sizeof(buf), tr(StrId::NetConnectedRssiFmt), (int)WiFi.RSSI());
         setChip(s_wifiChip, buf, Chip::Ok);
     } else {
-        setChip(s_wifiChip, "Verbindet ...", Chip::Warn);
+        setChip(s_wifiChip, tr(StrId::NetConnecting), Chip::Warn);
     }
 
     if (!mqttEnabled) {
-        setChip(s_mqttChip, "Aus", Chip::Neutral);
+        setChip(s_mqttChip, tr(StrId::Off), Chip::Neutral);
     } else if (mqttClient.connected()) {
-        snprintf(buf, sizeof(buf), "Verbunden mit %s", mqttBroker.c_str());
+        snprintf(buf, sizeof(buf), tr(StrId::NetMqttConnFmt), mqttBroker.c_str());
         setChip(s_mqttChip, buf, Chip::Ok);
     } else {
-        setChip(s_mqttChip, "Getrennt", Chip::Warn);
+        setChip(s_mqttChip, tr(StrId::Disconnected), Chip::Warn);
     }
 }
 
@@ -153,11 +154,11 @@ static void scanClicked(lv_event_t*) {
     playToneI2S(800, 60, true);
     // Asynchron: die bestehende Verbindung bleibt, das Ergebnis holt Update ab.
     if (WiFi.scanNetworks(true) == WIFI_SCAN_FAILED) {
-        lv_label_set_text(lv_obj_get_child(s_btnScan, 0), "Fehlgeschlagen");
+        lv_label_set_text(lv_obj_get_child(s_btnScan, 0), tr(StrId::WifiScanFailed));
         return;
     }
     s_scanRunning = true;
-    lv_label_set_text(lv_obj_get_child(s_btnScan, 0), "Sucht ...");
+    lv_label_set_text(lv_obj_get_child(s_btnScan, 0), tr(StrId::SearchingDots));
     lv_obj_add_state(s_btnScan, LV_STATE_DISABLED);
 }
 
@@ -194,7 +195,7 @@ static bool qrScanFrame(const uint16_t* frame) {
         s_qrScanFound = true;
         return true;
     }
-    ViewCameraPreview_SetHint("Das ist kein WLAN-Code. Am Handy: WLAN > Netz teilen > QR-Code anzeigen.");
+    ViewCameraPreview_SetHint(tr(StrId::WifiQrNotWifiHint));
     return false;
 }
 
@@ -205,19 +206,19 @@ static void qrScanClosed(bool) {
     lv_textarea_set_text(s_taPass, s_qrScanData.password.c_str());
     s_qrScanData = WifiQrData();   // Passwort nicht laenger als noetig im Speicher
     playToneI2S(1000, 100, true);
-    setDesc(s_qrScanRow, "Uebernommen - pruefen und mit \"Verbinden\" bestaetigen");
+    setDesc(s_qrScanRow, tr(StrId::WifiQrAdoptedDesc));
 }
 
 static void qrScanClicked(lv_event_t*) {
     s_qrScanFound = false;
     if (!QrScanner_Start()) {
-        setDesc(s_qrScanRow, "QR-Leser konnte nicht starten (Speicher)");
+        setDesc(s_qrScanRow, tr(StrId::WifiQrStartErr));
         return;
     }
     CameraViewConfig cfg = {};
-    cfg.title     = "WLAN per QR-Code";
-    cfg.hint      = "Am Handy das WLAN teilen (QR-Code anzeigen) und vor die Kamera des Tablets halten.";
-    cfg.closeText = "Abbrechen";
+    cfg.title     = tr(StrId::WifiQrTitle);
+    cfg.hint      = tr(StrId::WifiQrHint);
+    cfg.closeText = tr(StrId::Cancel);
     cfg.mirror    = true;      // wie ein Spiegel: das Handy erscheint dort, wo man es haelt
     cfg.onFrame   = qrScanFrame;
     cfg.onClosed  = qrScanClosed;
@@ -229,27 +230,21 @@ void SettingsWifi_Build(lv_obj_t* parent) {
     s_near.clear();
 
     lv_obj_t* pg = page(parent);
-    header(pg, "WLAN-Netz", "Gemerkte Netze, ihre Reihenfolge und neue Netze", "Verbindungen", Settings_BackCb);
+    header(pg, tr(StrId::WifiTitle), tr(StrId::WifiSub), tr(StrId::NavNet), Settings_BackCb);
 
-    lv_obj_t* card = section(pg, "GEMERKTE NETZE",
-                             "Die Reihenfolge ist die Prioritaet: Beim Einschalten wird zuerst das zuletzt "
-                             "verbundene Netz probiert, danach diese Liste von oben nach unten. Netze werden "
-                             "nach einer erfolgreichen Verbindung gemerkt (hoechstens 8).");
+    lv_obj_t* card = section(pg, tr(StrId::WifiSecSaved), tr(StrId::WifiSecSavedDesc));
     const std::vector<WifiNetwork> nets = WifiNetworks_List();
     const bool online = WiFi.status() == WL_CONNECTED;
-    if (nets.empty()) row(card, "Noch keine Netze gemerkt");
+    if (nets.empty()) row(card, tr(StrId::WifiEmpty));
     for (size_t i = 0; i < nets.size(); i++) {
         s_known.push_back(nets[i].ssid);
         const bool current = nets[i].ssid == wifiSsid;
-        const String desc = nets[i].ip.fixed ? String("Feste IP ") + nets[i].ip.ip : String("IP automatisch (DHCP)");
+        const String desc = nets[i].ip.fixed ? String(tr(StrId::WifiStaticIpPrefix)) + nets[i].ip.ip : String(tr(StrId::WifiDhcp));
         Row r = row(card, nets[i].ssid.c_str(), desc.c_str());
-        if (current) chip(r, online ? "Verbunden" : "Aktuell, verbindet ...", online ? Chip::Ok : Chip::Warn);
+        if (current) chip(r, tr(online ? StrId::Connected : StrId::WifiCurrentConn), online ? Chip::Ok : Chip::Warn);
 
-        // Reihenfolge der Knoepfe: was in jeder Zeile vorkommt, steht rechts -
-        // so liegen "Bearbeiten" und die Pfeile aller Zeilen untereinander.
-        // "Verbinden" fehlt beim aktuellen Netz und steht deshalb ganz links.
-        if (!current) addButton(r.obj, "Verbinden", Btn::Tonal, connectKnown, (void*)(uintptr_t)i);
-        addButton(r.obj, "Bearbeiten", Btn::Tonal, editKnown, (void*)(uintptr_t)i);
+        if (!current) addButton(r.obj, tr(StrId::WifiConnectBtn), Btn::Tonal, connectKnown, (void*)(uintptr_t)i);
+        addButton(r.obj, tr(StrId::Edit), Btn::Tonal, editKnown, (void*)(uintptr_t)i);
 
         // Prioritaet: eine Stelle hoeher / tiefer. Am Rand der Liste gesperrt.
         lv_obj_t* up = addButton(r.obj, LV_SYMBOL_UP, Btn::Tonal, moveKnown, (void*)(uintptr_t)(i * 2));
@@ -260,8 +255,8 @@ void SettingsWifi_Build(lv_obj_t* parent) {
 
     // Ein weiteres Netz wird auf einer eigenen Seite eingetragen: Dort gibt es
     // etwas zu bestaetigen ("Verbinden"), hier wirkt jeder Knopf sofort.
-    card = section(pg, "WEITERES NETZ");
-    linkRow(card, "Neues Netz verbinden", "Per QR-Code vom Handy, aus der Suche oder von Hand",
+    card = section(pg, tr(StrId::WifiSecMore));
+    linkRow(card, tr(StrId::WifiNewTitle), tr(StrId::WifiNewDesc),
             "", openPage, (void*)(uintptr_t)SettingsPage::WifiNew);
 
     // Felder der Seite "Neues Netz" gibt es hier nicht (qrScanClosed prueft sie).
@@ -276,27 +271,26 @@ void SettingsWifiNew_Build(lv_obj_t* parent) {
     s_near.clear();
 
     lv_obj_t* pg = page(parent);
-    header(pg, "Neues Netz", "Per QR-Code, aus der Suche oder von Hand eintragen", "WLAN-Netz", Settings_BackCb);
+    header(pg, tr(StrId::WifiNewTitle), tr(StrId::WifiNewPageSub), tr(StrId::WifiTitle), Settings_BackCb);
 
-    lv_obj_t* card = section(pg, "ZUGANGSDATEN", "Nach erfolgreicher Verbindung wird das Netz gemerkt und steht am Ende "
-                                                 "der Liste. Gelingt sie nicht, bleibt die Liste unveraendert.");
-    s_qrScanRow = row(card, "Per QR-Code", "WLAN-Code vom Handy mit der Kamera einlesen");
-    addButton(s_qrScanRow.obj, "Scannen", Btn::Tonal, qrScanClicked);
-    Row r = row(card, "In der Naehe", "Netze suchen und antippen");
-    s_btnScan = addButton(r.obj, "Suchen", Btn::Tonal, scanClicked);
-    r = row(card, "Name (SSID)");
-    s_taSsid = addTextarea(r, "", "WLAN-Name", 420);
-    r = row(card, "Passwort");
-    s_taPass = addTextarea(r, "", "Passwort", 420, false, true);
-    r = row(card, "Passwort anzeigen");
+    lv_obj_t* card = section(pg, tr(StrId::WifiSecCreds), tr(StrId::WifiSecCredsDesc));
+    s_qrScanRow = row(card, tr(StrId::WifiPerQr), tr(StrId::WifiPerQrDesc));
+    addButton(s_qrScanRow.obj, tr(StrId::WifiScanQrBtn), Btn::Tonal, qrScanClicked);
+    Row r = row(card, tr(StrId::WifiNearbyRow), tr(StrId::WifiNearbyDesc));
+    s_btnScan = addButton(r.obj, tr(StrId::Search), Btn::Tonal, scanClicked);
+    r = row(card, tr(StrId::WifiSsidLabel));
+    s_taSsid = addTextarea(r, "", tr(StrId::WifiSsidPh), 420);
+    r = row(card, tr(StrId::WifiPassLabel));
+    s_taPass = addTextarea(r, "", tr(StrId::WifiPassLabel), 420, false, true);
+    r = row(card, tr(StrId::WifiShowPass));
     setTransient(addSwitch(r, false, showPassChanged));   // nur Anzeige, nichts zu speichern
 
-    s_nearCard = section(pg, "IN DER NAEHE");
+    s_nearCard = section(pg, tr(StrId::WifiSecNearby));
     lv_obj_add_flag(lv_obj_get_parent(s_nearCard), LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_t* bar = actions(pg);
-    addButton(bar, "Abbrechen", Btn::Tonal, Settings_DiscardCb);
-    addButton(bar, "Verbinden", Btn::Primary, connectNew);
+    addButton(bar, tr(StrId::Cancel), Btn::Tonal, Settings_DiscardCb);
+    addButton(bar, tr(StrId::WifiConnectBtn), Btn::Primary, connectNew);
 
     // Eine noch laufende Suche einer frueheren Seite gilt nicht mehr.
     if (s_scanRunning) { WiFi.scanDelete(); s_scanRunning = false; }
@@ -338,7 +332,7 @@ static void editSave(lv_event_t*) {
     // Netz ohne Verbindung.
     if (cfg.fixed && !WifiIpConfig_Valid(cfg)) {
         playToneI2S(400, 150, true);
-        setDesc(s_fixedRow, "Unvollstaendig oder ungueltig: Adresse, Gateway und Maske pruefen");
+        setDesc(s_fixedRow, tr(StrId::WifiIpInvalidDesc));
         return;
     }
     playToneI2S(800, 100, true);
@@ -363,43 +357,42 @@ static void forgetConfirmed(void*) {
 
 static void editForget(lv_event_t*) {
     playToneI2S(600, 100, true);
-    const String title = String("Netz '") + s_editSsid + "' vergessen?";
-    confirm(title.c_str(), "Passwort und IP-Einstellung dieses Netzes werden geloescht.",
-            "Abbrechen", "Vergessen", Btn::Danger, forgetConfirmed);
+    char title[80];
+    snprintf(title, sizeof(title), tr(StrId::WifiForgetConfirmFmt), s_editSsid.c_str());
+    confirm(title, tr(StrId::WifiForgetConfirmBody),
+            tr(StrId::Cancel), tr(StrId::WifiForgetBtn), Btn::Danger, forgetConfirmed);
 }
 
 void SettingsWifiEdit_Build(lv_obj_t* parent) {
     lv_obj_t* pg = page(parent);
-    header(pg, "Netz bearbeiten", s_editSsid.c_str(), "WLAN-Netz", Settings_BackCb);
+    header(pg, tr(StrId::WifiEditTitle), s_editSsid.c_str(), tr(StrId::WifiTitle), Settings_BackCb);
 
     WifiNetwork net;
     if (!WifiNetworks_Find(s_editSsid, &net)) {
-        row(section(pg, nullptr), "Dieses Netz ist nicht mehr gemerkt");
+        row(section(pg, nullptr), tr(StrId::WifiNoLongerSaved));
         return;
     }
     const bool connectedHere = (net.ssid == wifiSsid) && WiFi.status() == WL_CONNECTED;
 
-    lv_obj_t* card = section(pg, "IP-ADRESSE",
-                             "Mit fester Adresse entfaellt die Anfrage beim Router (DHCP) - das Netz steht rund "
-                             "2 s schneller. Die Adresse vorher im Router fest fuer dieses Geraet reservieren.");
-    s_fixedRow = row(card, "Feste IP-Adresse", "Aus = automatisch vom Router (DHCP)");
+    lv_obj_t* card = section(pg, tr(StrId::WifiSecIp), tr(StrId::WifiSecIpDesc));
+    s_fixedRow = row(card, tr(StrId::WifiFixedIp), tr(StrId::WifiFixedIpDesc));
     s_swFixed = addSwitch(s_fixedRow, net.ip.fixed, nullptr);
-    Row r = row(card, "IP-Adresse");
+    Row r = row(card, tr(StrId::WifiIpAddr));
     s_taIpAddr = addTextarea(r, ipFieldDefault(net.ip.ip, connectedHere, WiFi.localIP()).c_str(), "z.B. 192.168.2.125", 300);
-    r = row(card, "Gateway (Router)");
+    r = row(card, tr(StrId::WifiGateway));
     s_taIpGw = addTextarea(r, ipFieldDefault(net.ip.gateway, connectedHere, WiFi.gatewayIP()).c_str(), "z.B. 192.168.2.1", 300);
-    r = row(card, "Subnetzmaske");
+    r = row(card, tr(StrId::WifiSubnet));
     s_taIpMask = addTextarea(r, ipFieldDefault(net.ip.subnet, connectedHere, WiFi.subnetMask()).c_str(), "255.255.255.0", 300);
-    r = row(card, "DNS", "Leer = Gateway");
-    s_taIpDns = addTextarea(r, net.ip.dns.c_str(), "leer = Gateway", 300);
+    r = row(card, tr(StrId::WifiDns), tr(StrId::WifiDnsDesc));
+    s_taIpDns = addTextarea(r, net.ip.dns.c_str(), tr(StrId::WifiDnsPh), 300);
 
-    card = section(pg, "NETZ");
-    r = row(card, "Netz vergessen", "Loescht Passwort und IP-Einstellung");
-    addButton(r.obj, "Vergessen", Btn::Danger, editForget);
+    card = section(pg, tr(StrId::WifiSecNet));
+    r = row(card, tr(StrId::WifiForgetRow), tr(StrId::WifiForgetDesc));
+    addButton(r.obj, tr(StrId::WifiForgetBtn), Btn::Danger, editForget);
 
     lv_obj_t* bar = actions(pg);
-    addButton(bar, "Verwerfen", Btn::Tonal, Settings_DiscardCb);
-    addButton(bar, "Uebernehmen", Btn::Primary, editSave);
+    addButton(bar, tr(StrId::Discard), Btn::Tonal, Settings_DiscardCb);
+    addButton(bar, tr(StrId::Apply), Btn::Primary, editSave);
 }
 
 void SettingsWifiNew_Update() {
@@ -408,7 +401,7 @@ void SettingsWifiNew_Update() {
     if (n == WIFI_SCAN_RUNNING) return;
     s_scanRunning = false;
     lv_obj_clear_state(s_btnScan, LV_STATE_DISABLED);
-    lv_label_set_text(lv_obj_get_child(s_btnScan, 0), "Erneut suchen");
+    lv_label_set_text(lv_obj_get_child(s_btnScan, 0), tr(StrId::SearchAgain));
     if (n < 0) return;
 
     // Doppelte SSIDs (mehrere Zugangspunkte) zusammenfassen, staerkstes Signal zuerst.
@@ -428,7 +421,7 @@ void SettingsWifiNew_Update() {
     lv_obj_clean(s_nearCard);
     lv_obj_clear_flag(lv_obj_get_parent(s_nearCard), LV_OBJ_FLAG_HIDDEN);
     s_near.clear();
-    if (found.empty()) row(s_nearCard, "Keine Netze gefunden");
+    if (found.empty()) row(s_nearCard, tr(StrId::WifiNoneFound));
     for (size_t i = 0; i < found.size(); i++) {
         s_near.push_back(found[i].ssid);
         char desc[24];
@@ -465,12 +458,10 @@ static void showQrNow(void*) {
     lv_obj_t* pg = page(pageHost(s_webPage));
     s_webPage = pg;
     s_qrActive = true;
-    header(pg, s_qrTitle, "Mit der Handykamera scannen", "Verbindungen", Settings_BackCb);
-    qrCard(pg, s_qrData.c_str(), s_qrSteps.c_str(),
-           "Nach dem Speichern im Browser startet das Tablet neu. Verlassen dieser Seite "
-           "beendet das Setup, ohne Eingabe endet es nach 5 Minuten.");
+    header(pg, s_qrTitle, tr(StrId::WebSetupQrSub), tr(StrId::NavNet), Settings_BackCb);
+    qrCard(pg, s_qrData.c_str(), s_qrSteps.c_str(), tr(StrId::WebSetupQrFoot));
     lv_obj_t* bar = actions(pg);
-    addButton(bar, "Beenden", Btn::Tonal, endSetupClicked);
+    addButton(bar, tr(StrId::WebSetupEndBtn), Btn::Tonal, endSetupClicked);
 }
 
 void SettingsWebSetup_Leave() {
@@ -499,8 +490,9 @@ static void startHome(lv_event_t*) {
     if (WiFi.status() != WL_CONNECTED) { playToneI2S(400, 150, true); return; }
     playToneI2S(800, 100, true);
     const String ip = WiFi.localIP().toString();
-    showQr("http://" + ip, "Web-Setup im Heimnetz",
-           "1. Handy mit demselben WLAN verbinden\n2. QR-Code scannen\n3. Oder im Browser oeffnen:\n    http://" + ip);
+    char steps[192];
+    snprintf(steps, sizeof(steps), tr(StrId::WebSetupQrHomeStepsFmt), ip.c_str());
+    showQr("http://" + ip, tr(StrId::WebSetupQrHomeTitle), steps);
     pendingWebSetupMode = 2;
 }
 
@@ -508,23 +500,22 @@ static void startAp(lv_event_t*) {
     if (isSetupScanning) return;
     playToneI2S(800, 100, true);
     apPassword = String(esp_random() % 90000000 + 10000000);
-    showQr("WIFI:S:Lela-Setup;T:WPA;P:" + apPassword + ";;", "Eigenes Setup-WLAN",
-           "1. QR-Code scannen oder WLAN \"Lela-Setup\" waehlen\n   Passwort: " + apPassword +
-           "\n2. Im Browser oeffnen: http://192.168.4.1");
+    char steps[224];
+    snprintf(steps, sizeof(steps), tr(StrId::WebSetupQrApStepsFmt), "Lela-Setup", apPassword.c_str(), "192.168.4.1");
+    showQr("WIFI:S:Lela-Setup;T:WPA;P:" + apPassword + ";;", tr(StrId::WebSetupQrApTitle), steps);
     pendingWebSetupMode = 1;
 }
 
 void SettingsWebSetup_Build(lv_obj_t* parent) {
     lv_obj_t* pg = page(parent);
     s_webPage = pg;
-    header(pg, "Web-Setup", "Einstellungen bequem am Handy oder PC", "Verbindungen", Settings_BackCb);
+    header(pg, tr(StrId::NetWebSetup), tr(StrId::WebSetupSub), tr(StrId::NavNet), Settings_BackCb);
 
-    lv_obj_t* card = section(pg, "ZUGANG WAEHLEN",
-                             "Im Browser: WLAN, feste IP, Home Assistant, MQTT, Kamera, Ton und Bluetooth-Geraete.");
+    lv_obj_t* card = section(pg, tr(StrId::WebSetupSecAccess), tr(StrId::WebSetupSecAccessDesc));
     // Beide Wege sind gleichwertig - gleiche Knopfart wie die uebrigen Zeilen.
-    Row r = row(card, "Im Heimnetz", "Handy ist im selben WLAN wie das Tablet");
-    lv_obj_t* b = addButton(r.obj, "QR-Code zeigen", Btn::Tonal, startHome);
+    Row r = row(card, tr(StrId::WebSetupHome), tr(StrId::WebSetupHomeDesc));
+    lv_obj_t* b = addButton(r.obj, tr(StrId::WebSetupShowQr), Btn::Tonal, startHome);
     if (WiFi.status() != WL_CONNECTED) lv_obj_add_state(b, LV_STATE_DISABLED);
-    r = row(card, "Eigenes Setup-WLAN", "Fuer die Ersteinrichtung oder ein neues WLAN. Das Tablet trennt sich dafuer vom Heimnetz.");
-    addButton(r.obj, "QR-Code zeigen", Btn::Tonal, startAp);
+    r = row(card, tr(StrId::WebSetupAp), tr(StrId::WebSetupApDesc));
+    addButton(r.obj, tr(StrId::WebSetupShowQr), Btn::Tonal, startAp);
 }

@@ -56,6 +56,7 @@ void SettingsBleScan_Leave();
 
 void SettingsBaby_Build(lv_obj_t* parent);
 void SettingsBaby_Update();
+void SettingsCamera_SetEditIndex(int idx);   // 0..N-1 = Profil bearbeiten, -1 = neu
 void SettingsCamera_Build(lv_obj_t* parent);
 void SettingsCamera_Update();
 void SettingsAudio_Build(lv_obj_t* parent);

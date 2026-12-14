@@ -96,8 +96,8 @@ static void redraw(int fps, int camBat, int tabBat) {
     snprintf(buf, sizeof(buf), "%d fps", (fps > 99) ? 99 : (fps < 0 ? 0 : fps));
     drawShadowed(OVERLAY_FPS_X, OVERLAY_TEXT_Y, TFT_GREEN, buf);
 
-    // Akkustaende
-    drawBattery(OVERLAY_BAT1_X, camBat, "BABY");
+    // Akkustaende (BABY wird bei Fremdkameras ohne Akkustand ausgeblendet)
+    if (camBat >= 0) drawBattery(OVERLAY_BAT1_X, camBat, "BABY");
     drawBattery(OVERLAY_BAT2_X, tabBat, "TAB");
 
     s_hasContent = true;

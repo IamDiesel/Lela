@@ -23,6 +23,7 @@
 // ==============================================================================
 
 #include "ViewSettings.h"
+#include "I18n.h"
 #include "SettingsPages.h"
 #include "SettingsUi.h"
 #include "UiTheme.h"
@@ -38,17 +39,17 @@
 // ------------------------------------------------------------------------------
 struct AreaDef {
     SettingsPage page;
-    const char*  label;
+    StrId        label;
     const char*  icon;      // MDI-Glyphe aus lela_icons
     uint32_t     tile;      // Kachelfarbe (UiTile)
 };
 
 static const AreaDef AREAS[SETTINGS_AREA_COUNT] = {
-    { SettingsPage::Cat,     "Katzenmatte",  MY_ICON_CAT,            UiTile::kCat     },
-    { SettingsPage::Baby,    "Babyphone",    MY_ICON_BABY_CARRIAGE,  UiTile::kBaby    },
-    { SettingsPage::Net,     "Verbindungen", MY_ICON_WIFI,           UiTile::kNet     },
-    { SettingsPage::Display, "Anzeige",      MY_ICON_WEATHER_NIGHT,  UiTile::kDisplay },
-    { SettingsPage::System,  "System",       MY_ICON_COG,            UiTile::kSystem  },
+    { SettingsPage::Cat,     StrId::NavCat,     MY_ICON_CAT,            UiTile::kCat     },
+    { SettingsPage::Baby,    StrId::NavBaby,    MY_ICON_BABY_CARRIAGE,  UiTile::kBaby    },
+    { SettingsPage::Net,     StrId::NavNet,     MY_ICON_WIFI,           UiTile::kNet     },
+    { SettingsPage::Display, StrId::NavDisplay, MY_ICON_WEATHER_NIGHT,  UiTile::kDisplay },
+    { SettingsPage::System,  StrId::NavSystem,  MY_ICON_COG,            UiTile::kSystem  },
 };
 
 struct NavItem {
@@ -178,10 +179,9 @@ static void navigateNow(SettingsPage page) {
 // "Einstellungen" und die Wischgeste zum Dashboard. Nicht gefragt wird, wenn
 // das Geraet selbst den Bildschirm wechselt (Alarm) - dort darf nichts warten.
 static void askDiscard(void (*onDiscard)(void*), void* userData) {
-    SettingsUi::confirm("Aenderungen verwerfen?",
-                        "Die Eingaben auf dieser Seite sind noch nicht uebernommen. "
-                        "Beim Verlassen gehen sie verloren.",
-                        "Weiter bearbeiten", "Verwerfen", SettingsUi::Btn::Danger,
+    SettingsUi::confirm(tr(StrId::DiscardTitle),
+                        tr(StrId::DiscardBody),
+                        tr(StrId::DiscardKeepEditing), tr(StrId::Discard), SettingsUi::Btn::Danger,
                         onDiscard, userData);
 }
 
@@ -294,7 +294,7 @@ static void buildSidebar(lv_obj_t* scr) {
     lv_obj_center(arrow);
 
     lv_obj_t* title = lv_label_create(head);
-    lv_label_set_text(title, "Einstellungen");
+    lv_label_set_text(title, tr(StrId::SettingsTitle));
     lv_obj_set_style_text_font(title, &lv_font_montserrat_28, 0);
     lv_obj_set_style_text_color(title, c.text, 0);
 
@@ -331,7 +331,7 @@ static void buildSidebar(lv_obj_t* scr) {
         lv_obj_set_style_pad_row(col, 4, 0);
 
         lv_obj_t* name = lv_label_create(col);
-        lv_label_set_text(name, AREAS[i].label);
+        lv_label_set_text(name, tr(AREAS[i].label));
         lv_obj_set_style_text_font(name, &lv_font_montserrat_20, 0);
         lv_obj_set_style_text_color(name, c.text, 0);
 
@@ -392,45 +392,47 @@ static void screenDeleted(lv_event_t* e) {
 // Live-Status der Bereiche (Seitenleiste)
 // ------------------------------------------------------------------------------
 const char* SettingsArea_Status(SettingsPage area, uint8_t* level) {
-    static char buf[40];
+    static char buf[64];
     *level = 0;
     switch (area) {
         case SettingsPage::Cat:
-            if (!matEnabled) return "Matte aus";
+            if (!matEnabled) return tr(StrId::NavStatusMatOff);
             if (useMqttForMat) {
                 const bool online = millis() - proxyLastUpdate < 15000;
                 *level = online ? 1 : 2;
-                return online ? "Ueber MQTT" : "Proxy offline";
+                return online ? tr(StrId::NavStatusMqtt) : tr(StrId::NavStatusProxyOff);
             }
             *level = connected ? 1 : 2;
-            return connected ? "Matte verbunden" : "Matte sucht";
+            return connected ? tr(StrId::NavStatusMatConn) : tr(StrId::NavStatusMatSearch);
 
         case SettingsPage::Baby:
             switch (BabyService_GetMode()) {
-                case BabyMode::AudioOnly:  *level = 1; return "Ton laeuft";
-                case BabyMode::Video:      *level = 1; return "Video laeuft";
-                case BabyMode::VideoAudio: *level = 1; return "Video und Ton";
-                default:                   return "Aus";
+                case BabyMode::AudioOnly:  *level = 1; return tr(StrId::NavStatusAudioOn);
+                case BabyMode::Video:      *level = 1; return tr(StrId::NavStatusVideoOn);
+                case BabyMode::VideoAudio: *level = 1; return tr(StrId::NavStatusVideoAudioOn);
+                default:                   return tr(StrId::Off);
             }
 
         case SettingsPage::Net:
-            if (!wifiEnabled) return "WLAN aus";
-            if (WiFi.status() != WL_CONNECTED) { *level = 2; return "WLAN verbindet"; }
+            if (!wifiEnabled) return tr(StrId::NavStatusWifiOff);
+            if (WiFi.status() != WL_CONNECTED) { *level = 2; return tr(StrId::NetConnecting); }
             *level = (mqttEnabled && !mqttClient.connected()) ? 2 : 1;
             snprintf(buf, sizeof(buf), "%s%s", wifiSsid.c_str(),
-                     mqttEnabled ? (mqttClient.connected() ? " - MQTT" : " - MQTT getrennt") : "");
+                     mqttEnabled ? (mqttClient.connected() ? tr(StrId::NavStatusMqttSuffixOk)
+                                                           : tr(StrId::NavStatusMqttSuffixOff)) : "");
             return buf;
 
         case SettingsPage::Display:
             switch (UiTheme::mode()) {
-                case UiThemeMode::Light: return "Hell";
-                case UiThemeMode::Auto:  return UiTheme::isDark() ? "Automatisch (dunkel)" : "Automatisch (hell)";
-                default:                 return "Dunkel";
+                case UiThemeMode::Light: return tr(StrId::DispSchemeLight);
+                case UiThemeMode::Auto:  return UiTheme::isDark() ? tr(StrId::NavStatusAutoDark)
+                                                                  : tr(StrId::NavStatusAutoLight);
+                default:                 return tr(StrId::DispSchemeDark);
             }
 
         case SettingsPage::System:
-            if (pendingScreenshotMode == 1) { *level = 2; return "Bildschirmfoto aktiv"; }
-            if (WiFi.status() != WL_CONNECTED) return "Kein WLAN";
+            if (pendingScreenshotMode == 1) { *level = 2; return tr(StrId::NavStatusShotActive); }
+            if (WiFi.status() != WL_CONNECTED) return tr(StrId::NoWlan);
             snprintf(buf, sizeof(buf), "%s", WiFi.localIP().toString().c_str());
             return buf;
 

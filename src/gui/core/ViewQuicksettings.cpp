@@ -18,6 +18,7 @@
 // ==============================================================================
 
 #include "ViewQuickSettings.h"
+#include "I18n.h"
 #include "ViewPower.h"
 #include "GuiManager.h"
 #include "SharedData.h"
@@ -38,9 +39,6 @@ static lv_obj_t* s_brightPill   = nullptr;
 static const int BABY_MODE_COUNT = 4;
 static_assert((int)BabyMode::VideoAudio == BABY_MODE_COUNT - 1,
               "Segmentreihenfolge muss der Reihenfolge von BabyMode entsprechen");
-static const char* const BABY_MODE_TEXT[BABY_MODE_COUNT] = {
-    "Aus", LV_SYMBOL_AUDIO, LV_SYMBOL_VIDEO, LV_SYMBOL_VIDEO " " LV_SYMBOL_AUDIO,
-};
 
 // ------------------------------------------------------------------------------
 // Lautstaerke-Zeilen (Master und Mixer)
@@ -181,37 +179,40 @@ void ViewQuickSettings::toggle(GuiManager* guiManager) {
     lv_obj_add_flag(panel, LV_OBJ_FLAG_GESTURE_BUBBLE);  // Wischen nach oben schliesst
 
     lv_obj_t* title = lv_label_create(panel);
-    lv_label_set_text(title, "Schnelleinstellungen");
+    lv_label_set_text(title, tr(StrId::QsTitle));
     lv_obj_set_style_text_font(title, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(title, c.text, 0);
 
     // Helligkeit und Lautstaerke
     lv_obj_t* card = section(panel, nullptr);
-    Row r = row(card, "Helligkeit");
+    Row r = row(card, tr(StrId::QsBrightness));
     lv_obj_t* sl = addSlider(r, DISPLAY_BRIGHTNESS_MIN_PERCENT, DISPLAY_BRIGHTNESS_MAX_PERCENT,
                              brightnessPercent, brightnessChanged, &s_brightPill);
     lv_obj_set_width(sl, 180);
     lv_obj_add_event_cb(sl, brightnessReleased, LV_EVENT_RELEASED, nullptr);
     setPercent(s_brightPill, brightnessPercent);
 
-    volumeRow(card, "Lautstaerke", &volMaster, &muteMaster, 100, 0);
-    linkRow(card, "Mixer", nullptr, "UI, Alarm, Baby", mixerToggle);
+    volumeRow(card, tr(StrId::QsVolume), &volMaster, &muteMaster, 100, 0);
+    linkRow(card, tr(StrId::QsMixer), nullptr, tr(StrId::QsMixerSub), mixerToggle);
 
     // Mixer (eingeklappt)
     lv_obj_t* mixCard = section(panel, "MIXER");
     mixer_section = lv_obj_get_parent(mixCard);
-    volumeRow(mixCard, "UI", &volUI, &muteUI, 100, 1);
-    volumeRow(mixCard, "Alarm", &volAlarm, &muteAlarm, 100, 2);
-    volumeRow(mixCard, "Baby", &volBaby, &muteBaby, 150, 3);
+    volumeRow(mixCard, tr(StrId::QsUi), &volUI, &muteUI, 100, 1);
+    volumeRow(mixCard, tr(StrId::QsAlarm), &volAlarm, &muteAlarm, 100, 2);
+    volumeRow(mixCard, tr(StrId::QsBaby), &volBaby, &muteBaby, 150, 3);
     lv_obj_add_flag(mixer_section, LV_OBJ_FLAG_HIDDEN);
 
     // Babyphone-Modus
-    lv_obj_t* babyCard = section(panel, "BABYPHONE");
-    r = row(babyCard, "Modus");
-    segmented(r.obj, BABY_MODE_TEXT, BABY_MODE_COUNT, (uint8_t)BabyService_GetMode(), babyModeChanged);
+    lv_obj_t* babyCard = section(panel, tr(StrId::QsBabyModeTitle));
+    r = row(babyCard, tr(StrId::QsModeLabel));
+    const char* babyModes[BABY_MODE_COUNT] = {
+        tr(StrId::QsSegOff), LV_SYMBOL_AUDIO, LV_SYMBOL_VIDEO, LV_SYMBOL_VIDEO " " LV_SYMBOL_AUDIO,
+    };
+    segmented(r.obj, babyModes, BABY_MODE_COUNT, (uint8_t)BabyService_GetMode(), babyModeChanged);
 
     // Bildschirm aus / Ausschalten
     lv_obj_t* bar = buttonRow(panel);
-    addButton(bar, LV_SYMBOL_EYE_CLOSE "  Bildschirm aus", Btn::Tonal, ViewPower::btn_screen_off_event_cb, guiManager);
-    addButton(bar, LV_SYMBOL_POWER "  Ausschalten", Btn::Danger, ViewPower::btn_shutdown_event_cb);
+    addButton(bar, (String(LV_SYMBOL_EYE_CLOSE "  ") + tr(StrId::QsScreenOff)).c_str(), Btn::Tonal, ViewPower::btn_screen_off_event_cb, guiManager);
+    addButton(bar, (String(LV_SYMBOL_POWER "  ") + tr(StrId::QsPowerOff)).c_str(), Btn::Danger, ViewPower::btn_shutdown_event_cb);
 }

@@ -32,6 +32,7 @@
 #include "AudioStreamLogic.h"
 #include "SharedData.h"
 #include "BabyCamApi.h"
+#include "CameraProfiles.h"
 #include "AudioSourceTypes.h"
 #include "AudioSourceHttp.h"
 #include "AudioCodecTab5.h"
@@ -936,6 +937,11 @@ static bool startBabyStream() {
     s_cfgActive = s_cfgPending;
     taskEXIT_CRITICAL(&s_cfgMux);
 
+    if (s_cfgActive.source == AUDIO_SRC_HTTP && s_cfgActive.url[0] == '\0') {
+        speakerFallbackToUI();
+        return false;
+    }
+
     // BabyCam: feste 44,1 kHz. HTTP-PCM: Einstellung, bis ein WAV-Kopf etwas
     // anderes meldet. AAC: Platzhalter, bis der erste Rahmen dekodiert ist.
     s_streamRate = (s_cfgActive.source == AUDIO_SRC_HTTP && s_cfgActive.format == AUDIO_FMT_PCM16)
@@ -1404,14 +1410,38 @@ void AudioStreamLogic_Init() {
 // Liest die Einstellungen (SharedData.h) in s_cfgPending. Nur aus der
 // Hauptschleife - dort werden die Einstellungen auch geaendert.
 static void captureConfig() {
+    CameraProfile prof = {};
+    CameraProfiles_GetActiveCopy(&prof);
+
     AudioSourceConfig c = {};
-    c.source      = (uint8_t)audioSource;
-    c.format      = (uint8_t)audioFormat;
-    c.pcmChannels = (uint8_t)audioPcmChannels;
-    c.pcmRate     = (uint32_t)audioPcmRate;
-    c.udpPortIn   = (uint16_t)audioUdpPortIn;
-    c.udpPortOut  = (uint16_t)audioUdpPortOut;
-    strlcpy(c.url, babyStreamUrl.c_str(), sizeof(c.url));
+    switch (prof.audioMode) {
+        case ProfileAudioMode::BabyCamUdp:
+            c.source = (uint8_t)AUDIO_SRC_BABYCAM_UDP;
+            c.format = (uint8_t)AUDIO_FMT_PCM16;
+            break;
+        case ProfileAudioMode::HttpPcm:
+            c.source = (uint8_t)AUDIO_SRC_HTTP;
+            c.format = (uint8_t)AUDIO_FMT_PCM16;
+            break;
+        case ProfileAudioMode::HttpAac:
+            c.source = (uint8_t)AUDIO_SRC_HTTP;
+            c.format = (uint8_t)AUDIO_FMT_AAC;
+            break;
+        case ProfileAudioMode::None:
+        default:
+            c.source = (uint8_t)AUDIO_SRC_HTTP;
+            c.format = (uint8_t)AUDIO_FMT_PCM16;
+            break;
+    }
+    c.pcmChannels = (uint8_t)(prof.audioPcmChannels ? prof.audioPcmChannels : audioPcmChannels);
+    c.pcmRate     = prof.audioPcmRate ? prof.audioPcmRate : (uint32_t)audioPcmRate;
+    c.udpPortIn   = prof.audioUdpPortIn ? prof.audioUdpPortIn : (uint16_t)audioUdpPortIn;
+    c.udpPortOut  = prof.audioUdpPortOut ? prof.audioUdpPortOut : (uint16_t)audioUdpPortOut;
+    if (prof.audioMode != ProfileAudioMode::None) {
+        strlcpy(c.url, prof.audioUrl[0] ? prof.audioUrl : babyStreamUrl.c_str(), sizeof(c.url));
+    }
+    strlcpy(c.authUser, prof.authUser, sizeof(c.authUser));
+    strlcpy(c.authPass, prof.authPass, sizeof(c.authPass));
 
     VoiceConfig v = {};
     v.highpassHz = (uint16_t)pttHighpassHz;
@@ -1462,7 +1492,7 @@ size_t AudioStreamLogic_GetPttPacketBytes() {
 }
 
 bool AudioStreamLogic_SupportsPTT() {
-    return audioSource == AUDIO_SRC_BABYCAM_UDP;
+    return CameraProfiles_ActiveCaps().hasPtt;
 }
 
 void AudioStreamLogic_Stop() {

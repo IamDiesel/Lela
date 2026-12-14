@@ -1,7 +1,9 @@
 #include "ViewBabySettings.h"
+#include "I18n.h"
 #include "SharedData.h"
 #include "BabyCamApi.h"
 #include "BabyService.h"
+#include "CameraProfiles.h"
 #include "ViewVideoPip.h"
 #include "CamResolutionUi.h"
 #include "SettingsUi.h"   // gemeinsame Stile der Bedienelemente (Farbschema)
@@ -33,13 +35,18 @@ static lv_obj_t * sw_lowlat = nullptr;
 static lv_obj_t * dd_pip_fps    = nullptr;
 static lv_obj_t * dd_pip_res    = nullptr;
 
+// Container zum gezielten Ausblenden von BabyCam-Reglern bei Fremdkameras.
+static lv_obj_t * s_cont_sw[4]     = { nullptr, nullptr, nullptr, nullptr };
+static lv_obj_t * s_row_qual_zoom  = nullptr;
+static lv_obj_t * s_row_speed_res  = nullptr;
+static lv_obj_t * s_row_expo_rec   = nullptr;
+static lv_obj_t * s_cont_pip_res   = nullptr;
+static lv_obj_t * s_row_actions    = nullptr;
+
 // Auswahl der Overlay-Bildrate. Reihenfolge = Reihenfolge der Dropdown-Texte.
 static const int  PIP_FPS_VALUES[] = { 1, 2, 3, 5, 8, 10, 15 };
 static const int  PIP_FPS_COUNT    = sizeof(PIP_FPS_VALUES) / sizeof(PIP_FPS_VALUES[0]);
 static const char PIP_FPS_OPTIONS[] = "1 fps\n2 fps\n3 fps\n5 fps\n8 fps\n10 fps\n15 fps";
-
-// Erster Eintrag der Overlay-Aufloesung: kleinste, die die Kamera anbietet.
-static const char PIP_RES_AUTO[] = "Automatisch";
 
 // Belichtung hat bisher keinen Platz in SharedData - sie wird nur hier
 // gebraucht und ueberlebt den Neustart in den Preferences.
@@ -162,20 +169,19 @@ static void findShowResults() {
     lv_obj_clear_flag(find_panel, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
     lv_obj_t* title = lv_label_create(find_panel);
-    lv_label_set_text(title, "BabyCam im Netz");
+    lv_label_set_text(title, tr(StrId::BabySetNetTitle));
     lv_obj_set_style_text_font(title, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(title, c.text, 0);
 
     if (CameraScanner::foundCameras.empty()) {
-        SettingsUi::note(find_panel, "Keine BabyCam gefunden. Laeuft die App, und ist das Handy im selben WLAN?");
+        SettingsUi::note(find_panel, tr(StrId::BabySetNoCamFound));
     } else {
-        lv_obj_t* card = SettingsUi::section(find_panel, "GEFUNDEN",
-            "Antippen uebernimmt die Adresse. Sie gilt auch unter Einstellungen > Babyphone > Kamera-Verbindung.");
+        lv_obj_t* card = SettingsUi::section(find_panel, tr(StrId::BabySetFoundSec), tr(StrId::BabySetFoundHint));
         for (size_t i = 0; i < CameraScanner::foundCameras.size(); i++) {
             const CamDevice& d = CameraScanner::foundCameras[i];
             const bool current = (d.ip == streamIp);
             SettingsUi::linkRow(card, d.name.length() > 0 ? d.name.c_str() : "BabyCam", d.ip.c_str(),
-                                current ? "Aktuell" : "Uebernehmen", findUseClicked, (void*)(uintptr_t)i);
+                                tr(current ? StrId::Current : StrId::Adopt), findUseClicked, (void*)(uintptr_t)i);
         }
     }
 
@@ -186,7 +192,7 @@ static void findShowResults() {
     lv_obj_set_size(bar, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    SettingsUi::addButton(bar, "Schliessen", SettingsUi::Btn::Tonal,
+    SettingsUi::addButton(bar, tr(StrId::Close), SettingsUi::Btn::Tonal,
                           [](lv_event_t*) { findClosePanel(); });
 }
 
@@ -194,13 +200,13 @@ static void findClicked(lv_event_t*) {
     if (CameraScanner::isScanning) return;
     if (WiFi.status() != WL_CONNECTED) {
         playToneI2S(400, 150, true);
-        findSetLabel("Kein WLAN");
+        findSetLabel(tr(StrId::NoWlan));
         return;
     }
     playToneI2S(800, 100, true);
     CameraScanner::scanFinishedEvent = false;
     s_findPending = true;
-    findSetLabel("Sucht ...");
+    findSetLabel(tr(StrId::SearchingDots));
     lv_obj_add_state(btn_find, LV_STATE_DISABLED);
     CameraScanner::startScan();
 }
@@ -215,7 +221,7 @@ static void findPoll() {
     if (!btn_find || !settings_overlay) return;
 
     lv_obj_clear_state(btn_find, LV_STATE_DISABLED);
-    findSetLabel("Kamera suchen");
+    findSetLabel(tr(StrId::BabySetFindCam));
     // Einstellungen inzwischen geschlossen: Ergebnis nicht ungefragt einblenden.
     if (lv_obj_has_flag(settings_overlay, LV_OBJ_FLAG_HIDDEN)) return;
     findShowResults();
@@ -377,7 +383,7 @@ void ViewBabySettings_Create(lv_obj_t* parent) {
     lv_obj_set_style_radius(confirm_panel, 24, 0);
 
     lv_obj_t* lbl_warn = lv_label_create(confirm_panel);
-    lv_label_set_text(lbl_warn, LV_SYMBOL_WARNING " Bist du sicher?");
+    lv_label_set_text(lbl_warn, (String(LV_SYMBOL_WARNING " ") + tr(StrId::BabySetConfirmSure)).c_str());
     lv_obj_set_style_text_font(lbl_warn, &lv_font_montserrat_28, 0);
     lv_obj_set_style_text_color(lbl_warn, c.text, 0);
     lv_obj_align(lbl_warn, LV_ALIGN_TOP_MID, 0, 40);
@@ -386,14 +392,14 @@ void ViewBabySettings_Create(lv_obj_t* parent) {
     lv_obj_set_size(btn_yes, 180, 80);
     lv_obj_align(btn_yes, LV_ALIGN_BOTTOM_LEFT, 20, -30);
     SettingsUi::styleButton(btn_yes, SettingsUi::Btn::Danger);
-    lv_obj_t* lbl_yes = lv_label_create(btn_yes); lv_label_set_text(lbl_yes, "JA"); lv_obj_center(lbl_yes);
+    lv_obj_t* lbl_yes = lv_label_create(btn_yes); lv_label_set_text(lbl_yes, tr(StrId::Yes)); lv_obj_center(lbl_yes);
     lv_obj_add_event_cb(btn_yes, [](lv_event_t* e){ playToneI2S(800, 100, true); BabyCamApi_PowerOff(); lv_obj_add_flag(confirm_overlay, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(settings_overlay, LV_OBJ_FLAG_HIDDEN); }, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t* btn_no = lv_btn_create(confirm_panel);
     lv_obj_set_size(btn_no, 180, 80);
     lv_obj_align(btn_no, LV_ALIGN_BOTTOM_RIGHT, -20, -30);
     SettingsUi::styleButton(btn_no, SettingsUi::Btn::Tonal);
-    lv_obj_t* lbl_no = lv_label_create(btn_no); lv_label_set_text(lbl_no, "NEIN"); lv_obj_center(lbl_no);
+    lv_obj_t* lbl_no = lv_label_create(btn_no); lv_label_set_text(lbl_no, tr(StrId::No)); lv_obj_center(lbl_no);
     lv_obj_add_event_cb(btn_no, [](lv_event_t* e){ playToneI2S(600, 100, true); lv_obj_add_flag(confirm_overlay, LV_OBJ_FLAG_HIDDEN); }, LV_EVENT_CLICKED, NULL);
 
 
@@ -416,22 +422,22 @@ void ViewBabySettings_Create(lv_obj_t* parent) {
 
     // ZEILE 1: Switches
     lv_obj_t* row1 = create_transparent_row(settings_modal, 840, 80);
-    create_setting_switch(row1, "Blitz", &sw_flash);
-    create_setting_switch(row1, "SCR-Blitz", &sw_scrflash);
-    create_setting_switch(row1, "Screen On/Off", &sw_camscreen);
-    create_setting_switch(row1, "Cam On/Off", &sw_camstream);
-    create_setting_switch(row1, "Latenz-Modus", &sw_lowlat);
+    s_cont_sw[0] = create_setting_switch(row1, tr(StrId::BabySetFlash), &sw_flash);
+    s_cont_sw[1] = create_setting_switch(row1, tr(StrId::BabySetScrFlash), &sw_scrflash);
+    s_cont_sw[2] = create_setting_switch(row1, tr(StrId::BabySetCamScreen), &sw_camscreen);
+    s_cont_sw[3] = create_setting_switch(row1, tr(StrId::BabySetCamStream), &sw_camstream);
+    create_setting_switch(row1, tr(StrId::BabySetLowLat), &sw_lowlat);
 
     // ZEILE 2: Sliders
-    lv_obj_t* row2 = create_transparent_row(settings_modal, 840, 80);
-    create_setting_slider(row2, "Zoom", &slider_zoom);
-    create_setting_slider(row2, "Qualitaet", &slider_qual);
+    s_row_qual_zoom = create_transparent_row(settings_modal, 840, 80);
+    create_setting_slider(s_row_qual_zoom, tr(StrId::BabySetZoom), &slider_zoom);
+    create_setting_slider(s_row_qual_zoom, tr(StrId::BabySetQuality), &slider_qual);
 
     // ZEILE 3: Speed & Dropdown
-    lv_obj_t* row3 = create_transparent_row(settings_modal, 840, 80);
-    create_setting_slider(row3, "Bildrate (100 = max)", &slider_speed);
+    s_row_speed_res = create_transparent_row(settings_modal, 840, 80);
+    create_setting_slider(s_row_speed_res, tr(StrId::BabySetFpsMax), &slider_speed);
 
-    lv_obj_t* cont_dd = lv_obj_create(row3);
+    lv_obj_t* cont_dd = lv_obj_create(s_row_speed_res);
     lv_obj_set_size(cont_dd, 400, 80);
     lv_obj_clear_flag(cont_dd, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_opa(cont_dd, 0, 0);
@@ -439,7 +445,7 @@ void ViewBabySettings_Create(lv_obj_t* parent) {
     lv_obj_set_style_pad_all(cont_dd, 0, 0);
 
     lbl_res = lv_label_create(cont_dd);
-    lv_label_set_text(lbl_res, "Kamera Aufloesung:");
+    lv_label_set_text(lbl_res, tr(StrId::BabySetCamRes));
     lv_obj_set_style_text_color(lbl_res, c.text, 0);
     lv_obj_align(lbl_res, LV_ALIGN_TOP_LEFT, 10, 0);
     lv_obj_set_width(lbl_res, 380);
@@ -457,14 +463,14 @@ void ViewBabySettings_Create(lv_obj_t* parent) {
     lv_obj_add_event_cb(dd_res, CamResolutionUi_OnChanged, LV_EVENT_VALUE_CHANGED, NULL);
 
     // ZEILE 3b: Belichtung und lokale Aufnahme auf der Kamera
-    lv_obj_t* row3b = create_transparent_row(settings_modal, 840, 80);
-    create_setting_slider(row3b, "Belichtung", &slider_expo);
+    s_row_expo_rec = create_transparent_row(settings_modal, 840, 80);
+    create_setting_slider(s_row_expo_rec, tr(StrId::BabySetExpo), &slider_expo);
 
-    lv_obj_t* btn_rec = lv_btn_create(row3b);
+    lv_obj_t* btn_rec = lv_btn_create(s_row_expo_rec);
     lv_obj_set_size(btn_rec, 400, 60);
     SettingsUi::styleButton(btn_rec, SettingsUi::Btn::Danger);
     lv_obj_t* lbl_rec = lv_label_create(btn_rec);
-    lv_label_set_text(lbl_rec, LV_SYMBOL_VIDEO "  Aufnahme starten/stoppen");
+    lv_label_set_text(lbl_rec, (String(LV_SYMBOL_VIDEO "  ") + tr(StrId::BabySetRecordToggle)).c_str());
     lv_obj_center(lbl_rec);
     lv_obj_add_event_cb(btn_rec, [](lv_event_t* e){
         playToneI2S(800, 100, true);
@@ -473,14 +479,14 @@ void ViewBabySettings_Create(lv_obj_t* parent) {
 
     // ZEILE 3c: Video-Overlay auf den anderen Bildschirmen
     lv_obj_t* row3c = create_transparent_row(settings_modal, 840, 80);
-    create_setting_dropdown(row3c, "Overlay-Bildrate",   PIP_FPS_OPTIONS, &dd_pip_fps);
-    create_setting_dropdown(row3c, "Overlay-Aufloesung", PIP_RES_AUTO,    &dd_pip_res);
+    create_setting_dropdown(row3c, tr(StrId::BabySetPipFps), PIP_FPS_OPTIONS, &dd_pip_fps);
+    s_cont_pip_res = create_setting_dropdown(row3c, tr(StrId::BabySetPipRes), tr(StrId::BabySetPipAuto), &dd_pip_res);
 
     lv_obj_t* btn_pip_reset = lv_btn_create(row3c);
     lv_obj_set_size(btn_pip_reset, 400, 60);
     SettingsUi::styleButton(btn_pip_reset, SettingsUi::Btn::Tonal);
     lv_obj_t* lbl_pip_reset = lv_label_create(btn_pip_reset);
-    lv_label_set_text(lbl_pip_reset, LV_SYMBOL_REFRESH "  Overlay-Lage zuruecksetzen");
+    lv_label_set_text(lbl_pip_reset, (String(LV_SYMBOL_REFRESH "  ") + tr(StrId::BabySetPipReset)).c_str());
     lv_obj_center(lbl_pip_reset);
     lv_obj_add_event_cb(btn_pip_reset, [](lv_event_t* e){
         playToneI2S(800, 100, true);
@@ -488,30 +494,30 @@ void ViewBabySettings_Create(lv_obj_t* parent) {
     }, LV_EVENT_CLICKED, NULL);
 
     // ZEILE 4: Action Buttons (Front/Main, Kamera suchen, Beenden)
-    lv_obj_t* row4 = create_transparent_row(settings_modal, 840, 70);
+    s_row_actions = create_transparent_row(settings_modal, 840, 70);
 
-    lv_obj_t* btn_lense = lv_btn_create(row4);
+    lv_obj_t* btn_lense = lv_btn_create(s_row_actions);
     lv_obj_set_size(btn_lense, 270, 70);
     SettingsUi::styleButton(btn_lense, SettingsUi::Btn::Tonal);
     lv_obj_t* lbl_lense = lv_label_create(btn_lense); 
-    lv_label_set_text(lbl_lense, "Cam Front/Main"); 
+    lv_label_set_text(lbl_lense, tr(StrId::BabySetLenseToggle)); 
     lv_obj_center(lbl_lense);
     lv_obj_add_event_cb(btn_lense, [](lv_event_t* e){ playToneI2S(800, 100, true); BabyCamApi_ToggleLense(); }, LV_EVENT_CLICKED, NULL);
 
-    btn_find = lv_btn_create(row4);
+    btn_find = lv_btn_create(s_row_actions);
     lv_obj_set_size(btn_find, 270, 70);
     SettingsUi::styleButton(btn_find, SettingsUi::Btn::Tonal);
-    lv_obj_t* lbl_find = lv_label_create(btn_find);
-    lv_label_set_text(lbl_find, "Kamera suchen");
+    lv_obj_t* lbl_find = lv_label_create(btn_find); 
+    lv_label_set_text(lbl_find, tr(StrId::BabySetFindCam)); 
     lv_obj_center(lbl_find);
     lv_obj_add_event_cb(btn_find, findClicked, LV_EVENT_CLICKED, NULL);
     find_panel = nullptr;   // gehoerte zum vorherigen Bildschirm
 
-    lv_obj_t* btn_pwr = lv_btn_create(row4);
+    lv_obj_t* btn_pwr = lv_btn_create(s_row_actions);
     lv_obj_set_size(btn_pwr, 270, 70);
     SettingsUi::styleButton(btn_pwr, SettingsUi::Btn::Danger);
     lv_obj_t* lbl_pwr = lv_label_create(btn_pwr); 
-    lv_label_set_text(lbl_pwr, "App Beenden"); 
+    lv_label_set_text(lbl_pwr, tr(StrId::BabySetPowerOff)); 
     lv_obj_center(lbl_pwr);
     lv_obj_add_event_cb(btn_pwr, [](lv_event_t* e){ playToneI2S(800, 100, true); lv_obj_clear_flag(confirm_overlay, LV_OBJ_FLAG_HIDDEN); lv_obj_move_foreground(confirm_overlay); }, LV_EVENT_CLICKED, NULL);
 
@@ -520,7 +526,7 @@ void ViewBabySettings_Create(lv_obj_t* parent) {
     lv_obj_set_size(btn_close, 840, 70);
     SettingsUi::styleButton(btn_close, SettingsUi::Btn::Primary);
     lv_obj_t* lbl_close = lv_label_create(btn_close); 
-    lv_label_set_text(lbl_close, "Schliessen"); 
+    lv_label_set_text(lbl_close, tr(StrId::Close)); 
     lv_obj_center(lbl_close);
     lv_obj_add_event_cb(btn_close, [](lv_event_t* e){ playToneI2S(600, 100, true); lv_obj_add_flag(settings_overlay, LV_OBJ_FLAG_HIDDEN); }, LV_EVENT_CLICKED, NULL);
 }
@@ -528,12 +534,30 @@ void ViewBabySettings_Create(lv_obj_t* parent) {
 void ViewBabySettings_Show() {
     if (!settings_overlay) return;
 
+    const CameraCapabilities caps = CameraProfiles_ActiveCaps();
+    auto setVis = [](lv_obj_t* o, bool show) {
+        if (!o) return;
+        if (show) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+        else      lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    };
+    for (int i = 0; i < 4; i++) setVis(s_cont_sw[i], caps.hasBabyCamApi);
+    setVis(s_row_qual_zoom, caps.hasBabyCamApi);
+    setVis(s_row_speed_res, caps.hasBabyCamApi);
+    setVis(s_row_expo_rec,  caps.hasBabyCamApi);
+    setVis(s_row_actions,   caps.hasBabyCamApi);
+    setVis(s_cont_pip_res,  caps.hasResolutionApi);
+    if (settings_modal) {
+        lv_obj_set_height(settings_modal, caps.hasBabyCamApi ? 690 : LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_row(settings_modal, caps.hasBabyCamApi ? 0 : 18, 0);
+        lv_obj_center(settings_modal);
+    }
+
     // Eine Ergebnisliste vom letzten Mal nicht wieder zeigen.
     findClosePanel();
     if (!CameraScanner::isScanning) {
         s_findPending = false;   // z.B. von der Einstellungsseite abgeholt
         lv_obj_clear_state(btn_find, LV_STATE_DISABLED);
-        findSetLabel("Kamera suchen");
+        findSetLabel(tr(StrId::BabySetFindCam));
     }
 
     // Aktuelle Werte einspielen
@@ -568,8 +592,8 @@ void ViewBabySettings_Show() {
     // Der Hinweis steht im Titel - der Platz neben dem Dropdown ist belegt.
     CamResolutionUi_Fill(dd_res);
     const String resHint = CamResolutionUi_Hint();
-    if (resHint.length() > 0) lv_label_set_text_fmt(lbl_res, "Aufloesung (%s):", resHint.c_str());
-    else                      lv_label_set_text(lbl_res, "Kamera Aufloesung:");
+    if (resHint.length() > 0) lv_label_set_text_fmt(lbl_res, tr(StrId::BabySetResFmt), resHint.c_str());
+    else                      lv_label_set_text(lbl_res, tr(StrId::BabySetCamRes));
 
     // --- Video-Overlay ---
     int fpsIdx = 0;
@@ -583,7 +607,7 @@ void ViewBabySettings_Show() {
     // faellt auf "Automatisch" zurueck - genau das tut auch der BabyService.
     const String pipList = BabyService_GetResolutionOptions();
     const String pipSet  = BabyService_GetPipResolutionSetting();
-    String pipOpts = PIP_RES_AUTO;
+    String pipOpts = tr(StrId::BabySetPipAuto);
     int pipSel = 0, idx = 1, start = 0;
     while (pipList.length() > 0 && start <= (int)pipList.length()) {
         int end = pipList.indexOf('\n', start);

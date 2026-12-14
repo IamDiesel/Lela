@@ -43,3 +43,9 @@
 
 // Kamera-Kennung fuer die Babyphone-API (Sitzungsanmeldung)
 #define SECRET_CAM_UUID "YOUR_CAMERA_UUID"
+
+// BabyCam-Starter (Android-Hilfsapp zum Oeffnen von BabyCam aus dem Hintergrund)
+// Port 0 schaltet den Aufruf ab; Token leer = ohne X-Token-Header.
+#define SECRET_CAM_STARTER_PORT  8082
+#define SECRET_CAM_STARTER_TOKEN ""
+

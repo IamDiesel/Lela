@@ -1,4 +1,5 @@
 #include "EditTabSensor.h"
+#include "I18n.h"
 #include "UIHelper.h"
 #include "HaDialogEdit.h" 
 
@@ -6,7 +7,7 @@ void EditTabSensor::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
     this->current_widget = w;
 
     if (w->getKind() != HaWidgetKind::Sensor) {
-        UIHelper::createLabel(parent, "Keine Diagramm-Optionen\nfür diesen Widget-Typ verfügbar.", 
+        UIHelper::createLabel(parent, tr(StrId::HaSensorNoChart), 
                               &lv_font_montserrat_20, LV_ALIGN_CENTER, 0, 0);
         return;
     }
@@ -15,7 +16,7 @@ void EditTabSensor::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
     
     // 1. Chart Aktivieren Checkbox
     cb_chart = lv_checkbox_create(parent);
-    lv_checkbox_set_text(cb_chart, "Als Diagramm (Verlauf) anzeigen");
+    lv_checkbox_set_text(cb_chart, tr(StrId::HaSensorShowChart));
     lv_obj_set_style_text_font(cb_chart, &lv_font_montserrat_20, 0);
     lv_obj_set_pos(cb_chart, 10, cy);
     if (w->getShowChart()) lv_obj_add_state(cb_chart, LV_STATE_CHECKED);
@@ -35,14 +36,14 @@ void EditTabSensor::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
     int val_lbl_x = 490;   // Vorher: 400 -> Nach rechts gerückt, damit es neben den Slider passt
 
     // Breite
-    UIHelper::createLabel(parent, "Breite:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, cy);
+    UIHelper::createLabel(parent, tr(StrId::HaSensorWidth), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, cy);
     slider_chart_w = UIHelper::createSlider(parent, slider_w, 20, LV_ALIGN_TOP_LEFT, 120, cy+2, 50, 100, w->getChartWPct());
     lbl_c_w_val = UIHelper::createLabel(parent, (String(w->getChartWPct()) + " %").c_str(), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, val_lbl_x, cy);
     lv_obj_add_event_cb(slider_chart_w, chart_slider_cb, LV_EVENT_VALUE_CHANGED, this);
     cy += 40;
 
     // Höhe
-    UIHelper::createLabel(parent, "Hoehe:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, cy);
+    UIHelper::createLabel(parent, tr(StrId::HaSensorHeight), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, cy);
     slider_chart_h = UIHelper::createSlider(parent, slider_w, 20, LV_ALIGN_TOP_LEFT, 120, cy+2, 20, 100, w->getChartHPct());
     lbl_c_h_val = UIHelper::createLabel(parent, (String(w->getChartHPct()) + " %").c_str(), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, val_lbl_x, cy);
     lv_obj_add_event_cb(slider_chart_h, chart_slider_cb, LV_EVENT_VALUE_CHANGED, this);
@@ -63,11 +64,11 @@ void EditTabSensor::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
     cy += 50;
 
     // 3. Min/Max Felder (bleiben unverändert, da Textfelder)
-    UIHelper::createLabel(parent, "Min. Wert:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, cy+10);
-    ta_chart_min = UIHelper::createTextarea(parent, 150, 40, LV_ALIGN_TOP_LEFT, 120, cy, w->getChartMin().c_str(), "Auto");
+    UIHelper::createLabel(parent, tr(StrId::HaSensorMinVal), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, cy+10);
+    ta_chart_min = UIHelper::createTextarea(parent, 150, 40, LV_ALIGN_TOP_LEFT, 120, cy, w->getChartMin().c_str(), tr(StrId::Auto));
     
-    UIHelper::createLabel(parent, "Max. Wert:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 300, cy+10);
-    ta_chart_max = UIHelper::createTextarea(parent, 150, 40, LV_ALIGN_TOP_LEFT, 420, cy, w->getChartMax().c_str(), "Auto");
+    UIHelper::createLabel(parent, tr(StrId::HaSensorMaxVal), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 300, cy+10);
+    ta_chart_max = UIHelper::createTextarea(parent, 150, 40, LV_ALIGN_TOP_LEFT, 420, cy, w->getChartMax().c_str(), tr(StrId::Auto));
 
     HaDialogEdit::bindKeyboard(ta_chart_min, LV_KEYBOARD_MODE_NUMBER);
     HaDialogEdit::bindKeyboard(ta_chart_max, LV_KEYBOARD_MODE_NUMBER);

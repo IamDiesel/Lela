@@ -1,4 +1,5 @@
 #include "HATextWidget.h"
+#include "I18n.h"
 #include "HaTheme.h"
 #include "UiTheme.h"
 #include "HaWebsocketLogic.h"
@@ -49,7 +50,7 @@ void HATextWidget::updateState(String state) {
     HAWidget::updateState(state);
     
     if (active_text_widget == this && keyboard_lbl) {
-        lv_label_set_text_fmt(keyboard_lbl, "Aktueller Text: %s", state.c_str());
+        lv_label_set_text_fmt(keyboard_lbl, tr(StrId::HaTextCurrentFmt), state.c_str());
     }
     
     lv_label_set_text(lbl_value, state.c_str());
@@ -107,7 +108,7 @@ void HATextWidget::onClick() {
     lv_obj_align(keyboard_lbl, LV_ALIGN_TOP_MID, 0, 20);
     
     String current_val = HaWebsocketLogic_GetState(entity_id);
-    lv_label_set_text_fmt(keyboard_lbl, "Aktueller Text: %s", current_val.c_str());
+    lv_label_set_text_fmt(keyboard_lbl, tr(StrId::HaTextCurrentFmt), current_val.c_str());
     
     keyboard_ta = lv_textarea_create(keyboard_overlay);
     lv_obj_set_size(keyboard_ta, lv_pct(80), 80);

@@ -31,6 +31,20 @@ static void expectOk(const char* url, const char* host, uint16_t port, const cha
     CHECK(strcmp(p.path, path) == 0, "%s: Pfad '%s' statt '%s'", url, p.path, path);
 }
 
+static void expectAuth(const char* url, const char* user, const char* pass,
+                       const char* host, uint16_t port, const char* path) {
+    HttpUrlParts p;
+    memset(&p, 0xAA, sizeof(p));
+    const bool ok = HttpUrl_Split(url, &p);
+    CHECK(ok, "abgelehnt: %s", url);
+    if (!ok) return;
+    CHECK(strcmp(p.user, user) == 0, "%s: User '%s' statt '%s'", url, p.user, user);
+    CHECK(strcmp(p.pass, pass) == 0, "%s: Pass '%s' statt '%s'", url, p.pass, pass);
+    CHECK(strcmp(p.host, host) == 0, "%s: Rechner '%s' statt '%s'", url, p.host, host);
+    CHECK(p.port == port, "%s: Port %u statt %u", url, (unsigned)p.port, (unsigned)port);
+    CHECK(strcmp(p.path, path) == 0, "%s: Pfad '%s' statt '%s'", url, p.path, path);
+}
+
 static void expectFail(const char* url) {
     HttpUrlParts p;
     CHECK(!HttpUrl_Split(url, &p), "nicht abgelehnt: %s", url ? url : "(null)");
@@ -47,6 +61,17 @@ int main() {
     expectOk("http://host:65535/x", "host", 65535, "/x");
     expectOk("http://host?a=1", "host", 80, "/?a=1");
     expectOk("http://host:81?a=1", "host", 81, "/?a=1");
+    expectAuth("http://user@host/", "user", "", "host", 80, "/");
+    expectAuth("http://demo:secret@192.168.10.5:8899/mjpeg?q=1", "demo", "secret", "192.168.10.5", 8899, "/mjpeg?q=1");
+
+    CHECK(HttpUrl_IsHttps("https://cam.local/"), "https lowercase");
+    CHECK(HttpUrl_IsHttps("HTTPS://cam.local/"), "https uppercase");
+    CHECK(!HttpUrl_IsHttps("http://cam.local/"), "http not https");
+
+    char authHdr[64];
+    CHECK(HttpUrl_BuildBasicAuth("demo", "secret", authHdr, sizeof(authHdr)), "BuildBasicAuth");
+    CHECK(strcmp(authHdr, "Basic ZGVtbzpzZWNyZXQ=") == 0, "BasicAuth '%s'", authHdr);
+    CHECK(!HttpUrl_BuildBasicAuth("", "secret", authHdr, sizeof(authHdr)), "empty user rejected");
 
     // --- Ungueltig --------------------------------------------------------------
     expectFail(nullptr);
@@ -61,7 +86,6 @@ int main() {
     expectFail("http://host:65536/");
     expectFail("http://host:123456/");
     expectFail("http://host:80a/");
-    expectFail("http://user@host/");
     expectFail("http://[::1]/");
 
     // --- Feldgrenzen ------------------------------------------------------------

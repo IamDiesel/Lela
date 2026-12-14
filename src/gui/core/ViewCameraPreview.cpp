@@ -2,6 +2,7 @@
 // ViewCameraPreview - Implementierung (siehe ViewCameraPreview.h)
 // ==============================================================================
 #include "ViewCameraPreview.h"
+#include "I18n.h"
 #include "CameraTab5.h"
 #include "SettingsUi.h"
 #include <Arduino.h>
@@ -60,9 +61,8 @@ void updateStats() {
     float expMs = 0, expGain = 1;
     int   expBright = -1;
     CameraTab5_Exposure(expMs, expGain, expBright);
-    char buf[160];
-    snprintf(buf, sizeof(buf), "Kamera %.0f/s  |  Anzeige %.0f/s  |  Weissabgleich R %.2f B %.2f  |  "
-                               "Belichtung %.1f ms x%.1f (Helligkeit %d)",
+    char buf[192];
+    snprintf(buf, sizeof(buf), tr(StrId::CamPrevStatsFmt),
              (cam - s_rateCam0) / s, (s_shown - s_rateShown0) / s, gainR, gainB, expMs, expGain, expBright);
     lv_label_set_text(s_stats, buf);
     s_rateT0 = now; s_rateCam0 = cam; s_rateShown0 = s_shown;
@@ -130,7 +130,7 @@ void ViewCameraPreview_Open(const CameraViewConfig& cfg) {
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(s_root, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t* title = label(s_root, cfg.title ? cfg.title : "Kamera", lv_color_white());
+    lv_obj_t* title = label(s_root, cfg.title ? cfg.title : tr(StrId::CamPrevDefaultTitle), lv_color_white());
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 24);
 
     memset(&s_dsc, 0, sizeof(s_dsc));
@@ -150,15 +150,15 @@ void ViewCameraPreview_Open(const CameraViewConfig& cfg) {
     lv_obj_align_to(s_hint, s_img, LV_ALIGN_OUT_BOTTOM_MID, 0, 16);
 
     if (cfg.showStats) {
-        s_stats = label(s_root, "Kamera startet ...", lv_color_hex(0xAAAAAA));
+        s_stats = label(s_root, tr(StrId::CamPrevStarting), lv_color_hex(0xAAAAAA));
         lv_obj_align(s_stats, LV_ALIGN_BOTTOM_LEFT, 32, -36);
     }
 
-    lv_obj_t* btn = addButton(s_root, cfg.closeText ? cfg.closeText : "Schliessen", Btn::Primary, closeClicked);
+    lv_obj_t* btn = addButton(s_root, cfg.closeText ? cfg.closeText : tr(StrId::Close), Btn::Primary, closeClicked);
     lv_obj_align(btn, LV_ALIGN_BOTTOM_RIGHT, -32, -24);
 
     if (!CameraTab5_Start()) {
-        lv_label_set_text(s_hint, "Kamera konnte nicht starten - Grund im Monitor ([Kamera]).");
+        lv_label_set_text(s_hint, tr(StrId::CamPrevStartErr));
         return;
     }
     s_rateT0 = millis(); s_rateCam0 = 0; s_shown = 0; s_rateShown0 = 0;

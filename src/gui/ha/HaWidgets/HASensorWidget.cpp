@@ -1,4 +1,5 @@
 #include "HASensorWidget.h"
+#include "I18n.h"
 #include "HaWebsocketLogic.h"
 #include "MdiMapper.h"
 #include "HaTheme.h"
@@ -329,12 +330,12 @@ void HASensorWidget::updateState(String state) {
         active_color = isActive ? c_on_val : c_off_val;
         
         // Uebersetzung in lesbare deutsche Texte
-        if (state == "on") display_text = "An";
-        else if (state == "off") display_text = "Aus";
-        else if (state == "open") display_text = "Offen";
-        else if (state == "closed") display_text = "Zu";
-        else if (state == "home") display_text = "Zuhause";
-        else if (state == "not_home") display_text = "Abwesend";
+        if (state == "on") display_text = tr(StrId::HaSensorStateOn);
+        else if (state == "off") display_text = tr(StrId::HaSensorStateOff);
+        else if (state == "open") display_text = tr(StrId::HaSensorStateOpen);
+        else if (state == "closed") display_text = tr(StrId::HaSensorStateClosed);
+        else if (state == "home") display_text = tr(StrId::HaSensorStateHome);
+        else if (state == "not_home") display_text = tr(StrId::HaSensorStateAway);
     }
     
     if (!show_chart) {

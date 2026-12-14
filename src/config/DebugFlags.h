@@ -36,10 +36,10 @@
 //
 // Zur Fehlersuche einfach wieder auf 1 stellen.
 //
-// Stand 13.12.2026: AN fuer den Vergleich Strom / Einzelabruf (Testwerkzeug
-// "Bildabruf Kamera", VideoFrameFetch.h). Danach wieder auf 0.
+// Stand 14.12.2026: nach Dauertest und Einzelabruf-Bugfix wieder auf 0
+// (Einzelabruf ueber /api-stream/v1/photo ist jetzt Vorgabe).
 // ------------------------------------------------------------------------------
-#define VIDEO_PROFILE 1
+#define VIDEO_PROFILE 0
 
 // ------------------------------------------------------------------------------
 // AUDIO_PROFILE - Messzeile [AudioProf] alle 5 Sekunden, solange das

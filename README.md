@@ -89,7 +89,8 @@ photographed without a picture of the nursery. The framed versions are generated
 
 - **Home Assistant:** persistent WebSocket connection without REST polling, entity state cached in PSRAM, import of existing Lovelace dashboards into native LVGL widgets.
 - **On-device dashboard editor:** drag-and-drop layout with snap-to-grid, folders and visibility conditions, atomic saves, JSON backup and restore through the local web portal.
-- **Baby monitor:** MJPEG video with hardware scaling (PPA), PCM or AAC audio, push-to-talk with a voice processing chain (high-pass, low-pass, automatic gain).
+- **Baby monitor:** Up to 6 camera/audio profiles (`BabyCam` app with [`BabyCamStarter`](BabyCamStarter/README.md) remote wake, `HTTP MJPEG` with or without `Content-Length`, and `HTTP Snapshot` with configurable fps), HTTP Basic Auth, hardware scaling (PPA), per-profile PCM or AAC audio, push-to-talk with voice processing (high-pass, low-pass, automatic gain), and capability-aware UI that hides BabyCam-only controls for external cameras.
+- **Multilingual UI (DE/EN):** Runtime language switch (German / English) in Settings and the web portal (`?lang=de|en`), backed by Flash lookup tables (`I18n`) and Latin-1 Montserrat fonts generated with `tools/generate_fonts.py`.
 - **BLE sensors:** pressure mat with moving average and tare, tracker scanning, local visual and audible alarms. An optional [USB BLE coprocessor](https://github.com/IamDiesel/T-Dongle-S3-bt-coprocessor) keeps BLE off the Wi-Fi radio.
 - **Map widget:** trackers, zones and track history on OpenStreetMap tiles, cached in flash.
 - **Setup:** captive portal, several stored Wi-Fi networks with priority and per-network static IP, Wi-Fi QR codes read with the built-in camera.
@@ -117,7 +118,7 @@ Performance and video pipeline notes: [`src/doc/performance.md`](src/doc/perform
 Logic that does not need the hardware is separated from drivers and tested on the PC
 with AddressSanitizer and UBSan: Wi-Fi boot sequence, PPA geometry, JPEG header check,
 I2S start guard (against stubbed registers), PCM resampler, voice processor, camera
-exposure, display brightness and panel blit. The tests live in [`tools/tests/`](tools/tests);
+exposure, display brightness, URL/Basic-Auth parser (`http_url`) and panel blit. The tests live in [`tools/tests/`](tools/tests);
 the build command is in the header of each test file, for example:
 
 ```bash

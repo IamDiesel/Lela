@@ -3,10 +3,12 @@
 // ==============================================================================
 
 #include "ViewVideoPip.h"
+#include "I18n.h"
 #include "GuiManager.h"
 #include "SharedData.h"
 #include "LVGL_Driver.h"
 #include "BabyService.h"
+#include "CameraProfiles.h"
 #include "VideoLogic.h"
 #include "UIHelper.h"
 #include "HAWidgets.h"
@@ -88,11 +90,18 @@ static String s_lastIcons;
 // Geometrie
 // ------------------------------------------------------------------------------
 
-// Seitenverhaeltnis aus der Overlay-Aufloesung ("BxH"). Ohne Angabe 16:9.
+// Seitenverhaeltnis aus der Overlay-Aufloesung ("BxH") oder - bei Fremdkameras
+// ohne Aufloesungs-API - aus dem zuletzt dekodierten Bild. Ohne Angabe 16:9.
 static void aspect(int* aw, int* ah) {
+    *aw = 16; *ah = 9;
+    if (!CameraProfiles_ActiveCaps().hasResolutionApi) {
+        uint16_t lw = 0, lh = 0;
+        VideoLogic_GetLastFrameSize(&lw, &lh);
+        if (lw > 0 && lh > 0) { *aw = (int)lw; *ah = (int)lh; }
+        return;
+    }
     const String res = BabyService_GetPipResolution();
     const int x = res.indexOf('x');
-    *aw = 16; *ah = 9;
     if (x <= 0) return;
     const int w = res.substring(0, x).toInt();
     const int h = res.substring(x + 1).toInt();
@@ -279,19 +288,21 @@ static void updateContent(bool fresh, uint32_t sinceFrame) {
     // ist normal (ein Bild alle 1000/fps ms) und bekommt keinen Hinweis.
     String status;
     if (BabyService_IsVideoMemoryPaused()) {
-        status = "Video pausiert - Speicher knapp";
+        status = tr(StrId::PipMemPaused);
     } else if (!fresh) {
         const uint32_t waited = (sinceFrame == UINT32_MAX) ? (millis() - s_waitSince) : sinceFrame;
-        if (waited > LOST_MS)        status = "Keine Verbindung zur Kamera";
-        else if (waited > STALE_MS)  status = "Verbindung ...";
+        if (waited > LOST_MS)        status = tr(StrId::PipConnLost);
+        else if (waited > STALE_MS)  status = tr(StrId::PipConnStale);
     }
     setLabel(s_lblStatus, s_lastStatus, status);
     setLabel(s_lblCenter, s_lastCenter, status);
 
     String icons;
-    if (BabyMode_HasAudio(BabyService_GetMode())) icons += LV_SYMBOL_VOLUME_MAX;
+    if (CameraProfiles_ActiveCaps().hasAudio && BabyMode_HasAudio(BabyService_GetMode())) {
+        icons += LV_SYMBOL_VOLUME_MAX;
+    }
     // 0 heisst bei uns "noch nicht gemeldet" - eine leere Kamera sendet nicht.
-    if (camBatteryPercent > 0 && camBatteryPercent < CAM_BAT_WARN_PCT) {
+    if (CameraProfiles_ActiveCaps().hasBattery && camBatteryPercent > 0 && camBatteryPercent < CAM_BAT_WARN_PCT) {
         if (icons.length()) icons += "  ";
         icons += LV_SYMBOL_BATTERY_1 " " + String(camBatteryPercent) + "%";
     }
@@ -537,4 +548,10 @@ void ViewVideoPip::resetLayout() {
     s_w = W_DEFAULT;
     saveGeometry();
     if (s_box) applyLayout();
+}
+
+void ViewVideoPip::refreshLanguage() {
+    s_lastStatus = "\x01";
+    s_lastCenter = "\x01";
+    s_lastIcons  = "\x01";
 }

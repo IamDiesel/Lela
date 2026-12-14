@@ -14,12 +14,20 @@
 #include <stdint.h>
 
 struct HttpUrlParts {
-    char     host[64];    // Rechnername oder IPv4-Adresse
+    char     user[64];    // optionaler Benutzername vor '@'
+    char     pass[64];    // optionales Passwort nach ':' vor '@'
+    char     host[128];   // Rechnername oder IPv4-Adresse
     uint16_t port;        // 80, wenn die Adresse keinen nennt
-    char     path[192];   // Pfad samt Parametern, beginnt immer mit '/'
+    char     path[384];   // Pfad samt Parametern, beginnt immer mit '/'
 };
 
-// Zerlegt "http://rechner[:port][/pfad][?parameter]".
+// Zerlegt "http://[user[:pass]@]rechner[:port][/pfad][?parameter]".
 // false bei anderem Schema, leerem Rechner, ungueltigem Port oder wenn ein
 // Teil nicht in sein Feld passt; out ist dann unbestimmt.
 bool HttpUrl_Split(const char* url, HttpUrlParts* out);
+
+// true bei "https://" (Gross-/Kleinschreibung egal).
+bool HttpUrl_IsHttps(const char* url);
+
+// Erzeugt "Basic <base64(user:pass)>" in outHeader.
+bool HttpUrl_BuildBasicAuth(const char* user, const char* pass, char* outHeader, size_t outLen);

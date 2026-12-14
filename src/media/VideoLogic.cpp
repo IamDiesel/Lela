@@ -38,6 +38,7 @@
 #endif
 
 #include "VideoLogic.h"
+#include "I18n.h"
 #include "VideoDecoder.h"
 #include "VideoOverlay.h"
 #include "PpaGeometry.h"
@@ -45,6 +46,8 @@
 #include "Dma2dGuard.h"
 #include "HangGuard.h"
 #include "BabyCamApi.h"
+#include "CameraProfiles.h"
+#include "JpegEndFinder.h"
 #include "VideoFrameFetch.h"
 #include "VideoTestPattern.h"
 #include "ViewBaby.h"
@@ -117,6 +120,7 @@ static TaskHandle_t s_netTask = nullptr;
 static TaskHandle_t s_decTask = nullptr;
 
 static volatile bool s_running = false;   // Laufzeitflag beider Tasks
+static volatile uint32_t s_profileGen = 0; // Zaehler fuer sofortigen Abbruch bei Profilwechsel
 
 // Ziel der dekodierten Bilder. Geschrieben vom BabyService (loopTask), gelesen
 // vom Decoder-Task; ein einzelnes Byte, also ohne Sperre konsistent.
@@ -124,8 +128,28 @@ static volatile VideoOutput s_output = VideoOutput::None;
 
 // Wie der Netz-Task die Bilder holt (VideoLogic_SetFetchMode). Aendert sich
 // der Wert, beendet sich die laufende Sitzung selbst; die naechste beginnt
-// mit dem neuen. Nicht gespeichert: nach dem Einschalten gilt der Strom.
-static volatile VideoFetchMode s_fetchMode = VideoFetchMode::Stream;
+// mit dem neuen. Nicht gespeichert: nach dem Einschalten gilt der Einzelabruf.
+static volatile VideoFetchMode s_fetchMode = VideoFetchMode::SingleFrame;
+// true, solange der Netz-Task einen kontinuierlichen MJPEG-Strom liest (fuer PiP-Drosselung und [VideoProf]).
+static volatile bool s_streamingPipThrottle = false;
+
+// Kurze Abrufpause im Einzelabruf (z.B. waehrend eines Aufloesungswechsels
+// der Kamera). Spinlock schuetzt gegen gleichzeitigen Zugriff von loopTask
+// (Core 1) und videoNetTask (Core 0) sowie gegen 24,8-Tage-Ueberlauf.
+static portMUX_TYPE s_fetchHoldMux     = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t     s_fetchHoldUntilMs = 0;
+static bool         s_fetchHoldActive  = false;
+
+static bool isFetchHeld() {
+    taskENTER_CRITICAL(&s_fetchHoldMux);
+    bool held = s_fetchHoldActive;
+    if (held && deadlineReached(s_fetchHoldUntilMs)) {
+        s_fetchHoldActive = false;
+        held = false;
+    }
+    taskEXIT_CRITICAL(&s_fetchHoldMux);
+    return held;
+}
 
 // Testbild statt Kamerabild (VideoLogic_SetTestPattern). Der Schalter wird in
 // der Hauptschleife gesetzt und vom Decoder-Task je Bild gelesen. Den Zaehler
@@ -191,12 +215,16 @@ static inline void statInc(volatile uint32_t& v) { v = v + 1; }
 // gesamten Verbindungsaufbau abgearbeitet hat - VideoLogic_Start() legt
 // naemlich erst dann einen neuen Task an, wenn der alte verschwunden ist.
 // Rueckgabe: false, wenn abgebrochen werden soll.
-static bool waitInterruptible(uint32_t ms) {
+static bool waitInterruptible(uint32_t ms, uint32_t profGen) {
     const uint32_t deadline = millis() + ms;
-    while (s_running && !deadlineReached(deadline)) {
+    while (s_running && s_profileGen == profGen && !deadlineReached(deadline)) {
         vTaskDelay(pdMS_TO_TICKS(50));
     }
-    return s_running;
+    return s_running && (s_profileGen == profGen);
+}
+
+static bool waitInterruptible(uint32_t ms) {
+    return waitInterruptible(ms, s_profileGen);
 }
 
 // ------------------------------------------------------------------------------
@@ -318,33 +346,37 @@ static void camReadActualResolution() {
     }
 }
 
-// Stream-URL. camEntity darf ein voller URL oder ein Pfad sein.
-static String streamUrl() {
-    // Die eigene URL IMMER frisch bauen, nie die zwischengespeicherte nehmen.
-    //
-    // `camEntity` wird beim Booten einmal aus camQuality zusammengesetzt und
-    // danach nie wieder angefasst. Der Qualitaetswert darin war damit fuer den
-    // Rest der Laufzeit eingefroren - und weil er als Startqualitaet in der
-    // URL steht, hat JEDER Neuaufbau der Verbindung die Kamera wieder auf den
-    // Bootwert zurueckgestellt. Was per POST /api/v1/camera/quality eingestellt
-    // wurde, hielt also nur bis zum naechsten Verbindungsabbruch.
-    //
-    // Mit der neuen Selbstregelung (Qualitaet senken, wenn die Kamera auf
-    // ihren 655360-Byte-Puffer umschaltet) waere daraus eine Endlosschleife
-    // geworden: senken, neu verbinden, alter Wert aus der URL, wieder zu gross.
-    if (!useCustomUrls && streamIp.length() > 0) {
-        return "http://" + streamIp + ":8080/api-stream/v1/video?id=lela-os-stream&uuid=" +
+// Stream-URL fuer ein konkretes Profil.
+static String streamUrlForProfile(const CameraProfile& prof) {
+    if (prof.type != CameraType::BabyCam) {
+        return String(prof.videoUrl);
+    }
+    const char* ip = prof.babyIp[0] ? prof.babyIp : streamIp.c_str();
+    if (!useCustomUrls && ip[0]) {
+        return String("http://") + ip + ":8080/api-stream/v1/video?id=lela-os-stream&uuid=" +
                camUuid + "&quality=" + String(camQuality);
     }
-
+    if (prof.videoUrl[0]) return String(prof.videoUrl);
     String url = camEntity;
     if (url.startsWith("http")) return url;
     if (url.length() == 0 || url.startsWith("/local/")) {
-        // Vorgabe aus api_RE.md, wenn nichts Sinnvolles konfiguriert ist.
         return camBase() + "/api-stream/v1/video?id=lela-os-stream&uuid=" +
                camUuid + "&quality=" + String(camQuality);
     }
     return camBase() + url;
+}
+
+// Einzelbild-URL fuer Einzelabruf (BabyCam /api-stream/v1/photo) bzw. Snapshot-Profil.
+static String singleFrameUrlForProfile(const CameraProfile& prof) {
+    if (prof.type == CameraType::HttpSnapshot) {
+        return String(prof.videoUrl);
+    }
+    const char* ip = prof.babyIp[0] ? prof.babyIp : streamIp.c_str();
+    if (prof.type == CameraType::BabyCam && !useCustomUrls && ip[0]) {
+        return String("http://") + ip + ":8080/api-stream/v1/photo?id=lela-os-frame&uuid=" +
+               camUuid + "&quality=" + String(camQuality);
+    }
+    return streamUrlForProfile(prof);
 }
 
 // ==============================================================================
@@ -372,13 +404,90 @@ static String streamUrl() {
 // Rueckgabe: Zeichen in der Zeile (ohne CR/LF), oder -1.
 static void waitForData(WiFiClient* s, uint32_t maxMs);   // weiter unten definiert
 
-static int readHeaderLine(WiFiClient* s, char* out, int maxLen, uint32_t deadlineMs) {
+// Puffernder Socket-Leser fuer MJPEG-Stroeme (mit und ohne Content-Length).
+// Wenn beim Lesen ohne Content-Length hinter EOI (FF D9) schon Bytes des
+// naechsten Multipart-Kopfes (\r\n--boundary...) mitgelesen wurden, landen sie
+// per pushBack() wieder am Leseanfang, statt verloren zu gehen.
+struct BufferedStreamReader {
+    WiFiClient* client = nullptr;
+    uint8_t     buf[4096];
+    size_t      head = 0;
+    size_t      tail = 0;
+
+    void reset(WiFiClient* c) {
+        client = c;
+        head = 0;
+        tail = 0;
+    }
+
+    size_t buffered() const { return tail - head; }
+
+    int readByte(uint32_t deadlineMs, uint32_t profGen) {
+        if (head < tail) return buf[head++];
+        head = tail = 0;
+        while (s_running && s_profileGen == profGen && client && client->connected()) {
+            if (deadlineReached(deadlineMs)) return -1;
+            const int c = client->read();
+            if (c >= 0) return c;
+            waitForData(client, IDLE_WAIT_MS);
+        }
+        return -1;
+    }
+
+    bool pushBack(const uint8_t* data, size_t len) {
+        if (len == 0) return true;
+        const size_t avail = buffered();
+        if (len + avail > sizeof(buf)) return false;
+        if (avail > 0) memmove(buf + len, buf + head, avail);
+        memcpy(buf, data, len);
+        head = 0;
+        tail = len + avail;
+        return true;
+    }
+
+    size_t readChunk(uint8_t* dst, size_t want, uint32_t deadlineMs, bool trackIdle, uint32_t profGen) {
+        if (want == 0) return 0;
+        const size_t availBuf = buffered();
+        if (availBuf > 0) {
+            const size_t take = (availBuf < want) ? availBuf : want;
+            memcpy(dst, buf + head, take);
+            head += take;
+            if (head == tail) head = tail = 0;
+            return take;
+        }
+        while (s_running && s_profileGen == profGen && client && client->connected()) {
+            if (deadlineReached(deadlineMs)) return 0;
+            const int avail = client->available();
+            if (avail > 0) {
+                const size_t take = ((size_t)avail < want) ? (size_t)avail : want;
+                const int n = client->read(dst, take);
+                if (n > 0) return (size_t)n;
+            } else {
+                if (trackIdle) {
+                    const uint32_t tIdle = micros();
+                    waitForData(client, IDLE_WAIT_MS);
+                    const uint32_t dIdle = micros() - tIdle;
+                    s_statIdleUs += dIdle;
+                    if (dIdle > s_statIdleMaxUs) s_statIdleMaxUs = dIdle;
+                    statInc(s_statWaitCnt);
+                } else {
+                    waitForData(client, IDLE_WAIT_MS);
+                }
+            }
+        }
+        return 0;
+    }
+};
+
+static int readHeaderLine(BufferedStreamReader* r, char* out, int maxLen,
+                          uint32_t deadlineMs, uint32_t profGen) {
     int n = 0;
-    while (s_running && s->connected()) {
+    while (s_running && s_profileGen == profGen && r->client &&
+           (r->client->connected() || r->buffered() > 0)) {
         if (deadlineReached(deadlineMs)) return -1;
 
-        const int c = s->read();
-        if (c < 0) { waitForData(s, IDLE_WAIT_MS); continue; }
+        const int c = r->readByte(deadlineMs, profGen);
+        if (c < 0) return -1;
         if (c == '\n') { out[n] = '\0'; return n; }
         if (c == '\r') continue;
         if (n < maxLen - 1) out[n++] = (char)c;
@@ -417,31 +526,53 @@ static inline int parseUInt(const char* p) {
     return v;
 }
 
-// Liest die Multipart-Kopfzeilen und liefert die Laenge des naechsten Bildes.
-// Rueckgabe: >0 = Laenge, 0 = noch nichts, -1 = Verbindung unbrauchbar.
-static int readFrameHeader(WiFiClient* s, uint32_t deadlineMs) {
+// Liest die Multipart-Kopfzeilen.
+// Rueckgabe:
+//   >0 : Content-Length des naechsten Bildes (*haveContentLength = true)
+//    0 : Multipart-Kopfzeilen beendet, aber ohne Content-Length (*haveContentLength = false)
+//   -1 : Verbindung unbrauchbar / Profil gewechselt / gestoppt.
+static int readFrameHeader(BufferedStreamReader* r, bool* haveContentLength,
+                           uint32_t deadlineMs, uint32_t profGen) {
     static const char KEY_LENGTH[] = "content-length:";   // 15 Zeichen
     static const char KEY_TYPE[]   = "content-type:";     // 13 Zeichen
 
-    char line[128];
+    char line[160];
     int contentLength = 0;
+    bool sawBoundary = false;
+    bool sawPartHeader = false;
     int garbage = 0;
 
-    while (s_running) {
-        const int n = readHeaderLine(s, line, sizeof(line), deadlineMs);
+    while (s_running && s_profileGen == profGen) {
+        const int n = readHeaderLine(r, line, sizeof(line), deadlineMs, profGen);
         if (n < 0) return -1;
 
         // Leerzeile nach den Kopfzeilen => Bilddaten folgen.
         if (n == 0) {
-            if (contentLength > 0) return contentLength;
+            if (contentLength > 0) {
+                *haveContentLength = true;
+                return contentLength;
+            }
+            if (sawBoundary || sawPartHeader) {
+                *haveContentLength = false;
+                return 0;
+            }
             continue;
         }
 
         if (headerIs(line, n, KEY_LENGTH, 15)) {
             contentLength = parseUInt(line + 15);
+            sawPartHeader = true;
             garbage = 0;
-        } else if (line[0] == '-' || headerIs(line, n, KEY_TYPE, 13)) {
-            garbage = 0;   // Boundary und Content-Type sind erwartbar
+        } else if (headerIs(line, n, KEY_TYPE, 13)) {
+            sawPartHeader = true;
+            garbage = 0;
+        } else if (line[0] == '-' && n >= 2 && line[1] == '-') {
+            sawBoundary = true;
+            garbage = 0;
+        } else if (strchr(line, ':') != nullptr) {
+            // Weitere Kamera-Kopfzeilen (z.B. X-Timestamp, Date) tolerieren.
+            sawPartHeader = true;
+            garbage = 0;
         } else if (++garbage > MAX_GARBAGE_LINES) {
             return -1;     // Synchronisation verloren
         }
@@ -490,53 +621,169 @@ static void waitForData(WiFiClient* s, uint32_t maxMs) {
 //
 // s_statIdleUs misst genau diesen Anteil mit, damit die Frage nie wieder
 // geraten werden muss.
-static bool readFrameBody(WiFiClient* s, uint8_t* dst, size_t len, uint32_t deadlineMs) {
+static bool readFrameBody(BufferedStreamReader* r, uint8_t* dst, size_t len,
+                          uint32_t deadlineMs, uint32_t profGen) {
     size_t got = 0;
-    while (got < len && s_running && s->connected()) {
+    while (got < len && s_running && s_profileGen == profGen && r->client &&
+           (r->client->connected() || r->buffered() > 0)) {
         if (deadlineReached(deadlineMs)) return false;
-
-        const int avail = s->available();
-        if (avail > 0) {
-            size_t want = len - got;
-            if ((size_t)avail < want) want = (size_t)avail;
-
-            const int n = s->read(dst + got, want);
-            if (n > 0) got += (size_t)n;
-        } else {
-            // Auf Daten warten statt blind zu schlafen.
-            const uint32_t tIdle = micros();
-            waitForData(s, IDLE_WAIT_MS);
-            const uint32_t dIdle = micros() - tIdle;
-            s_statIdleUs += dIdle;
-            // Laengste Einzelpause mitschreiben. Der Mittelwert allein sagt
-            // nicht, ob wir auf ein Fensterupdate warten (viele gleich lange
-            // Pausen) oder auf die Kamera (eine lange, viele kurze).
-            if (dIdle > s_statIdleMaxUs) s_statIdleMaxUs = dIdle;
-            statInc(s_statWaitCnt);
-        }
+        const size_t n = r->readChunk(dst + got, len - got, deadlineMs, true, profGen);
+        if (n == 0) return false;
+        got += n;
     }
     return (got == len);
 }
 
-// Liest len Bytes und wirft sie weg.
-//
-// Fuer Bilder, die niemand abnimmt: kein freier Eingabepuffer - oder es zeigt
-// gerade niemand ein Bild (Nebenweg in videoNetTask). Der Rumpf MUSS
-// trotzdem vom Socket: sonst liest die naechste Runde Bilddaten als Kopfzeilen,
-// die Verbindung gilt als unbrauchbar und wird neu aufgebaut - bei stehendem
-// Decoder im 2,5-Sekunden-Takt, mit Anmeldung und Statusabfrage an die Kamera
-// (so gesehen im Log vom 15.11.2026).
-static bool skipFrameBody(WiFiClient* s, size_t len, uint32_t deadlineMs) {
-    // Nur aus dem Netz-Task benutzt. 4 KB: ein Bild des Overlays (5-11 KB)
-    // ist damit in zwei, drei Lesezugriffen vom Socket - jeder einzelne kostet
-    // einen Gang durch den Netzwerkstack.
+static bool skipFrameBody(BufferedStreamReader* r, size_t len,
+                          uint32_t deadlineMs, uint32_t profGen) {
     static uint8_t scratch[4096];
     while (len > 0) {
         const size_t chunk = (len < sizeof(scratch)) ? len : sizeof(scratch);
-        if (!readFrameBody(s, scratch, chunk, deadlineMs)) return false;
+        if (!readFrameBody(r, scratch, chunk, deadlineMs, profGen)) return false;
         len -= chunk;
     }
     return true;
+}
+
+enum class FrameEoiResult : uint8_t { Ok, BadJpeg, TooLarge, ReadError };
+
+// Liest ein MJPEG-Teilbild ohne Content-Length bis zum JPEG-EOI (FF D9) und
+// schiebt eventuell dahinter mitgelesene Boundary-Bytes per pushBack() zurueck.
+static FrameEoiResult readFrameUntilEoi(BufferedStreamReader* r, uint8_t* dst, size_t cap,
+                                        size_t* outLen, uint32_t deadlineMs, uint32_t profGen) {
+    static const size_t PRE_SOI_MAX  = 64;
+    static const size_t CHUNK_MAX    = 4096;
+
+    JpegEndFinder finder;
+    JpegEndFinder_Reset(&finder);
+    size_t filled = 0;
+    bool started = false;
+
+    while (s_running && s_profileGen == profGen && r->client &&
+           (r->client->connected() || r->buffered() > 0)) {
+        if (deadlineReached(deadlineMs)) return FrameEoiResult::ReadError;
+        if (filled >= cap) return started ? FrameEoiResult::TooLarge : FrameEoiResult::BadJpeg;
+
+        size_t want = cap - filled;
+        if (want > CHUNK_MAX) want = CHUNK_MAX;
+        const size_t got = r->readChunk(dst + filled, want, deadlineMs, true, profGen);
+        if (got == 0) return FrameEoiResult::ReadError;
+        filled += got;
+
+        if (!started) {
+            size_t soi = (size_t)-1;
+            for (size_t i = 0; i + 1 < filled; i++) {
+                if (dst[i] == 0xFF && dst[i + 1] == 0xD8) { soi = i; break; }
+            }
+            if (soi == (size_t)-1) {
+                if (filled > PRE_SOI_MAX) return FrameEoiResult::BadJpeg;
+                continue;
+            }
+            if (soi > 0) {
+                memmove(dst, dst + soi, filled - soi);
+                filled -= soi;
+            }
+            started = true;
+        }
+
+        const size_t end = JpegEndFinder_Scan(&finder, dst, filled);
+        if (end == JPEG_END_INVALID) return FrameEoiResult::BadJpeg;
+        if (end > 0) {
+            const size_t leftover = filled - end;
+            if (leftover > 0 && !r->pushBack(dst + end, leftover)) {
+                return FrameEoiResult::ReadError;
+            }
+            *outLen = end;
+            return FrameEoiResult::Ok;
+        }
+    }
+    return FrameEoiResult::ReadError;
+}
+
+// Verwirft ein Bild ohne Content-Length anhand seiner JPEG-Struktur (ohne APP1-
+// Vorschaubilder mit dem echten EOI zu verwechseln) und schiebt Restbytes zurueck.
+static bool skipFrameUntilEoi(BufferedStreamReader* r, uint32_t deadlineMs, uint32_t profGen) {
+    enum SkipState : uint8_t { S_SOI0, S_SOI1, S_MRK0, S_MRK1, S_LEN0, S_LEN1, S_SKIP, S_SCAN, S_SCAN_FF };
+    static uint8_t scratch[2048];
+    SkipState st = S_SOI0;
+    uint8_t preSoi = 0;
+    uint8_t lenHi = 0;
+    bool nextIsScan = false;
+    size_t skipRem = 0;
+
+    while (s_running && s_profileGen == profGen && r->client &&
+           (r->client->connected() || r->buffered() > 0)) {
+        if (deadlineReached(deadlineMs)) return false;
+        const size_t got = r->readChunk(scratch, sizeof(scratch), deadlineMs, false, profGen);
+        if (got == 0) return false;
+
+        for (size_t i = 0; i < got; i++) {
+            const uint8_t b = scratch[i];
+            switch (st) {
+            case S_SOI0:
+                if (b == 0xFF) st = S_SOI1;
+                else if (++preSoi > 64) return false;
+                break;
+            case S_SOI1:
+                if (b == 0xD8) st = S_MRK0;
+                else { st = S_SOI0; if (++preSoi > 64) return false; }
+                break;
+            case S_MRK0:
+                if (b == 0xFF) st = S_MRK1;
+                else return false;
+                break;
+            case S_MRK1:
+            handle_mrk1:
+                if (b == 0xFF) break;
+                if (b == 0xD9) {
+                    const size_t rem = got - (i + 1);
+                    return (rem == 0) || r->pushBack(scratch + i + 1, rem);
+                }
+                if (b == 0x00 || b == 0xD8) return false;
+                if ((b >= 0xD0 && b <= 0xD7) || b == 0x01) { st = S_MRK0; break; }
+                nextIsScan = (b == 0xDA);
+                st = S_LEN0;
+                break;
+            case S_LEN0:
+                lenHi = b;
+                st = S_LEN1;
+                break;
+            case S_LEN1: {
+                const size_t segLen = ((size_t)lenHi << 8) | b;
+                if (segLen < 2) return false;
+                skipRem = segLen - 2;
+                if (skipRem == 0) st = nextIsScan ? S_SCAN : S_MRK0;
+                else st = S_SKIP;
+                break;
+            }
+            case S_SKIP: {
+                const size_t availHere = got - i;
+                const size_t take = (skipRem < availHere) ? skipRem : availHere;
+                skipRem -= take;
+                i += take - 1;
+                if (skipRem == 0) st = nextIsScan ? S_SCAN : S_MRK0;
+                break;
+            }
+            case S_SCAN: {
+                const uint8_t* hit = (const uint8_t*)memchr(scratch + i, 0xFF, got - i);
+                if (!hit) { i = got - 1; break; }
+                i = (size_t)(hit - scratch);
+                st = S_SCAN_FF;
+                break;
+            }
+            case S_SCAN_FF:
+                if (b == 0xFF) break;
+                if (b == 0x00 || (b >= 0xD0 && b <= 0xD7)) { st = S_SCAN; break; }
+                if (b == 0xD9) {
+                    const size_t rem = got - (i + 1);
+                    return (rem == 0) || r->pushBack(scratch + i + 1, rem);
+                }
+                st = S_MRK1;
+                goto handle_mrk1;
+            }
+        }
+    }
+    return false;
 }
 
 // Meldet hoechstens alle 5 s, dass Bilder uebersprungen werden, weil der
@@ -655,38 +902,114 @@ static void logBadFrame(const uint8_t* b, size_t len) {
 // Rueckgabe: true, wenn das Ende gewollt war (Umschalten, Stopp, WLAN weg);
 // false, wenn die Kamera nicht mehr antwortet - der Aufrufer meldet sich dann
 // neu an. backoff wird mit dem ersten gelungenen Bild zurueckgesetzt.
-static bool runSingleFrameSession(uint32_t& backoff) {
+static bool runSingleFrameSession(uint32_t& backoff, const CameraProfile& prof, uint32_t profGen) {
     // So viele Fehlschlaege in Folge gelten als "Kamera antwortet nicht mehr".
-    static const uint8_t  MAX_FAILURES_IN_ROW = 3;
-    static const uint32_t FAILURE_PAUSE_MS    = 200;
+    static const uint8_t  MAX_FAILURES_IN_ROW  = 3;
+    static const uint32_t FAILURE_PAUSE_MS     = 200;
+    static const uint32_t HTTP500_PAUSE_MS     = 500;
     // Zeigt niemand ein Bild, wird gar nichts geholt. Beim Strom laeuft der
     // Empfang in dieser Zeit weiter; hier kostet das Warten keine Funkzeit.
-    static const uint32_t NO_OUTPUT_POLL_MS   = 100;
+    static const uint32_t NO_OUTPUT_POLL_MS    = 50;
+    static const uint32_t PACE_SLICE_MS        = 20;
+    // ~30 fps Obergrenze in der Baby-Ansicht gegen unnoetige Mehrfachabrufe
+    // desselben Kamerabildes (wird durch camSpeed weiter gedrosselt).
+    static const uint32_t BABY_MIN_INTERVAL_MS = 33;
 
-    HttpUrlParts target = {};
-    int     targetQuality = -1;   // camQuality, fuer die target gebaut wurde
-    uint8_t failures      = 0;
+    const bool isBabyCam  = (prof.type == CameraType::BabyCam);
+    s_streamingPipThrottle = false;
+    const char* uuidHdr   = isBabyCam ? camUuid.c_str() : "";
+    auto stayInSession = [&]() -> bool {
+        if (!s_running || s_profileGen != profGen || WiFi.status() != WL_CONNECTED) return false;
+        return !isBabyCam || (s_fetchMode == VideoFetchMode::SingleFrame);
+    };
 
-    Serial.println("[Video] Einzelabruf laeuft (je Bild eine Anfrage, Fuellbytes bleiben bei der Kamera).");
+    static HttpUrlParts target;
+    target = {};
+    int         targetQuality = -1;            // camQuality, fuer die target gebaut wurde
+    bool        targetBuilt   = false;
+    bool        targetCustom  = useCustomUrls; // Expertenmodus bei Zielbau
+    uint8_t     failures      = 0;
+    VideoOutput lastOut       = VideoOutput::None;
+    uint32_t    lastFetchStartMs = 0;
+    bool        haveLastFetch    = false;
 
-    while (s_running && s_fetchMode == VideoFetchMode::SingleFrame && WiFi.status() == WL_CONNECTED) {
+    Serial.printf("[Video] Einzelabruf laeuft (%s).\n",
+                  (isBabyCam && !useCustomUrls && (prof.babyIp[0] || streamIp.length() > 0))
+                      ? "/api-stream/v1/photo"
+                      : (isBabyCam ? "je Bild eine Anfrage" : "HTTP Snapshot"));
+
+    while (stayInSession()) {
         if (s_output == VideoOutput::None) {
-            if (!waitInterruptible(NO_OUTPUT_POLL_MS)) break;
+            lastOut       = VideoOutput::None;
+            haveLastFetch = false;
+            const uint32_t deadline = millis() + NO_OUTPUT_POLL_MS;
+            while (stayInSession() &&
+                   s_output == VideoOutput::None && !deadlineReached(deadline)) {
+                vTaskDelay(pdMS_TO_TICKS(PACE_SLICE_MS));
+            }
             continue;
         }
 
-        // Die Qualitaet steht als Startwert in der Adresse und gilt bei JEDER
-        // Anfrage neu (api_RE.md, Abschnitt 9). Nach einer Aenderung muss die
-        // Adresse also neu gebaut werden - sonst stellt das naechste Bild die
-        // Kamera wieder zurueck.
-        if (targetQuality != camQuality) {
+        if (isBabyCam && isFetchHeld()) {
+            // Waehrend eines Aufloesungswechsels nicht abrufen; danach sofort
+            // ein frisches Bild holen.
+            haveLastFetch = false;
+            vTaskDelay(pdMS_TO_TICKS(PACE_SLICE_MS));
+            continue;
+        }
+
+        const VideoOutput curOut = s_output;
+        if (curOut != lastOut) {
+            // Beim Wechsel in ein Ziel (z.B. None/BabyView <-> Pip) sofort ein
+            // aktuelles Bild holen statt auf ein altes Intervall zu warten.
+            lastOut       = curOut;
+            haveLastFetch = false;
+        }
+
+        // Quellseitiges Pacing vor Slot-Belegung und Zeitmessung (damit [VideoProf]
+        // die Wartezeit nicht als Download zaehlt und kein Slot blockiert wird).
+        if (haveLastFetch) {
+            uint32_t targetIntervalMs = BABY_MIN_INTERVAL_MS;
+            if (!isBabyCam) {
+                const uint8_t snapFps = (prof.snapshotMaxFps < 1) ? 1 : ((prof.snapshotMaxFps > 20) ? 20 : prof.snapshotMaxFps);
+                targetIntervalMs = 1000UL / snapFps;
+                if (curOut == VideoOutput::Pip && s_pipIntervalMs > targetIntervalMs) {
+                    targetIntervalMs = s_pipIntervalMs;
+                }
+            } else if (curOut == VideoOutput::Pip) {
+                targetIntervalMs = s_pipIntervalMs;
+            } else if (camSpeed > 0) {
+                const uint32_t ecoMs = (uint32_t)camSpeed * 10UL;
+                if (ecoMs > targetIntervalMs) targetIntervalMs = ecoMs;
+            }
+            const uint32_t nextFetchMs = lastFetchStartMs + targetIntervalMs;
+            while (stayInSession() &&
+                   s_output == curOut && !(isBabyCam && isFetchHeld()) &&
+                   (int32_t)(nextFetchMs - millis()) > 0) {
+                const uint32_t rem = (uint32_t)(nextFetchMs - millis());
+                const uint32_t step = (rem > PACE_SLICE_MS) ? PACE_SLICE_MS : rem;
+                const TickType_t ticks = pdMS_TO_TICKS(step);
+                vTaskDelay(ticks > 0 ? ticks : 1);
+            }
+            if (!stayInSession()) break;
+            if (s_output != curOut || (isBabyCam && isFetchHeld())) continue;
+        }
+
+        // BabyCam-URL haengt an camQuality; Fremd-Snapshot baut die URL einmalig.
+        if (!targetBuilt || (isBabyCam && (targetQuality != camQuality || targetCustom != useCustomUrls))) {
+            targetBuilt   = true;
             targetQuality = camQuality;
-            const String url = streamUrl();
+            targetCustom  = useCustomUrls;
+            const String url = singleFrameUrlForProfile(prof);
             if (!HttpUrl_Split(url.c_str(), &target)) {
-                Serial.printf("[Video] Einzelabruf mit dieser Adresse nicht moeglich (%s) - zurueck zum Strom.\n",
-                              url.c_str());
-                s_fetchMode = VideoFetchMode::Stream;
-                return true;
+                if (isBabyCam) {
+                    Serial.printf("[Video] Einzelabruf mit dieser Adresse nicht moeglich (%s) - zurueck zum Strom.\n",
+                                  url.c_str());
+                    s_fetchMode = VideoFetchMode::Stream;
+                    return true;
+                }
+                Serial.printf("[Video] Snapshot-Adresse ungueltig (%s).\n", url.c_str());
+                return false;
             }
         }
 
@@ -703,14 +1026,21 @@ static bool runSingleFrameSession(uint32_t& backoff) {
         if (!buf) {
             xQueueSend(s_freeQ, &slot, 0);
             statInc(s_statDropped);
-            if (!waitInterruptible(FAILURE_PAUSE_MS)) break;
+            if (!waitInterruptible(FAILURE_PAUSE_MS, profGen)) break;
             continue;
         }
 
+        lastFetchStartMs = millis();
+        haveLastFetch    = true;
         const uint32_t t0 = micros();
         VideoFetchResult res;
-        const VideoFetchStatus st = VideoFrameFetch_Get(target, camUuid.c_str(), buf, cap,
-                                                        STREAM_STALL_MS, &s_running, &res);
+        const VideoFetchStatus st = VideoFrameFetch_Get(target, uuidHdr, buf, cap,
+                                                        STREAM_STALL_MS, &s_running, &res,
+                                                        prof.authUser, prof.authPass);
+        if (!stayInSession()) {
+            xQueueSend(s_freeQ, &slot, 0);
+            break;
+        }
         if (st != VideoFetchStatus::Ok) {
             xQueueSend(s_freeQ, &slot, 0);
             if (st == VideoFetchStatus::Aborted) break;
@@ -719,7 +1049,8 @@ static bool runSingleFrameSession(uint32_t& backoff) {
             Serial.printf("[Video] Einzelabruf: %s (HTTP %d, %u Bytes empfangen).\n",
                           VideoFrameFetch_StatusText(st), res.httpStatus, (unsigned)res.receivedBytes);
             if (++failures >= MAX_FAILURES_IN_ROW) return false;
-            if (!waitInterruptible(FAILURE_PAUSE_MS)) break;
+            const uint32_t pauseMs = (res.httpStatus == 500) ? HTTP500_PAUSE_MS : FAILURE_PAUSE_MS;
+            if (!waitInterruptible(pauseMs, profGen)) break;
             continue;
         }
         failures = 0;
@@ -746,83 +1077,123 @@ static void videoNetTask(void*) {
     uint32_t backoff = RECONNECT_MIN_MS;
 
     while (s_running) {
+        const uint32_t profGen = s_profileGen;
+        static CameraProfile prof;
+        prof = {};
+        CameraProfiles_GetActiveCopy(&prof);
+
         if (WiFi.status() != WL_CONNECTED) {
-            setStatus("Warte auf WLAN...");
-            if (!waitInterruptible(500)) break;
-            continue;
-        }
-
-        // --- Verbindungsaufbau ------------------------------------------------
-        setStatus("Suche Kamera...");
-        if (!camPing()) {
-            setStatus("Kamera nicht erreichbar");
-            if (!waitInterruptible(backoff)) break;
-            backoff = (backoff * 2 > RECONNECT_MAX_MS) ? RECONNECT_MAX_MS : backoff * 2;
-            continue;
-        }
-
-        if (!s_running) break;
-
-        setStatus("Melde an...");
-        if (!camLogin()) {
-            setStatus("Anmeldung abgelehnt");
-            if (!waitInterruptible(backoff)) break;
-            backoff = (backoff * 2 > RECONNECT_MAX_MS) ? RECONNECT_MAX_MS : backoff * 2;
-            continue;
-        }
-
-        camReadActualResolution();
-        if (!s_running) break;
-
-        // --- Kameraseitige Drosseln zuruecksetzen -----------------------------
-        // api_RE.md, Abschnitt 5: /api/v1/camera/speed steuert die Bildrate,
-        // 0 = maximale fps, 100 = maximaler Eco-Modus. Die Kamera merkt sich
-        // diesen Wert selbst - er ueberlebt also unsere Verbindung, unseren
-        // Neustart und sogar ein Neuflashen des Tablets.
-        //
-        // Bisher wurde er nur beim Schieben des Reglers gesendet. Stand die
-        // Kamera aus einer frueheren Sitzung im Eco-Modus, drosselte sie
-        // seither jeden Stream - unabhaengig von Aufloesung und Qualitaet.
-        // Genau das passt zum Messbild: gleiche Bildrate bei 320x240 wie bei
-        // 1280x720. Deshalb wird der gewuenschte Wert ab jetzt bei jedem
-        // Streamstart durchgesetzt.
-        BabyCamApi_SetSpeed(camSpeed);
-        BabyCamApi_SetQuality(camQuality);
-
-        // --- Einzelabruf statt Strom (Messaufbau, siehe VideoFrameFetch.h) ----
-        if (s_fetchMode == VideoFetchMode::SingleFrame) {
-            setStatus("Verbinde...");
-            if (!runSingleFrameSession(backoff) && s_running) {
-                setStatus("Verbindung verloren - neuer Versuch...");
-                if (!waitInterruptible(backoff)) break;
-                backoff = (backoff * 2 > RECONNECT_MAX_MS) ? RECONNECT_MAX_MS : backoff * 2;
+            setStatus(tr(StrId::VidWaitWlan));
+            if (!waitInterruptible(500, profGen)) {
+                if (s_running && s_profileGen != profGen) continue;
+                break;
             }
             continue;
         }
 
-        // --- Stream oeffnen ---------------------------------------------------
-        setStatus("Verbinde...");
+        const bool isBabyCam = (prof.type == CameraType::BabyCam);
+        const String url = streamUrlForProfile(prof);
+
+        if (!isBabyCam) {
+            camBatteryPercent = -1;
+            s_actualW = 0;
+            s_actualH = 0;
+
+            if (HttpUrl_IsHttps(url.c_str())) {
+                setStatus(tr(StrId::VidHttpsNotSupported));
+                waitInterruptible(1500, profGen);
+                continue;
+            }
+
+            if (prof.type == CameraType::HttpSnapshot) {
+                setStatus(tr(StrId::VidConnecting));
+                if (!runSingleFrameSession(backoff, prof, profGen) && s_running && s_profileGen == profGen) {
+                    setStatus(tr(StrId::VidConnLostRetry));
+                    waitInterruptible(backoff, profGen);
+                    backoff = (backoff * 2 > RECONNECT_MAX_MS) ? RECONNECT_MAX_MS : backoff * 2;
+                }
+                continue;
+            }
+        } else {
+            // --- Verbindungsaufbau (BabyCam App-API) ------------------------------
+            setStatus(tr(StrId::VidSearchCam));
+            if (!camPing()) {
+                if (!s_running || s_profileGen != profGen) continue;
+                setStatus(tr(StrId::VidCamUnreachable));
+                waitInterruptible(backoff, profGen);
+                backoff = (backoff * 2 > RECONNECT_MAX_MS) ? RECONNECT_MAX_MS : backoff * 2;
+                continue;
+            }
+
+            if (!s_running || s_profileGen != profGen) continue;
+
+            setStatus(tr(StrId::VidLoggingIn));
+            if (!camLogin()) {
+                if (!s_running || s_profileGen != profGen) continue;
+                setStatus(tr(StrId::VidLoginRejected));
+                waitInterruptible(backoff, profGen);
+                backoff = (backoff * 2 > RECONNECT_MAX_MS) ? RECONNECT_MAX_MS : backoff * 2;
+                continue;
+            }
+
+            camReadActualResolution();
+            if (!s_running || s_profileGen != profGen) continue;
+
+            BabyCamApi_SetSpeed(camSpeed);
+            BabyCamApi_SetQuality(camQuality);
+
+            // --- Einzelabruf statt Strom (Messaufbau, siehe VideoFrameFetch.h) ----
+            if (s_fetchMode == VideoFetchMode::SingleFrame) {
+                setStatus(tr(StrId::VidConnecting));
+                if (!runSingleFrameSession(backoff, prof, profGen) && s_running && s_profileGen == profGen) {
+                    setStatus(tr(StrId::VidConnLostRetry));
+                    waitInterruptible(backoff, profGen);
+                    backoff = (backoff * 2 > RECONNECT_MAX_MS) ? RECONNECT_MAX_MS : backoff * 2;
+                }
+                continue;
+            }
+        }
+
+        // --- Stream oeffnen (BabyCam-MJPEG oder HttpMjpeg) --------------------
+        setStatus(tr(StrId::VidConnecting));
+
+        static HttpUrlParts parts;
+        parts = {};
+        if (!HttpUrl_Split(url.c_str(), &parts)) {
+            setStatus(tr(StrId::VidStreamUnavailable));
+            waitInterruptible(backoff, profGen);
+            backoff = (backoff * 2 > RECONNECT_MAX_MS) ? RECONNECT_MAX_MS : backoff * 2;
+            continue;
+        }
+        const String cleanUrl = String("http://") + parts.host + ":" + String(parts.port) + parts.path;
 
         HTTPClient http;
+        if (!isBabyCam) http.useHTTP10(true);
         http.setReuse(false);
         http.setTimeout(HTTP_STREAM_TIMEOUT_MS);
         http.setConnectTimeout(HTTP_STREAM_TIMEOUT_MS);
 
-        const String url = streamUrl();
-        if (!http.begin(url)) {
+        if (!http.begin(cleanUrl)) {
             http.end();
-            if (!waitInterruptible(backoff)) break;
+            waitInterruptible(backoff, profGen);
             continue;
         }
-        http.addHeader("uuid", camUuid);
-        http.addHeader("versionApp", "2.48");
+        if (isBabyCam) {
+            http.addHeader("uuid", camUuid);
+            http.addHeader("versionApp", "2.48");
+        }
+        const char* effUser = prof.authUser[0] ? prof.authUser : parts.user;
+        const char* effPass = prof.authUser[0] ? prof.authPass : parts.pass;
+        if (effUser[0]) {
+            http.setAuthorization(effUser, effPass);
+        }
 
         const int code = http.GET();
         if (code != HTTP_CODE_OK) {
             Serial.printf("[Video] Stream-GET fehlgeschlagen: %d\n", code);
-            setStatus("Stream nicht verfuegbar");
+            setStatus(tr(StrId::VidStreamUnavailable));
             http.end();
-            if (!waitInterruptible(backoff)) break;
+            waitInterruptible(backoff, profGen);
             backoff = (backoff * 2 > RECONNECT_MAX_MS) ? RECONNECT_MAX_MS : backoff * 2;
             continue;
         }
@@ -830,23 +1201,13 @@ static void videoNetTask(void*) {
         WiFiClient* stream = http.getStreamPtr();
         if (!stream) {
             http.end();
-            if (!waitInterruptible(backoff)) break;
+            waitInterruptible(backoff, profGen);
             continue;
         }
 
         stream->setNoDelay(true);
         stream->setTimeout(STREAM_READ_TIMEOUT_S);   // Sekunden!
 
-        // --- Stay-alive auf Socketebene --------------------------------------
-        // api_RE.md verlangt einen Anwendungs-Heartbeat alle 10 s (den sendet
-        // BabyCamApi). Der haelt die Kamera bei Laune, sagt aber nichts
-        // darueber, ob DIESE TCP-Verbindung noch lebt: stirbt die Gegenstelle
-        // still (Funkloch, Akku leer, App im Hintergrund weggeraeumt), bleibt
-        // der Socket "connected" und wir warten bis zur Stall-Frist.
-        //
-        // Mit Keepalive fragt der Stack nach 5 s Stille selbst nach und gibt
-        // nach drei erfolglosen Versuchen im 2-s-Abstand auf - die Verbindung
-        // wird also nach rund 11 s erkennbar tot statt irgendwann.
         {
             const int fd = stream->fd();
             if (fd >= 0) {
@@ -858,26 +1219,18 @@ static void videoNetTask(void*) {
             }
         }
 
-        // Hier stand ein Versuch mit SO_RCVBUF. Er ist wieder draussen, aus
-        // zwei Gruenden - beide erst nach dem Einbau geklaert:
-        //
-        // 1. `setOption()` setzt die Ebene IPPROTO_TCP, SO_RCVBUF gehoert aber
-        //    zu SOL_SOCKET. Der Aufruf schlug deshalb immer fehl (errno 109,
-        //    "Protocol not available") und protokollierte das je Verbindung.
-        // 2. Selbst richtig aufgerufen haette er nichts gebracht: SO_RCVBUF
-        //    steuert die Zwischenlagerung der netconn-Schicht, nicht das
-        //    angekuendigte TCP-Fenster. Das setzt lwIP beim Anlegen der
-        //    Verbindung aus CONFIG_LWIP_TCP_WND_DEFAULT - eine Bauzeit-
-        //    Einstellung, siehe P-40 in performance.md.
-        //
-        // Der Engpass ist damit zur Laufzeit nicht erreichbar.
         backoff = RECONNECT_MIN_MS;   // Verbindung steht
-        Serial.println("[Video] Stream laeuft.");
+        s_streamingPipThrottle = true;
+        Serial.printf("[Video] Stream laeuft (%s).\n", prof.name);
 
-        // --- Bilder lesen -----------------------------------------------------
+        // --- Bilder lesen (mit oder ohne Content-Length) ----------------------
+        static BufferedStreamReader reader;
+        reader.reset(stream);
         uint32_t lastFrameMs = millis();
 
-        while (s_running && stream->connected() && s_fetchMode == VideoFetchMode::Stream) {
+        while (s_running && s_profileGen == profGen &&
+               (stream->connected() || reader.buffered() > 0) &&
+               (!isBabyCam || s_fetchMode == VideoFetchMode::Stream)) {
             if (millis() - lastFrameMs > STREAM_STALL_MS) {
                 Serial.println("[Video] Keine Bilder mehr - Verbindung wird erneuert.");
                 break;
@@ -886,29 +1239,19 @@ static void videoNetTask(void*) {
             const uint32_t t0 = micros();
             const uint32_t deadline = millis() + STREAM_STALL_MS;
 
-            // Die beiden Anteile getrennt messen. `Download` allein beantwortet
-            // die entscheidende Frage nicht: Warten wir auf die Leitung oder
-            // auf die Kamera? Steckt die Zeit im Kopf-Lesen, hat die Kamera
-            // noch nichts geschickt (sie ist die Grenze). Steckt sie im
-            // Rumpf-Lesen, ist es die Bandbreite.
             const uint32_t tWait = micros();
-            const int len = readFrameHeader(stream, deadline);
+            bool haveContentLength = false;
+            const int len = readFrameHeader(&reader, &haveContentLength, deadline, profGen);
             s_statWaitUs += (micros() - tWait);
             if (len < 0) break;
-            if (len == 0) continue;
 
-            if (len > (int)VIDEO_MAX_JPEG_BYTES) {
-                // Groesser als jede beobachtete Blockstufe: das ist keine
-                // Bildgroesse mehr, sondern ein zerschossener Kopf. Der
-                // Bytestrom ist dann ausser Tritt - neu verbinden.
+            if (haveContentLength && len > (int)VIDEO_MAX_JPEG_BYTES) {
                 Serial.printf("[Video] Unplausible Blocklaenge %d - Verbindung wird erneuert.\n", len);
                 statInc(s_statDropped);
                 break;
             }
 
-            // Grosse Blockstufe einmal je Minute melden. Kein Fehler, aber
-            // die Erklaerung, wenn die Bildrate ploetzlich einbricht.
-            if (len > CAM_BLOCK_NORMAL) {
+            if (haveContentLength && len > CAM_BLOCK_NORMAL) {
                 static uint32_t lastBigLog = 0;
                 const uint32_t nowMs = millis();
                 if (lastBigLog == 0 || nowMs - lastBigLog > 60000) {
@@ -918,71 +1261,79 @@ static void videoNetTask(void*) {
                 }
             }
 
-            // Nebenweg ohne Abnehmer: Zeigt gerade niemand ein Bild
-            // (Einstellungen, QuickSettings, Dialoge), bleibt die Verbindung
-            // bestehen - beim Zurueckkehren ist mit dem naechsten Bild der
-            // Kamera sofort wieder eines da. Das Bild selbst wird aber direkt
-            // vom Socket verworfen: kein Eingabepuffer, kein Kopieren ins
-            // PSRAM, keine Laengenpruefung, kein Wecken des Decoder-Tasks (der
-            // auf dem Kern der Oberflaeche laeuft). Anlass: Der Empfang ohne
-            // Anzeige bremste das Zeichnen der Einstellungen um rund 28 %
-            // (Messung 16.11.2026). Kein Fehler, also kein "verworfen"-Zaehler.
             if (s_output == VideoOutput::None) {
-                if (!skipFrameBody(stream, (size_t)len, deadline)) break;
+                const bool skipped = haveContentLength
+                    ? skipFrameBody(&reader, (size_t)len, deadline, profGen)
+                    : skipFrameUntilEoi(&reader, deadline, profGen);
+                if (!skipped) break;
                 lastFrameMs = millis();   // der Strom lebt (Stall-Frist)
                 continue;
             }
 
-            // Freien Slot holen. Wartet der Decoder, blockiert das hier kurz -
-            // das ist gewollte Rueckstaufuehrung statt wachsender Latenz.
-            // Kein Puffer (oder ein zu kleiner): das Bild verwerfend lesen,
-            // damit der Bytestrom im Tritt bleibt - siehe skipFrameBody().
-            // Der Strom selbst lebt, also zaehlt das Bild fuer die Stall-Frist.
             uint8_t slot;
             if (xQueueReceive(s_freeQ, &slot, pdMS_TO_TICKS(1000)) != pdTRUE) {
                 statInc(s_statDropped);
                 logNoFreeSlot();
-                if (!skipFrameBody(stream, (size_t)len, deadline)) break;
+                const bool skipped = haveContentLength
+                    ? skipFrameBody(&reader, (size_t)len, deadline, profGen)
+                    : skipFrameUntilEoi(&reader, deadline, profGen);
+                if (!skipped) break;
                 lastFrameMs = millis();
                 continue;
             }
 
             size_t cap = 0;
             uint8_t* buf = VideoDecoder_GetInputBuffer(slot, &cap);
-            if (!buf || (size_t)len > cap) {
+            if (!buf || (haveContentLength && (size_t)len > cap)) {
                 xQueueSend(s_freeQ, &slot, 0);
                 statInc(s_statDropped);
-                if (!skipFrameBody(stream, (size_t)len, deadline)) break;
+                const bool skipped = haveContentLength
+                    ? skipFrameBody(&reader, (size_t)len, deadline, profGen)
+                    : skipFrameUntilEoi(&reader, deadline, profGen);
+                if (!skipped) break;
                 lastFrameMs = millis();
                 continue;
             }
 
-            const uint32_t tRecv = micros();
-            const bool bodyOk = readFrameBody(stream, buf, (size_t)len, deadline);
-            s_statRecvUs += (micros() - tRecv);
+            size_t jlen = 0;
+            size_t rawBytes = 0;
+            if (haveContentLength) {
+                const uint32_t tRecv = micros();
+                const bool bodyOk = readFrameBody(&reader, buf, (size_t)len, deadline, profGen);
+                s_statRecvUs += (micros() - tRecv);
 
-            if (!bodyOk) {
-                xQueueSend(s_freeQ, &slot, 0);
-                break;   // Verbindung unbrauchbar
-            }
+                if (!bodyOk) {
+                    xQueueSend(s_freeQ, &slot, 0);
+                    break;   // Verbindung unbrauchbar
+                }
 
-            // Auf die wahre Bildlaenge kuerzen: hinter dem EOI-Marker steht
-            // Fuellmaterial, das der Hardware-Decoder nicht sehen soll.
-            const size_t jlen = jpegLength(buf, (size_t)len);
-            if (jlen == 0) {
-                // Einzelnes defektes Bild ueberspringen, Verbindung behalten.
-                logBadFrame(buf, (size_t)len);
-                xQueueSend(s_freeQ, &slot, 0);
-                statInc(s_statDropped);
-                continue;
-            }
-
+                jlen = jpegLength(buf, (size_t)len);
+                rawBytes = (size_t)len;
+                if (jlen == 0) {
+                    logBadFrame(buf, (size_t)len);
+                    xQueueSend(s_freeQ, &slot, 0);
+                    statInc(s_statDropped);
+                    continue;
+                }
 #if VIDEO_PROFILE
-            diagFrame(buf, (size_t)len, jlen);
+                diagFrame(buf, (size_t)len, jlen);
 #endif
+            } else {
+                const uint32_t tRecv = micros();
+                const FrameEoiResult eoi = readFrameUntilEoi(&reader, buf, cap, &jlen, deadline, profGen);
+                s_statRecvUs += (micros() - tRecv);
+
+                if (eoi != FrameEoiResult::Ok) {
+                    if (eoi == FrameEoiResult::BadJpeg) logBadFrame(buf, jlen);
+                    xQueueSend(s_freeQ, &slot, 0);
+                    statInc(s_statDropped);
+                    break;   // Ohne Content-Length bei Strukturfehler sauber neu verbinden
+                }
+                rawBytes = jlen;
+            }
 
             s_statDownloadUs += (micros() - t0);
-            s_statBytes      += (uint32_t)len;
+            s_statBytes      += (uint32_t)rawBytes;
             lastFrameMs = millis();
 
             FrameRef ref = { slot, (uint32_t)jlen };
@@ -994,10 +1345,11 @@ static void videoNetTask(void*) {
 
         http.end();
 
-        // Ein Wechsel zum Einzelabruf ist kein Verbindungsverlust: ohne Pause weiter.
-        if (s_running && s_fetchMode == VideoFetchMode::Stream) {
-            setStatus("Verbindung verloren - neuer Versuch...");
-            waitInterruptible(backoff);
+        // Ein Wechsel zum Einzelabruf oder Profilwechsel ist kein Verbindungsverlust.
+        if (s_running && s_profileGen == profGen &&
+            (!isBabyCam || s_fetchMode == VideoFetchMode::Stream)) {
+            setStatus(tr(StrId::VidConnLostRetry));
+            waitInterruptible(backoff, profGen);
         }
     }
 
@@ -1282,8 +1634,9 @@ static bool renderFrame(const DecodedFrame& f) {
         // Das Zeichnen ins Bild selbst braucht kein Display - es geht in den
         // PSRAM-Puffer. Also vor dem Lock, damit der kurz bleibt.
         if (showFps) {
+            const int shownCamBat = CameraProfiles_ActiveCaps().hasBattery ? camBatteryPercent : -1;
             VideoOverlay_Draw((uint16_t*)f.pixels, f.width, f.height,
-                              currentFps, camBatteryPercent, batteryPercent);
+                              currentFps, shownCamBat, batteryPercent);
         }
 
         const uint32_t tLock = micros();
@@ -1410,9 +1763,11 @@ static void videoDecodeTask(void*) {
             }
         }
 
-        // Overlay: gedrosselt dekodieren. Erst NACH dem Latenzmodus, damit
-        // das dekodierte Bild das neueste ist.
-        if (s_output == VideoOutput::Pip) {
+        // Overlay im Strom-Modus: gedrosselt dekodieren. Erst NACH dem
+        // Latenzmodus, damit das dekodierte Bild das neueste ist. Im
+        // Einzelabruf taktet bereits runSingleFrameSession() quellseitig -
+        // zweimaliges Drosseln wuerde die Bildrate bei Jitter halbieren.
+        if (s_output == VideoOutput::Pip && s_streamingPipThrottle) {
             const uint32_t nowMs = millis();
             if (nowMs - s_pipLastDecodeMs < s_pipIntervalMs) {
                 xQueueSend(s_freeQ, &ref.slot, 0);
@@ -1486,9 +1841,8 @@ static void videoDecodeTask(void*) {
         // --- Profilfenster ----------------------------------------------------
         const uint32_t elapsed = now - profStart;
         if (elapsed >= 5000) {
-            const uint32_t n = s_statFrames ? s_statFrames : 1;
-
 #if VIDEO_PROFILE
+            const uint32_t n = s_statFrames ? s_statFrames : 1;
             // Nur ausgeben, wenn wirklich ein USB-Host lauscht. Die HWCDC des
             // P4 loest beim Abziehen des Kabels mitten in einem Schreibvorgang
             // einen Store-Fehler in ihrem eigenen ISR aus (MTVAL 0x500D2000,
@@ -1503,7 +1857,7 @@ static void videoDecodeTask(void*) {
                           "%.0f KB/Bild = %.1f Mbit/s | verworfen %lu | Fehler %lu/%lu"
                           " | DMA2D-Rettungen %lu (max %lu Zyklen) | RSSI %d dBm\n",
                           (unsigned)frame.width, (unsigned)frame.height,
-                          (s_fetchMode == VideoFetchMode::SingleFrame) ? "einzeln" : "Strom",
+                          s_streamingPipThrottle ? "Strom" : "einzeln",
                           (unsigned long)profFrames, (unsigned long)elapsed, currentFps,
                           s_statDownloadUs / 1000.0f / n,
                           s_statDecodeUs   / 1000.0f / n,
@@ -1623,7 +1977,7 @@ void VideoLogic_Start() {
         return;
     }
 
-    if (xTaskCreatePinnedToCore(videoNetTask, "VideoNet", 8192, NULL, 5, &s_netTask, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(videoNetTask, "VideoNet", 12288, NULL, 5, &s_netTask, 0) != pdPASS) {
         Serial.println("[Video] FEHLER: Netzwerk-Task laesst sich nicht anlegen.");
         s_netTask = nullptr;
         // Der Decoder-Task beendet sich selbst, sobald er s_running == false sieht.
@@ -1700,6 +2054,17 @@ VideoFetchMode VideoLogic_GetFetchMode() {
     return s_fetchMode;
 }
 
+void VideoLogic_HoldFetch(uint32_t durationMs) {
+    if (durationMs == 0) return;
+    const uint32_t until = millis() + durationMs;
+    taskENTER_CRITICAL(&s_fetchHoldMux);
+    if (!s_fetchHoldActive || (int32_t)(until - s_fetchHoldUntilMs) > 0) {
+        s_fetchHoldUntilMs = until;
+        s_fetchHoldActive  = true;
+    }
+    taskEXIT_CRITICAL(&s_fetchHoldMux);
+}
+
 bool VideoLogic_SetTestPattern(bool on) {
     if (on == s_testPattern) return true;
     if (on) {
@@ -1731,4 +2096,18 @@ bool VideoLogic_GetTestPattern() {
 
 uint32_t VideoLogic_GetTestPatternFrames() {
     return s_testPattern ? s_testPatternFrames : 0;
+}
+
+void VideoLogic_OnProfileChanged() {
+    s_profileGen = s_profileGen + 1;
+}
+
+void VideoLogic_GetLastFrameSize(uint16_t* w, uint16_t* h) {
+    if (w) *w = s_hangLastW;
+    if (h) *h = s_hangLastH;
+}
+
+void VideoLogic_ResetLastFrameSize() {
+    s_hangLastW = 0;
+    s_hangLastH = 0;
 }

@@ -3,6 +3,7 @@
 // ==============================================================================
 
 #include "MapView.h"
+#include "I18n.h"
 #include "MapTileService.h"
 #include "MapTileConfig.h"
 #include <esp_heap_caps.h>
@@ -615,11 +616,11 @@ void MapView::updateStatus() {
 
     const char* text = nullptr;
     if (m_points.empty()) {
-        text = "Keine Position verfuegbar";
+        text = tr(StrId::MapNoPos);
     } else if (m_missingTiles > 0 && MapTileService_IsMemoryPaused()) {
-        text = "Karte pausiert - Speicher knapp";
+        text = tr(StrId::MapMemPaused);
     } else if (m_totalTiles > 0 && m_missingTiles == m_totalTiles) {
-        text = "Karte wird geladen ...";
+        text = tr(StrId::MapLoading);
     }
 
     if (text) {

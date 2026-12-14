@@ -1,4 +1,5 @@
 #include "ViewHomeAssistant.h"
+#include "I18n.h"
 #include "GuiManager.h"
 #include "SharedData.h"
 #include "ViewTopbar.h"
@@ -354,7 +355,7 @@ lv_obj_t* ViewHomeAssistant::build() {
     lv_obj_add_event_cb(btn_back, btn_back_event_cb, LV_EVENT_CLICKED, NULL);
     
     lv_obj_t * lbl_back = lv_label_create(btn_back); 
-    lv_label_set_text(lbl_back, LV_SYMBOL_LEFT " ZURUECK"); 
+    lv_label_set_text(lbl_back, (String(LV_SYMBOL_LEFT " ") + tr(StrId::Back)).c_str()); 
     lv_obj_center(lbl_back);
 
     btn_edit = lv_btn_create(screen);
@@ -366,7 +367,7 @@ lv_obj_t* ViewHomeAssistant::build() {
     lv_obj_set_style_shadow_width(btn_edit, 0, 0);
     
     label_edit = lv_label_create(btn_edit); 
-    lv_label_set_text(label_edit, LV_SYMBOL_EDIT " BEARBEITEN"); 
+    lv_label_set_text(label_edit, (String(LV_SYMBOL_EDIT " ") + tr(StrId::HaEditBtn)).c_str()); 
     lv_obj_center(label_edit);
 
     if (HaConfigLogic::dashboards.size() > 0) {

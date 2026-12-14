@@ -1,4 +1,5 @@
 #include "HaDialogEdit.h"
+#include "I18n.h"
 #include "HaTheme.h"
 #include "UiTheme.h"
 #include "ViewHomeAssistant.h"
@@ -173,8 +174,8 @@ void HaDialogEdit::showWidgetEditDialog(HAWidget* w) {
         tab->buildUI(t, w, kb);
     }
 
-    UIHelper::createButton(edit_panel, 180, 50, LV_ALIGN_BOTTOM_RIGHT, -20, -15, 0x27AE60, "Uebernehmen", btn_save_event_cb);
-    UIHelper::createButton(edit_panel, 180, 50, LV_ALIGN_BOTTOM_RIGHT, -220, -15, 0x555555, "Abbrechen", btn_cancel_event_cb);
+    UIHelper::createButton(edit_panel, 180, 50, LV_ALIGN_BOTTOM_RIGHT, -20, -15, 0x27AE60, tr(StrId::Apply), btn_save_event_cb);
+    UIHelper::createButton(edit_panel, 180, 50, LV_ALIGN_BOTTOM_RIGHT, -220, -15, 0x555555, tr(StrId::Cancel), btn_cancel_event_cb);
 }
 
 void HaDialogEdit::handleWidgetDeleteDrop(HAWidget* w) {
@@ -193,9 +194,9 @@ void HaDialogEdit::handleWidgetDeleteDrop(HAWidget* w) {
         lv_obj_set_size(panel, 500, 250); lv_obj_center(panel);
         UIHelper::themePanel(panel);
 
-        lv_obj_t* lbl_del = UIHelper::createLabel(panel, "Widget loeschen?", &lv_font_montserrat_24, LV_ALIGN_TOP_MID, 0, 30);
+        lv_obj_t* lbl_del = UIHelper::createLabel(panel, tr(StrId::HaDelWidgetTitle), &lv_font_montserrat_24, LV_ALIGN_TOP_MID, 0, 30);
         
-        UIHelper::createButton(panel, 200, 60, LV_ALIGN_BOTTOM_RIGHT, -20, -30, 0xAA0000, "Ja, loeschen", [](lv_event_t* e) {
+        UIHelper::createButton(panel, 200, 60, LV_ALIGN_BOTTOM_RIGHT, -20, -30, 0xAA0000, tr(StrId::YesDelete), [](lv_event_t* e) {
             HAWidget* wid = (HAWidget*)lv_event_get_user_data(e);
             // Ausblenden UND als geloescht markieren. Das Speichern erkennt
             // Loeschungen am Merker, nicht mehr am HIDDEN-Flag (das setzen
@@ -207,7 +208,7 @@ void HaDialogEdit::handleWidgetDeleteDrop(HAWidget* w) {
             resetState(); 
         }, w);
 
-        UIHelper::createButton(panel, 200, 60, LV_ALIGN_BOTTOM_LEFT, 20, -30, 0x333333, "Abbrechen", [](lv_event_t* e) { 
+        UIHelper::createButton(panel, 200, 60, LV_ALIGN_BOTTOM_LEFT, 20, -30, 0x333333, tr(StrId::Cancel), [](lv_event_t* e) { 
             if (overlay && lv_obj_is_valid(overlay)) {
                 lv_obj_del_async(overlay); 
             }

@@ -76,7 +76,7 @@ Die Ursache des Flackerns selbst ist in diesem Projekt nicht untersucht; es wird
 * `media/VideoFrameFetch`: der Abruf selbst (HTTP/1.0, `Connection: close`).
 * `VideoLogic`: `VideoLogic_SetFetchMode()`; der Netz-Task holt im Einzelabruf Bild um Bild über dieselben Slots und Warteschlangen wie beim Strom. Zeigt niemand ein Bild, wird nichts geholt.
 
-**Bedienung.** Einstellungen › System › Testwerkzeuge › „Bildabruf Kamera“ schaltet zwischen „Strom“ (Vorgabe) und „Einzelabruf“; gilt sofort, bis zum Neustart. Die Zeile `[VideoProf]` nennt den Abruf, die Bildrate, „Warten“ (Verbinden bis erstes Bildbyte), „Empfang“ (bis Endmarke) und „KB/Bild“ (alles, was je Bild vom Socket kam). Dafür steht `VIDEO_PROFILE` vorübergehend auf 1.
+**Bedienung.** Einstellungen › System › Testwerkzeuge › „Bildabruf Kamera“ schaltet zwischen „Einzelabruf“ (Vorgabe ab 14.12.2026) und „Strom“; gilt sofort, bis zum Neustart. Die Zeile `[VideoProf]` nennt (bei `VIDEO_PROFILE = 1`) den Abruf, die Bildrate, „Warten“ (Verbinden bis erstes Bildbyte), „Empfang“ (bis Endmarke) und „KB/Bild“ (alles, was je Bild vom Socket kam). Dafür stand `VIDEO_PROFILE` während der Messläufe vorübergehend auf 1 und ist im Dauerbetrieb wieder 0.
 
 **Messung (Daniel, 14.12.2026).** Baby-Ansicht im Vollbild mit Ton, fremdes WLAN (RSSI −36 bis −52 dBm), Mittelwerte je Bild als Median über die 5-s-Fenster von `[VideoProf]`:
 
@@ -99,7 +99,7 @@ Die Ursache des Flackerns selbst ist in diesem Projekt nicht untersucht; es wird
 * Bei unruhigem Bild wachsen die JPEGs (bis 58 KB), der Empfang steigt dann auf bis zu 116 ms und die Bildrate fällt auf 5 bis 10 fps – das kleine TCP-Fenster bleibt spürbar, sobald ein Bild groß wird.
 * 1280x720 im Strom wurde in diesem Lauf nicht gemessen.
 
-**Stand.** Vorgabe bleibt vorerst der Strom. Offen vor der Umstellung: Dauerlauf (bei 20 fps sind das rund 72000 kurze Verbindungen je Stunde zur Kamera-App), Drosselung des Abrufs auf die tatsächlich gebrauchte Bildrate (Overlay), danach Schalter und `VIDEO_PROFILE` aufräumen.
+**Stand (14.12.2026).** Im Dauerlauf (4 h 11 min, 315 328 Bilder) bestätigte sich die Leistung; beim Wechsel ins Overlay trat unter `/api-stream/v1/video` reproduzierbar ein Server-Fehler der BabyCam auf (Überlauf ihres 50-Thread-Pools `c0.a` → `cameraOff()` / `PAUSE`, HTTP 500). Seit 14.12.2026 nutzt der Einzelabruf im Standardbetrieb `/api-stream/v1/photo` (synchrones JPEG ohne Worker-Spawn in `c0.a`), regelt die Bildrate quellseitig (`s_pipIntervalMs` im Overlay, `max(33 ms, camSpeed * 10)` in der Baby-Ansicht) und pausiert vor Auflösungswechseln kurz (`VideoLogic_HoldFetch(800)`). Alle Modi, Übergänge (inkl. Quick Settings, Einstellungen und Overlay-Klick) sowie 5 Wechselzyklen (`Normal ↔ Vollbild ↔ Overlay`) liefen ohne `PAUSE`, HTTP 500 oder Decoderfehler; **`Einzelabruf` ist damit die Standard-Vorgabe** und `VIDEO_PROFILE` steht wieder auf `0`.
 
 ### Fernsteuerung über USB (`DiagRemote`, 13.12.2026)
 
@@ -148,7 +148,13 @@ Die Ursache des Flackerns selbst ist in diesem Projekt nicht untersucht; es wird
 
 **Voll-Build nach neuen Dateien.** PlatformIO löscht den Build-Ordner, sobald sich die Liste der Quelldateien in `src`, `include` oder `lib` ändert (Prüfsumme in `.pio/build/project.checksum`, `platformio/project/helpers.py`). Gemessen: nach neuen Dateien 288 und 336 s, ohne neue Dateien 30 bis 68 s. Ein Build-Cache (`build_cache_dir`) wäre die Abhilfe – noch nicht eingerichtet, Wirkung nicht gemessen.
 
+### Multi-Profil-Kameras & Laufzeit-Sprachumschaltung DE/EN (14.12.2026)
+
+* **Mehrsprachigkeit (`I18n` & Latin-1-Fonts):** Alle Oberflächen-Texte (Dashboard, QuickSettings, Einstellungen, Baby-Ansicht, Katze/Karte, HA-App, Diagnosewerkzeuge, Video-Statusmeldungen und Web-Setup `?lang=de|en`) liegen typgeprüft in Flash (`src/config/I18n.h/.cpp`, `static_assert` auf Tabellengröße). Die `lv_font_montserrat_*`-C-Dateien (`12..48`) wurden über `tools/generate_fonts.py` um ASCII + Latin-1 (`ä/ö/ü/ß`, `Ø`, usw.) + LVGL-Symbole erweitert; die Sprache schaltet unter *Einstellungen → Anzeige → Sprache* im laufenden Betrieb um (`lela_i18n` in NVS).
+* **MJPEG ohne `Content-Length` (`BufferedStreamReader`):** IP-Kameras/go2rtc senden Multipart-Parts oft ohne `Content-Length`. `VideoLogic` liest in diesem Fall über `readFrameUntilEoi()` bis zum JPEG-EOI (`FF D9` via `JpegEndFinder`) und schiebt eventuell hinter EOI mitgelesene Boundary-Bytes per `pushBack()` wieder in den `4096`-Byte-Lesevorrat zurück, sodass der anschließende `readFrameHeader()` kein `--boundary` verliert.
+* **Sofortiger Profilwechsel (`s_profileGen`):** Beim Umschalten von Kamera-/Tonprofilen erhöht `VideoLogic_OnProfileChanged()` einen Generationszähler, sodass `videoNetTask` jede Backoff-/Receive-Schleife sofort verlässt, die alte TCP-Verbindung schließt und das neue Profil samt gekoppelter Tonquelle unmittelbar startet.
+
 ### Kamera-Ansicht der BabyCam-App aus der Ferne starten (13.12.2026)
 
-Steht die Kamera-App nur im Hauptmenü, läuft dort statt des Kamera-Servers ein kleiner Server auf Port 8081; `/cgi/initServer` öffnet die Kamera-Ansicht (`baby_cam_api_RE/api_RE.md`, Abschnitt 13). `BabyCamApi` nutzt das: Scheitert die Anmeldung mit einem Verbindungsfehler, fragt der API-Task höchstens alle 10 s dort nach und meldet sich nach bestätigtem Start neu an. Gebaut, am Gerät noch nicht geprüft.
+Steht die Kamera-App nur im Hauptmenü, läuft dort statt des Kamera-Servers ein kleiner Server auf Port 8081; `/cgi/initServer` öffnet die Kamera-Ansicht (`baby_cam_api_RE/api_RE.md`, Abschnitt 13). `BabyCamApi` nutzt dafür einen zweistufigen Fernstart: Scheitert die Anmeldung auf Port 8080 mit einem Verbindungsfehler, fragt der API-Task auf Port 8081 nach; ist auch Port 8081 nicht erreichbar (App komplett aus), weckt er die Kamera-App über die Hilfsapp `BabyCamStarter` (`POST http://<streamIp>:<camStarterPort>/launch` mit Header `X-Token`, Standardport 8082) und startet anschließend über Port 8081 die Kamera-Ansicht. Port (`0` = aus) und Token liegen in `secrets.h` bzw. NVS (`camStPort`, `camStTok`) und sind am Gerät sowie im Web-Setup einstellbar. **Erprobung (14.12.2026, Tab5 ↔ Galaxy S8 / Android 9, BabyCam v2.56 beendet und Display aus):** Nach Wechsel in die Baby-Ansicht öffnete das Tab5 über Port 8082 die BabyCam-App (`02:18:56 | HTTP 192.168.10.140 -> OK`), startete die `ServerActivity` über Port 8081 und meldete sich direkt per `HTTP 200` auf Port 8080 an.
 

@@ -12,6 +12,10 @@ extern volatile bool isBabyApiActive;
 
 void BabyCamApi_Init();
 
+// Uebernimmt Port (0 = aus) und Token fuer den BabyCam-Starter thread-sicher
+// fuer den Hintergrundtask (aufrufen nach Aenderung in den Einstellungen).
+void BabyCamApi_SetStarterConfig(int port, const char* token);
+
 // Uebernimmt die zuletzt abgefragten Kameradaten (Status, Aufloesungen) in die
 // von der Oberflaeche gelesenen Strings. MUSS aus der Hauptschleife gerufen
 // werden - der Hintergrundtask darf diese String-Objekte nicht anfassen

@@ -1,4 +1,5 @@
 #include "ViewBootScreen.h"
+#include "I18n.h"
 #include "GuiManager.h"
 #include "ViewQuickSettings.h"
 #include "LVGL_Driver.h"
@@ -111,7 +112,7 @@ void ViewBootScreen::setBootState(BootState state, const char* extraInfo) {
         case BOOT_STATE_WIFI:
             target_pct = WIFI_PHASE_PCT;
             anim_time = WIFI_PHASE_MS;
-            txt = "Verbinde mit WLAN...";   // das Netz nennt setWifiAttempt
+            txt = tr(StrId::BootConnectingWifi);   // das Netz nennt setWifiAttempt
             break;
         case BOOT_STATE_DONE:
         case BOOT_STATE_FAILED:
@@ -121,8 +122,13 @@ void ViewBootScreen::setBootState(BootState state, const char* extraInfo) {
             anim_time = remaining * FINISH_MS_PER_PCT;
             if (anim_time < FINISH_MIN_MS) anim_time = FINISH_MIN_MS;
             path = lv_anim_path_ease_in_out;   // gleichmaessig anlaufen und ankommen
-            if (state == BOOT_STATE_DONE) txt = String("WLAN '") + extraInfo + "' verbunden. Starte Dashboard...";
-            else                          txt = extraInfo;
+            if (state == BOOT_STATE_DONE) {
+                char buf[160];
+                snprintf(buf, sizeof(buf), tr(StrId::BootWifiDoneFmt), extraInfo ? extraInfo : "");
+                txt = buf;
+            } else {
+                txt = extraInfo;
+            }
             // Die Entscheidung ist gefallen: Knoepfe weg.
             if (g_btn_bar) lv_obj_add_flag(g_btn_bar, LV_OBJ_FLAG_HIDDEN);
             break;
@@ -178,9 +184,9 @@ static void createBootButtons(lv_obj_t* screen) {
     lv_obj_set_style_pad_column(g_btn_bar, 20, 0);
     lv_obj_align(g_btn_bar, LV_ALIGN_BOTTOM_MID, 0, -22);
 
-    g_btn_next = createBootButton(g_btn_bar, "Naechstes Netz", BOOT_ACCENT,
+    g_btn_next = createBootButton(g_btn_bar, tr(StrId::BootNextNet), BOOT_ACCENT,
                                   [](lv_event_t*) { WifiConnect_BootSkip(); });
-    createBootButton(g_btn_bar, "Ohne WLAN starten", BOOT_MUTED,
+    createBootButton(g_btn_bar, tr(StrId::BootStartNoWifi), BOOT_MUTED,
                      [](lv_event_t*) { WifiConnect_BootAbort(); });
 
     // Erst zeigen, wenn die Startfolge laeuft (setWifiAttempt).
@@ -191,9 +197,9 @@ void ViewBootScreen::setWifiAttempt(const char* ssid, uint8_t attempt, uint8_t c
     if (!g_splash_bar || g_current_boot_state != BOOT_STATE_WIFI) return;
 
     if (splash_status_label) {
-        if (count > 1) lv_label_set_text_fmt(splash_status_label, "Verbinde mit WLAN '%s' (%u/%u)...",
+        if (count > 1) lv_label_set_text_fmt(splash_status_label, tr(StrId::BootConnectingSsidCountFmt),
                                              ssid, (unsigned)attempt, (unsigned)count);
-        else           lv_label_set_text_fmt(splash_status_label, "Verbinde mit WLAN '%s'...", ssid);
+        else           lv_label_set_text_fmt(splash_status_label, tr(StrId::BootConnectingSsidFmt), ssid);
     }
 
     if (g_btn_bar) {
@@ -237,7 +243,7 @@ void ViewBootScreen::show() {
     splash_status_label = lv_label_create(splash_screen);
     lv_obj_set_style_text_font(splash_status_label, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(splash_status_label, lv_color_hex(0xAAAAAA), 0);
-    lv_label_set_text(splash_status_label, "Initialisiere Hardware...");
+    lv_label_set_text(splash_status_label, tr(StrId::BootInitHw));
     lv_obj_align(splash_status_label, LV_ALIGN_CENTER, 0, 60);
 
     lv_obj_t * splash_mat = lv_obj_create(splash_screen); 

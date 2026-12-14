@@ -46,4 +46,7 @@ public:
 
     // Lage und Groesse auf den Ausgangszustand (klein, unten rechts).
     static void resetLayout();
+
+    // Status-Texte nach Sprachwechsel neu aufbauen lassen.
+    static void refreshLanguage();
 };

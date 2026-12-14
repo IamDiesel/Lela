@@ -1,4 +1,5 @@
 #include "HaDialogMap.h"
+#include "I18n.h"
 #include "HAMapWidget.h"
 #include "ViewHomeAssistant.h"
 #include "UIHelper.h"
@@ -80,17 +81,17 @@ static String formatAge(uint32_t ts) {
     if (ts == 0 || now < (time_t)ts) return "";
     const uint32_t s = (uint32_t)(now - ts);
     char buf[24];
-    if (s < 60)         snprintf(buf, sizeof(buf), "vor %u s", (unsigned)s);
-    else if (s < 3600)  snprintf(buf, sizeof(buf), "vor %u min", (unsigned)(s / 60));
-    else if (s < 86400) snprintf(buf, sizeof(buf), "vor %u h", (unsigned)(s / 3600));
-    else                snprintf(buf, sizeof(buf), "vor %u Tagen", (unsigned)(s / 86400));
+    if (s < 60)         snprintf(buf, sizeof(buf), tr(StrId::HaMapAgoSecFmt), (unsigned)s);
+    else if (s < 3600)  snprintf(buf, sizeof(buf), tr(StrId::HaMapAgoMinFmt), (unsigned)(s / 60));
+    else if (s < 86400) snprintf(buf, sizeof(buf), tr(StrId::HaMapAgoHourFmt), (unsigned)(s / 3600));
+    else                snprintf(buf, sizeof(buf), tr(StrId::HaMapAgoDayFmt), (unsigned)(s / 86400));
     return String(buf);
 }
 
 // Zustand eines Trackers lesbar: home/not_home wie in HA.
 static String describeState(const String& state) {
-    if (state == "home")     return "Zuhause";
-    if (state == "not_home") return "Unterwegs";
+    if (state == "home")     return tr(StrId::HaMapStateHome);
+    if (state == "not_home") return tr(StrId::HaMapStateAway);
     return state;
 }
 
@@ -103,19 +104,32 @@ static void showInfo(const MapViewPoint* p) {
     }
 
     String text = p->label;
+    char buf[48];
     if (p->isZone) {
-        if (p->radiusM > 0) text += "\nZone, Radius " + String((int)lroundf(p->radiusM)) + " m";
+        if (p->radiusM > 0) {
+            snprintf(buf, sizeof(buf), tr(StrId::HaMapZoneRadFmt), (int)lroundf(p->radiusM));
+            text += String("\n") + buf;
+        }
     } else {
         const String state = HaWebsocketLogic_GetState(p->id);
         if (state.length()) text += "\n" + describeState(state);
         const String age = formatAge(p->lastSeen);
         if (p->stale) {
             // Genauigkeit gilt fuer eine alte Position nicht mehr.
-            text += "\nKeine aktuelle Position";
-            if (age.length()) text += "\nZuletzt gesehen " + age;
+            text += String("\n") + tr(StrId::HaMapNoPos);
+            if (age.length()) {
+                snprintf(buf, sizeof(buf), tr(StrId::HaMapLastSeenFmt), age.c_str());
+                text += String("\n") + buf;
+            }
         } else {
-            if (p->radiusM > 0) text += "\nGenauigkeit " + String((int)lroundf(p->radiusM)) + " m";
-            if (age.length()) text += "\nAktualisiert " + age;
+            if (p->radiusM > 0) {
+                snprintf(buf, sizeof(buf), tr(StrId::HaMapAccuracyFmt), (int)lroundf(p->radiusM));
+                text += String("\n") + buf;
+            }
+            if (age.length()) {
+                snprintf(buf, sizeof(buf), tr(StrId::HaMapUpdatedFmt), age.c_str());
+                text += String("\n") + buf;
+            }
         }
     }
     lv_label_set_text(s_info, text.c_str());
@@ -215,7 +229,7 @@ static void createJumpList(lv_obj_t* parent, lv_coord_t y) {
 
     lv_obj_t* dd = lv_dropdown_create(parent);
     lv_dropdown_set_options(dd, options.c_str());
-    lv_dropdown_set_text(dd, LV_SYMBOL_GPS "  Springe zu ...");   // feste Beschriftung
+    lv_dropdown_set_text(dd, (String(LV_SYMBOL_GPS "  ") + tr(StrId::HaMapJumpTo)).c_str());   // feste Beschriftung
     lv_dropdown_set_selected_highlight(dd, false);
     lv_obj_set_size(dd, 340, 56);
     lv_obj_align(dd, LV_ALIGN_TOP_LEFT, 20, y);
@@ -393,7 +407,7 @@ void HaDialogMap::show(HAMapWidget* w) {
     lv_label_set_text(s_zoomLbl, "");
 
     s_hint = lv_label_create(s_area);
-    lv_label_set_text(s_hint, LV_SYMBOL_LEFT LV_SYMBOL_UP LV_SYMBOL_DOWN LV_SYMBOL_RIGHT "  Loslassen zum Verschieben");
+    lv_label_set_text(s_hint, (String(LV_SYMBOL_LEFT LV_SYMBOL_UP LV_SYMBOL_DOWN LV_SYMBOL_RIGHT "  ") + tr(StrId::HaMapDragHint)).c_str());
     lv_obj_set_style_text_font(s_hint, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(s_hint, lv_color_white(), 0);
     lv_obj_set_style_bg_color(s_hint, lv_color_black(), 0);

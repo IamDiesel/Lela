@@ -1,4 +1,5 @@
 #include "HaDialogMedia.h"
+#include "I18n.h"
 #include "HaTheme.h"
 #include "UiSound.h"
 #include "UiTheme.h"
@@ -60,7 +61,7 @@ static void buildBrowserList() {
     lv_obj_clear_flag(row_back, LV_OBJ_FLAG_SCROLLABLE);
     
     lv_obj_t* lbl_back = lv_label_create(row_back);
-    lv_label_set_text(lbl_back, LV_SYMBOL_HOME " Hauptverzeichnis (Root)");
+    lv_label_set_text(lbl_back, (String(LV_SYMBOL_HOME " ") + tr(StrId::HaMediaRoot)).c_str());
     lv_obj_set_style_text_font(lbl_back, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(lbl_back, lv_color_white(), 0);
     lv_obj_center(lbl_back);
@@ -203,7 +204,7 @@ static void showBrowserOverlay() {
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_GESTURE_BUBBLE);
     
     lv_obj_t* lbl_title = lv_label_create(panel);
-    lv_label_set_text(lbl_title, "Medien Browser");
+    lv_label_set_text(lbl_title, tr(StrId::HaMediaBrowserTitle));
     lv_obj_set_style_text_font(lbl_title, &lv_font_montserrat_28, 0);
     lv_obj_align(lbl_title, LV_ALIGN_TOP_MID, 0, 10);
 
@@ -224,7 +225,7 @@ static void showBrowserOverlay() {
     lv_obj_align(browser_spinner, LV_ALIGN_CENTER, 0, 0);
 
     browser_lbl_error = lv_label_create(panel);
-    lv_label_set_text(browser_lbl_error, "Keine Medien verfuegbar.");
+    lv_label_set_text(browser_lbl_error, tr(StrId::HaMediaNone));
     lv_obj_set_style_text_color(browser_lbl_error, lv_color_hex(HaTheme::themed(0xE74C3C)), 0);
     lv_obj_align(browser_lbl_error, LV_ALIGN_TOP_MID, 0, 55);   // ueber der Liste
     lv_obj_add_flag(browser_lbl_error, LV_OBJ_FLAG_HIDDEN);
@@ -254,8 +255,8 @@ void HaDialogMedia::showMediaControlDialog(HAWidget* w) {
     std::vector<String> sources = HaWebsocketLogic_GetMediaSourceList(cur_media_entity);
     String current_source = HaWebsocketLogic_GetMediaSource(cur_media_entity);
     
-    if (title.length() == 0) title = "Kein Titel aktiv";
-    if (artist.length() == 0) artist = "Unbekannt";
+    if (title.length() == 0) title = tr(StrId::HaMediaNoTitle);
+    if (artist.length() == 0) artist = tr(StrId::Unknown);
     if (vol < 0) vol = 0.5f; 
 
     media_control_overlay = UIHelper::createModalOverlay(ViewHomeAssistant::screen, 180, &media_control_overlay);
@@ -416,7 +417,7 @@ void HaDialogMedia::showMediaControlDialog(HAWidget* w) {
     lv_obj_align(btn_browse, LV_ALIGN_TOP_MID, 0, y_offset);
     lv_obj_set_style_bg_color(btn_browse, lv_color_hex(0x2980B9), 0);
     lv_obj_t* lbl_browse = lv_label_create(btn_browse);
-    lv_label_set_text(lbl_browse, LV_SYMBOL_DIRECTORY " Medien durchsuchen");
+    lv_label_set_text(lbl_browse, (String(LV_SYMBOL_DIRECTORY " ") + tr(StrId::HaMediaBrowseBtn)).c_str());
     lv_obj_set_style_text_font(lbl_browse, &lv_font_montserrat_20, 0);
     lv_obj_center(lbl_browse);
     lv_obj_add_event_cb(btn_browse, [](lv_event_t* e) {
@@ -427,7 +428,7 @@ void HaDialogMedia::showMediaControlDialog(HAWidget* w) {
     y_offset += 75;
 
     lv_obj_t* lbl_vol = lv_label_create(panel);
-    lv_label_set_text(lbl_vol, "Lautstaerke");
+    lv_label_set_text(lbl_vol, tr(StrId::HaMediaVolume));
     lv_obj_set_style_text_color(lbl_vol, UiTheme::c().muted, 0);
     lv_obj_align(lbl_vol, LV_ALIGN_TOP_MID, 0, y_offset);
 

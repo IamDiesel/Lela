@@ -1,4 +1,5 @@
 #include "EditTabLayout.h"
+#include "I18n.h"
 #include "UIHelper.h"
 
 int EditTabLayout::idxToAlign(int idx) {
@@ -20,13 +21,13 @@ void EditTabLayout::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
     current_widget = w;
     int y = 15;
     
-    UIHelper::createButton(parent, 150, 40, LV_ALIGN_TOP_LEFT, 10, y, 0x2980B9, "Nach vorne", [](lv_event_t* e){ 
+    UIHelper::createButton(parent, 150, 40, LV_ALIGN_TOP_LEFT, 10, y, 0x2980B9, tr(StrId::HaLayoutFront), [](lv_event_t* e){ 
         EditTabLayout* tab = (EditTabLayout*)lv_event_get_user_data(e);
         if(tab->current_widget && tab->current_widget->container && lv_obj_is_valid(tab->current_widget->container)) 
             lv_obj_move_foreground(tab->current_widget->container); 
     }, this);
     
-    UIHelper::createButton(parent, 150, 40, LV_ALIGN_TOP_LEFT, 170, y, 0x8E44AD, "Nach hinten", [](lv_event_t* e){ 
+    UIHelper::createButton(parent, 150, 40, LV_ALIGN_TOP_LEFT, 170, y, 0x8E44AD, tr(StrId::HaLayoutBack), [](lv_event_t* e){ 
         EditTabLayout* tab = (EditTabLayout*)lv_event_get_user_data(e);
         if(tab->current_widget && tab->current_widget->container && lv_obj_is_valid(tab->current_widget->container)) 
             lv_obj_move_background(tab->current_widget->container); 
@@ -56,32 +57,32 @@ void EditTabLayout::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
     };
 
     y += 60;
-    UIHelper::createLabel(parent, "Icon:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, y+10);
-    dd_icon_pos = UIHelper::createDropdown(parent, 140, 40, LV_ALIGN_TOP_LEFT, 80, y, "Oben\nMitte\nUnten\nLinks\nRechts", alignToIdx(w->getIconAlign()));
+    UIHelper::createLabel(parent, tr(StrId::HaLayoutIcon), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, y+10);
+    dd_icon_pos = UIHelper::createDropdown(parent, 140, 40, LV_ALIGN_TOP_LEFT, 80, y, tr(StrId::HaLayoutAlignOpts), alignToIdx(w->getIconAlign()));
     lv_obj_add_event_cb(dd_icon_pos, layout_change_cb, LV_EVENT_VALUE_CHANGED, this);
     
-    UIHelper::createLabel(parent, "Abstand:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 240, y+10);
+    UIHelper::createLabel(parent, tr(StrId::HaLayoutDist), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 240, y+10);
     slider_icon_margin = UIHelper::createSlider(parent, 300, 20, LV_ALIGN_TOP_LEFT, 350, y+10, -50, 100, w->getIconMargin());
     lv_obj_add_event_cb(slider_icon_margin, layout_change_cb, LV_EVENT_VALUE_CHANGED, this);
     lbl_i_m_val = UIHelper::createLabel(parent, (String(w->getIconMargin()) + " px").c_str(), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 680, y+10);
 
     y += 60;
-    UIHelper::createLabel(parent, "Text:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, y+10);
-    dd_text_pos = UIHelper::createDropdown(parent, 140, 40, LV_ALIGN_TOP_LEFT, 80, y, "Oben\nMitte\nUnten\nLinks\nRechts", alignToIdx(w->getTextAlign()));
+    UIHelper::createLabel(parent, tr(StrId::HaLayoutText), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, y+10);
+    dd_text_pos = UIHelper::createDropdown(parent, 140, 40, LV_ALIGN_TOP_LEFT, 80, y, tr(StrId::HaLayoutAlignOpts), alignToIdx(w->getTextAlign()));
     lv_obj_add_event_cb(dd_text_pos, layout_change_cb, LV_EVENT_VALUE_CHANGED, this);
     
-    UIHelper::createLabel(parent, "Abstand:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 240, y+10);
+    UIHelper::createLabel(parent, tr(StrId::HaLayoutDist), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 240, y+10);
     slider_text_margin = UIHelper::createSlider(parent, 300, 20, LV_ALIGN_TOP_LEFT, 350, y+10, -50, 100, w->getTextMargin());
     lv_obj_add_event_cb(slider_text_margin, layout_change_cb, LV_EVENT_VALUE_CHANGED, this);
     lbl_t_m_val = UIHelper::createLabel(parent, (String(w->getTextMargin()) + " px").c_str(), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 680, y+10);
 
     y += 60;
     if (w->getKind() == HaWidgetKind::Sensor) {
-        UIHelper::createLabel(parent, "Wert:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, y+10);
-        dd_state_pos = UIHelper::createDropdown(parent, 140, 40, LV_ALIGN_TOP_LEFT, 80, y, "Oben\nMitte\nUnten\nLinks\nRechts", alignToIdx(w->getStateAlign()));
+        UIHelper::createLabel(parent, tr(StrId::HaLayoutState), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, y+10);
+        dd_state_pos = UIHelper::createDropdown(parent, 140, 40, LV_ALIGN_TOP_LEFT, 80, y, tr(StrId::HaLayoutAlignOpts), alignToIdx(w->getStateAlign()));
         lv_obj_add_event_cb(dd_state_pos, layout_change_cb, LV_EVENT_VALUE_CHANGED, this);
         
-        UIHelper::createLabel(parent, "Abstand:", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 240, y+10);
+        UIHelper::createLabel(parent, tr(StrId::HaLayoutDist), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 240, y+10);
         slider_state_margin = UIHelper::createSlider(parent, 300, 20, LV_ALIGN_TOP_LEFT, 350, y+10, -50, 100, w->getStateMargin());
         lv_obj_add_event_cb(slider_state_margin, layout_change_cb, LV_EVENT_VALUE_CHANGED, this);
         lbl_s_m_val = UIHelper::createLabel(parent, (String(w->getStateMargin()) + " px").c_str(), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 680, y+10);
@@ -89,7 +90,7 @@ void EditTabLayout::buildUI(lv_obj_t* parent, HAWidget* w, lv_obj_t* keyboard) {
         dd_state_pos = nullptr; slider_state_margin = nullptr; lbl_s_m_val = nullptr;
     }
 
-    cb_snap = UIHelper::createCheckbox(parent, "Am Raster einrasten (Snap 10px)", &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, y+60, w->getSnapToGrid());
+    cb_snap = UIHelper::createCheckbox(parent, tr(StrId::HaLayoutSnap), &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 10, y+60, w->getSnapToGrid());
 }
 
 void EditTabLayout::saveConfig(HAWidget* w) {

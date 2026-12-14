@@ -100,6 +100,7 @@ const char* BabyService_Describe();
 // wirkt sofort: Ein laufender Videoempfang wird neu aufgebaut, die Aufloesung
 // mit der neuen Kamera neu abgeglichen. Nur aus dem loopTask.
 void   BabyService_SetCameraIp(const String& ip);
+void   BabyService_OnProfileChanged();
 
 // Aufloesung fuer die Baby-Ansicht, Format "BxH". Wird gespeichert.
 void   BabyService_SetBabyResolution(const String& res);

@@ -1,10 +1,12 @@
 #include "ViewBaby.h"
+#include "I18n.h"
 #include "GuiManager.h"
 #include "SharedData.h"
 #include "SystemLogic.h" 
 #include "AudioStreamLogic.h"
 #include "BabyCamApi.h"
 #include "BabyService.h"
+#include "CameraProfiles.h"
 #include "ViewTopbar.h"
 #include "ViewBabySettings.h"
 #include "UiTheme.h"      // Rollenfarben (Hell/Dunkel)
@@ -31,6 +33,9 @@ static lv_obj_t * lbl_mute = nullptr;
 static lv_obj_t * btn_settings = nullptr;
 static lv_obj_t * lbl_cam_bat_main = nullptr;
 static lv_obj_t * lbl_cam_bat_fs = nullptr;
+static lv_obj_t * btn_profile = nullptr;
+static lv_obj_t * lbl_profile = nullptr;
+static lv_obj_t * profile_overlay = nullptr;
 
 // Zuletzt gesetzte Farbe des Alarmknopfs (0xRRGGBB); ungueltig = 0xFFFFFFFF,
 // damit der erste Durchlauf immer zeichnet.
@@ -50,6 +55,7 @@ static void view_baby_del_cb(lv_event_t * e) {
     lbl_fs = nullptr; lbl_fps = nullptr; fs_black_overlay = nullptr; btn_ptt = nullptr;
     btn_mute = nullptr; lbl_mute = nullptr; btn_settings = nullptr;
     lbl_cam_bat_main = nullptr; lbl_cam_bat_fs = nullptr;
+    btn_profile = nullptr; lbl_profile = nullptr; profile_overlay = nullptr;
 }
 
 // Knopf und Symbol folgen dem Modus des BabyService, siehe syncModeControls().
@@ -115,10 +121,10 @@ static void cam_image_event_cb(lv_event_t * e) {
         // beides. Den Ton allein schaltet der Audio-Knopf.
         if (!BabyMode_HasVideo(BabyService_GetMode())) {
             BabyService_SetMode(BabyMode::VideoAudio);
-            ViewBaby_SetStatus("Verbinde...");
+            ViewBaby_SetStatus(tr(StrId::VidConnecting));
         } else {
             BabyService_SetMode(BabyMode::Off);
-            ViewBaby_SetStatus("Pausiert");
+            ViewBaby_SetStatus(tr(StrId::BabyPaused));
         }
     } 
 }
@@ -134,13 +140,13 @@ static void btn_ptt_event_cb(lv_event_t * e) {
 #endif
         playToneI2S(800, 100, true); 
         lv_obj_set_style_bg_color(btn_ptt, lv_color_hex(0x00FF00), 0);
-        lv_label_set_text(lv_obj_get_child(btn_ptt, 0), LV_SYMBOL_AUDIO " TALK");
+        lv_label_set_text(lv_obj_get_child(btn_ptt, 0), (String(LV_SYMBOL_AUDIO " ") + tr(StrId::BabyPttTalk)).c_str());
         pttSwipeLock = true; 
         AudioStreamLogic_StartPTT();
     }
     else if(code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
         lv_obj_set_style_bg_color(btn_ptt, lv_color_hex(0x4FA5D6), 0);
-        lv_label_set_text(lv_obj_get_child(btn_ptt, 0), LV_SYMBOL_MUTE " PTT");
+        lv_label_set_text(lv_obj_get_child(btn_ptt, 0), (String(LV_SYMBOL_MUTE " ") + tr(StrId::BabyPttReady)).c_str());
         AudioStreamLogic_StopPTT();
         pttSwipeLock = false; 
     }
@@ -190,7 +196,7 @@ void ViewBaby_SetImage(const void* src) {
             // Dekodieren). Bleibt als Anzeige, falls sich das je aendert; der
             // Stream laeuft weiter - ein einzelnes kaputtes Bild ist kein
             // Grund, den Modus zu wechseln.
-            ViewBaby_SetStatus("Fehler: Bildmasse 0x0");
+            ViewBaby_SetStatus(tr(StrId::BabySizeZeroErr));
         }
     }
 }
@@ -213,11 +219,15 @@ void ViewBaby_SetStatus(const char* text) {
     setStatusLabel(text);
 }
 
+static void setStatusLabel(const char* text);
+static void updateProfileButton();
+
 // Gleicht Abspielsymbol und Audio-Knopf mit dem Modus des BabyService ab.
 // Der Modus kann sich ausserhalb dieser Ansicht aendern (QuickSettings, MQTT,
 // Alarm); deshalb wird er hier gelesen statt im Klick-Callback gesetzt.
 static void syncModeControls() {
     const BabyMode m = BabyService_GetMode();
+    const CameraCapabilities caps = CameraProfiles_ActiveCaps();
 
     if (lbl_play_icon) {
         const bool iconHidden = lv_obj_has_flag(lbl_play_icon, LV_OBJ_FLAG_HIDDEN);
@@ -228,17 +238,150 @@ static void syncModeControls() {
     }
 
     if (btn_audio && lbl_audio) {
-        const bool checked = lv_obj_has_state(btn_audio, LV_STATE_CHECKED);
-        if (BabyMode_HasAudio(m) != checked) {
-            if (BabyMode_HasAudio(m)) {
-                lv_obj_add_state(btn_audio, LV_STATE_CHECKED);
-                lv_label_set_text(lbl_audio, LV_SYMBOL_VOLUME_MAX);
-            } else {
-                lv_obj_clear_state(btn_audio, LV_STATE_CHECKED);
-                lv_label_set_text(lbl_audio, LV_SYMBOL_MUTE);
+        if (!caps.hasAudio) {
+            lv_obj_add_flag(btn_audio, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_clear_flag(btn_audio, LV_OBJ_FLAG_HIDDEN);
+            const bool checked = lv_obj_has_state(btn_audio, LV_STATE_CHECKED);
+            if (BabyMode_HasAudio(m) != checked) {
+                if (BabyMode_HasAudio(m)) {
+                    lv_obj_add_state(btn_audio, LV_STATE_CHECKED);
+                    lv_label_set_text(lbl_audio, LV_SYMBOL_VOLUME_MAX);
+                } else {
+                    lv_obj_clear_state(btn_audio, LV_STATE_CHECKED);
+                    lv_label_set_text(lbl_audio, LV_SYMBOL_MUTE);
+                }
             }
         }
     }
+
+    if (btn_ptt) {
+        if (caps.hasPtt) lv_obj_clear_flag(btn_ptt, LV_OBJ_FLAG_HIDDEN);
+        else             lv_obj_add_flag(btn_ptt, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static const char* profileTypeTag(CameraType t) {
+    switch (t) {
+        case CameraType::BabyCam:      return tr(StrId::BabyProfTypeBabyCam);
+        case CameraType::HttpMjpeg:    return tr(StrId::BabyProfTypeMjpeg);
+        case CameraType::HttpSnapshot: return tr(StrId::BabyProfTypeSnapshot);
+    }
+    return "";
+}
+
+static void updateProfileButton() {
+    if (!lbl_profile) return;
+    CameraProfile prof = {};
+    CameraProfiles_GetActiveCopy(&prof);
+    lv_label_set_text(lbl_profile, (String(LV_SYMBOL_VIDEO " ") + prof.name).c_str());
+}
+
+static void closeProfileModal() {
+    if (profile_overlay) {
+        lv_obj_del_async(profile_overlay);
+        profile_overlay = nullptr;
+    }
+}
+
+static void openProfileModal() {
+    closeProfileModal();
+    lv_obj_t* scr = lv_scr_act();
+    if (!scr) return;
+    const UiColors& c = UiTheme::c();
+
+    profile_overlay = lv_obj_create(scr);
+    lv_obj_set_size(profile_overlay, 1280, 720);
+    lv_obj_center(profile_overlay);
+    lv_obj_set_style_bg_color(profile_overlay, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(profile_overlay, 170, 0);
+    lv_obj_set_style_border_width(profile_overlay, 0, 0);
+    lv_obj_clear_flag(profile_overlay, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(profile_overlay, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(profile_overlay, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(profile_overlay, [](lv_event_t* e) {
+        if (lv_event_get_target(e) == profile_overlay) {
+            playToneI2S(600, 80, true);
+            closeProfileModal();
+        }
+    }, LV_EVENT_CLICKED, nullptr);
+
+    lv_obj_t* panel = lv_obj_create(profile_overlay);
+    lv_obj_set_size(panel, 620, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_height(panel, 620, 0);
+    lv_obj_center(panel);
+    lv_obj_set_style_bg_color(panel, c.surface, 0);
+    lv_obj_set_style_border_color(panel, c.divider, 0);
+    lv_obj_set_style_border_width(panel, 1, 0);
+    lv_obj_set_style_radius(panel, 24, 0);
+    lv_obj_set_style_pad_all(panel, 24, 0);
+    lv_obj_set_style_pad_row(panel, 12, 0);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scroll_dir(panel, LV_DIR_VER);
+    lv_obj_clear_flag(panel, LV_OBJ_FLAG_GESTURE_BUBBLE);
+
+    lv_obj_t* title = lv_label_create(panel);
+    lv_label_set_text(title, tr(StrId::BabyProfilesTitle));
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(title, c.text, 0);
+
+    lv_obj_t* sub = lv_label_create(panel);
+    lv_label_set_text(sub, tr(StrId::BabyProfilesSub));
+    lv_obj_set_style_text_font(sub, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(sub, c.muted, 0);
+
+    const uint8_t count = CameraProfiles_Count();
+    const uint8_t active = CameraProfiles_GetActiveIndex();
+    for (uint8_t i = 0; i < count; i++) {
+        CameraProfile p = {};
+        if (!CameraProfiles_GetCopy(i, &p)) continue;
+        const bool isAct = (i == active);
+
+        lv_obj_t* item = lv_btn_create(panel);
+        lv_obj_set_size(item, lv_pct(100), 64);
+        lv_obj_set_style_radius(item, 14, 0);
+        lv_obj_set_style_shadow_width(item, 0, 0);
+        lv_obj_set_style_bg_color(item, isAct ? c.primary : c.surface2, 0);
+        lv_obj_set_style_text_color(item, isAct ? c.onPrimary : c.text, 0);
+        lv_obj_set_flex_flow(item, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(item, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_hor(item, 18, 0);
+        lv_obj_add_event_cb(item, [](lv_event_t* e) {
+            const uint8_t sel = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
+            playToneI2S(800, 100, true);
+            CameraProfiles_SetActive(sel);
+            BabyService_OnProfileChanged();
+            closeProfileModal();
+            updateProfileButton();
+            syncModeControls();
+            if (BabyMode_HasVideo(BabyService_GetMode())) {
+                setStatusLabel(tr(StrId::VidConnecting));
+            }
+        }, LV_EVENT_CLICKED, (void*)(uintptr_t)i);
+
+        lv_obj_t* ln = lv_label_create(item);
+        lv_label_set_text(ln, p.name);
+        lv_obj_set_style_text_font(ln, &lv_font_montserrat_20, 0);
+
+        lv_obj_t* lt = lv_label_create(item);
+        lv_label_set_text(lt, profileTypeTag(p.type));
+        lv_obj_set_style_text_font(lt, &lv_font_montserrat_14, 0);
+        if (!isAct) lv_obj_set_style_text_color(lt, c.muted, 0);
+    }
+
+    lv_obj_t* closeBtn = lv_btn_create(panel);
+    lv_obj_set_size(closeBtn, lv_pct(100), 54);
+    lv_obj_set_style_radius(closeBtn, 14, 0);
+    lv_obj_set_style_shadow_width(closeBtn, 0, 0);
+    lv_obj_set_style_bg_color(closeBtn, c.surface2, 0);
+    lv_obj_set_style_text_color(closeBtn, c.text, 0);
+    lv_obj_add_event_cb(closeBtn, [](lv_event_t*) {
+        playToneI2S(600, 80, true);
+        closeProfileModal();
+    }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t* lc = lv_label_create(closeBtn);
+    lv_label_set_text(lc, tr(StrId::Close));
+    lv_obj_center(lc);
 }
 
 lv_obj_t* ViewBaby::build() {
@@ -348,6 +491,27 @@ lv_obj_t* ViewBaby::build() {
     lv_label_set_text(lbl_set, LV_SYMBOL_SETTINGS); 
     lv_obj_center(lbl_set);
 
+    btn_profile = lv_btn_create(scr);
+    lv_obj_set_size(btn_profile, 112, 54);
+    lv_obj_align(btn_profile, LV_ALIGN_TOP_LEFT, 10, 90);
+    lv_obj_set_style_bg_color(btn_profile, c.surface2, 0);
+    lv_obj_set_style_text_color(btn_profile, c.text, 0);
+    lv_obj_set_style_shadow_width(btn_profile, 0, 0);
+    lv_obj_set_style_radius(btn_profile, 22, 0);
+    lv_obj_set_style_pad_hor(btn_profile, 8, 0);
+    lv_obj_clear_flag(btn_profile, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(btn_profile, [](lv_event_t*) {
+        playToneI2S(800, 80, true);
+        openProfileModal();
+    }, LV_EVENT_CLICKED, nullptr);
+    lbl_profile = lv_label_create(btn_profile);
+    lv_obj_set_width(lbl_profile, 96);
+    lv_label_set_long_mode(lbl_profile, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(lbl_profile, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_align(lbl_profile, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(lbl_profile);
+    updateProfileButton();
+
     btn_ptt = lv_btn_create(scr);
     lv_obj_set_size(btn_ptt, 180, 80); 
     lv_obj_align(btn_ptt, LV_ALIGN_BOTTOM_MID, -100, -20); 
@@ -356,7 +520,7 @@ lv_obj_t* ViewBaby::build() {
     lv_obj_clear_flag(btn_ptt, LV_OBJ_FLAG_GESTURE_BUBBLE); 
     lv_obj_add_event_cb(btn_ptt, btn_ptt_event_cb, LV_EVENT_ALL, NULL);
     lv_obj_t * lbl_ptt = lv_label_create(btn_ptt);
-    lv_label_set_text(lbl_ptt, LV_SYMBOL_MUTE " PTT");
+    lv_label_set_text(lbl_ptt, (String(LV_SYMBOL_MUTE " ") + tr(StrId::BabyPttReady)).c_str());
     lv_obj_set_style_text_font(lbl_ptt, &lv_font_montserrat_20, 0);
     lv_obj_center(lbl_ptt);
     // Gegensprechen gibt es nur mit der BabyCam als Tonquelle (Rueckkanal UDP).
@@ -370,7 +534,7 @@ lv_obj_t* ViewBaby::build() {
     lv_obj_clear_flag(btn_mute, LV_OBJ_FLAG_GESTURE_BUBBLE); 
     lv_obj_add_event_cb(btn_mute, btn_mute_event_cb, LV_EVENT_CLICKED, NULL);
     lbl_mute = lv_label_create(btn_mute);
-    lv_label_set_text(lbl_mute, "LADE...");
+    lv_label_set_text(lbl_mute, tr(StrId::LoadingDots));
     lv_obj_set_style_text_font(lbl_mute, &lv_font_montserrat_20, 0);
     lv_obj_center(lbl_mute);
 
@@ -403,7 +567,7 @@ lv_obj_t* ViewBaby::build() {
     // Bewusst nicht ViewBaby_SetStatus(): waehrend build() ist die Ansicht
     // noch nicht als aktueller Bildschirm eingetragen.
     syncModeControls();
-    if (BabyMode_HasVideo(BabyService_GetMode())) setStatusLabel("Verbinde...");
+    if (BabyMode_HasVideo(BabyService_GetMode())) setStatusLabel(tr(StrId::VidConnecting));
 
     return scr;
 }
@@ -435,7 +599,15 @@ void ViewBaby::update() {
         lv_obj_add_flag(lbl_fps, LV_OBJ_FLAG_HIDDEN);
     }
 
-    if (lbl_cam_bat_main) lv_label_set_text_fmt(lbl_cam_bat_main, LV_SYMBOL_BATTERY_FULL " %d%%", camBatteryPercent);
+    if (lbl_cam_bat_main) {
+        const CameraCapabilities caps = CameraProfiles_ActiveCaps();
+        if (!caps.hasBattery || camBatteryPercent < 0) {
+            lv_obj_add_flag(lbl_cam_bat_main, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_clear_flag(lbl_cam_bat_main, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text_fmt(lbl_cam_bat_main, LV_SYMBOL_BATTERY_FULL " %d%%", camBatteryPercent);
+        }
+    }
     // lbl_cam_bat_fs updaten wir gar nicht mehr, das macht dein VideoOverlay!
 
     syncModeControls();
@@ -445,7 +617,7 @@ void ViewBaby::update() {
     // ("Verbinde...").
     static bool s_lastMemPaused = false;
     const bool memPaused = BabyService_IsVideoMemoryPaused();
-    if (memPaused && !s_lastMemPaused) setStatusLabel("Video pausiert - Speicher knapp");
+    if (memPaused && !s_lastMemPaused) setStatusLabel(tr(StrId::BabyMemPaused));
     s_lastMemPaused = memPaused;
 
     bool fastBlink = (millis() % 600 < 300);
@@ -455,21 +627,21 @@ void ViewBaby::update() {
     const UiColors& c = UiTheme::c();
     lv_color_t btnBg = c.surface2;
     lv_color_t btnText = c.text;
-    const char* targetBtnText = "";
+    String targetBtnText;
 
     switch(curBtnState) {
-        case 1: targetBtnText = LV_SYMBOL_BELL " OFF"; break;
-        case 2: targetBtnText = LV_SYMBOL_BELL " ON";
+        case 1: targetBtnText = String(LV_SYMBOL_BELL " ") + tr(StrId::BabyAlarmOff); break;
+        case 2: targetBtnText = String(LV_SYMBOL_BELL " ") + tr(StrId::BabyAlarmOn);
                 btnBg = c.primary; btnText = c.onPrimary; break;
-        case 3: targetBtnText = LV_SYMBOL_MUTE " MUTE";
+        case 3: targetBtnText = String(LV_SYMBOL_MUTE " ") + tr(StrId::BabyAlarmMute);
                 btnBg = lv_color_hex(fastBlink ? 0xFF0000 : 0x660000); btnText = lv_color_white(); break;
-        case 4: targetBtnText = LV_SYMBOL_REFRESH " RESET";
+        case 4: targetBtnText = String(LV_SYMBOL_REFRESH " ") + tr(StrId::BabyAlarmReset);
                 btnBg = lv_color_hex(0xFF8800); btnText = lv_color_white(); break;
     }
     const uint32_t targetBtnColor = lv_color_to32(btnBg) & 0xFFFFFF;
 
     if (s_lastBtnStateForText != curBtnState && lbl_mute != nullptr) {
-        lv_label_set_text(lbl_mute, targetBtnText);
+        lv_label_set_text(lbl_mute, targetBtnText.c_str());
         s_lastBtnStateForText = curBtnState;
     }
     if (s_lastBtnColor != targetBtnColor && btn_mute != nullptr) {

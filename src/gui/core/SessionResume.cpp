@@ -2,6 +2,7 @@
 // SessionResume - Implementierung (siehe SessionResume.h)
 // ==============================================================================
 #include "SessionResume.h"
+#include "I18n.h"
 #include "BabyService.h"
 #include "CrashDiag.h"
 #include "GuiManager.h"
@@ -64,21 +65,15 @@ void showNotice(bool afterHang) {
     lv_obj_set_width(title, LV_PCT(100));
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(title, c.text, 0);
-    lv_label_set_text(title, afterHang ? LV_SYMBOL_WARNING "  Babyphone nach Haenger fortgesetzt"
-                                       : LV_SYMBOL_WARNING "  Babyphone nach Absturz fortgesetzt");
+    lv_label_set_text(title, afterHang ? (String(LV_SYMBOL_WARNING) + tr(StrId::ResumeAfterHangTitle)).c_str()
+                                       : (String(LV_SYMBOL_WARNING) + tr(StrId::ResumeAfterCrashTitle)).c_str());
 
     lv_obj_t* body = lv_label_create(box);
     lv_obj_set_width(body, LV_PCT(100));
     lv_label_set_long_mode(body, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(body, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(body, c.muted, 0);
-    lv_label_set_text(body, afterHang
-        ? "Das Tablet war eingefroren und hat sich selbst neu gestartet.\n"
-          "Bericht: Einstellungen > System > Diagnose > Letzter Haenger.\n"
-          "Details am PC: tools\\read_coredump.ps1 liest den Coredump aus."
-        : "Das Tablet ist abgestuerzt und hat sich selbst neu gestartet.\n"
-          "Bericht: Einstellungen > System > Diagnose > Letzter Start.\n"
-          "Details am PC: tools\\read_coredump.ps1 liest den Coredump aus.");
+    lv_label_set_text(body, afterHang ? tr(StrId::ResumeAfterHangBody) : tr(StrId::ResumeAfterCrashBody));
 
     lv_obj_t* btn = lv_btn_create(box);
     lv_obj_set_style_bg_color(btn, c.primary, 0);

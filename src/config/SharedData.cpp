@@ -1,8 +1,10 @@
 #include "SharedData.h"
+#include "I18n.h"
 #include "secrets.h"
 #include "SystemLogic.h" 
 #include "GuiManager.h"  
 #include "AudioStreamLogic.h" 
+#include "CameraProfiles.h"
 #include <WiFi.h>
 #include <math.h>
 #include "WifiNetworks.h"
@@ -10,6 +12,13 @@
 #include "ColdRestart.h"
 #include "DisplayBrightness.h"
 #include "VoiceProcessor.h"
+
+#ifndef SECRET_CAM_STARTER_PORT
+#define SECRET_CAM_STARTER_PORT CAM_STARTER_PORT_DEFAULT
+#endif
+#ifndef SECRET_CAM_STARTER_TOKEN
+#define SECRET_CAM_STARTER_TOKEN ""
+#endif
 
 SemaphoreHandle_t bleMutex = NULL;
 volatile bool isStreamActive = false; 
@@ -66,6 +75,8 @@ int camSpeed = 0;
 String camStatus = "PLAY";
 bool camScreenOn = true;
 const String camUuid = SECRET_CAM_UUID;
+int    camStarterPort  = SECRET_CAM_STARTER_PORT;
+String camStarterToken = SECRET_CAM_STARTER_TOKEN;
 volatile bool pttSwipeLock = false;
 
 bool mqttEnabled = true;
@@ -261,6 +272,7 @@ static void loadTalkSettings() {
 }
 
 void Data_Init() {
+    I18n_Init();
     for(int i=0; i<HISTORY_SIZE; i++) pressureHistory[i] = -32000;
     preferences.begin("catmat", false);
     wifiSsid = preferences.getString("wifiSsid", "");
@@ -282,6 +294,13 @@ void Data_Init() {
     savedMatMac   = prefOrSecret("macM", SECRET_MAC_MAT);
     savedKippyMac = prefOrSecret("macK", SECRET_MAC_KIPPY);
     streamIp      = prefOrSecret("strIp", SECRET_STREAM_IP);
+    if (preferences.isKey("camStPort")) {
+        const int p = preferences.getInt("camStPort", SECRET_CAM_STARTER_PORT);
+        camStarterPort = (p == 0 || (p >= 1024 && p <= 65535)) ? p : SECRET_CAM_STARTER_PORT;
+    } else {
+        camStarterPort = SECRET_CAM_STARTER_PORT;
+    }
+    camStarterToken = prefOrSecret("camStTok", SECRET_CAM_STARTER_TOKEN);
 
     mqttEnabled = preferences.getBool("mqttEn", true); 
     showFps = preferences.getBool("showFps", false); 
@@ -309,6 +328,7 @@ void Data_Init() {
 
     loadAudioSourceSettings();
     loadTalkSettings();
+    CameraProfiles_Init();
 
     volMaster = preferences.getInt("volM", 80);
     volUI = preferences.getInt("volU", 100);

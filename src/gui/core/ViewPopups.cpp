@@ -1,6 +1,7 @@
 #include "ViewPopups.h"
 #include "SharedData.h"
 #include "GuiManager.h"
+#include "I18n.h"
 
 static lv_obj_t * dual_alarm_container = nullptr;
 static lv_obj_t * pnl_baby = nullptr;
@@ -41,7 +42,6 @@ void ViewPopups::init() {
     
     lbl_baby_alarm = lv_label_create(pnl_baby);
     lv_obj_set_style_text_font(lbl_baby_alarm, &lv_font_montserrat_48, 0); // Riesige Schrift
-    lv_label_set_text(lbl_baby_alarm, LV_SYMBOL_BELL " BABY ALARM!\n(Tippen zum Stummschalten)");
     lv_obj_set_style_text_align(lbl_baby_alarm, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(lbl_baby_alarm);
 
@@ -57,9 +57,21 @@ void ViewPopups::init() {
     
     lbl_cat_alarm = lv_label_create(pnl_cat);
     lv_obj_set_style_text_font(lbl_cat_alarm, &lv_font_montserrat_48, 0); // Riesige Schrift
-    lv_label_set_text(lbl_cat_alarm, LV_SYMBOL_BELL " KATZEN ALARM!\n(Tippen zum Stummschalten)");
     lv_obj_set_style_text_align(lbl_cat_alarm, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(lbl_cat_alarm);
+
+    refreshLanguage();
+}
+
+void ViewPopups::refreshLanguage() {
+    if (lbl_baby_alarm) {
+        String s = String(LV_SYMBOL_BELL " ") + tr(StrId::PopupBabyAlarm);
+        lv_label_set_text(lbl_baby_alarm, s.c_str());
+    }
+    if (lbl_cat_alarm) {
+        String s = String(LV_SYMBOL_BELL " ") + tr(StrId::PopupCatAlarm);
+        lv_label_set_text(lbl_cat_alarm, s.c_str());
+    }
 }
 
 // Wird in jedem Durchlauf der Hauptschleife gerufen. LVGL-Aufrufe deshalb nur

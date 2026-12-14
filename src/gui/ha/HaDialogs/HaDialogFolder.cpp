@@ -1,4 +1,5 @@
 #include "HaDialogFolder.h"
+#include "I18n.h"
 #include "HaTheme.h"
 #include "UiTheme.h"
 #include "HaDialogAdd.h"
@@ -27,7 +28,7 @@ void HaDialogFolder::show(HAFolderWidget* folder) {
     UIHelper::themePanel(panel);
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
-    UIHelper::createLabel(panel, "Ordner Inhalt verwalten", &lv_font_montserrat_24, LV_ALIGN_TOP_MID, 0, 10);
+    UIHelper::createLabel(panel, tr(StrId::HaManageFolderTitle), &lv_font_montserrat_24, LV_ALIGN_TOP_MID, 0, 10);
 
     lv_obj_t* list = lv_obj_create(panel);
     lv_obj_set_size(list, 820, 340);
@@ -55,17 +56,17 @@ void HaDialogFolder::show(HAFolderWidget* folder) {
         }
         UIHelper::createLabel(row, title.c_str(), &lv_font_montserrat_20, LV_ALIGN_LEFT_MID, 10, 0);
 
-        UIHelper::createButton(row, 100, 40, LV_ALIGN_RIGHT_MID, -230, 0, 0x2980B9, "Edit", [](lv_event_t* e){
+        UIHelper::createButton(row, 100, 40, LV_ALIGN_RIGHT_MID, -230, 0, 0x2980B9, tr(StrId::Edit), [](lv_event_t* e){
             HAWidget* w = (HAWidget*)lv_event_get_user_data(e);
             HaDialogFolder::resetState();
             HaDialogEdit::showWidgetEditDialog(w); 
         }, child.widget);
 
-        UIHelper::createButton(row, 100, 40, LV_ALIGN_RIGHT_MID, -120, 0, 0x27AE60, "Kopie", [](lv_event_t* e){
+        UIHelper::createButton(row, 100, 40, LV_ALIGN_RIGHT_MID, -120, 0, 0x27AE60, tr(StrId::Copy), [](lv_event_t* e){
             HAWidget* w = (HAWidget*)lv_event_get_user_data(e);
             if (current_folder) {
                 HAWidgetDef def = HaWidgetFactory::createDefFromWidget(w);
-                def.name += " (Kopie)";
+                def.name += String(" (") + tr(StrId::Copy) + ")";
                 
                 HAWidget* new_child = HaWidgetFactory::createWidget(current_folder->getContainer(), current_folder->getTabIndex(), def);
                 if (new_child) {
@@ -83,7 +84,7 @@ void HaDialogFolder::show(HAFolderWidget* folder) {
             }
         }, child.widget);
 
-        UIHelper::createButton(row, 100, 40, LV_ALIGN_RIGHT_MID, -10, 0, 0xAA0000, "Loesch.", [](lv_event_t* e){
+        UIHelper::createButton(row, 100, 40, LV_ALIGN_RIGHT_MID, -10, 0, 0xAA0000, tr(StrId::Delete), [](lv_event_t* e){
             HAWidget* w = (HAWidget*)lv_event_get_user_data(e);
             if (current_folder) {
                 current_folder->removeChild(w);
@@ -100,18 +101,20 @@ void HaDialogFolder::show(HAFolderWidget* folder) {
         }, child.widget);
     }
 
-    UIHelper::createButton(panel, 260, 50, LV_ALIGN_BOTTOM_LEFT, 20, -20, 0x27AE60, LV_SYMBOL_PLUS " Hinzufuegen", [](lv_event_t* e){
+    UIHelper::createButton(panel, 260, 50, LV_ALIGN_BOTTOM_LEFT, 20, -20, 0x27AE60,
+        (String(LV_SYMBOL_PLUS " ") + tr(StrId::Add)).c_str(), [](lv_event_t* e){
         HaDialogAdd::showAddWidgetDialog(current_folder); 
         HaDialogFolder::resetState();
     });
 
-    UIHelper::createButton(panel, 260, 50, LV_ALIGN_BOTTOM_LEFT, 300, -20, 0x8E44AD, LV_SYMBOL_SETTINGS " Ordner Layout", [](lv_event_t* e){
+    UIHelper::createButton(panel, 260, 50, LV_ALIGN_BOTTOM_LEFT, 300, -20, 0x8E44AD,
+        (String(LV_SYMBOL_SETTINGS " ") + tr(StrId::HaFolderLayoutBtn)).c_str(), [](lv_event_t* e){
         HAWidget* w = current_folder;
         HaDialogFolder::resetState();
         if (w) HaDialogEdit::showWidgetEditDialog(w);
     });
 
-    UIHelper::createButton(panel, 260, 50, LV_ALIGN_BOTTOM_LEFT, 580, -20, 0x555555, "Schliessen", [](lv_event_t* e){
+    UIHelper::createButton(panel, 260, 50, LV_ALIGN_BOTTOM_LEFT, 580, -20, 0x555555, tr(StrId::Close), [](lv_event_t* e){
         HaDialogFolder::resetState();
     });
 }

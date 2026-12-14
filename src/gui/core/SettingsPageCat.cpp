@@ -7,6 +7,7 @@
 // ==============================================================================
 
 #include "SettingsPages.h"
+#include "I18n.h"
 #include "SettingsUi.h"
 #include "UiTheme.h"
 #include "SharedData.h"
@@ -82,7 +83,7 @@ static void taraClicked(lv_event_t*) {
     taraOffset = rawPressure;
     Preferences p; p.begin("catmat", false); p.putUInt("off", taraOffset); p.end();
     char buf[48];
-    snprintf(buf, sizeof(buf), "Tariert auf %ld", (long)taraOffset);
+    snprintf(buf, sizeof(buf), tr(StrId::CatSetTaredFmt), (long)taraOffset);
     setDesc(s_taraRow, buf);
 }
 
@@ -103,45 +104,45 @@ static void openScan(lv_event_t* e) {
 }
 
 static const char* macOrNone(const String& mac) {
-    return (mac.length() == 0 || mac == "00:00:00:00:00:00") ? "Kein Geraet gekoppelt" : mac.c_str();
+    return (mac.length() == 0 || mac == "00:00:00:00:00:00") ? tr(StrId::CatSetNoDevice) : mac.c_str();
 }
 
 void SettingsCat_Build(lv_obj_t* parent) {
     lv_obj_t* pg = page(parent);
-    header(pg, "Katzenmatte", "Alarm, Verlauf und Bluetooth-Geraete");
+    header(pg, tr(StrId::CatSetTitle), tr(StrId::CatSetSubtitle));
 
-    lv_obj_t* card = section(pg, "ALARM & VERLAUF");
-    Row r = row(card, "Alarmschwelle", "Abweichung vom Mittelwert, ab der Alarm ausloest");
+    lv_obj_t* card = section(pg, tr(StrId::CatSetSecAlarm));
+    Row r = row(card, tr(StrId::CatSetThreshold), tr(StrId::CatSetThresholdDesc));
     lv_obj_t* sl = addSlider(r, 50, 600, thresholdVal, thresholdChanged, &s_thrVal);
     lv_obj_add_event_cb(sl, sliderReleased, LV_EVENT_RELEASED, (void*)"thr");
     setThresholdText(thresholdVal);
 
-    r = row(card, "Verlauf", "Sichtbarer Zeitraum im Diagramm");
+    r = row(card, tr(StrId::CatSetDuration), tr(StrId::CatSetDurationDesc));
     sl = addSlider(r, 10, 900, graphTimeSeconds, durationChanged, &s_timeVal);
     lv_obj_add_event_cb(sl, sliderReleased, LV_EVENT_RELEASED, (void*)"gtime");
     setDurationText(graphTimeSeconds);
 
-    r = row(card, "Datenquelle");
-    addDropdown(r, "Druckwert\nBLE RSSI\nWLAN RSSI\nBLE Intervall\nKippy RSSI", currentGraphMode, graphModeChanged);
+    r = row(card, tr(StrId::CatSetSource));
+    addDropdown(r, tr(StrId::CatSetSourceOpts), currentGraphMode, graphModeChanged);
 
-    r = row(card, "Uhrzeit auf der Zeitachse");
+    r = row(card, tr(StrId::CatSetTimeX));
     addSwitch(r, showTimeOnX, timeAxisChanged);
 
-    s_taraRow = row(card, "Nullpunkt", "Matte unbelastet lassen, dann tarieren");
-    addButton(s_taraRow.obj, "Tarieren", Btn::Tonal, taraClicked);
+    s_taraRow = row(card, tr(StrId::CatSetTareTitle), tr(StrId::CatSetTareDesc));
+    addButton(s_taraRow.obj, tr(StrId::CatSetTareBtn), Btn::Tonal, taraClicked);
 
-    card = section(pg, "GERAETE", "Mit \"Ueber MQTT\" kommen die Mattenwerte vom Proxy statt direkt per Bluetooth.");
-    r = row(card, "Matte");
+    card = section(pg, tr(StrId::CatSetSecDevices), tr(StrId::CatSetSecDevicesDesc));
+    r = row(card, tr(StrId::CatSetMat));
     s_matChip = chip(r, "", Chip::Neutral);
     addSwitch(r, matEnabled, switchChanged, (void*)"matEn");
-    linkRow(card, "Matte koppeln", macOrNone(savedMatMac), "Suchen", openScan, nullptr);
+    linkRow(card, tr(StrId::CatSetMatPair), macOrNone(savedMatMac), tr(StrId::Search), openScan, nullptr);
 
-    r = row(card, "Kippy-Tracker");
+    r = row(card, tr(StrId::CatSetKippy));
     s_kipChip = chip(r, "", Chip::Neutral);
     addSwitch(r, kippyEnabled, switchChanged, (void*)"kipEn");
-    linkRow(card, "Kippy koppeln", macOrNone(savedKippyMac), "Suchen", openScan, (void*)1);
+    linkRow(card, tr(StrId::CatSetKippyPair), macOrNone(savedKippyMac), tr(StrId::Search), openScan, (void*)1);
 
-    r = row(card, "Ueber MQTT");
+    r = row(card, tr(StrId::CatSetUseMqtt));
     addSwitch(r, useMqttForMat, switchChanged, (void*)"useMqtt");
 
     refreshCat();
@@ -151,20 +152,20 @@ void SettingsCat_Build(lv_obj_t* parent) {
 static void refreshCat() {
     if (!s_matChip || !s_kipChip) return;
 
-    if (!matEnabled)        setChip(s_matChip, "Aus", Chip::Neutral);
-    else if (useMqttForMat) setChip(s_matChip, (millis() - proxyLastUpdate < 15000) ? "Ueber MQTT" : "Proxy offline",
+    if (!matEnabled)        setChip(s_matChip, tr(StrId::Off), Chip::Neutral);
+    else if (useMqttForMat) setChip(s_matChip, (millis() - proxyLastUpdate < 15000) ? tr(StrId::NavStatusMqtt) : tr(StrId::NavStatusProxyOff),
                                     (millis() - proxyLastUpdate < 15000) ? Chip::Ok : Chip::Warn);
-    else                    setChip(s_matChip, connected ? "Verbunden" : "Sucht ...", connected ? Chip::Ok : Chip::Warn);
+    else                    setChip(s_matChip, connected ? tr(StrId::Connected) : tr(StrId::SearchingDots), connected ? Chip::Ok : Chip::Warn);
 
     const bool seen = lastCatSeenTime != 0 && millis() - lastCatSeenTime <= 30000;
     if (!kippyEnabled) {
-        setChip(s_kipChip, "Aus", Chip::Neutral);
+        setChip(s_kipChip, tr(StrId::Off), Chip::Neutral);
     } else if (seen) {
         char buf[40];
-        snprintf(buf, sizeof(buf), "In Reichweite, %d dBm", catRssi);
+        snprintf(buf, sizeof(buf), tr(StrId::CatSetInRangeFmt), catRssi);
         setChip(s_kipChip, buf, Chip::Ok);
     } else {
-        setChip(s_kipChip, "Nicht in Reichweite", Chip::Neutral);
+        setChip(s_kipChip, tr(StrId::CatSetOutOfRange), Chip::Neutral);
     }
 }
 
@@ -225,20 +226,20 @@ void SettingsBleScan_Build(lv_obj_t* parent, bool kippy) {
     s_selected = -1;
 
     lv_obj_t* pg = page(parent);
-    header(pg, kippy ? "Kippy suchen" : "Matte suchen",
-           kippy ? "Tracker in die Naehe des Tablets bringen" : "Matte einschalten und in die Naehe des Tablets legen",
-           "Katzenmatte", Settings_BackCb);
+    header(pg, tr(kippy ? StrId::BleScanTitleKippy : StrId::BleScanTitleMat),
+           tr(kippy ? StrId::BleScanSubKippy : StrId::BleScanSubMat),
+           tr(StrId::NavCat), Settings_BackCb);
 
-    lv_obj_t* card = section(pg, "SUCHE");
-    s_scanStatus = row(card, "Bluetooth-Suche");
+    lv_obj_t* card = section(pg, tr(StrId::BleScanSec));
+    s_scanStatus = row(card, tr(StrId::BleScanTitleRow));
     s_scanChip = chip(s_scanStatus, "", Chip::Neutral);
 
-    s_scanCard = section(pg, "GEFUNDENE GERAETE", "Geraet antippen, dann uebernehmen. Die Liste waechst, solange gesucht wird.");
+    s_scanCard = section(pg, tr(StrId::BleScanFoundSec), tr(StrId::BleScanFoundDesc));
 
     lv_obj_t* bar = actions(pg);
-    addButton(bar, "Neu suchen", Btn::Tonal, rescanClicked);
-    s_btnMore = addButton(bar, "Weiter suchen", Btn::Tonal, continueClicked);
-    s_btnSave = addButton(bar, "Uebernehmen", Btn::Primary, saveClicked);
+    addButton(bar, tr(StrId::SearchAgain), Btn::Tonal, rescanClicked);
+    s_btnMore = addButton(bar, tr(StrId::BleScanMore), Btn::Tonal, continueClicked);
+    s_btnSave = addButton(bar, tr(StrId::Apply), Btn::Primary, saveClicked);
 
     BleLogic_StartSetupScan(kippy ? 2 : 1, true);
     s_scanActive = true;
@@ -255,7 +256,7 @@ static void addDeviceRow(const BleUpdateEvent& ev) {
     if (ev.index < 0 || ev.index >= MAX_SCAN_DEVICES || !s_scanCard) return;
     char desc[48];
     snprintf(desc, sizeof(desc), "%s  -  %d dBm", ev.device.mac, ev.device.rssi);
-    Row r = row(s_scanCard, ev.device.name[0] ? ev.device.name : "(ohne Namen)", desc);
+    Row r = row(s_scanCard, ev.device.name[0] ? ev.device.name : tr(StrId::BleScanUnnamed), desc);
     lv_obj_add_flag(r.obj, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(r.obj, UiTheme::c().navActive, 0);
     lv_obj_set_style_bg_opa(r.obj, LV_OPA_TRANSP, 0);

@@ -1,4 +1,5 @@
 #include "ViewPower.h"
+#include "I18n.h"
 #include "ViewQuickSettings.h"
 #include "SharedData.h"
 #include "LVGL_Driver.h"
@@ -68,7 +69,7 @@ void ViewPower::btn_shutdown_event_cb(lv_event_t * e) {
     lv_obj_set_style_bg_color(sd_scr, lv_color_hex(0x000000), 0);
     
     lv_obj_t * lbl = lv_label_create(sd_scr); 
-    lv_label_set_text(lbl, "Geraet wird heruntergefahren...\n\n(Power-Taste lange drücken \nzum Aufwecken)"); 
+    lv_label_set_text(lbl, tr(StrId::PowerShutdownMsg)); 
     lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0); 
     lv_obj_set_style_text_font(lbl, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(lbl, lv_color_white(), 0);

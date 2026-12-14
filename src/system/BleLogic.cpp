@@ -1,4 +1,5 @@
 #include "BleLogic.h"
+#include "I18n.h"
 #include "SharedData.h"
 #include <ArduinoJson.h>
 
@@ -271,9 +272,9 @@ void BleLogic_GetScanStatus(char* infoBuf, size_t maxLen, bool& isScanning, bool
     if (isSetupScanning) {
         uint32_t elapsed = millis() - setupScanStartTime;
         uint32_t restzeit = (elapsed >= 40000) ? 0 : (40000 - elapsed) / 1000;
-        snprintf(infoBuf, maxLen, "Sucht... (%ds)\nGefunden: %d", restzeit, scanResultCount);
+        snprintf(infoBuf, maxLen, tr(StrId::BleScanStatusRunningFmt), (unsigned long)restzeit, scanResultCount);
     } else {
-        snprintf(infoBuf, maxLen, "Suche beendet.\nGefunden: %d", scanResultCount);
+        snprintf(infoBuf, maxLen, tr(StrId::BleScanStatusDoneFmt), scanResultCount);
     }
 }
 

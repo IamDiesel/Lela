@@ -17,7 +17,7 @@
 
 Der Quellcode ist modular in folgende Hauptbereiche unterteilt:
 
-* `src/config/`: Systemweite Konstanten, globale Variablen und Zugangsdaten (`secrets.h`).
+* `src/config/`: Systemweite Konstanten, globale Variablen, Mehrsprachigkeit (`I18n.h/.cpp`) und Zugangsdaten (`secrets.h`).
 * `src/doc/`: Zusätzliche Dokumentationen und Setup-Hinweise.
 * `src/gui/`: Die vollständige LVGL-Benutzeroberfläche.
   * `core/`: Haupt-Views (Dashboard, Settings, Topbar, QuickSettings, Alarm-Popups), Video-Overlay (`ViewVideoPip`), Kamera-Vorschau (`ViewCameraPreview`, Test) und `GuiManager`; Farbschema `UiTheme`, Tastentöne `UiSound`, Einstellungs-Bausteine `SettingsUi` und die Seiten `SettingsPage*.cpp`.
@@ -28,10 +28,11 @@ Der Quellcode ist modular in folgende Hauptbereiche unterteilt:
   * `baby/` & `cat/`: Spezialisierte Ansichten für die Video/Audio- und Sensor-Überwachung.
 * `src/ha/`: Logik für die Home Assistant WebSocket-Kommunikation, JSON-Parsing und Config-Management (`HaConfigLogic`), Positionsverlauf der Karte (`HaTrackHistory`).
 * `src/map/`: Kartenkacheln: Projektion (`MapProjection`), PNG-Dekoder (`MapPngDecoder`), Flash-Speicher (`MapTileStore`) und Abruf-Dienst (`MapTileService`, Konstanten in `MapTileConfig.h`).
-* `src/media/`: Babyphone-Dienst (`BabyService`, Modus und Zustand), Video (`VideoLogic`, `VideoDecoder`), Audio (`AudioStreamLogic`, Start-Jingle `BootJingle`, Codec-Diagnose `AudioCodecTab5`), Kamera (`CameraTab5`) und QR-Leser (`QrScanner`) und Kamera-Steuerung (`BabyCamApi`).
+* `src/media/`: Babyphone-Dienst (`BabyService`, Modus und Zustand), Kameraprofile (`CameraProfiles`), URL-/Basic-Auth-Parser (`HttpUrl`), Video (`VideoLogic`, `VideoDecoder`, `VideoFrameFetch`), Audio (`AudioStreamLogic`, Start-Jingle `BootJingle`, Codec-Diagnose `AudioCodecTab5`), Kamera (`CameraTab5`) und QR-Leser (`QrScanner`) und Kamera-Steuerung (`BabyCamApi`).
 * `src/system/`: Hardwarenahe Logik (BLE-Scanning, MQTT, WLAN-Handling inkl. WLAN-QR-Codes `WifiQr`, lokaler Webserver und LVGL-Treiber-Initialisierung).
 * `lib/`: Eingebettete Fremdbibliotheken (`libhelix-aac`, `quirc`), jeweils mit eigener `README.md` zu Herkunft und Lizenz.
-* `tools/`: Build-Skripte (`patch_m5gfx.py`, `patch_usbhostserial.py`) und PC-Tests unter `tools/tests/` (Aufruf steht im Kopf jeder Testdatei).
+* `tools/`: Build-Skripte (`patch_m5gfx.py`, `patch_usbhostserial.py`), Font-Generator (`generate_fonts.py` für Latin-1 Montserrat), USB-Fernsteuerung (`diag/lela_remote.py`) und PC-Tests unter `tools/tests/` (Aufruf steht im Kopf jeder Testdatei).
+* `BabyCamStarter/`: Eigenständige Android-Hilfsapp für das Kamera-Handy (Fernstart von `com.arjonasoftware.babycam` über Port `8082`, siehe `BabyCamStarter/README.md`).
 * `baby_cam_api_RE/`: Notizen zur Schnittstelle der BabyCam-App (`api_RE.md`).
 * `python_find_BabyCam_ip/`, `python_retrieve_ha_dashboard/`, `python_lvgl_mdi_icon_studio/`: Python-Hilfswerkzeuge für den PC.
 * `home_assistant_script/`: Home-Assistant-Skript für die Segmentreinigung mit Valetudo.
@@ -105,7 +106,7 @@ Wenn das Gerät zum ersten Mal startet (oder sein konfiguriertes WLAN nicht find
    * Optional eine **feste IP-Adresse** (IP, Gateway, Subnetzmaske, DNS) statt DHCP. Der Start ist damit ca. 2 s schneller. Die Adresse vorher im Router fest für das Gerät reservieren. Ungültige Angaben werden nicht übernommen (es bleibt bei DHCP).
    * IP und Port von Home Assistant
    * MQTT-Broker (IP, Port, Benutzer, Passwort)
-   * Kamera: IP der BabyCam, oder „Fremde Kamera“ mit eigener Video- und Audio-URL (gleiche Felder wie „Stream Verbindung“ am Gerät)
+   * **Sprache & Kamera-Profile (ohne Neustart):** Oben im Portal lässt sich direkt zwischen Deutsch und Englisch (`?lang=de|en`) umschalten. Unter **Kamera-Profile** können bis zu 6 Profile angelegt, bearbeitet, aktiviert und gelöscht werden (`BabyCam`, `HTTP MJPEG`, `HTTP Snapshot`, Basic Auth, Snapshot-Fps und jeweils gekoppelte Tonquelle; `HTTPS` als Ausbau vorgemerkt). Änderungen an Profilen werden sofort per HTTP-Redirect aktiv – ein Neustart ist dafür nicht nötig.
    * MAC-Adressen der Bluetooth-Peripherie
 
    **Rückfall auf `secrets.h`:** Die Felder zeigen nur, was im Gerät gespeichert ist. Ein leeres Feld bedeutet „Standard aus `secrets.h`“ – der Platzhalter nennt ihn. Wird ein Feld geleert und gespeichert, gilt wieder `secrets.h`. Das betrifft HA, MQTT, Kamera und MAC-Adressen.
@@ -119,6 +120,9 @@ Wenn das Gerät zum ersten Mal startet (oder sein konfiguriertes WLAN nicht find
 Im Verzeichnis `python_lvgl_mdi_icon_studio` liegt ein Python-Tool (`iconConverter.py`), mit dem die LVGL-Icon-Datei (`lela_icons.c`) komfortabel um eigene Material Design Icons erweitert werden kann.
 
 <img width="1144" height="827" alt="image" src="https://github.com/user-attachments/assets/6187b960-2d38-4d36-ad63-866d4d1e6975" />
+
+### 7.1 Schriftarten neu erzeugen (Latin-1 Montserrat)
+Die eingebetteten LVGL-Schriften (`src/gui/fonts/lv_font_montserrat_{12,14,16,20,24,28,36,48}.c`) werden über `tools/generate_fonts.py` per `npx lv_font_conv` generiert. Sie enthalten ASCII (`0x20-0x7F`), den kompletten Latin-1-Supplement-Bereich (`0xA0-0xFF` inkl. `ä/ö/ü/ß`) sowie alle in LeLa OS genutzten FontAwesome/LVGL-Symbole.
 
 ### Vorbereitungen
 Damit das Skript funktioniert, müssen folgende Abhängigkeiten auf dem PC installiert sein:

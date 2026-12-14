@@ -245,6 +245,9 @@ extern int camSpeed;
 extern String camStatus; 
 extern bool camScreenOn;
 extern const String camUuid;
+#define CAM_STARTER_PORT_DEFAULT 8082
+extern int    camStarterPort;   // 0 = aus, sonst 1024..65535 (NVS "camStPort")
+extern String camStarterToken;  // X-Token-Header, leer = ohne (NVS "camStTok")
 extern volatile bool pttSwipeLock;
 
 void Data_Init();

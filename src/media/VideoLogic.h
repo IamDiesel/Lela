@@ -53,13 +53,18 @@ void VideoLogic_SetPipFps(int fps);
 // solange noch keines gezeichnet wurde). Dient der Anzeige "Verbindung ...".
 uint32_t VideoLogic_MsSinceLastPipFrame();
 
-// --- Bildabruf (Messaufbau 13.12.2026) ----------------------------------------
-// Vorgabe nach dem Einschalten: Strom. Der Wechsel gilt sofort (auch bei
+// --- Bildabruf (Messaufbau 13.12.2026, Vorgabe Einzelabruf ab 14.12.2026) ----
+// Vorgabe nach dem Einschalten: Einzelabruf. Der Wechsel gilt sofort (auch bei
 // laufendem Video) und wird nicht gespeichert. Mit einer Kamera-Adresse, die
 // der Einzelabruf nicht verarbeiten kann (kein http://), faellt er selbst auf
 // den Strom zurueck.
 void VideoLogic_SetFetchMode(VideoFetchMode mode);
 VideoFetchMode VideoLogic_GetFetchMode();
+
+// Pausiert neue Einzelabrufe fuer durationMs (z.B. waehrend eines
+// Aufloesungswechsels der Kamera). Im Strom-Modus ohne Wirkung.
+// Thread-sicher (darf aus der Hauptschleife gerufen werden).
+void VideoLogic_HoldFetch(uint32_t durationMs);
 
 // --- Testbild (Diagnose) --------------------------------------------------------
 // Im Testbild-Betrieb wird das Kamerabild NICHT dekodiert. Angezeigt wird ein
@@ -81,3 +86,13 @@ bool VideoLogic_GetTestPattern();
 // das Testbild aus ist. Wer ein Bildschirmfoto herausgibt, wartet einige
 // Bilder ab: erst dann ist sicher, dass die Bildflaeche das Testbild zeigt.
 uint32_t VideoLogic_GetTestPatternFrames();
+
+// --- Kamera-Profile -----------------------------------------------------------
+// Signalisiert dem Netzwerk-Task einen Profilwechsel (bricht laufende
+// Verbindungen/Wartepausen sofort ab und baut mit dem neuen Profil auf).
+void VideoLogic_OnProfileChanged();
+
+// Zuletzt dekodierte Bildgroesse in Pixeln (0x0, falls noch kein Bild oder
+// nach VideoLogic_ResetLastFrameSize()). Fuer das Seitenverhaeltnis im PiP.
+void VideoLogic_GetLastFrameSize(uint16_t* w, uint16_t* h);
+void VideoLogic_ResetLastFrameSize();

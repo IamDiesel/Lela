@@ -4,6 +4,7 @@
 // ==============================================================================
 
 #include "CrashDiag.h"
+#include "I18n.h"
 #include "SharedData.h"
 #include <esp_system.h>
 #include <esp_attr.h>
@@ -75,24 +76,24 @@ static CrashDiagState s_prev;
 // ------------------------------------------------------------------
 static const char* resetReasonToText(esp_reset_reason_t reason) {
     switch (reason) {
-        case ESP_RST_POWERON:   return "Kaltstart (Power-On)";
-        case ESP_RST_EXT:       return "Externer Reset-Pin";
-        case ESP_RST_SW:        return "Software-Reset (esp_restart)";
-        case ESP_RST_PANIC:     return "PANIC / Exception";
-        case ESP_RST_INT_WDT:   return "Interrupt-Watchdog";
-        case ESP_RST_TASK_WDT:  return "Task-Watchdog";
-        case ESP_RST_WDT:       return "Sonstiger Watchdog";
-        case ESP_RST_BROWNOUT:  return "Brownout (Spannungseinbruch)";
-        case ESP_RST_DEEPSLEEP: return "Aufwachen aus Deep Sleep";
-        case ESP_RST_SDIO:      return "SDIO-Reset";
+        case ESP_RST_POWERON:   return tr(StrId::RstPowerOn);
+        case ESP_RST_EXT:       return tr(StrId::RstExt);
+        case ESP_RST_SW:        return tr(StrId::RstSw);
+        case ESP_RST_PANIC:     return tr(StrId::RstPanic);
+        case ESP_RST_INT_WDT:   return tr(StrId::RstIntWdt);
+        case ESP_RST_TASK_WDT:  return tr(StrId::RstTaskWdt);
+        case ESP_RST_WDT:       return tr(StrId::RstWdt);
+        case ESP_RST_BROWNOUT:  return tr(StrId::RstBrownout);
+        case ESP_RST_DEEPSLEEP: return tr(StrId::RstDeepSleep);
+        case ESP_RST_SDIO:      return tr(StrId::RstSdio);
         // Reset ueber die USB-Schnittstelle des Chips - so setzt esptool den
         // Tab5 nach dem Hochladen zurueck ("Hard resetting via RTS pin"). Das
         // ist KEIN Reset-Knopf: die Peripherie bleibt unter Strom.
-        case ESP_RST_USB:       return "USB-Reset (z.B. nach Upload)";
-        case ESP_RST_JTAG:      return "JTAG-Reset";
-        case ESP_RST_PWR_GLITCH:return "Spannungs-Glitch";
-        case ESP_RST_CPU_LOCKUP:return "CPU-Lockup";
-        default:                return "Unbekannt";
+        case ESP_RST_USB:       return tr(StrId::RstUsb);
+        case ESP_RST_JTAG:      return tr(StrId::RstJtag);
+        case ESP_RST_PWR_GLITCH:return tr(StrId::RstPowerGlitch);
+        case ESP_RST_CPU_LOCKUP:return tr(StrId::RstCpuLockup);
+        default:                return tr(StrId::RstUnknown);
     }
 }
 
@@ -303,7 +304,7 @@ uint32_t CrashDiag_GetPanicCount() {
 }
 
 const char* CrashDiag_ResetReasonText() {
-    return s_initDone ? s_reasonText : resetReasonToText(s_reason);
+    return resetReasonToText(s_reason);
 }
 
 bool CrashDiag_WasAutoColdRestart() {

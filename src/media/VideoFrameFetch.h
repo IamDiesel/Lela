@@ -47,15 +47,18 @@ struct VideoFetchResult {
     int      httpStatus    = 0;   // Statuscode der Kamera, 0 = keine HTTP-Antwort
 };
 
-// Holt ein Bild von target (Pfad des MJPEG-Stroms) nach dst[0..capacity).
-// uuid: Kennung dieses Geraets fuer die Kopfzeile der Kamera-App.
+// Holt ein Bild von target (Pfad des MJPEG-Stroms oder Snapshot-URL) nach dst[0..capacity).
+// uuid: optionale Kennung fuer die BabyCam-App (nullptr/leer = keine BabyCam-Header).
+// authUser/authPass: optionale Basic-Auth-Daten (nullptr = aus target.user/pass).
 // timeoutMs: Frist fuer den ganzen Abruf. running: optionaler Abbruchwunsch
 // (nullptr = keiner). result wird immer gefuellt.
 //
 // Blockiert den aufrufenden Task; nicht aus der Hauptschleife rufen.
 VideoFetchStatus VideoFrameFetch_Get(const HttpUrlParts& target, const char* uuid,
                                      uint8_t* dst, size_t capacity, uint32_t timeoutMs,
-                                     const volatile bool* running, VideoFetchResult* result);
+                                     const volatile bool* running, VideoFetchResult* result,
+                                     const char* authUser = nullptr,
+                                     const char* authPass = nullptr);
 
 // Kurzer Klartext fuer Logzeilen.
 const char* VideoFrameFetch_StatusText(VideoFetchStatus status);

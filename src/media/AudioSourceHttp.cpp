@@ -5,6 +5,7 @@
 #include "AudioSourceHttp.h"
 #include "AacStreamDecoder.h"
 #include "SharedData.h"
+#include "HttpUrl.h"
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
@@ -151,21 +152,33 @@ String AudioSourceHttp_LogUrl(const char* url) {
 }
 
 bool AudioSourceHttp_Run(const AudioSourceConfig& cfg, const AudioSink& sink) {
-    if (strncmp(cfg.url, "http://", 7) != 0) {
+    if (HttpUrl_IsHttps(cfg.url)) {
+        Serial.println("[Audio] HTTP-Quelle: HTTPS wird noch nicht unterstuetzt.");
+        return false;
+    }
+    HttpUrlParts parts = {};
+    if (!HttpUrl_Split(cfg.url, &parts)) {
         Serial.printf("[Audio] HTTP-Quelle: URL muss mit http:// beginnen (%s)\n",
                       AudioSourceHttp_LogUrl(cfg.url).c_str());
         return false;
     }
     if (WiFi.status() != WL_CONNECTED) return false;
 
+    const String cleanUrl = String("http://") + parts.host + ":" + String(parts.port) + parts.path;
+    const char* effUser = cfg.authUser[0] ? cfg.authUser : parts.user;
+    const char* effPass = cfg.authUser[0] ? cfg.authPass : parts.pass;
+
     HTTPClient http;
     http.useHTTP10(true);                    // kein Chunked-Transfer, siehe Header
     http.setReuse(false);
     http.setConnectTimeout(CONNECT_TIMEOUT_MS);
     http.setTimeout(DATA_TIMEOUT_MS);
-    if (!http.begin(cfg.url)) {
+    if (!http.begin(cleanUrl)) {
         Serial.printf("[Audio] HTTP-Quelle: URL ungueltig (%s)\n", AudioSourceHttp_LogUrl(cfg.url).c_str());
         return false;
+    }
+    if (effUser[0]) {
+        http.setAuthorization(effUser, effPass);
     }
     const char* headerKeys[] = { "Content-Type" };
     http.collectHeaders(headerKeys, 1);

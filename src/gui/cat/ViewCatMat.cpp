@@ -1,4 +1,5 @@
 #include "ViewCatMat.h"
+#include "I18n.h"
 #include "GuiManager.h"
 #include "SharedData.h"
 #include "ViewTopbar.h"
@@ -67,12 +68,12 @@ static void updateLegendText() {
     const char* collapsedText = "";
 
     switch (currentGraphMode) {
-        case 0: expandedText = "DRUCK SENSOR"; collapsedText = "D\nR\nU\nC\nK"; break;
-        case 1: expandedText = "MATTE RSSI"; collapsedText = "B\nL\nE"; break;
-        case 2: expandedText = "WLAN RSSI"; collapsedText = "W\nL\nA\nN"; break;
-        case 3: expandedText = "BLE INTERVALL"; collapsedText = "I\nN\nT"; break;
-        case 4: expandedText = "KIPPY RSSI"; collapsedText = "K\nI\nP"; break;
-        default: expandedText = "SENSOR"; collapsedText = "D\nA\nT\nA"; break;
+        case 0: expandedText = tr(StrId::CatDruckSensor); collapsedText = tr(StrId::CatColDruck); break;
+        case 1: expandedText = tr(StrId::CatMatteRssi); collapsedText = tr(StrId::CatColMatte); break;
+        case 2: expandedText = tr(StrId::CatWlanRssi); collapsedText = tr(StrId::CatColWlan); break;
+        case 3: expandedText = tr(StrId::CatBleInterval); collapsedText = tr(StrId::CatColInt); break;
+        case 4: expandedText = tr(StrId::CatKippyRssi); collapsedText = tr(StrId::CatColKippy); break;
+        default: expandedText = tr(StrId::CatSensor); collapsedText = tr(StrId::CatColData); break;
     }
     lv_label_set_text(label_legend, chart_expanded ? expandedText : collapsedText);
 }
@@ -176,7 +177,7 @@ static void updateChartData() {
                 snprintf(buf, sizeof(buf), "%02d:%02d", past->tm_hour, past->tm_min);
             } else snprintf(buf, sizeof(buf), "--:--");
         } else {
-            if (seconds_ago == 0) snprintf(buf, sizeof(buf), "Jetzt");
+            if (seconds_ago == 0) snprintf(buf, sizeof(buf), "%s", tr(StrId::CatNow));
             else if (seconds_ago >= 60) snprintf(buf, sizeof(buf), "-%dm", seconds_ago / 60); 
             else snprintf(buf, sizeof(buf), "-%ds", seconds_ago);
         }
@@ -294,7 +295,7 @@ lv_obj_t* ViewCatMat::build() {
     ViewTopbar_Create(scr, true);
 
     label_status = lv_label_create(scr); 
-    lv_label_set_text(label_status, "Suche..."); 
+    lv_label_set_text(label_status, tr(StrId::SearchingDots)); 
     lv_obj_set_style_text_font(label_status, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(label_status, TEXT_COLOR, 0);
     lv_obj_align(label_status, LV_ALIGN_TOP_MID, 0, 100); 
@@ -306,7 +307,7 @@ lv_obj_t* ViewCatMat::build() {
     lv_obj_align(label_pressure, LV_ALIGN_TOP_MID, 0, 140); 
     
     label_avg = lv_label_create(scr); 
-    lv_label_set_text(label_avg, "Schnitt: 0"); 
+    lv_label_set_text_fmt(label_avg, tr(StrId::CatAvgZeroFmt), 0); 
     lv_obj_set_style_text_font(label_avg, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(label_avg, TEXT_COLOR, 0);
     lv_obj_align(label_avg, LV_ALIGN_TOP_MID, 0, 220); 
@@ -320,7 +321,7 @@ lv_obj_t* ViewCatMat::build() {
     label_limit = lv_label_create(scr); 
     lv_obj_set_style_text_color(label_limit, UiTheme::c().muted, 0); 
     lv_obj_set_style_text_font(label_limit, &lv_font_montserrat_16, 0); 
-    lv_label_set_text_fmt(label_limit, "Limit: %d", thresholdVal); 
+    lv_label_set_text_fmt(label_limit, tr(StrId::CatLimitFmt), thresholdVal); 
     lv_obj_align_to(label_limit, label_avg, LV_ALIGN_OUT_RIGHT_MID, 40, 0); 
 
     chart = lv_chart_create(scr); 
@@ -363,7 +364,7 @@ lv_obj_t* ViewCatMat::build() {
     SettingsUi::styleButton(btn_auto_fit, SettingsUi::Btn::Primary); 
     lv_obj_add_event_cb(btn_auto_fit, btn_auto_fit_event_cb, LV_EVENT_CLICKED, NULL); 
     lv_obj_t * label_auto_fit = lv_label_create(btn_auto_fit); 
-    lv_label_set_text(label_auto_fit, "AUTO FIT"); 
+    lv_label_set_text(label_auto_fit, tr(StrId::CatAutoFit)); 
     lv_obj_set_style_text_font(label_auto_fit, &lv_font_montserrat_20, 0); 
     lv_obj_center(label_auto_fit); 
     lv_obj_add_flag(btn_auto_fit, LV_OBJ_FLAG_HIDDEN); 
@@ -401,7 +402,7 @@ lv_obj_t* ViewCatMat::build() {
     cat_line_mouth = lv_line_create(cat_cont); lv_line_set_points(cat_line_mouth, mouth, 3); lv_obj_set_style_line_width(cat_line_mouth, 6, 0); 
     
     label_cat = lv_label_create(scr); 
-    lv_label_set_text(label_cat, "Suche..."); 
+    lv_label_set_text(label_cat, tr(StrId::SearchingDots)); 
     lv_obj_set_style_text_font(label_cat, &lv_font_montserrat_24, 0); 
     lv_obj_set_style_text_color(label_cat, TEXT_COLOR, 0);
     lv_obj_align(label_cat, LV_ALIGN_TOP_MID, ICON_RADAR_X, ICON_RADAR_Y + 100); 
@@ -438,7 +439,7 @@ lv_obj_t* ViewCatMat::build() {
     lv_obj_t * l_acat = lv_line_create(away_cont); lv_line_set_points(l_acat, a_cat_walk, 16); lv_obj_set_style_line_width(l_acat, 6, 0); lv_obj_set_style_line_color(l_acat, UiTheme::c().warn, 0); lv_obj_set_style_line_rounded(l_acat, true, 0);
     
     label_ha_tracker = lv_label_create(scr); 
-    lv_label_set_text(label_ha_tracker, "Lade HA..."); 
+    lv_label_set_text(label_ha_tracker, tr(StrId::CatLoadHa)); 
     lv_obj_set_style_text_font(label_ha_tracker, &lv_font_montserrat_24, 0); 
     lv_obj_align(label_ha_tracker, LV_ALIGN_TOP_MID, ICON_HA_X, ICON_HA_Y + 100); 
     lv_obj_set_style_text_color(label_ha_tracker, UiTheme::c().muted, 0);
@@ -450,7 +451,7 @@ lv_obj_t* ViewCatMat::build() {
     lv_obj_add_event_cb(btn_mute, btn_mute_event_cb, LV_EVENT_CLICKED, NULL); 
     
     lv_obj_t * label_mute = lv_label_create(btn_mute); 
-    lv_label_set_text(label_mute, "LADE..."); 
+    lv_label_set_text(label_mute, tr(StrId::LoadingDots)); 
     lv_obj_set_style_text_font(label_mute, &lv_font_montserrat_24, 0); 
     lv_obj_center(label_mute);
 
@@ -478,12 +479,12 @@ void ViewCatMat::update() {
     const lv_color_t white = lv_color_white();
 
     switch(curBtnState) {
-        case 1: targetBtnText = "ALARM AKTIVIEREN"; break;
-        case 2: targetBtnText = "ALARM DEAKTIVIEREN"; btnBg = c.primary; btnText = c.onPrimary; break;
-        case 3: targetBtnText = "CATMAT ALARM STUMM"; btnBg = lv_color_hex(fastBlink ? 0xFF0000 : 0x660000); btnText = white; break;
-        case 4: targetBtnText = "CATMAT ALARM RESET"; btnBg = lv_color_hex(0xFF8800); btnText = white; break;
-        case 5: targetBtnText = "OFFLINE-WARNUNG STUMM"; btnBg = lv_color_hex(fastBlink ? 0x0000FF : 0x000055); btnText = white; break;
-        case 6: targetBtnText = "OFFLINE-WARNUNG IGNORIEREN"; btnBg = lv_color_hex(0x0088CC); btnText = white; break;
+        case 1: targetBtnText = tr(StrId::CatBtnEnable); break;
+        case 2: targetBtnText = tr(StrId::CatBtnDisable); btnBg = c.primary; btnText = c.onPrimary; break;
+        case 3: targetBtnText = tr(StrId::CatBtnMute); btnBg = lv_color_hex(fastBlink ? 0xFF0000 : 0x660000); btnText = white; break;
+        case 4: targetBtnText = tr(StrId::CatBtnReset); btnBg = lv_color_hex(0xFF8800); btnText = white; break;
+        case 5: targetBtnText = tr(StrId::CatBtnOfflineMute); btnBg = lv_color_hex(fastBlink ? 0x0000FF : 0x000055); btnText = white; break;
+        case 6: targetBtnText = tr(StrId::CatBtnOfflineIgnore); btnBg = lv_color_hex(0x0088CC); btnText = white; break;
     }
     const uint32_t targetBtnColor = lv_color_to32(btnBg) & 0xFFFFFF;
 
@@ -500,19 +501,24 @@ void ViewCatMat::update() {
     static uint32_t lastChartUpdate = 0;
     if (millis() - lastChartUpdate > 1000) { lastChartUpdate = millis(); chartNeedsUpdate = true; }
     if (chartNeedsUpdate) { updateChartData(); chartNeedsUpdate = false; }
-    lv_label_set_text_fmt(label_limit, "Limit: %d", thresholdVal);
+    lv_label_set_text_fmt(label_limit, tr(StrId::CatLimitFmt), thresholdVal);
 
     if (isTrackerMode) {
-        if (millis() - lastCatSeenTime > 5000) lv_label_set_text(label_pressure, "Suche..."); else lv_label_set_text_fmt(label_pressure, "%d dBm", catRssi);
-        lv_label_set_text(label_status, "RADAR AKTIV");
+        if (millis() - lastCatSeenTime > 5000) lv_label_set_text(label_pressure, tr(StrId::SearchingDots)); else lv_label_set_text_fmt(label_pressure, "%d dBm", catRssi);
+        lv_label_set_text(label_status, tr(StrId::CatRadarActive));
         lv_obj_add_flag(label_avg, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(label_raw, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(label_limit, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(chart, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(label_legend, LV_OBJ_FLAG_HIDDEN);
     } else {
         if (!chart_expanded) { lv_obj_clear_flag(label_avg, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(label_raw, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(label_limit, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(chart, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(label_legend, LV_OBJ_FLAG_HIDDEN); }
 
         if (s_currentPressure != currentPressure || s_rawPressure != rawPressure) {
-            if (!matEnabled) { lv_label_set_text(label_pressure, "OFF"); lv_label_set_text(label_avg, "DEAKTIVIERT"); lv_label_set_text(label_raw, "RAW: --"); } 
-            else if (connected) { lv_label_set_text_fmt(label_pressure, "%d", currentPressure); lv_label_set_text_fmt(label_avg, catAlarmAcked ? "STUMM" : "Schnitt: %d", currentAvg); lv_label_set_text_fmt(label_raw, "RAW: %d", rawPressure); } 
-            else { lv_label_set_text(label_pressure, "- - -"); lv_label_set_text(label_avg, fastBlink ? "Verbinde..." : ""); lv_label_set_text(label_raw, "RAW: --"); }
+            if (!matEnabled) { lv_label_set_text(label_pressure, tr(StrId::Off)); lv_label_set_text(label_avg, tr(StrId::CatDisabledUpper)); lv_label_set_text(label_raw, "RAW: --"); } 
+            else if (connected) {
+                lv_label_set_text_fmt(label_pressure, "%d", currentPressure);
+                if (catAlarmAcked) lv_label_set_text(label_avg, tr(StrId::CatMutedUpper));
+                else lv_label_set_text_fmt(label_avg, tr(StrId::CatAvgZeroFmt), currentAvg);
+                lv_label_set_text_fmt(label_raw, "RAW: %d", rawPressure);
+            }
+            else { lv_label_set_text(label_pressure, "- - -"); lv_label_set_text(label_avg, fastBlink ? tr(StrId::ConnectingDots) : ""); lv_label_set_text(label_raw, "RAW: --"); }
             lv_obj_set_style_text_color(label_pressure, TEXT_COLOR, 0); lv_obj_set_style_text_color(label_avg, TEXT_COLOR, 0);
             s_currentPressure = currentPressure; s_rawPressure = rawPressure;
         }
@@ -521,15 +527,15 @@ void ViewCatMat::update() {
         char statusStr[64] = "";
         if (useMqttForMat) {
             if (millis() - proxyLastUpdate > 15000) {
-                snprintf(statusStr, sizeof(statusStr), "Proxy: Offline");
+                snprintf(statusStr, sizeof(statusStr), "%s", tr(StrId::CatProxyOffline));
             } else {
-                snprintf(statusStr, sizeof(statusStr), "Proxy: %s", proxyStatusMsg.c_str());
+                snprintf(statusStr, sizeof(statusStr), tr(StrId::CatProxyFmt), proxyStatusMsg.c_str());
             }
         } else {
-            if (matEnabled && kippyEnabled) { snprintf(statusStr, sizeof(statusStr), "M: %s | K: %s", connected ? "OK" : "Sucht", (lastCatSeenTime == 0 || millis() - lastCatSeenTime > 20000) ? "Abwesend" : "Aktiv"); } 
-            else if (matEnabled) { snprintf(statusStr, sizeof(statusStr), "Matte: %s", connected ? "Verbunden" : "Suche..."); } 
-            else if (kippyEnabled) { snprintf(statusStr, sizeof(statusStr), "Kippy: %s", (lastCatSeenTime == 0 || millis() - lastCatSeenTime > 20000) ? "Abwesend" : "Aktiv"); } 
-            else { snprintf(statusStr, sizeof(statusStr), "BLE Deaktiviert"); }
+            if (matEnabled && kippyEnabled) { snprintf(statusStr, sizeof(statusStr), tr(StrId::CatMatKippyFmt), connected ? tr(StrId::CatOk) : tr(StrId::CatSearchingShort), (lastCatSeenTime == 0 || millis() - lastCatSeenTime > 20000) ? tr(StrId::CatAbsent) : tr(StrId::CatPresent)); } 
+            else if (matEnabled) { snprintf(statusStr, sizeof(statusStr), tr(StrId::CatMatFmt), connected ? tr(StrId::Connected) : tr(StrId::SearchingDots)); } 
+            else if (kippyEnabled) { snprintf(statusStr, sizeof(statusStr), tr(StrId::CatKippyFmt), (lastCatSeenTime == 0 || millis() - lastCatSeenTime > 20000) ? tr(StrId::CatAbsent) : tr(StrId::CatPresent)); } 
+            else { snprintf(statusStr, sizeof(statusStr), "%s", tr(StrId::CatBleDisabled)); }
         }
         lv_label_set_text(label_status, statusStr); 
         lv_obj_set_style_text_color(label_status, TEXT_COLOR, 0); 
@@ -546,11 +552,11 @@ void ViewCatMat::update() {
         // Signalampel ueber Rollenfarben, damit sie auch im hellen Modus
         // lesbar bleibt (reines Gelb/Gruen verschwindet auf Weiss).
         lv_color_t tc = c.muted;
-        if (curCatState == 0) lv_label_set_text(label_cat, "OFF");
-        else if (curCatState == 1) lv_label_set_text(label_cat, "Abwesend");
-        else if (curCatState == 2) { tc = c.ok;     lv_label_set_text_fmt(label_cat, "Nah (%d)", catRssi); }
-        else if (curCatState == 3) { tc = c.warn;   lv_label_set_text_fmt(label_cat, "Mittel (%d)", catRssi); }
-        else if (curCatState == 4) { tc = c.danger; lv_label_set_text_fmt(label_cat, "Fern (%d)", catRssi); }
+        if (curCatState == 0) lv_label_set_text(label_cat, tr(StrId::Off));
+        else if (curCatState == 1) lv_label_set_text(label_cat, tr(StrId::CatAbsent));
+        else if (curCatState == 2) { tc = c.ok;     lv_label_set_text_fmt(label_cat, tr(StrId::CatNearFmt), catRssi); }
+        else if (curCatState == 3) { tc = c.warn;   lv_label_set_text_fmt(label_cat, tr(StrId::CatMidFmt), catRssi); }
+        else if (curCatState == 4) { tc = c.danger; lv_label_set_text_fmt(label_cat, tr(StrId::CatFarFmt), catRssi); }
         
         set_cat_color(tc); lv_obj_set_style_text_color(label_cat, tc, 0);
         if (!chart_expanded) { lv_obj_clear_flag(cat_cont, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(label_cat, LV_OBJ_FLAG_HIDDEN); }
@@ -560,10 +566,10 @@ void ViewCatMat::update() {
     int curHaTrackerState = (!wifiEnabled) ? 1 : ((!isTrackerDataValid || WiFi.status() != WL_CONNECTED) ? 2 : (isCatAtHome ? 3 : 4));
     if (s_haTrackerState != curHaTrackerState) {
         if (!chart_expanded) {
-            if (curHaTrackerState == 1) { lv_label_set_text(label_ha_tracker, "WLAN Aus"); lv_obj_set_style_text_color(label_ha_tracker, UiTheme::c().muted, 0); lv_obj_add_flag(home_cont, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(away_cont, LV_OBJ_FLAG_HIDDEN); }
-            else if (curHaTrackerState == 2) { lv_label_set_text(label_ha_tracker, "Lade HA..."); lv_obj_set_style_text_color(label_ha_tracker, UiTheme::c().muted, 0); lv_obj_add_flag(home_cont, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(away_cont, LV_OBJ_FLAG_HIDDEN); }
-            else if (curHaTrackerState == 3) { lv_label_set_text(label_ha_tracker, "Zuhause"); lv_obj_set_style_text_color(label_ha_tracker, UiTheme::c().ok, 0); lv_obj_clear_flag(home_cont, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(away_cont, LV_OBJ_FLAG_HIDDEN); }
-            else { lv_label_set_text(label_ha_tracker, "Unterwegs"); lv_obj_set_style_text_color(label_ha_tracker, UiTheme::c().warn, 0); lv_obj_add_flag(home_cont, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(away_cont, LV_OBJ_FLAG_HIDDEN); }
+            if (curHaTrackerState == 1) { lv_label_set_text(label_ha_tracker, tr(StrId::NavStatusWifiOff)); lv_obj_set_style_text_color(label_ha_tracker, UiTheme::c().muted, 0); lv_obj_add_flag(home_cont, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(away_cont, LV_OBJ_FLAG_HIDDEN); }
+            else if (curHaTrackerState == 2) { lv_label_set_text(label_ha_tracker, tr(StrId::CatLoadHa)); lv_obj_set_style_text_color(label_ha_tracker, UiTheme::c().muted, 0); lv_obj_add_flag(home_cont, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(away_cont, LV_OBJ_FLAG_HIDDEN); }
+            else if (curHaTrackerState == 3) { lv_label_set_text(label_ha_tracker, tr(StrId::HaSensorStateHome)); lv_obj_set_style_text_color(label_ha_tracker, UiTheme::c().ok, 0); lv_obj_clear_flag(home_cont, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(away_cont, LV_OBJ_FLAG_HIDDEN); }
+            else { lv_label_set_text(label_ha_tracker, tr(StrId::HaSensorStateAway)); lv_obj_set_style_text_color(label_ha_tracker, UiTheme::c().warn, 0); lv_obj_add_flag(home_cont, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(away_cont, LV_OBJ_FLAG_HIDDEN); }
         }
         s_haTrackerState = curHaTrackerState;
     }

@@ -1,4 +1,5 @@
 #include "HaDialogTab.h"
+#include "I18n.h"
 #include "HaTheme.h"
 #include "UiTheme.h"
 #include "ViewHomeAssistant.h"
@@ -69,7 +70,7 @@ void HaDialogTab::showAddTabDialog() {
     if (kb_overlay != nullptr) return;   // kein zweites Overlay uebereinander
     playToneI2S(800, 100, true);
     editingTabIndex = -1; 
-    createOverlay("Name des neuen Raums...", true);
+    createOverlay(tr(StrId::HaNewRoomPh), true);
 }
 
 void HaDialogTab::showRenameTabDialog() {
@@ -103,15 +104,16 @@ void HaDialogTab::deleteCurrentTab() {
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
-    const String question = "Tab \"" + HaConfigLogic::dashboards[act_tab].name + "\" loeschen?";
-    UIHelper::createLabel(panel, question.c_str(), &lv_font_montserrat_24, LV_ALIGN_TOP_MID, 0, 25, 0xFFFFFF);
-    UIHelper::createLabel(panel, "Alle Widgets darin gehen verloren.", &lv_font_montserrat_16, LV_ALIGN_TOP_MID, 0, 75, 0xAAAAAA);
+    char question[96];
+    snprintf(question, sizeof(question), tr(StrId::HaTabDelTitleFmt), HaConfigLogic::dashboards[act_tab].name.c_str());
+    UIHelper::createLabel(panel, question, &lv_font_montserrat_24, LV_ALIGN_TOP_MID, 0, 25, 0xFFFFFF);
+    UIHelper::createLabel(panel, tr(StrId::HaTabDelWarn), &lv_font_montserrat_16, LV_ALIGN_TOP_MID, 0, 75, 0xAAAAAA);
 
     // Index im user_data mitgeben: er ist der Tab, nach dem gefragt wurde,
     // auch falls sich der aktive Tab bis zur Bestaetigung aendern sollte.
-    UIHelper::createButton(panel, 220, 60, LV_ALIGN_BOTTOM_RIGHT, -20, -25, 0xAA0000, "Ja, loeschen",
+    UIHelper::createButton(panel, 220, 60, LV_ALIGN_BOTTOM_RIGHT, -20, -25, 0xAA0000, tr(StrId::YesDelete),
                            confirm_delete_cb, (void*)(uintptr_t)act_tab);
-    UIHelper::createButton(panel, 220, 60, LV_ALIGN_BOTTOM_LEFT, 20, -25, 0x333333, "Abbrechen",
+    UIHelper::createButton(panel, 220, 60, LV_ALIGN_BOTTOM_LEFT, 20, -25, 0x333333, tr(StrId::Cancel),
                            [](lv_event_t* e) { closeConfirm(); });
 }
 
