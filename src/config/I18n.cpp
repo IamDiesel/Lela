@@ -172,6 +172,7 @@ static const char* const STRINGS[][(size_t)Lang::Count] = {
     // --- BabyView & PiP ---
     /* BabyPaused */                {"Pausiert", "Paused"},
     /* BabyMemPaused */             {"Video pausiert - Speicher knapp", "Video paused - low memory"},
+    /* BabyCamPaused */             {"Kamera pausiert", "Camera paused"},
     /* BabySizeZeroErr */           {"Fehler: Bildgröße 0x0", "Error: Frame size 0x0"},
     /* BabyAlarmOff */              {"Alarm: AUS", "Alarm: OFF"},
     /* BabyAlarmOn */               {"Alarm: AN", "Alarm: ON"},
@@ -185,6 +186,7 @@ static const char* const STRINGS[][(size_t)Lang::Count] = {
     /* PipConnStale */              {"Verbindung hängt", "Connection stalled"},
     /* PipConnLost */               {"Verbindung verloren", "Connection lost"},
     /* PipMemPaused */              {"Speicher knapp - pausiert", "Low memory - paused"},
+    /* PipCamPaused */              {"Kamera pausiert", "Camera paused"},
 
     // --- BabySettings (Zahnrad) ---
     /* BabySetConfirmSure */        {"Bist du sicher?", "Are you sure?"},

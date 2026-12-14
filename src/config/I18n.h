@@ -171,6 +171,7 @@ enum class StrId : uint16_t {
     // --- BabyView & PiP ---
     BabyPaused,
     BabyMemPaused,
+    BabyCamPaused,
     BabySizeZeroErr,
     BabyAlarmOff,
     BabyAlarmOn,
@@ -184,6 +185,7 @@ enum class StrId : uint16_t {
     PipConnStale,
     PipConnLost,
     PipMemPaused,
+    PipCamPaused,
 
     // --- BabySettings (Zahnrad) ---
     BabySetConfirmSure,

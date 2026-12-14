@@ -93,8 +93,11 @@ Das Overlay wird ausschließlich auf den drei Hauptansichten `SCREEN_DASHBOARD`,
 | Overlay → Einstellungen öffnen | `Pip` → `None` | Unverändert (`effectivePipRes()`) | Wie Quick Settings (intern pausiert, keine Umschaltung auf der Kamera) |
 | Einstellungen verlassen (→ Dashboard / Catmat / HA) | `None` → `Pip` | Unverändert (`effectivePipRes()`) | Automatische Wiederherstellung des Overlays |
 | Display aus → Display an | `*` → `None` → vorheriger Zustand | Unverändert | Audio läuft weiter; nach Einschalten sofort wieder Ausgabe auf dem aktiven Screen |
-| Play → Pause → Play (`BabyMode`) | `*` → `None` (Tasks stoppen) → `*` | Beim Neustart Abgleich mit `effective*Res()` | Bei `Off` werden `VideoLogic`-Tasks sauber beendet; bei Start wird neu verbunden & abgeglichen |
+| Play → Pause → Play (`BabyMode`) | `*` → `None` (Tasks stoppen) → `*` | Beim Neustart Abgleich mit `effective*Res()` | Bei `Off` werden `VideoLogic`-Tasks sauber beendet; bei Start wird neu verbunden & abgeglichen (pausierte BabyCam wird einmalig geweckt) |
 | Kameralinse wechseln / manuell `PAUSE` → `PLAY` | Unverändert | Automatischer Neuabgleich | `s_appliedRes` wird bei geänderter `camResolutions`-Liste oder `!= "PLAY" -> "PLAY"` zurückgesetzt |
+| BabyCam in `PAUSE` (Videostart / Profilwechsel) | `*` → `BabyView` / `Pip` | Abgleich nach Übergang in `PLAY` | Nur `CameraType::BabyCam`: `reconcileCameraState()` sendet einmalig `/api/v1/camera/on` + `HoldFetch(1500)` |
+| Manuelle Pause am Handy / Zahnrad (`PLAY` → `PAUSE`) | `BabyView`/`Pip` → `None` (`s_camRemotePaused`) | Keine Änderung | `VideoLogic` pausiert ohne `HTTP 500`-Schleife; Anzeige zeigt „Kamera pausiert“ bis zur Reaktivierung (Ton bleibt an) |
+| Kamera-Ansicht am Handy verlassen (Zurück → Startscreen) | `*` → `None` (`BabyMode::Off`, Vollbild beendet) | Zurückgesetzt | `GET :8081/cgi/version` erkennt Hauptmenü ohne `/cgi/initServer`; erst ein neuer Play-Druck startet die Kamera wieder |
 
 ---
 
@@ -133,7 +136,7 @@ Der Abruf lässt sich unter Einstellungen › System › Testwerkzeuge › „Bi
   3. Steht `camStatus == "PAUSE"`, wird keine Auflösungsänderung gesendet.
   4. Ohne aktiven Abnehmer (`!s_babyViewVisible && !s_pipVisible`, z. B. in den Einstellungen) bleibt die zuletzt gesetzte Auflösung erhalten.
   5. Vor dem Senden erfolgt der Abgleich gegen `resolutionList()` (`matchResolution()`): exakter Treffer → nächstkleinere nach Fläche → kleinste verfügbare Auflösung.
-* **Kein automatisches `/api/v1/camera/on` durch Lela:** Unter Einstellungen › Babyphone gibt es den manuellen Kamera-Pause-Schalter (`sw_camstream` → `BabyCamApi_ToggleCamera()`). Eine automatische Reaktivierung durch `VideoLogic` oder `BabyService` würde gegen einen bewusst pausierten Stream arbeiten und wird daher bewusst nicht durchgeführt.
+* **Auto-Wake, Startscreen-Stopp & Respekt vor manueller Pause (`reconcileCameraState()` in `src/media/BabyService.cpp`, `BabyCamApi.cpp`):** Ausschließlich für Profile mit `CameraType::BabyCam` (`hasBabyCamApi`): Steht die BabyCam beim expliziten Start der Videowiedergabe oder beim Profil-/IP-Wechsel durch ein Inaktivitäts-Timeout in `PAUSE`, sendet `BabyService` einmalig `GET /api/v1/camera/on` (`BabyCamApi_SetCameraActive(true)` + `VideoLogic_HoldFetch(1500)`). Wird die Kamera anschließend am Handy oder über den Zahnrad-Schalter (`sw_camstream`) manuell in `PAUSE` versetzt, hält `BabyService` den Videoempfang an (`s_camRemotePaused`), beendet ggf. Vollbild und zeigt in `ViewBaby`/`ViewVideoPip` „Kamera pausiert“, bis die Kamera wieder `PLAY` meldet — so wird eine bewusste Pause nicht mehr überstimmt. Verlässt der Benutzer auf dem Handy die Kamera-Ansicht per Zurück-Taste bis auf den BabyCam-Startbildschirm (Port `8081`), erkennt `BabyCamApi` das aktiv gewordene Hauptmenü lesend über `GET :8081/cgi/version` (ohne `/cgi/initServer`), beendet laufendes Vollbild und setzt `BabyService` auf `BabyMode::Off`; erst ein erneuter Play-Tipp am Tab5 erlaubt wieder den Fernstart über Port `8081` / `BabyCam-Starter`.
 
 ---
 

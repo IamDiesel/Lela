@@ -9,6 +9,11 @@
 // ==============================================================================
 
 extern volatile bool isBabyApiActive;
+extern volatile bool isBabyRemoteStartAllowed;
+
+// Liefert einmalig true, wenn eine aktive BabyCam-Sitzung am Handy beendet
+// wurde (Kamera-Ansicht verlassen, Startbildschirm auf Port 8081 aktiv).
+bool BabyCamApi_ConsumeRemoteStop();
 
 void BabyCamApi_Init();
 
@@ -33,6 +38,11 @@ bool BabyCamApi_IsSessionReady();
 // und ihre Standardaufloesung haben). Nur aus der Hauptschleife.
 bool BabyCamApi_HasSessionStatus();
 
+// Setzt den Sitzungs- und Statusspeicher bei Profil- oder IP-Wechsel zurueck,
+// damit kein veralteter Status der vorherigen Kamera weiterwirkt und kein
+// /client/offline an die neue Adresse gesendet wird. Nur aus der Hauptschleife.
+void BabyCamApi_ResetSession();
+
 // --- Video- und Performance-Einstellungen ---
 void BabyCamApi_SetQuality(int qual);        // 0..100
 void BabyCamApi_SetSpeed(int speed);         // 0 = max fps, 100 = Eco
@@ -48,6 +58,7 @@ void BabyCamApi_ToggleScrFlash();
 void BabyCamApi_ToggleLense();
 void BabyCamApi_ToggleScreen();
 void BabyCamApi_ToggleCamera();
+void BabyCamApi_SetCameraActive(bool on);
 void BabyCamApi_RecordVideo();
 void BabyCamApi_PowerOff();
 

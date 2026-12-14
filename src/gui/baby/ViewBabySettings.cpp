@@ -91,7 +91,7 @@ static void settings_action_cb(lv_event_t * e) {
     if (obj == sw_flash) BabyCamApi_ToggleFlash();
     else if (obj == sw_scrflash) BabyCamApi_ToggleScrFlash();
     else if (obj == sw_camscreen) BabyCamApi_ToggleScreen();
-    else if (obj == sw_camstream) BabyCamApi_ToggleCamera();
+    else if (obj == sw_camstream) BabyCamApi_SetCameraActive(lv_obj_has_state(sw_camstream, LV_STATE_CHECKED));
     else if (obj == sw_lowlat) {
         videoLowLatency = lv_obj_has_state(sw_lowlat, LV_STATE_CHECKED);
         Preferences prefs; prefs.begin("catmat", false);

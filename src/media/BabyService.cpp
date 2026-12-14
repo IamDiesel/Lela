@@ -51,6 +51,10 @@ static int      s_pipFps          = PIP_FPS_DEFAULT;
 static String   s_pipRes;                    // Einstellung, "" = automatisch
 static String   s_babyRes;                   // Einstellung der Baby-Ansicht
 static String   s_appliedRes;                // zuletzt an die Kamera gesendet
+static const uint8_t  RES_RETRY_MAX      = 3;
+static const uint32_t RES_RETRY_MS       = 6000;
+static uint8_t        s_resApplyAttempts = 0;
+static uint32_t       s_resApplyMs       = 0;
 static String   s_lastCamStatus;             // zuletzt gesehener camStatus (fuer PLAY-Uebergang)
 static String   s_knownRes;                  // letzte bekannte Kameraliste ('\n')
 static String   s_knownResIp;                // Kamera-IP, zu der s_knownRes gehoert
@@ -68,6 +72,16 @@ static uint32_t s_memLastCheck    = 0;
 static uint32_t s_memOkSince      = 0;
 static uint32_t s_memHoldMs       = MEM_HOLD_MIN_MS;
 static uint32_t s_memLastResume   = 0;
+
+// Fernaktivierung / Remote-Pause (nur fuer BabyCam-Profile):
+// Beim bewussten Videostart weckt Lela eine z.B. durch Inaktivitaet
+// pausierte BabyCam einmalig per /api/v1/camera/on. Pausiert der Benutzer
+// spaeter manuell am Handy oder ueber den Schalter, bleibt PAUSE respektiert.
+static const uint32_t CAM_WAKE_GRACE_MS = 6000;
+static bool     s_prevModeVideo   = false;
+static bool     s_camWakePending  = false;
+static uint32_t s_camWakeSentMs   = 0;
+static bool     s_camRemotePaused = false;
 
 // ------------------------------------------------------------------------------
 // Hilfen
@@ -142,7 +156,9 @@ static void rememberResolutionList() {
     if (list == s_knownRes && s_knownResIp == streamIp) return;
     s_knownRes   = list;
     s_knownResIp = streamIp;
-    s_appliedRes = "";   // geaenderte Kameraliste (z.B. Linsenwechsel) -> neu abgleichen
+    s_appliedRes       = "";   // geaenderte Kameraliste (z.B. Linsenwechsel) -> neu abgleichen
+    s_resApplyAttempts = 0;
+    s_resApplyMs       = 0;
     Preferences p;
     p.begin(NVS_PIP, false);
     p.putString(KEY_RES_LIST, s_knownRes);
@@ -217,7 +233,7 @@ static void setOutput(VideoOutput out) {
 }
 
 static void applyOutput() {
-    setOutput(outputFor(BabyMode_HasVideo(effectiveMode()) && !s_memPaused));
+    setOutput(outputFor(BabyMode_HasVideo(effectiveMode()) && !s_memPaused && !s_camRemotePaused));
 }
 
 // Fordert die Kameraaufloesung passend zum Abnehmer an - bei JEDEM
@@ -235,8 +251,10 @@ static void applyOutput() {
 // steht in der URL.
 static void reconcileResolution(bool wantVideo) {
     if (!wantVideo || !CameraProfiles_ActiveCaps().hasResolutionApi || !BabyCamApi_IsSessionReady()) {
-        s_appliedRes    = "";
-        s_lastCamStatus = "";
+        s_appliedRes       = "";
+        s_resApplyAttempts = 0;
+        s_resApplyMs       = 0;
+        s_lastCamStatus    = "";
         return;
     }
     if (useCustomUrls) return;
@@ -246,36 +264,114 @@ static void reconcileResolution(bool wantVideo) {
     // darf die Zielaufloesung einmal neu abgeglichen werden. Waehrend PAUSE
     // keine Aufloesungsumschaltung anstossen.
     if (camStatus == "PLAY" && s_lastCamStatus != "PLAY") {
-        s_appliedRes = "";
+        s_appliedRes       = "";
+        s_resApplyAttempts = 0;
+        s_resApplyMs       = 0;
     }
     s_lastCamStatus = camStatus;
     if (camStatus == "PAUSE") return;
+
+    // BabyCam lehnt change-resolution lautlos ab, solange die Kamera-Vorschau
+    // nach initServer noch startet (resolution = "" oder "0x0").
+    int curW = 0, curH = 0;
+    if (!parseRes(currentCamRes, &curW, &curH)) return;
 
     String target;
     if (s_babyViewVisible)      target = effectiveBabyRes();
     else if (s_pipVisible)      target = effectivePipRes();
     else                        return;   // kein Abnehmer: nichts umstellen
 
-    if (target.length() == 0 || target == s_appliedRes) return;
+    if (target.length() == 0) return;
 
     const char* forWhom = s_babyViewVisible ? "Baby-Ansicht" : "Overlay";
-    s_appliedRes = target;
     if (target == currentCamRes) {
-        Serial.printf("[Baby] Kamera-Aufloesung %s passt bereits (fuer %s)\n", target.c_str(), forWhom);
+        if (s_appliedRes != target) {
+            Serial.printf("[Baby] Kamera-Aufloesung %s passt bereits (fuer %s)\n", target.c_str(), forWhom);
+        }
+        s_appliedRes       = target;
+        s_resApplyAttempts = 0;
+        s_resApplyMs       = 0;
         return;
+    }
+
+    const uint32_t now = millis();
+    if (target != s_appliedRes) {
+        s_appliedRes       = target;
+        s_resApplyAttempts = 0;
+        s_resApplyMs       = 0;
+    } else {
+        if (s_resApplyAttempts >= RES_RETRY_MAX || (now - s_resApplyMs) < RES_RETRY_MS) {
+            return;
+        }
     }
 
     int w = 0, h = 0;
     if (!parseRes(target, &w, &h)) return;
 
+    s_resApplyAttempts++;
+    s_resApplyMs = now;
     const String& wanted = s_babyViewVisible ? s_babyRes : s_pipRes;
-    Serial.printf("[Baby] Kamera-Aufloesung %s -> %s (eingestellt: %s, fuer %s)\n",
+    Serial.printf("[Baby] Kamera-Aufloesung %s -> %s (eingestellt: %s, fuer %s, Versuch %u/%u)\n",
                   currentCamRes.c_str(), target.c_str(),
-                  wanted.length() > 0 ? wanted.c_str() : "automatisch", forWhom);
+                  wanted.length() > 0 ? wanted.c_str() : "automatisch", forWhom,
+                  (unsigned)s_resApplyAttempts, (unsigned)RES_RETRY_MAX);
     // Kurz vor der Umschaltung neue Einzelabrufe pausieren (im Strom-Modus
     // ohne Wirkung), damit die Kamera ungestoert durch stopPreview/startPreview geht.
     VideoLogic_HoldFetch(800);
     BabyCamApi_SetResolution(w, h);
+}
+
+// Prueft den Kamerastatus der BabyCam (nur hasBabyCamApi) auf "PAUSE":
+// - Beim Starten der Videowiedergabe (oder Wechsel auf ein BabyCam-Profil)
+//   wird eine pausierte BabyCam einmalig aktiviert.
+// - Wird die Kamera waehrend der Sitzung am Handy oder ueber das Zahnrad
+//   pausiert, pausiert Tab5 den Videoempfang und wartet auf Reaktivierung.
+static void reconcileCameraState(bool modeWantsVideo, const CameraCapabilities& caps) {
+    const bool risingVideo = modeWantsVideo && !s_prevModeVideo;
+    s_prevModeVideo = modeWantsVideo;
+
+    if (!caps.hasBabyCamApi || useCustomUrls || !modeWantsVideo) {
+        s_camWakePending  = false;
+        s_camWakeSentMs   = 0;
+        s_camRemotePaused = false;
+        return;
+    }
+
+    if (risingVideo) {
+        s_camWakePending = true;
+        s_camWakeSentMs  = 0;
+    }
+
+    if (!BabyCamApi_HasSessionStatus()) return;
+
+    const uint32_t now = millis();
+    if (camStatus == "PAUSE") {
+        if (s_camWakePending) {
+            s_camWakePending  = false;
+            s_camWakeSentMs   = now ? now : 1;
+            s_camRemotePaused = false;
+            Serial.println("[Baby] BabyCam ist pausiert - aktiviere Kamera (/api/v1/camera/on).");
+            VideoLogic_HoldFetch(1500);
+            BabyCamApi_SetCameraActive(true);
+            return;
+        }
+        if (s_camWakeSentMs != 0 && (now - s_camWakeSentMs) < CAM_WAKE_GRACE_MS) {
+            return;
+        }
+        s_camWakeSentMs = 0;
+        if (!s_camRemotePaused) {
+            s_camRemotePaused = true;
+            Serial.println("[Baby] BabyCam wurde pausiert - Videostream angehalten, warte auf Aktivierung.");
+        }
+        return;
+    }
+
+    s_camWakePending = false;
+    s_camWakeSentMs  = 0;
+    if (s_camRemotePaused) {
+        s_camRemotePaused = false;
+        Serial.println("[Baby] BabyCam wieder aktiv - Videostream wird fortgesetzt.");
+    }
 }
 
 // Gleicht den Babyphone-Ton ab. Pegel- statt flankengesteuert: ein
@@ -366,8 +462,14 @@ void BabyService_Init() {
     s_displayOn       = true;
     s_audioWantSent   = false;
     s_audioCmdMs      = 0;
-    s_appliedRes      = "";
-    s_lastCamStatus   = "";
+    s_appliedRes       = "";
+    s_resApplyAttempts = 0;
+    s_resApplyMs       = 0;
+    s_lastCamStatus    = "";
+    s_prevModeVideo   = false;
+    s_camWakePending  = false;
+    s_camWakeSentMs   = 0;
+    s_camRemotePaused = false;
 
     // Schreibbar oeffnen: ein lesendes begin() auf einen noch nie benutzten
     // Namensraum schlaegt fehl und meldet "nvs_open failed: NOT_FOUND".
@@ -387,25 +489,39 @@ void BabyService_Init() {
     s_babyRes = p.getString(KEY_BABY_RES, "1280x720");
     p.end();
 
-    isStreamActive  = false;
-    isBabyApiActive = false;
+    isStreamActive           = false;
+    isBabyApiActive          = false;
+    isBabyRemoteStartAllowed = false;
     VideoLogic_SetOutput(VideoOutput::None);
     VideoLogic_SetPipFps(s_pipFps);
 }
 
 void BabyService_Update() {
-    const BabyMode eff = effectiveMode();
     const CameraCapabilities caps = CameraProfiles_ActiveCaps();
-    updateMemoryValve(BabyMode_HasVideo(eff));
-    const bool wantVideo = BabyMode_HasVideo(eff) && !s_memPaused;
-    const bool wantAudio = BabyMode_HasAudio(eff) && caps.hasAudio;
+    if (caps.hasBabyCamApi && !useCustomUrls && !suspended() && s_mode != BabyMode::Off) {
+        if (BabyCamApi_ConsumeRemoteStop()) {
+            Serial.println("[Baby] BabyCam am Handy beendet - Stream wird pausiert.");
+            BabyService_SetMode(BabyMode::Off);
+        }
+    } else {
+        BabyCamApi_ConsumeRemoteStop();
+    }
+
+    const BabyMode eff = effectiveMode();
+    const bool modeWantsVideo = BabyMode_HasVideo(eff);
 
     // 1. Kamerasitzung (Heartbeat und Statusabfrage in BabyCamApi). Nur fuer
     //    BabyCam-Profile noetig.
-    isBabyApiActive = caps.hasBabyCamApi && !suspended() && (eff != BabyMode::Off || s_babyViewVisible);
+    isBabyApiActive          = caps.hasBabyCamApi && !suspended() && (eff != BabyMode::Off || s_babyViewVisible);
+    isBabyRemoteStartAllowed = caps.hasBabyCamApi && !suspended() && (eff != BabyMode::Off);
     if (caps.hasResolutionApi) {
         rememberResolutionList();
     }
+
+    reconcileCameraState(modeWantsVideo, caps);
+    updateMemoryValve(modeWantsVideo);
+    const bool wantVideo = modeWantsVideo && !s_memPaused && !s_camRemotePaused;
+    const bool wantAudio = BabyMode_HasAudio(eff) && caps.hasAudio;
 
     // 2. Videoempfang. Start/Stop sind idempotent und billig, siehe V-03 in
     //    VideoLogic: der Start holt sich so automatisch nach, sobald ein
@@ -453,6 +569,10 @@ bool BabyService_IsVideoMemoryPaused() {
     return s_memPaused;
 }
 
+bool BabyService_IsCameraRemotePaused() {
+    return s_camRemotePaused;
+}
+
 bool BabyService_IsVideoActive() {
     return BabyMode_HasVideo(effectiveMode());
 }
@@ -497,8 +617,15 @@ void BabyService_SetCameraIp(const String& ip) {
 
     Serial.printf("[Baby] Kamera-IP %s -> %s\n", streamIp.c_str(), effective.c_str());
     streamIp = effective;
-    s_appliedRes = "";        // die neue Kamera hat ihre eigene Aufloesung
-    s_videoRestart = true;    // siehe BabyService_Update
+    s_appliedRes       = "";        // die neue Kamera hat ihre eigene Aufloesung
+    s_resApplyAttempts = 0;
+    s_resApplyMs       = 0;
+    s_lastCamStatus    = "";
+    BabyCamApi_ResetSession();
+    s_camWakePending  = CameraProfiles_ActiveCaps().hasBabyCamApi && !useCustomUrls && BabyMode_HasVideo(effectiveMode());
+    s_camWakeSentMs   = 0;
+    s_camRemotePaused = false;
+    s_videoRestart    = true;    // siehe BabyService_Update
 }
 
 void BabyService_SetBabyResolution(const String& res) {
@@ -557,8 +684,14 @@ int BabyService_GetPipFps() {
 
 void BabyService_OnProfileChanged() {
     camBatteryPercent = -1;
-    s_appliedRes = "";
-    s_lastCamStatus = "";
+    s_appliedRes       = "";
+    s_resApplyAttempts = 0;
+    s_resApplyMs       = 0;
+    s_lastCamStatus    = "";
+    BabyCamApi_ResetSession();
+    s_camWakePending  = CameraProfiles_ActiveCaps().hasBabyCamApi && !useCustomUrls && BabyMode_HasVideo(effectiveMode());
+    s_camWakeSentMs   = 0;
+    s_camRemotePaused = false;
     VideoLogic_ResetLastFrameSize();
     VideoLogic_OnProfileChanged();
     s_videoRestart = true;

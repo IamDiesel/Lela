@@ -66,6 +66,11 @@ bool     BabyService_IsVideoActive();
 // unveraendert; Ton und Alarme laufen weiter.
 bool     BabyService_IsVideoMemoryPaused();
 
+// true, solange die BabyCam-App aktiv pausiert ist (z.B. manuell am Handy
+// oder ueber den Stream-Schalter; nicht fuer Fremdkameras). Video empfaengt
+// waehrenddessen nicht, Ton laeuft weiter.
+bool     BabyService_IsCameraRemotePaused();
+
 // --- Meldungen der Oberflaeche ----------------------------------------------
 // Baby-Ansicht sichtbar: haelt die Kamerasitzung auch im Modus "Aus" offen
 // (Akkustand, Aufloesungsliste, Einstellungen) und ist Ziel der Videoausgabe.

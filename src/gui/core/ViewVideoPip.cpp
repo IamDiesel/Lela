@@ -289,6 +289,8 @@ static void updateContent(bool fresh, uint32_t sinceFrame) {
     String status;
     if (BabyService_IsVideoMemoryPaused()) {
         status = tr(StrId::PipMemPaused);
+    } else if (BabyService_IsCameraRemotePaused()) {
+        status = tr(StrId::PipCamPaused);
     } else if (!fresh) {
         const uint32_t waited = (sinceFrame == UINT32_MAX) ? (millis() - s_waitSince) : sinceFrame;
         if (waited > LOST_MS)        status = tr(StrId::PipConnLost);
@@ -536,6 +538,7 @@ void ViewVideoPip::update() {
     // sofort den Hinweis zeigen statt 3 s auf "veraltet" zu warten.
     const uint32_t since = VideoLogic_MsSinceLastPipFrame();
     const bool fresh = !BabyService_IsVideoMemoryPaused() &&
+                       !BabyService_IsCameraRemotePaused() &&
                        (since != UINT32_MAX) && (since < STALE_MS);
     setReserved(fresh);
 

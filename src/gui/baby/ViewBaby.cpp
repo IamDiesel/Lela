@@ -41,6 +41,8 @@ static lv_obj_t * profile_overlay = nullptr;
 // damit der erste Durchlauf immer zeichnet.
 static uint32_t s_lastBtnColor = 0xFFFFFFFF; 
 static int s_lastBtnStateForText = -1;
+static bool s_lastCamRemotePaused = false;
+static bool s_lastModeHasVideo = false;
 
 static void view_baby_del_cb(lv_event_t * e) {
     // Die Ansicht ist weg - Video und Audio laufen nach dem gewaehlten Modus
@@ -564,10 +566,14 @@ lv_obj_t* ViewBaby::build() {
 
     ViewBabySettings_Create(scr);
 
+    s_lastCamRemotePaused = BabyService_IsCameraRemotePaused();
+    s_lastModeHasVideo    = BabyMode_HasVideo(BabyService_GetMode());
+
     // Bewusst nicht ViewBaby_SetStatus(): waehrend build() ist die Ansicht
     // noch nicht als aktueller Bildschirm eingetragen.
     syncModeControls();
-    if (BabyMode_HasVideo(BabyService_GetMode())) setStatusLabel(tr(StrId::VidConnecting));
+    if (s_lastCamRemotePaused)                       setStatusLabel(tr(StrId::BabyCamPaused));
+    else if (BabyMode_HasVideo(BabyService_GetMode())) setStatusLabel(tr(StrId::VidConnecting));
 
     return scr;
 }
@@ -576,12 +582,19 @@ lv_obj_t* ViewBaby::build() {
 void ViewBaby::update() {
     if (gui.getCurrentScreen() != SCREEN_BABY) return;
 
+    const bool camRemotePaused = BabyService_IsCameraRemotePaused();
+    const bool modeHasVideo    = BabyMode_HasVideo(BabyService_GetMode());
+
     // --- NEU: Brutaler Cut für den Vollbildmodus ---
     // Wenn FS aktiv ist, lassen wir das PPA und VideoOverlay die ganze Arbeit machen.
     // Kein LVGL-Label-Update, keine UI-Invalidation!
     if (vidFSMode) {
-        ViewTopbar_SetHidden(true); // <--- Direkter Aufruf (LVGL fängt redundante Aufrufe intern ab)
-        return; 
+        if (camRemotePaused || !modeHasVideo) {
+            ViewBaby_ExitFS();
+        } else {
+            ViewTopbar_SetHidden(true); // <--- Direkter Aufruf (LVGL fängt redundante Aufrufe intern ab)
+            return; 
+        }
     }
 
     // --- Ab hier läuft nur noch der Windowed-Mode ---
@@ -619,6 +632,23 @@ void ViewBaby::update() {
     const bool memPaused = BabyService_IsVideoMemoryPaused();
     if (memPaused && !s_lastMemPaused) setStatusLabel(tr(StrId::BabyMemPaused));
     s_lastMemPaused = memPaused;
+
+    // Remote-Pause auf der BabyCam-App (z.B. manuell am Handy pausiert).
+    if (camRemotePaused && !s_lastCamRemotePaused) {
+        if (cam_image_obj) lv_img_set_src(cam_image_obj, NULL);
+        setStatusLabel(tr(StrId::BabyCamPaused));
+    } else if (!camRemotePaused && s_lastCamRemotePaused && modeHasVideo) {
+        setStatusLabel(tr(StrId::VidConnecting));
+    }
+    s_lastCamRemotePaused = camRemotePaused;
+
+    // Modus-Wechsel nach Video-Aus (z.B. Handy in BabyCam-Startscreen zurueck):
+    // eingefrorenes Bild loeschen und "Pausiert" zeigen.
+    if (!modeHasVideo && s_lastModeHasVideo) {
+        if (cam_image_obj) lv_img_set_src(cam_image_obj, NULL);
+        setStatusLabel(tr(StrId::BabyPaused));
+    }
+    s_lastModeHasVideo = modeHasVideo;
 
     bool fastBlink = (millis() % 600 < 300);
     int curBtnState = babyAlarmActive ? (babyAlarmAcked ? 4 : 3) : (isBabyArmed ? 2 : 1);

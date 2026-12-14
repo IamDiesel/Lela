@@ -21,6 +21,7 @@
 #include <string.h>
 
 volatile bool isBabyApiActive = false;
+volatile bool isBabyRemoteStartAllowed = false;
 
 static TaskHandle_t  s_task   = nullptr;
 static QueueHandle_t s_cmdQ   = nullptr;
@@ -80,9 +81,27 @@ static volatile uint32_t s_sessionId     = 0;   // API-Task
 static volatile uint32_t s_stgSessionId  = 0;   // API-Task, mit dem Status
 static uint32_t          s_statusSession = 0;   // Hauptschleife
 
+static volatile uint32_t s_resetReq       = 0;  // Hauptschleife erhoeht bei Profil-/IP-Wechsel
+static volatile uint32_t s_stgResetGen    = 0;  // API-Task, mit dem Status
+static uint32_t          s_statusResetGen = 0;  // Hauptschleife
+
+// Kurze Nachabfrage nach explizitem Kamera-Ein/Aus-Befehl (nur API-Task).
+static bool     s_fastPollPending = false;
+static uint32_t s_fastPollAtMs    = 0;
+
+// Erkennung "Kamera-Ansicht am Handy per Zurueck beendet -> Hauptmenue (8081)"
+static volatile bool     s_remoteStopPending = false;
+static volatile uint32_t s_remoteStopGen     = 0;
+
 static void stageText(char* dst, const char* src) {
     snprintf(dst, CAM_TEXT_LEN - 1, "%s", src ? src : "");
     dst[CAM_TEXT_LEN - 1] = '\0';
+}
+
+static void clearStagedStatus() {
+    s_stgStatus[0] = '\0';
+    s_stgRes[0]    = '\0';
+    s_stgResCount  = 0;
 }
 
 // ------------------------------------------------------------------------------
@@ -90,8 +109,8 @@ static void stageText(char* dst, const char* src) {
 // ------------------------------------------------------------------------------
 enum ApiOp : uint8_t {
     OP_QUALITY = 1, OP_SPEED, OP_ZOOM, OP_EXPOSURE, OP_RESOLUTION,
-    OP_FLASH, OP_SCRFLASH, OP_LENSE, OP_SCREEN, OP_CAMERA_TOGGLE, OP_POWEROFF,
-    OP_RECORD,
+    OP_FLASH, OP_SCRFLASH, OP_LENSE, OP_SCREEN, OP_CAMERA_TOGGLE,
+    OP_CAMERA_ON, OP_CAMERA_OFF, OP_POWEROFF, OP_RECORD,
 };
 
 struct ApiCmd { uint8_t op; int32_t a; int32_t b; };
@@ -174,6 +193,27 @@ static bool requestCameraMode() {
     return started;
 }
 
+// Nur lesende Pruefung, ob das BabyCam-Hauptmenue (Port 8081) offen ist.
+// Im Gegensatz zu requestCameraMode() wird KEIN /cgi/initServer gesendet.
+static bool probeMainMenu() {
+    if (WiFi.status() != WL_CONNECTED || streamIp.length() == 0) return false;
+
+    HTTPClient http;
+    http.setReuse(false);
+    http.setTimeout(HTTP_TIMEOUT_MS);
+    http.setConnectTimeout(HTTP_TIMEOUT_MS);
+
+    char url[96];
+    snprintf(url, sizeof(url), "http://%s:%u/cgi/version", streamIp.c_str(), (unsigned)REMOTE_START_PORT);
+    if (!http.begin(url)) return false;
+
+    http.addHeader("uuid", camUuid);
+    http.addHeader("versionApp", "2.48");
+    const int code = http.GET();
+    http.end();
+    return code == HTTP_CODE_OK;
+}
+
 // Zweite Stufe des Fernstarts: Oeffnet die BabyCam-App selbst ueber die
 // Hilfsapp "BabyCam-Starter" auf dem Kamera-Handy (POST /launch).
 static bool requestAppLaunch() {
@@ -248,6 +288,8 @@ static void execute(const ApiCmd& c) {
                  "{\"forceChangeResolution\":true,\"width\":%ld,\"height\":%ld}",
                  (long)c.a, (long)c.b);
         sendPost("/api/v1/camera/change-resolution", payload);
+        s_fastPollPending = true;
+        s_fastPollAtMs    = millis() + 2500;
         break;
 
     case OP_RECORD:      sendPost("/api/v1/camera/record-video", "{}");   break;
@@ -263,6 +305,20 @@ static void execute(const ApiCmd& c) {
         // die String-Objekte der Oberflaeche nicht einmal lesen.
         if (strcmp(s_stgStatus, "PLAY") == 0) sendGet("/api/v1/camera/off");
         else                                  sendGet("/api/v1/camera/on");
+        s_fastPollPending = true;
+        s_fastPollAtMs    = millis() + 800;
+        break;
+
+    case OP_CAMERA_ON:
+        sendGet("/api/v1/camera/on");
+        s_fastPollPending = true;
+        s_fastPollAtMs    = millis() + 800;
+        break;
+
+    case OP_CAMERA_OFF:
+        sendGet("/api/v1/camera/off");
+        s_fastPollPending = true;
+        s_fastPollAtMs    = millis() + 800;
         break;
     }
 }
@@ -270,8 +326,8 @@ static void execute(const ApiCmd& c) {
 // ------------------------------------------------------------------------------
 // Statusabfrage
 // ------------------------------------------------------------------------------
-static void pollStatus() {
-    if (WiFi.status() != WL_CONNECTED) return;
+static int pollStatus(uint32_t resetGen) {
+    if (WiFi.status() != WL_CONNECTED) return -1000;
 
     HTTPClient http;
     http.setReuse(false);
@@ -280,12 +336,13 @@ static void pollStatus() {
 
     char url[160];
     snprintf(url, sizeof(url), "http://%s:8080/api/v1/status?fast=true", streamIp.c_str());
-    if (!http.begin(url)) return;
+    if (!http.begin(url)) return -1001;
 
     http.addHeader("uuid", camUuid);
     http.addHeader("versionApp", "2.48");
 
-    if (http.GET() == HTTP_CODE_OK) {
+    const int code = http.GET();
+    if (code == HTTP_CODE_OK) {
         // ArduinoJson 7: JsonDocument waechst bei Bedarf, ein zu kleiner
         // fester Puffer verschluckte frueher die ganze Antwort.
         JsonDocument doc;
@@ -302,13 +359,14 @@ static void pollStatus() {
             if (doc["audioBabyRecorderPort"].is<int>()) camAudioPortIn  = doc["audioBabyRecorderPort"].as<int>();
             if (doc["audioParentPlayerPort"].is<int>()) camAudioPortOut = doc["audioParentPlayerPort"].as<int>();
 
-            if (doc["cameraStatus"].is<const char*>()) {
-                stageText(s_stgStatus, (const char*)doc["cameraStatus"]);
-            }
+            stageText(s_stgStatus, doc["cameraStatus"].is<const char*>() ? (const char*)doc["cameraStatus"] : "");
             // Tatsaechlich eingestellte Aufloesung mitfuehren - die Kamera darf
-            // von der angeforderten abweichen.
-            if (doc["resolution"].is<const char*>()) {
-                stageText(s_stgRes, (const char*)doc["resolution"]);
+            // von der angeforderten abweichen. Solange sie noch startet ("0x0"
+            // oder leer), zeitnah nachfragen, statt 5 s zu warten.
+            stageText(s_stgRes, doc["resolution"].is<const char*>() ? (const char*)doc["resolution"] : "");
+            if (s_stgRes[0] == '\0' || strcmp(s_stgRes, "0x0") == 0) {
+                s_fastPollPending = true;
+                s_fastPollAtMs    = millis() + 1000;
             }
             if (doc["resolutions"].is<JsonArray>()) {
                 JsonArray arr = doc["resolutions"];
@@ -322,10 +380,12 @@ static void pollStatus() {
             // Erst ganz zum Schluss freigeben: die Hauptschleife soll nie eine
             // halb gefuellte Liste uebernehmen.
             s_stgSessionId = s_sessionId;
+            s_stgResetGen  = resetGen;
             s_stgDirty = true;
         }
     }
     http.end();
+    return code;
 }
 
 // ------------------------------------------------------------------------------
@@ -352,8 +412,27 @@ static void apiTask(void*) {
     static uint32_t lastRemoteStart = 0;
     static uint32_t lastAppLaunch   = 0;
     static uint8_t  menuRetriesLeft = 0;
+    uint32_t        handledReset    = s_resetReq;
+    bool            prevRemoteStartAllowed = false;
 
     while (true) {
+        const uint32_t req = s_resetReq;
+        if (handledReset != req) {
+            handledReset      = req;
+            s_registered      = false;
+            s_lastHeartbeat   = 0;
+            s_lastStatusPoll  = 0;
+            s_fastPollPending = false;
+            lastRemoteStart   = 0;
+            lastAppLaunch     = 0;
+            menuRetriesLeft   = 0;
+            s_remoteStopPending    = false;
+            prevRemoteStartAllowed = false;
+            clearStagedStatus();
+            ApiCmd drop;
+            while (xQueueReceive(s_cmdQ, &drop, 0) == pdTRUE) {}
+        }
+
         const bool online = isBabyApiActive && wifiStarted &&
                             WiFi.status() == WL_CONNECTED;
 
@@ -366,15 +445,32 @@ static void apiTask(void*) {
                 s_registered = false;
             }
 
-            s_lastHeartbeat = 0;
-            s_lastStatusPoll = 0;
-            menuRetriesLeft = 0;
+            s_lastHeartbeat   = 0;
+            s_lastStatusPoll  = 0;
+            s_fastPollPending = false;
+            lastRemoteStart   = 0;
+            lastAppLaunch     = 0;
+            menuRetriesLeft   = 0;
+            s_remoteStopPending    = false;
+            prevRemoteStartAllowed = false;
+            clearStagedStatus();
             // Anstehende Kommandos verwerfen, sie waeren ohnehin nicht zustellbar.
             ApiCmd drop;
             while (xQueueReceive(s_cmdQ, &drop, 0) == pdTRUE) {}
             vTaskDelay(pdMS_TO_TICKS(250));
             continue;
         }
+
+        const bool allowStart = isBabyRemoteStartAllowed;
+        if (allowStart && !prevRemoteStartAllowed) {
+            lastRemoteStart = 0;
+            lastAppLaunch   = 0;
+            menuRetriesLeft = 0;
+            if (!s_registered) {
+                s_lastHeartbeat = 0;
+            }
+        }
+        prevRemoteStartAllowed = allowStart;
 
         const uint32_t now = millis();
 
@@ -409,33 +505,47 @@ static void apiTask(void*) {
             //          aufrufen, damit sich BabyCam ins Hauptmenue oeffnet.
             if (code >= 0) {
                 menuRetriesLeft = 0;
-            } else {
-                if (menuRetriesLeft > 0 || lastRemoteStart == 0 || (now - lastRemoteStart) > REMOTE_START_RETRY_MS) {
-                    lastRemoteStart = now;
-                    if (requestCameraMode()) {
-                        menuRetriesLeft = 0;
-                        Serial.println("[BabyCamApi] Kamera-App stand im Hauptmenue - Kamera-Ansicht aus der Ferne gestartet.");
-                        // Neue Sitzung, sobald der Kamera-Server laeuft - nicht erst
-                        // mit dem naechsten regulaeren Heartbeat.
-                        s_registered    = false;
-                        s_lastHeartbeat = now - HEARTBEAT_INTERVAL_MS + CAMERA_BOOT_MS;
-                        continue;
-                    }
-                    if (menuRetriesLeft > 0) {
-                        menuRetriesLeft--;
-                        if (menuRetriesLeft > 0) {
-                            s_registered    = false;
-                            s_lastHeartbeat = now - HEARTBEAT_INTERVAL_MS + APP_BOOT_MS;
-                            continue;
-                        }
-                    }
+                // Nur die erste Anmeldung einer Sitzung melden, nicht jeden Heartbeat.
+                if (!s_registered) {
+                    Serial.printf("[BabyCamApi] Sitzung bei der Kamera angemeldet: HTTP %d\n", code);
+                    s_sessionId = s_sessionId + 1;
                 }
+                s_registered = true;
+                continue;
+            }
 
-                if (menuRetriesLeft == 0 && (lastAppLaunch == 0 || (now - lastAppLaunch) > APP_LAUNCH_RETRY_MS)) {
-                    lastAppLaunch = now;
-                    if (requestAppLaunch()) {
-                        Serial.println("[BabyCamApi] Kamera-App war aus - ueber BabyCam-Starter geoeffnet.");
-                        menuRetriesLeft = 2;
+            if (s_registered) {
+                if (probeMainMenu()) {
+                    Serial.println("[BabyCamApi] Kamera-Ansicht am Handy beendet (Hauptmenue aktiv) - Stream wird pausiert.");
+                    s_registered        = false;
+                    s_lastStatusPoll    = 0;
+                    clearStagedStatus();
+                    s_remoteStopGen     = handledReset;
+                    s_remoteStopPending = true;
+                }
+                continue;
+            }
+
+            if (!allowStart) {
+                continue;
+            }
+
+            if (menuRetriesLeft > 0 || lastRemoteStart == 0 || (now - lastRemoteStart) > REMOTE_START_RETRY_MS) {
+                lastRemoteStart = now;
+                if (requestCameraMode()) {
+                    menuRetriesLeft = 0;
+                    Serial.println("[BabyCamApi] Kamera-App stand im Hauptmenue - Kamera-Ansicht aus der Ferne gestartet.");
+                    // Neue Sitzung, sobald der Kamera-Server laeuft - nicht erst
+                    // mit dem naechsten regulaeren Heartbeat.
+                    s_registered     = false;
+                    s_lastStatusPoll = 0;
+                    clearStagedStatus();
+                    s_lastHeartbeat  = now - HEARTBEAT_INTERVAL_MS + CAMERA_BOOT_MS;
+                    continue;
+                }
+                if (menuRetriesLeft > 0) {
+                    menuRetriesLeft--;
+                    if (menuRetriesLeft > 0) {
                         s_registered    = false;
                         s_lastHeartbeat = now - HEARTBEAT_INTERVAL_MS + APP_BOOT_MS;
                         continue;
@@ -443,12 +553,18 @@ static void apiTask(void*) {
                 }
             }
 
-            // Nur die erste Anmeldung einer Sitzung melden, nicht jeden Heartbeat.
-            if (!s_registered) {
-                Serial.printf("[BabyCamApi] Sitzung bei der Kamera angemeldet: HTTP %d\n", code);
-                s_sessionId = s_sessionId + 1;
+            if (menuRetriesLeft == 0 && (lastAppLaunch == 0 || (now - lastAppLaunch) > APP_LAUNCH_RETRY_MS)) {
+                lastAppLaunch = now;
+                if (requestAppLaunch()) {
+                    Serial.println("[BabyCamApi] Kamera-App war aus - ueber BabyCam-Starter geoeffnet.");
+                    menuRetriesLeft  = 2;
+                    s_registered     = false;
+                    s_lastStatusPoll = 0;
+                    clearStagedStatus();
+                    s_lastHeartbeat  = now - HEARTBEAT_INTERVAL_MS + APP_BOOT_MS;
+                    continue;
+                }
             }
-            s_registered = true;
             continue;
         }
 
@@ -470,9 +586,21 @@ static void apiTask(void*) {
         // Leitung. Fuer Akkustand und Aufloesung reichen 5 s vollkommen.
         // Erst abfragen, wenn die Sitzung steht. Eine Abfrage vor der
         // Anmeldung ist fuer die Kamera ein fremder Web-Client.
-        if (s_registered && (now - s_lastStatusPoll > 5000)) {
-            s_lastStatusPoll = now;
-            pollStatus();
+        const bool pollDue = (s_lastStatusPoll == 0) ||
+                             (now - s_lastStatusPoll > 5000) ||
+                             (s_fastPollPending && (int32_t)(now - s_fastPollAtMs) >= 0);
+        if (s_registered && pollDue) {
+            s_lastStatusPoll  = now;
+            s_fastPollPending = false;
+            const int code = pollStatus(handledReset);
+            if (code < 0 && probeMainMenu()) {
+                Serial.println("[BabyCamApi] Kamera-Ansicht am Handy beendet (Hauptmenue aktiv) - Stream wird pausiert.");
+                s_registered        = false;
+                s_lastStatusPoll    = 0;
+                clearStagedStatus();
+                s_remoteStopGen     = handledReset;
+                s_remoteStopPending = true;
+            }
         }
 
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -519,6 +647,7 @@ void BabyCamApi_ToggleScrFlash()     { enqueue(OP_SCRFLASH); }
 void BabyCamApi_ToggleLense()        { enqueue(OP_LENSE); }
 void BabyCamApi_ToggleScreen()       { enqueue(OP_SCREEN); }
 void BabyCamApi_ToggleCamera()       { enqueue(OP_CAMERA_TOGGLE); }
+void BabyCamApi_SetCameraActive(bool on) { enqueue(on ? OP_CAMERA_ON : OP_CAMERA_OFF); }
 void BabyCamApi_PowerOff()           { enqueue(OP_POWEROFF); }
 
 // ------------------------------------------------------------------------------
@@ -529,16 +658,32 @@ bool BabyCamApi_IsSessionReady() {
 }
 
 bool BabyCamApi_HasSessionStatus() {
-    return BabyCamApi_IsSessionReady() && s_statusSession == s_sessionId;
+    return BabyCamApi_IsSessionReady() &&
+           s_statusSession == s_sessionId &&
+           s_statusResetGen == s_resetReq;
+}
+
+void BabyCamApi_ResetSession() {
+    s_resetReq      = s_resetReq + 1;
+    s_statusSession = 0;
+    camStatus       = "";
+}
+
+bool BabyCamApi_ConsumeRemoteStop() {
+    if (!s_remoteStopPending) return false;
+    s_remoteStopPending = false;
+    return s_remoteStopGen == s_resetReq;
 }
 
 void BabyCamApi_Update() {
     if (!s_stgDirty) return;
     s_stgDirty = false;
+    if (s_stgResetGen != s_resetReq) return;
 
-    camStatus       = s_stgStatus;
-    currentCamRes   = s_stgRes;
-    s_statusSession = s_stgSessionId;
+    camStatus        = s_stgStatus;
+    currentCamRes    = s_stgRes;
+    s_statusSession  = s_stgSessionId;
+    s_statusResetGen = s_stgResetGen;
 
     const int n = s_stgResCount;
     for (int i = 0; i < n && i < CAM_RES_MAX; i++) {
