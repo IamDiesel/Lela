@@ -61,6 +61,9 @@ static const char* const STRINGS[][(size_t)Lang::Count] = {
 
     // --- BootScreen & Wifi ---
     /* BootInitHw */                {"Initialisiere Hardware...", "Initializing hardware..."},
+    /* BootStepAudio */             {"Starte Audio & Hardware...", "Starting audio & hardware..."},
+    /* BootStepServices */          {"Lade Systemdienste...", "Loading system services..."},
+    /* BootStepBackground */        {"Starte Hintergrunddienste...", "Starting background services..."},
     /* BootConnectingWifi */        {"Verbinde mit WLAN...", "Connecting to WiFi..."},
     /* BootConnectingSsidFmt */     {"Verbinde: %s...", "Connecting: %s..."},
     /* BootConnectingSsidCountFmt */{"Verbinde mit WLAN '%s' (%u/%u)...", "Connecting to WiFi '%s' (%u/%u)..."},

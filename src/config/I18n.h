@@ -64,6 +64,9 @@ enum class StrId : uint16_t {
 
     // --- BootScreen & Wifi ---
     BootInitHw,
+    BootStepAudio,
+    BootStepServices,
+    BootStepBackground,
     BootConnectingWifi,
     BootConnectingSsidFmt,
     BootConnectingSsidCountFmt,

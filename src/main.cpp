@@ -98,12 +98,30 @@ static void bootMark(const char* phase) {
     Serial.printf("[Boot] %s: %lu ms\n", phase, (unsigned long)millis());
 }
 
-void updateStaticStatus(const char* text) {
-    M5.Display.fillRect(0, 675, 1280, 45, TFT_BLACK);
-    M5.Display.setTextColor(m5gfx::color565(150, 150, 150));
-    M5.Display.setTextDatum(middle_center);
-    M5.Display.setFont(&fonts::FreeSans12pt7b);
-    M5.Display.drawString(text, 640, 695);
+static uint32_t s_lvglLastTick = 0;
+
+static void advanceLvglTick() {
+    const uint32_t now = millis();
+    if (s_lvglLastTick == 0) s_lvglLastTick = now;
+    uint32_t dt = now - s_lvglLastTick;
+    s_lvglLastTick = now;
+    if (dt > 50) dt = 50;
+    if (dt > 0) lv_tick_inc(dt);
+}
+
+// Fuehrt die LVGL-Bootanimation waehrend der fruehen Initialisierung sichtbar fort.
+static void pumpBootUi(uint32_t durationMs) {
+    const uint32_t until = millis() + durationMs;
+    while ((int32_t)(until - millis()) > 0) {
+        M5.update();
+        BootJingle_Update();
+        advanceLvglTick();
+        if (lvgl_port_lock(10)) {
+            lv_timer_handler();
+            lvgl_port_unlock();
+        }
+        delay(15);
+    }
 }
 
 
@@ -209,68 +227,67 @@ void setup() {
     AudioCodec_Dump(CrashDiag_WasColdStart() ? "Start: Kaltstart" : "Start: Warmstart");
 #endif
 
-    M5.Display.setRotation(1); 
-    M5.Display.setSwapBytes(true);
-    M5.Display.fillScreen(TFT_BLACK);
-    
-    M5.Display.setTextColor(m5gfx::color565(0, 160, 255));
+    M5.Display.setRotation(1);
+    // Kurzer, artefaktfreier Nachtblau-Splash nur bis LVGL uebernimmt (~250 ms).
+    M5.Display.setSwapBytes(false);
+    M5.Display.fillScreen(m5gfx::color565(13, 21, 40));
+
+    // Dezente Mondsichel & Sterne oben rechts (exakt gleiche Position wie in ViewBootScreen)
+    M5.Display.fillCircle(1134, 84, 32, m5gfx::color565(253, 230, 138));
+    M5.Display.fillCircle(1151, 75, 29, m5gfx::color565(13, 21, 40));
+    const int splashStars[][3] = {
+        {112, 70, 2}, {285, 56, 3}, {468, 74, 2}, {810, 68, 2}, {995, 60, 3}, {1202, 134, 2}
+    };
+    for (const auto& s : splashStars) {
+        M5.Display.fillCircle(s[0], s[1], s[2], m5gfx::color565(226, 232, 240));
+    }
+
+    M5.Display.setTextColor(m5gfx::color565(56, 189, 248));
     M5.Display.setTextDatum(middle_center);
     M5.Display.setFont(&fonts::FreeSansBold24pt7b);
-    M5.Display.setTextSize(3);
-    M5.Display.drawString("Lela OS 2", 640, 150);
-
-    uint16_t c_white = m5gfx::color565(255, 255, 255);
-    uint16_t c_blue = m5gfx::color565(79, 165, 214);
-    uint16_t c_orange = m5gfx::color565(230, 126, 34);
-
-    int cx = 340;
-    int cy = 400;
-    int cat_pts[][2] = {{0,0}, {12,36}, {42,36}, {66,24}, {72,9}, {84,9}, {96,27}, {84,42}, {84,72}, {72,72}, {72,54}, {42,54}, {42,72}, {30,72}, {30,54}, {12,36}};
-    for(int i=0; i<15; i++) M5.Display.drawWideLine(cx+cat_pts[i][0]*1.5, cy+cat_pts[i][1]*1.5, cx+cat_pts[i+1][0]*1.5, cy+cat_pts[i+1][1]*1.5, 6, c_white);
-    M5.Display.drawWideLine(cx+cat_pts[15][0]*1.5, cy+cat_pts[15][1]*1.5, cx+cat_pts[0][0]*1.5, cy+cat_pts[0][1]*1.5, 6, c_white);
-    
-    int bx = 790; int by = 400;
-    int b_pts[][2] = {{45, 90}, {135, 90}, {150, 135}, {135, 180}, {45, 180}, {30, 135}, {45, 90}};
-    for(int i=0; i<6; i++) M5.Display.drawWideLine(bx+b_pts[i][0]*1.5, by+b_pts[i][1]*1.5, bx+b_pts[i+1][0]*1.5, by+b_pts[i+1][1]*1.5, 9, c_blue);
-    int h_pts[][2] = {{60, 45}, {120, 45}, {135, 66}, {120, 90}, {60, 90}, {45, 66}, {60, 45}};
-    for(int i=0; i<6; i++) M5.Display.drawWideLine(bx+h_pts[i][0]*1.5, by+h_pts[i][1]*1.5, bx+h_pts[i+1][0]*1.5, by+h_pts[i+1][1]*1.5, 6, c_white);
-    M5.Display.drawWideLine(bx+84*1.5, by+78*1.5, bx+96*1.5, by+78*1.5, 6, c_orange);
-    M5.Display.drawWideLine(bx+96*1.5, by+78*1.5, bx+96*1.5, by+84*1.5, 6, c_orange);
-    M5.Display.drawWideLine(bx+96*1.5, by+84*1.5, bx+84*1.5, by+84*1.5, 6, c_orange);
-    M5.Display.drawWideLine(bx+84*1.5, by+84*1.5, bx+84*1.5, by+78*1.5, 6, c_orange);
-
-    M5.Display.setTextColor(c_white);
     M5.Display.setTextSize(1);
-    M5.Display.drawString("zzzZZZ", bx+120, by+40);
+    M5.Display.drawString("Lela OS 2", 640, 72);
+    M5.Display.setSwapBytes(true);
 
     startTime = millis();
 
-    updateStaticStatus("Lade Grafik-Engine und reserviere Speicher...");
     Lvgl_Init();
     bootMark("LVGL bereit");
-    AudioStreamLogic_Init(); 
 
+    // Cartoon-Bootscreen sofort starten, damit die Initialisierungsschritte
+    // bereits unter dem Ladebalken als Fortschritt sichtbar laufen.
+    if (lvgl_port_lock(portMAX_DELAY)) {
+        gui.init();
+        lv_refr_now(NULL);
+        lvgl_port_unlock();
+    }
+
+    if (lvgl_port_lock(portMAX_DELAY)) {
+        ViewBootScreen::setInitStep(tr(StrId::BootStepAudio), 10, 260);
+        lvgl_port_unlock();
+    }
+    AudioStreamLogic_Init();
     int batLevel = M5.Power.getBatteryLevel();
     if (batLevel >= 0 && batLevel <= 100) {
         batteryPercent = batLevel;
     }
+    pumpBootUi(260);
 
-    updateStaticStatus("Lese Flash-Speicher & Konfigurationen...");
-    SystemLogic_Init(); 
-    bootMark("Systemdienste initialisiert");
-
-    updateStaticStatus("Bereite Benutzeroberflaeche vor...");
-    
-    // ZENTRALER FIX: Grafik-Operationen (gui.init) muessen gelockt werden,
-    // um Deadlocks mit dem Hintergrund-Task zu verhindern!
     if (lvgl_port_lock(portMAX_DELAY)) {
-        gui.init();
+        ViewBootScreen::setInitStep(tr(StrId::BootStepServices), 22, 320);
         lvgl_port_unlock();
     }
+    SystemLogic_Init();
+    bootMark("Systemdienste initialisiert");
+    pumpBootUi(320);
 
-    updateStaticStatus("Starte Hintergrunddienste...");
-    SystemLogic_Update(); 
+    if (lvgl_port_lock(portMAX_DELAY)) {
+        ViewBootScreen::setInitStep(tr(StrId::BootStepBackground), 32, 340);
+        lvgl_port_unlock();
+    }
+    SystemLogic_Update();
     bootMark("setup() fertig");
+    pumpBootUi(340);
 
     // Erst jetzt: setup() selbst darf lange dauern, die Ueberwachung gilt dem
     // laufenden Betrieb.
@@ -285,33 +302,19 @@ void loop() {
     ColdRestart_Update(); // Schleifenschutz nach stabiler Laufzeit zuruecksetzen
     BootJingle_Update();
     
-    // BOOTSCREEN-DAUER: Auf 1,2 Sekunden verkuerzt (passend zur Startmelodie)
-    bool nativeSplashActive = (millis() - startTime < 1200);
-
-    // ANTI-SKIP FIX: LVGL darf keine Zeit berechnen, waehrend der Bootscreen sichtbar ist.
-    // So startet die Animation danach exakt bei Frame 0 und nicht in der Mitte!
-    if (!nativeSplashActive) {
-        static uint32_t last_tick = 0;
-        if (last_tick == 0) last_tick = millis(); // Setzt den Startpunkt exakt auf das Ende des Splashs
-        uint32_t now = millis();
-        uint32_t dt = now - last_tick;
-        last_tick = now;
-        if (dt > 50) dt = 50;
-        lv_tick_inc(dt); 
-    }
+    advanceLvglTick();
     
     if (lvgl_port_lock(0)) {
         HangGuard_UiAlive();
         
-        // LVGL darf erst zeichnen, wenn der native Splash beendet ist!
-        if (!vidFSMode && !nativeSplashActive) {
+        if (!vidFSMode) {
             lv_timer_handler();
         }
         
 // ==============================================================
         // DIE NEUE STATE-MACHINE FUER DIE BOOT-ANIMATION
         // ==============================================================
-        if (!nativeSplashActive && gui.getCurrentScreen() == (ScreenID)99) {
+        if (gui.getCurrentScreen() == (ScreenID)99) {
             static BootState current_boot_state = BOOT_STATE_INIT;
             
             

@@ -22,7 +22,11 @@ enum BootState {
 class ViewBootScreen {
 public:
     static void show();
-    
+
+    // Aktualisiert Statustext und Fortschritt (0..80 %) waehrend der fruehen
+    // Initialisierungsschritte noch vor der WLAN-Verbindung.
+    static void setInitStep(const char* text, int targetPct, uint32_t animMs = 320);
+
     // Wird von der main.cpp aufgerufen, um die Animation voranzutreiben
     static void setBootState(BootState state, const char* extraInfo = "");
 
