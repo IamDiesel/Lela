@@ -29,6 +29,16 @@ static uint32_t s_lastStatusPoll = 0;
 
 static const uint16_t HTTP_TIMEOUT_MS = 1500;
 
+// Abstand der Anmeldung (Heartbeat). api_RE.md verlangt hoechstens 10 s.
+static const uint32_t HEARTBEAT_INTERVAL_MS = 8000;
+
+// Fernstart der Kamera-Ansicht (requestCameraMode): Port des kleinen Servers,
+// den die Kamera-App im Hauptmenue betreibt, Abstand zwischen zwei Versuchen
+// und die Zeit, die die App danach bis zum laufenden Kamera-Server braucht.
+static const uint16_t REMOTE_START_PORT     = 8081;
+static const uint32_t REMOTE_START_RETRY_MS = 10000;
+static const uint32_t CAMERA_BOOT_MS        = 3000;
+
 // ------------------------------------------------------------------------------
 // V-05: Zwischenspeicher fuer die Statusantwort
 // ------------------------------------------------------------------------------
@@ -126,6 +136,36 @@ static void sendGet(const char* endpoint) {
     http.addHeader("versionApp", "2.48");
     http.GET();
     http.end();
+}
+
+// Startet die Kamera-Ansicht der App aus der Ferne.
+//
+// Solange in der Kamera-App nur das Hauptmenue offen ist, laeuft dort statt des
+// Kamera-Servers (Port 8080) ein kleiner Server auf Port 8081. Sein Endpunkt
+// /cgi/initServer oeffnet die Kamera-Ansicht und antwortet mit "OK" - so
+// startet auch die Eltern-App eine Kamera (api_RE.md, Abschnitt 13).
+// Ist die App gar nicht offen, antwortet niemand: das kostet einen
+// abgelehnten Verbindungsversuch.
+//
+// Rueckgabe: true, wenn die App den Start bestaetigt hat.
+static bool requestCameraMode() {
+    if (WiFi.status() != WL_CONNECTED) return false;
+
+    HTTPClient http;
+    http.setReuse(false);
+    http.setTimeout(HTTP_TIMEOUT_MS);
+    http.setConnectTimeout(HTTP_TIMEOUT_MS);
+
+    char url[96];
+    snprintf(url, sizeof(url), "http://%s:%u/cgi/initServer", streamIp.c_str(), (unsigned)REMOTE_START_PORT);
+    if (!http.begin(url)) return false;
+
+    http.addHeader("uuid", camUuid);
+    http.addHeader("versionApp", "2.48");
+    const int  code    = http.GET();
+    const bool started = (code == HTTP_CODE_OK) && http.getString().startsWith("OK");
+    http.end();
+    return started;
 }
 
 // ------------------------------------------------------------------------------
@@ -308,13 +348,30 @@ static void apiTask(void*) {
         // damit eine unangemeldete HTTP-Anfrage und zeigte sie als
         // "Babycam Web" an, so wie einen Browser. Erst mit dem ersten
         // Heartbeat wurde daraus "Lela OS".
-        if (s_lastHeartbeat == 0 || now - s_lastHeartbeat > 8000) {
+        if (s_lastHeartbeat == 0 || now - s_lastHeartbeat > HEARTBEAT_INTERVAL_MS) {
             s_lastHeartbeat = now;
             char payload[144];
             snprintf(payload, sizeof(payload),
                      "{\"deviceName\":\"Lela OS\",\"ip\":\"%s\",\"uuidClient\":\"%s\"}",
                      WiFi.localIP().toString().c_str(), camUuid.c_str());
             const int code = sendPost("/api/v1/client/online", payload);
+
+            // Kamera-Server nicht erreichbar (negativer Code = keine Verbindung):
+            // Vielleicht steht die App nur im Hauptmenue - dann die Kamera-
+            // Ansicht selbst starten. Hoechstens alle REMOTE_START_RETRY_MS.
+            static uint32_t lastRemoteStart = 0;
+            if (code < 0 && (lastRemoteStart == 0 || now - lastRemoteStart > REMOTE_START_RETRY_MS)) {
+                lastRemoteStart = now;
+                if (requestCameraMode()) {
+                    Serial.println("[BabyCamApi] Kamera-App stand im Hauptmenue - Kamera-Ansicht aus der Ferne gestartet.");
+                    // Neue Sitzung, sobald der Kamera-Server laeuft - nicht erst
+                    // mit dem naechsten regulaeren Heartbeat.
+                    s_registered    = false;
+                    s_lastHeartbeat = now - HEARTBEAT_INTERVAL_MS + CAMERA_BOOT_MS;
+                    continue;
+                }
+            }
+
             // Nur die erste Anmeldung einer Sitzung melden, nicht jeden Heartbeat.
             if (!s_registered) {
                 Serial.printf("[BabyCamApi] Sitzung bei der Kamera angemeldet: HTTP %d\n", code);

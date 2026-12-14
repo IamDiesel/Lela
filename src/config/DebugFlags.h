@@ -35,8 +35,11 @@
 //  * diagFrame() durchsucht alle 5 s einen ganzen 80-KB-Block Byte fuer Byte.
 //
 // Zur Fehlersuche einfach wieder auf 1 stellen.
+//
+// Stand 13.12.2026: AN fuer den Vergleich Strom / Einzelabruf (Testwerkzeug
+// "Bildabruf Kamera", VideoFrameFetch.h). Danach wieder auf 0.
 // ------------------------------------------------------------------------------
-#define VIDEO_PROFILE 0
+#define VIDEO_PROFILE 1
 
 // ------------------------------------------------------------------------------
 // AUDIO_PROFILE - Messzeile [AudioProf] alle 5 Sekunden, solange das

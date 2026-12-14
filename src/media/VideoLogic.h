@@ -17,6 +17,12 @@ enum class VideoOutput : uint8_t {
     Pip,         // Video-Overlay auf anderen Bildschirmen (PPA, gedrosselt)
 };
 
+// Wie die Bilder von der Kamera geholt werden.
+enum class VideoFetchMode : uint8_t {
+    Stream = 0,    // ein dauerhafter MJPEG-Strom; jedes Bild samt Fuellbytes der Kamera
+    SingleFrame,   // je Bild eine eigene Anfrage, nur bis zum Bildende (VideoFrameFetch.h)
+};
+
 void VideoLogic_Init();   // Speicher und Warteschlangen, einmalig beim Boot
 
 // Idempotent: legt die Tasks nur an, wenn keine laufen. Darf in jedem
@@ -46,3 +52,32 @@ void VideoLogic_SetPipFps(int fps);
 // Millisekunden seit dem letzten ins Overlay gezeichneten Bild (UINT32_MAX,
 // solange noch keines gezeichnet wurde). Dient der Anzeige "Verbindung ...".
 uint32_t VideoLogic_MsSinceLastPipFrame();
+
+// --- Bildabruf (Messaufbau 13.12.2026) ----------------------------------------
+// Vorgabe nach dem Einschalten: Strom. Der Wechsel gilt sofort (auch bei
+// laufendem Video) und wird nicht gespeichert. Mit einer Kamera-Adresse, die
+// der Einzelabruf nicht verarbeiten kann (kein http://), faellt er selbst auf
+// den Strom zurueck.
+void VideoLogic_SetFetchMode(VideoFetchMode mode);
+VideoFetchMode VideoLogic_GetFetchMode();
+
+// --- Testbild (Diagnose) --------------------------------------------------------
+// Im Testbild-Betrieb wird das Kamerabild NICHT dekodiert. Angezeigt wird ein
+// Platzhalterbild (VideoTestPattern) in der Groesse des Kamerabilds, aus einem
+// eigenen Puffer, in dem nie Kamerapixel standen. Anzeigewege, Einblendungen
+// und Geometrie sind dieselben wie im Betrieb - gedacht fuer Bildschirmfotos
+// der Baby-Ansicht ueber die USB-Fernsteuerung (DiagRemote).
+//
+// Einschalten geht nur, solange kein Video sichtbar ist (Ausgabe None): so
+// kann seit dem Einschalten kein Kamerabild auf dem Schirm gestanden haben.
+// Rueckgabe false = abgelehnt (Video sichtbar, oder kein Speicher fuer den
+// Puffer: 2,4 MB PSRAM, bis zum Neustart belegt). Ausschalten geht immer.
+// Nicht gespeichert; nach dem Einschalten des Geraets ist das Testbild aus.
+bool VideoLogic_SetTestPattern(bool on);
+bool VideoLogic_GetTestPattern();
+
+// Wie viele Bilder zuletzt hintereinander als Testbild zur Anzeige gegangen
+// sind, ohne dass sich Ausgabeweg oder Vollbild geaendert haben. 0, solange
+// das Testbild aus ist. Wer ein Bildschirmfoto herausgibt, wartet einige
+// Bilder ab: erst dann ist sicher, dass die Bildflaeche das Testbild zeigt.
+uint32_t VideoLogic_GetTestPatternFrames();

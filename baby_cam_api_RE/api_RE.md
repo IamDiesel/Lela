@@ -312,7 +312,7 @@ Die Kamera liefert unter `http://<Kamera-IP>:8080/` eine Web-Oberfläche aus (`i
 * **Nur im Browser benutzt:** `GET /cgi/getUpdatingImage`, `GET /cgi/sensors`.
 * **Passwortschutz:** als Kopfzeile `Password: <Wert>` bei den Steuer-Aufrufen, als Parameter `password=<Wert>` bei den Strömen.
 * **Gegensprechen:** in der Web-Oberfläche nicht vorhanden.
-* Die Web-Oberfläche spricht außerdem einen zweiten Server auf **Port 8081** an (`/cgi/initServer`), der die Kamera aus der Ferne startet – nicht untersucht.
+* Die Web-Oberfläche und die Eltern-App sprechen außerdem einen zweiten Server auf **Port 8081** an (`/cgi/initServer`), der die Kamera-Ansicht aus der Ferne startet – siehe Abschnitt 13.
 
 ---
 
@@ -352,6 +352,7 @@ Was die Beobachtung der Schnittstelle nicht gezeigt hat und erst im Betrieb aufg
 | 10 Routenliste | aus dem Code der App (Version 2.48) |
 | 11 WiFi Direct | aus dem Code und den Texten der App (Version 2.48); mit Lela OS nicht getestet |
 | 12 Verschlüsselung | aus dem Code der App (Version 2.48); am Gerät nicht geprüft |
+| 13 Fernstart | aus dem Code der App (Version 2.48); in Lela OS eingebaut (13.12.2026), am Gerät nicht geprüft |
 
 ---
 
@@ -505,3 +506,23 @@ Was offen bleibt:
 * `status`, Version und Gerätename bleiben ohne Passwort lesbar.
 
 Lela OS kann derzeit weder HTTPS noch das Passwort (feste Adresse `http://<IP>:8080`, keine `Password`-Kopfzeile).
+
+---
+
+## 13. Kamera-Ansicht aus der Ferne starten (Port 8081)
+
+Aus dem Code der App, Version 2.48. In Lela OS eingebaut (`BabyCamApi`, `requestCameraMode()`), **am Gerät noch nicht geprüft.**
+
+Solange in der Kamera-App nur das **Hauptmenü** offen ist, läuft der Kamera-Server auf Port 8080 nicht. Stattdessen betreibt die App einen kleinen Server auf **Port 8081**:
+
+| Pfad | Antwort |
+| --- | --- |
+| `/cgi/version`, `/api/v1/version` | Version der App als Text, z. B. `2.48` |
+| `/cgi/ping`, `/api/v1/name-device` | Gerätename |
+| **`/cgi/initServer`**, `/api/v1/init` | startet die Kamera-Ansicht; `OK`, wenn gestartet, sonst `KO` (laut Code: wenn das Handy keine Netzadresse hat) |
+
+* **Ablauf:** `GET http://<Kamera-IP>:8081/cgi/initServer` → `OK` → die Kamera-Ansicht öffnet sich, ihr Server auf Port 8080 ist nach wenigen Sekunden erreichbar. Danach wie gewohnt anmelden (Abschnitt 1). So startet auch die Eltern-App eine Kamera.
+* **Wann der Server läuft:** Die App startet ihn, wenn das Hauptmenü sichtbar wird. Ob er weiterläuft, während die App im Hintergrund liegt oder der Bildschirm aus ist, ist nicht geprüft.
+* **Wann nicht:** In der Kamera-Ansicht selbst (dort gilt Port 8080) und wenn die App gar nicht läuft. Von außen startbar ist nur die Start-Ansicht der App (einzige exportierte Activity) – das Öffnen der App selbst muss vom Handy kommen, z. B. über die Begleit-App von Home Assistant (nicht geprüft).
+* **Nach `/api/v1/camera/power-off`:** Der Code beendet die Kamera-Ansicht; ob die App danach im Hauptmenü steht oder ganz endet, ist nicht geprüft.
+* **Lela OS:** Scheitert die Anmeldung am Kamera-Server mit einem Verbindungsfehler, fragt der API-Task höchstens alle 10 s auf Port 8081 nach. Bestätigt die App den Start, meldet sich Lela nach 3 s neu an (Logzeile `[BabyCamApi] Kamera-App stand im Hauptmenue - Kamera-Ansicht aus der Ferne gestartet.`).

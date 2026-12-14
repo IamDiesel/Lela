@@ -8,6 +8,10 @@
 #include "ViewTopbar.h"
 #include "ViewBabySettings.h"
 #include "UiTheme.h"      // Rollenfarben (Hell/Dunkel)
+#include "DebugFlags.h"
+#if DIAG_TEST_TOOLS
+#include "DiagTouch.h"    // kuenstliche Beruehrung der USB-Fernsteuerung
+#endif
 #include <WiFi.h>
 
 static lv_obj_t * cam_image_obj = nullptr; 
@@ -122,6 +126,12 @@ static void cam_image_event_cb(lv_event_t * e) {
 static void btn_ptt_event_cb(lv_event_t * e) {
     lv_event_code_t code = lv_event_get_code(e);
     if(code == LV_EVENT_PRESSED) {
+#if DIAG_TEST_TOOLS
+        // Die USB-Fernsteuerung spricht nie ins Kinderzimmer: ein kuenstlicher
+        // Tipper (DiagTouch) loest kein Push-to-Talk aus - auch nicht aus Versehen.
+        // Das RELEASED danach beendet dann nur ein PTT, das nie begonnen hat.
+        if (DiagTouch_IsActive()) return;
+#endif
         playToneI2S(800, 100, true); 
         lv_obj_set_style_bg_color(btn_ptt, lv_color_hex(0x00FF00), 0);
         lv_label_set_text(lv_obj_get_child(btn_ptt, 0), LV_SYMBOL_AUDIO " TALK");

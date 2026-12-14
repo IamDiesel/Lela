@@ -23,3 +23,6 @@ sdkconfig.defaults
 VideoLogic.cpp.bak-vor-umbau
 tools/read_coredump.ps1
 Claude outputs/boot_jingle_vorschau.wav
+
+# Python-Zwischendateien (tools/diag, tools/tests)
+__pycache__/

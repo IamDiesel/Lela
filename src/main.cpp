@@ -82,6 +82,7 @@
 #include "SessionResume.h" // Babyphone nach ungewolltem Neustart fortsetzen
 #include "WifiConnect.h"
 #include "DisplayBrightness.h"
+#include "DiagRemote.h"    // Fernsteuerung ueber USB (nur mit DIAG_TEST_TOOLS)
 
 
 extern bool lvgl_port_lock(uint32_t timeout_ms);
@@ -399,6 +400,7 @@ void loop() {
     // im Hintergrund und verbinden WLAN, MQTT und Bluetooth!
     // ==========================================================
     SystemLogic_Update(); 
+    DiagRemote_Update();   // Befehle vom PC ueber USB; ohne DIAG_TEST_TOOLS leer
     // Hinweis: WebSetupLogic_Update() wird bereits in SystemLogic_Update()
     // gerufen. Der fruehere Doppelaufruf an dieser Stelle ist entfernt.
 

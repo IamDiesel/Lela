@@ -13,6 +13,7 @@
 #include "CameraTab5.h"
 #include "ViewCameraPreview.h"
 #include "AudioStreamLogic.h"
+#include "VideoLogic.h"
 #include "DebugFlags.h"
 #include "AudioCodecTab5.h"
 #include "SharedData.h"
@@ -205,6 +206,18 @@ static void audioResetClicked(lv_event_t* e) {
     AudioStreamLogic_ResetAudio((uint8_t)(uintptr_t)lv_event_get_user_data(e));
 }
 
+// Bildabruf der Kamera umschalten: Strom (Vorgabe) oder je Bild eine eigene
+// Anfrage ohne die Fuellbytes der Kamera (VideoFrameFetch.h). Gilt sofort.
+static const char* videoFetchText() {
+    return (VideoLogic_GetFetchMode() == VideoFetchMode::SingleFrame) ? "Einzelabruf" : "Strom";
+}
+
+static void videoFetchClicked(lv_event_t* e) {
+    const bool single = (VideoLogic_GetFetchMode() == VideoFetchMode::SingleFrame);
+    VideoLogic_SetFetchMode(single ? VideoFetchMode::Stream : VideoFetchMode::SingleFrame);
+    lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), videoFetchText());
+}
+
 // Senderate des Gegensprechens durchschalten; der Knopf zeigt den Wert, der ab
 // dem naechsten Druck auf die Sprechtaste gilt. 44100 Hz ist die Vorgabe (Rate
 // des Mikrofons, keine Umrechnung).
@@ -322,6 +335,11 @@ void SettingsDiag_Build(lv_obj_t* parent) {
     // woran gerade gearbeitet wird, soll ohne Scrollen erreichbar sein. Aeltere
     // rutschen nach unten.
     Row r;
+
+    // --- Video (13.12.2026) ---------------------------------------------------
+    r = row(card, "Bildabruf Kamera",
+            "Tippen schaltet um; gilt sofort, bis zum Neustart. Vorgabe Strom. Messzeile [VideoProf] im Monitor");
+    addButton(r.obj, videoFetchText(), Btn::Tonal, videoFetchClicked);
 
     // --- Gegensprechen (17.11.2026) -------------------------------------------
     {

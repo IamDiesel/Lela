@@ -62,3 +62,93 @@ Dieses Dokument sammelt die Untersuchungen zu Hängern, Abstürzen und Hardware-
 * Auch ein Wechsel der Plattform-Quelle (Registry statt Git-Adresse) wurde deshalb nicht nebenbei gemacht, siehe `src/doc/performance.md`.
 
 Die Ursache des Flackerns selbst ist in diesem Projekt nicht untersucht; es wird durch die Versionsbindung umgangen. Herleitung der Abwägungen: `src/doc/video_refactoring.md`, Abschnitte 2.8 und 2.12.
+
+### Bildabruf: Strom oder Einzelabruf (Messaufbau, 13.12.2026)
+
+**Anlass.** Die Kamera-App füllt jedes Bild ihres MJPEG-Stroms auf 81920 Bytes auf (große Bilder: 655360), ein JPEG wiegt nur einen Bruchteil davon. Das TCP-Fenster des Frameworks ist 5760 Bytes ohne Skalierung und zur Laufzeit nicht änderbar (`CONFIG_LWIP_TCP_WND_DEFAULT`). Frühere Messung (`src/doc/video_refactoring.md`): 167 ms Download je Bild, 5,5 fps; am PC liefert dieselbe Kamera rund 9,9 fps.
+
+**Idee.** Je Bild eine eigene Anfrage, lesen bis zur Endmarke des JPEG, trennen – die Füllbytes bleiben bei der Kamera. Vorbild ist `babycam_fetch` im HomeTiles-Zweig für das Waveshare 1.85C (ESP32-S3), dort 8 statt 1,5 Bilder je Sekunde.
+
+**Umsetzung.**
+
+* `media/JpegEndFinder`: findet das Bildende, während das Bild noch eintrifft. Läuft die Segmentstruktur ab, statt nach `FF D9` zu suchen (die Folge darf in Kopfsegmenten stehen). PC-Test `tools/tests/jpeg_end_finder` mit echten Bildern aus Pillow (Baseline, Neustartmarken, progressiv), selbst gebauten Stolperfallen und 20000 beschädigten Bildern.
+* `media/HttpUrl`: zerlegt die Kamera-Adresse in Rechner, Port und Pfad. PC-Test `tools/tests/http_url`.
+* `media/VideoFrameFetch`: der Abruf selbst (HTTP/1.0, `Connection: close`).
+* `VideoLogic`: `VideoLogic_SetFetchMode()`; der Netz-Task holt im Einzelabruf Bild um Bild über dieselben Slots und Warteschlangen wie beim Strom. Zeigt niemand ein Bild, wird nichts geholt.
+
+**Bedienung.** Einstellungen › System › Testwerkzeuge › „Bildabruf Kamera“ schaltet zwischen „Strom“ (Vorgabe) und „Einzelabruf“; gilt sofort, bis zum Neustart. Die Zeile `[VideoProf]` nennt den Abruf, die Bildrate, „Warten“ (Verbinden bis erstes Bildbyte), „Empfang“ (bis Endmarke) und „KB/Bild“ (alles, was je Bild vom Socket kam). Dafür steht `VIDEO_PROFILE` vorübergehend auf 1.
+
+**Messung (Daniel, 14.12.2026).** Baby-Ansicht im Vollbild mit Ton, fremdes WLAN (RSSI −36 bis −52 dBm), Mittelwerte je Bild als Median über die 5-s-Fenster von `[VideoProf]`:
+
+| | 640x480 Strom | 640x480 Einzelabruf | 1280x720 Einzelabruf |
+| --- | --- | --- | --- |
+| Fenster | 27 | 47 | 100 |
+| Bildrate | 8,0 fps | 22,5 fps | 16,8 fps |
+| Download gesamt | 125,6 ms | 44,4 ms | 58,8 ms |
+| davon Warten (beim Einzelabruf: Verbinden bis erstes Bildbyte) | 1,7 ms | 27,9 ms | 37,8 ms |
+| davon Empfang | 121,2 ms | 15,2 ms | 20,9 ms |
+| vom Socket je Bild | 80 KB | 12 KB | 16 KB |
+| Funklast | 5,2 Mbit/s | 2,2 Mbit/s | 2,3 Mbit/s |
+| Decode | 4,2 ms | 3,9 ms | 9,8 ms |
+| Anzeige | 13,3 ms | 20,0 ms | 45,8 ms |
+
+* Die Bildrate steigt auf das 2,8-Fache, die Funklast sinkt trotzdem auf weniger als die Hälfte.
+* „Vom Socket je Bild“ liegt beim Einzelabruf in der Größe eines JPEG: Die Kamera hört nach dem Trennen auf zu senden, die Füllbytes kommen nicht mehr an.
+* Kein Abruf ist fehlgeschlagen (keine Zeile `[Video] Einzelabruf: …`), keine Decoderfehler, keine DMA2D-Rettungen.
+* Neue Grenze ist das Warten auf die Kamera je Anfrage (28 bis 38 ms). Bei 1280x720 kommt die Anzeige hinzu (45,8 ms, fast alles Transfer zum Display): Dort verwirft der Latenzmodus 1 bis 9 Bilder je Fenster, weil ein neueres schon wartet.
+* Bei unruhigem Bild wachsen die JPEGs (bis 58 KB), der Empfang steigt dann auf bis zu 116 ms und die Bildrate fällt auf 5 bis 10 fps – das kleine TCP-Fenster bleibt spürbar, sobald ein Bild groß wird.
+* 1280x720 im Strom wurde in diesem Lauf nicht gemessen.
+
+**Stand.** Vorgabe bleibt vorerst der Strom. Offen vor der Umstellung: Dauerlauf (bei 20 fps sind das rund 72000 kurze Verbindungen je Stunde zur Kamera-App), Drosselung des Abrufs auf die tatsächlich gebrauchte Bildrate (Overlay), danach Schalter und `VIDEO_PROFILE` aufräumen.
+
+### Fernsteuerung über USB (`DiagRemote`, 13.12.2026)
+
+**Anlass.** Messungen und Bildschirmfotos sollen sich vom angeschlossenen PC aus holen lassen, ohne dass jemand das Gerät bedient – und ohne dauerhaft offenen Webserver (der zeigt auch WLAN- und MQTT-Passwort).
+
+**Umsetzung.** `system/DiagRemote` liest in der Hauptschleife Befehlszeilen von der USB-Verbindung, über die auch das Log läuft, und antwortet mit Zeilen, die mit `@lela ` beginnen. Nur mit `DIAG_TEST_TOOLS`.
+
+| Befehl | Wirkung |
+| --- | --- |
+| `lela ping` | `@lela pong` |
+| `lela status` | Laufzeit, WLAN-Adresse, Feldstärke, freier Speicher, Ansicht, Zahl der Abstürze, Grund des letzten Starts |
+| `lela screen <name>` | Ansicht wechseln: `dashboard`, `catmat`, `baby`, `ha`, `settings` |
+| `lela shot` | Bildschirmfoto: Bild im PSRAM festhalten, dann zeilenweise lauflängenkodiert als Base64 senden, am Ende Länge und CRC32 |
+| `lela tap <x> <y>` | Tippen (Bildschirm 1280x720, Ursprung oben links); `@lela touch done`, sobald LVGL das Abheben gesehen hat |
+| `lela swipe <x1> <y1> <x2> <y2>` | Wischen, z. B. von oben nach unten für die Schnelleinstellungen |
+| `lela pattern on\|off` | Testbild statt Kamerabild (siehe unten) |
+
+* **Privatsphäre:** Solange ein Kamerabild zu sehen sein kann (Babyphone-Video oder die Kamera des Tab5), wird kein Bildschirmfoto herausgegeben (`shot refused camera-visible`). Ausnahme ist der Testbild-Betrieb.
+* **Tippen und Wischen (`system/DiagTouch`):** Die Fernsteuerung legt eine Geste ab, der Eingabetreiber (`touchpad_read`) gibt sie anstelle des echten Fingers an LVGL. Eine Geste zählt in Abfragen des Touchscreens, nicht in Millisekunden – so läuft sie unter Last gleich ab. Zwei Sicherungen im Gerät: Push-to-Talk startet durch eine künstliche Berührung nie (`ViewBaby`), und auf der Home-Assistant-Ansicht wird sie abgelehnt (`touch refused ha-screen`), weil dort echte Geräte geschaltet würden.
+* **PC-Seite:** `tools/diag/lela_remote.py` (pyserial aus dem PlatformIO-Python): `ping`, `status`, `screen`, `shot <datei.png>`, `tap`, `swipe`, `pattern`, `log <sekunden> [datei]` (überlebt Neustarts des Geräts, mit `--send <befehl>` vorher einen Befehl schicken) und `do <schritt> …` für mehrere Schritte mit einem einzigen Öffnen des Anschlusses. Der Anschluss kann nur von einem Programm geöffnet werden – der Monitor in VS Code muss dafür zu sein.
+* **Format und Tests:** `system/DiagRemoteCodec` (Befehle, Rle565, Base64, CRC32), PC-Tests `tools/tests/diag_remote_codec`, `tools/tests/diag_touch`, `tools/tests/video_test_pattern`; Kodierer und Python-Dekodierer gegeneinander geprüft.
+
+**Testbild statt Kamerabild (14.12.2026).** Für Bildschirmfotos der Baby-Ansicht: `lela pattern on` (nur möglich, solange kein Video sichtbar ist). Danach dekodiert `VideoLogic` das Kamerabild gar nicht mehr, sondern zeigt ein Platzhalterbild (`media/VideoTestPattern`, durchgestrichene Kamera in Grautönen) in der Größe des Kamerabilds aus einem eigenen Puffer (2,4 MB PSRAM, bis zum Neustart belegt). Ein Foto mit sichtbarem Video gibt es nur in diesem Betrieb und erst, wenn zwei Testbilder hintereinander wirklich an die Anzeige gegangen sind; im Fenster lässt `shot` LVGL vorher fertig zeichnen. Drei Dinge sind dabei am Gerät schiefgegangen und stehen deshalb hier:
+
+* **Erster Versuch: Kamerabild dekodieren und übermalen – ein Streifen Kamerabild im Foto.** Im ersten Foto der Baby-Ansicht standen 12 Zeilen Kamerabild mitten im Testbild. Ursache: `VideoDecoder_Decode` wechselt den Ausgabepuffer reihum (3 Puffer), auch wenn der Anzeigeweg ein Bild verworfen hat (LVGL-Sperre nicht bekommen). Nach zwei verworfenen Bildern dekodiert der Decoder in den Puffer, den LVGL noch anzeigt; LVGL las ihn, während das Übermalen erst zur Hälfte durch war (die Lage des Streifens passt genau zur Zeile, an der das Übermalen stand). Das Foto wurde gelöscht. Folge für die Bauweise: im Testbild-Betrieb darf es keinen Puffer geben, in dem Kamerapixel stehen. **Nebenbefund für den Normalbetrieb:** derselbe Ablauf kann ohne Testbild ein zerrissenes Bild zeigen (zwei Kamerabilder gemischt), wenn im Fenster Bilder verworfen werden – nicht behoben, nicht gemessen.
+* **Neustart im Vollbild (HangGuard „Oberfläche seit 8 s gesperrt“).** Das Testbild wurde im Vollbild für jedes Bild neu gemalt (über 150 ms Rechenzeit bei 1280x720). Der Decoder-Task (Priorität 4) läuft auf demselben Kern wie die Hauptschleife (Priorität 1); ohne das Warten auf den Hardware-Decoder kam die Hauptschleife nur noch an die Reihe, während der Decoder-Task die LVGL-Sperre für den PPA hielt. Jetzt wird nur der Streifen der Vollbild-Einblendung wiederhergestellt (`VideoTestPattern_FillRows`), und der Task gibt nach jedem Testbild einen Tick ab.
+* **Grünes Bild im Vollbild.** Der Weg über den PPA vertauscht beim Lesen die beiden Bytes jedes Pixels (`byte_swap = is_panel` in LGFX_PPA), der Weg über LVGL nicht. Ein Grau in der falschen Byte-Reihenfolge erscheint grün. Das Testbild wird deshalb passend zum Anzeigeweg abgelegt (`swapBytes`).
+
+**Erprobung Testbild und Gesten (14.12.2026).** Schnelleinstellungen per `swipe` geöffnet und wieder geschlossen; Baby-Ansicht gestartet (`tap`), Videoeinstellungen geöffnet und über den Rand geschlossen, Vollbild und Overlay auf dem Startbildschirm fotografiert. Aufnahme 412 bis 910 ms, Übertragung 0,7 bis 5,5 s. Die Fotos der Baby-Ansicht wurden am PC geprüft: keine Zeile mit farbigen Pixeln außerhalb der Bedienelemente. Die Bilder im README stammen aus diesem Lauf. Nicht erprobt: Wechsel der Kameraauflösung im Testbild-Betrieb.
+
+**Beobachtungen dabei (nicht behoben).**
+
+* Bei Kameraauflösung 1280x720 bedeckt das Bild im Fenstermodus den ganzen Schirm samt Kopfzeile (das Bild wird im Fenster nicht skaliert).
+* Im Strom-Abruf zeigte die Baby-Ansicht bei 1280x720 anfangs „FPS: 0“, später 5 bis 9 – ohne Dekodieren, also nur der Netzweg.
+
+**Erprobung (14.12.2026, über PlatformIO-Python auf dem PC, Tab5 an COM13).**
+
+* `ping`, `status` und `screen` antworten; das Öffnen des Anschlusses startet das Gerät nicht neu (15-mal hintereinander geprüft, Laufzeit lief durch).
+* Bildschirmfoto bei sichtbarem Video: abgelehnt (`shot refused camera-visible`).
+* Bildschirmfoto Dashboard und Einstellungen: Aufnahme 448 bis 602 ms, 71 bis 132 KB kodiert, Übertragung 1,0 bis 1,3 s, Länge und CRC32 stimmen, PNG lesbar.
+* **Ein ungeklärter Neustart:** In der Folge „Baby-Ansicht mit Video → `screen settings` → `status` → `shot`“, jeder Befehl mit eigenem Öffnen und Schließen des Anschlusses, war das Gerät vor dem letzten Befehl neu gestartet (Hinweis am Gerät: „Babyphone nach Absturz fortgesetzt“). Das Bildschirmfoto selbst ist es nicht (danach dreimal fehlerfrei, auch auf der Einstellungsseite). Verdacht, nicht belegt: der bekannte Absturz im USB-Treiber, wenn der PC den Anschluss schließt, während das Gerät schreibt (siehe `VIDEO_PROFILE` in `DebugFlags.h`) – bei laufendem Video kommen viele Zeilen. Deshalb gibt es `do` (ein Öffnen für mehrere Schritte), und `status` nennt künftig den Grund des letzten Starts.
+
+**Coredump zum Neustart (14.12.2026).** `tools\read_coredump.ps1` lieferte einen Dump der laufenden Firmware (ELF-Prüfsumme stimmt überein). Abgestürzt ist die Hauptschleife im USB-Interrupt des Arduino-Kerns: `hw_cdc_isr_handler` (`HWCDC.cpp:100`) beim Schreiben in den Sendepuffer (`usb_serial_jtag_ll_write_txfifo`). Das stützt den Verdacht, belegt aber nicht die Art der Panik – die steht nicht im Dump. Die Diagnoseseite nannte als Grund des Neustarts „Sonstiger Watchdog [rst 0x7]“. Daraus lässt sich nichts über die Panik ableiten: denselben Grund meldet `status` auch nach einem gewöhnlichen Aus- und Einschalten von Hand (14.12.2026, Laufzeit 9 s, 0 Abstürze). Nebenbefund: `read_coredump.ps1` bricht mit einem Zeichensatzfehler von esptool ab, wenn seine Ausgabe umgeleitet wird; mit `PYTHONIOENCODING=utf-8` läuft es.
+
+**Offen.** Abhilfe für den Absturz im USB-Treiber (bisher nur: Anschluss je Messlauf einmal öffnen), zerrissenes Bild bei verworfenen Bildern im Fenster, Bild im Fenster bei 1280x720.
+
+**Voll-Build nach neuen Dateien.** PlatformIO löscht den Build-Ordner, sobald sich die Liste der Quelldateien in `src`, `include` oder `lib` ändert (Prüfsumme in `.pio/build/project.checksum`, `platformio/project/helpers.py`). Gemessen: nach neuen Dateien 288 und 336 s, ohne neue Dateien 30 bis 68 s. Ein Build-Cache (`build_cache_dir`) wäre die Abhilfe – noch nicht eingerichtet, Wirkung nicht gemessen.
+
+### Kamera-Ansicht der BabyCam-App aus der Ferne starten (13.12.2026)
+
+Steht die Kamera-App nur im Hauptmenü, läuft dort statt des Kamera-Servers ein kleiner Server auf Port 8081; `/cgi/initServer` öffnet die Kamera-Ansicht (`baby_cam_api_RE/api_RE.md`, Abschnitt 13). `BabyCamApi` nutzt das: Scheitert die Anmeldung mit einem Verbindungsfehler, fragt der API-Task höchstens alle 10 s dort nach und meldet sich nach bestätigtem Start neu an. Gebaut, am Gerät noch nicht geprüft.
+

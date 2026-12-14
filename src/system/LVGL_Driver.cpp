@@ -1,6 +1,9 @@
 #include "LVGL_Driver.h"
 #include "DebugFlags.h"
 #include "PanelBlit.h"
+#if DIAG_TEST_TOOLS
+#include "DiagTouch.h"   // kuenstliche Beruehrung der USB-Fernsteuerung
+#endif
 #include <M5Unified.h>
 
 static SemaphoreHandle_t lvgl_mux = NULL;
@@ -149,6 +152,20 @@ static void disp_flush(lv_disp_drv_t * disp_drv, const lv_area_t * area, lv_colo
 
 static void touchpad_read(lv_indev_drv_t * indev_drv, lv_indev_data_t * data) {
     M5.update();
+
+#if DIAG_TEST_TOOLS
+    // USB-Fernsteuerung (DiagRemote): eine kuenstliche Geste geht dem echten
+    // Finger vor, solange sie laeuft.
+    DiagTouchPoint remotePoint = { 0, 0 };
+    const DiagTouchState remoteState = DiagTouch_Read(&remotePoint);
+    if (remoteState != DiagTouchState::Idle) {
+        data->state   = (remoteState == DiagTouchState::Pressed) ? LV_INDEV_STATE_PR : LV_INDEV_STATE_REL;
+        data->point.x = remotePoint.x;
+        data->point.y = remotePoint.y;
+        return;
+    }
+#endif
+
     auto touch = M5.Touch.getDetail();
     
     if (touch.isPressed()) {

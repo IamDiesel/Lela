@@ -1,0 +1,354 @@
+// ==============================================================================
+// DiagRemote - Implementierung (siehe DiagRemote.h)
+// ==============================================================================
+#include "DiagRemote.h"
+
+#include "DebugFlags.h"
+
+#if !DIAG_TEST_TOOLS
+
+void DiagRemote_Update() {}
+
+#else
+
+#include <Arduino.h>
+#include <M5Unified.h>
+#include <WiFi.h>
+#include <esp_heap_caps.h>
+#include <lvgl.h>
+#include <stdarg.h>
+
+#include "CrashDiag.h"
+#include "DiagRemoteCodec.h"
+#include "DiagTouch.h"
+#include "GuiManager.h"
+#include "LVGL_Driver.h"
+#include "SharedData.h"   // vidFSMode
+#include "VideoLogic.h"
+#include "ViewCameraPreview.h"
+
+namespace {
+
+const char REPLY_PREFIX[] = "@lela ";
+
+// Bildschirm im Querformat, wie ihn M5.Display liefert.
+const int SCREEN_W = 1280;
+const int SCREEN_H = 720;
+
+// Laengste Befehlszeile; was laenger ist, wird bis zum Zeilenende verworfen.
+const size_t COMMAND_MAX_CHARS = 96;
+
+// Je Aufruf hoechstens so viele Zeichen lesen bzw. Bilddaten senden: die
+// Hauptschleife soll waehrend eines Bildschirmfotos bedienbar bleiben.
+const size_t INPUT_BUDGET_CHARS = 128;
+const size_t SHOT_BUDGET_BYTES  = 8 * 1024;
+
+const uint32_t LVGL_LOCK_TIMEOUT_MS = 1000;
+
+// Hat LVGL die Geste nach dieser Zeit noch gar nicht abgefragt, fragt es den
+// Touchscreen gerade nicht ab (Vollbild-Video): die Geste wird zurueckgezogen.
+const uint32_t TOUCH_START_TIMEOUT_MS = 3000;
+
+// Eine begonnene Geste darf dauern - bei voller Last (Video im Fenster) kommt
+// LVGL nur selten zum Abfragen. Erst nach dieser Zeit wird sie abgebrochen.
+const uint32_t TOUCH_FINISH_TIMEOUT_MS = 30000;
+
+// So viele Testbilder muessen hintereinander an die Anzeige gegangen sein,
+// bevor ein Bildschirmfoto mit sichtbarem Video herausgeht. VideoLogic zaehlt
+// nur Bilder, die der Anzeigeweg angenommen hat; im Fenster laesst shotCapture()
+// LVGL zusaetzlich fertig zeichnen. Eines genuegte damit - das zweite ist Reserve.
+const uint32_t PATTERN_SETTLE_FRAMES = 2;
+
+// --- Eingabe ------------------------------------------------------------------
+char   s_line[COMMAND_MAX_CHARS + 1];
+size_t s_lineLen     = 0;
+bool   s_lineTooLong = false;
+
+// --- Laufendes Bildschirmfoto -------------------------------------------------
+// Ein Block im PSRAM: das Bild, dahinter die Arbeitspuffer fuer eine Zeile.
+struct Shot {
+    uint16_t* frame = nullptr;   // SCREEN_W * SCREEN_H Pixel, nullptr = kein Foto unterwegs
+    uint8_t*  rle   = nullptr;   // eine kodierte Bildzeile
+    char*     text  = nullptr;   // eine Antwortzeile
+    size_t    rleCap  = 0;
+    size_t    textCap = 0;
+    int       row   = 0;         // naechste zu sendende Bildzeile
+    uint32_t  bytes = 0;         // kodierte Bytes bisher
+    uint32_t  crc   = 0;
+};
+Shot s_shot;
+
+// --- Laufende Geste -----------------------------------------------------------
+bool     s_touchPending = false;   // "touch done" steht noch aus
+uint32_t s_touchStartMs = 0;
+
+struct ScreenName { const char* name; ScreenID id; };
+const ScreenName SCREENS[] = {
+    { "dashboard", SCREEN_DASHBOARD },
+    { "catmat",    SCREEN_CATMAT    },
+    { "baby",      SCREEN_BABY      },
+    { "ha",        SCREEN_HA        },
+    { "settings",  SCREEN_SETTINGS  },
+};
+
+const char* screenName(ScreenID id) {
+    for (const ScreenName& s : SCREENS) {
+        if (s.id == id) return s.name;
+    }
+    return "other";
+}
+
+// Eine Antwortzeile. Als Ganzes geschrieben: HWCDC::write haelt seine Sperre
+// fuer den ganzen Puffer, Logzeilen anderer Tasks geraten also nicht dazwischen.
+void reply(const char* format, ...) {
+    char line[224];
+    const size_t prefix = sizeof(REPLY_PREFIX) - 1;
+    memcpy(line, REPLY_PREFIX, prefix);
+
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(line + prefix, sizeof(line) - prefix - 1, format, args);
+    va_end(args);
+    if (n < 0) return;
+    if ((size_t)n > sizeof(line) - prefix - 2) n = (int)(sizeof(line) - prefix - 2);
+
+    line[prefix + n] = '\n';
+    Serial.write((const uint8_t*)line, prefix + (size_t)n + 1);
+}
+
+// true, solange eine Bildflaeche fuer Video oder Kamera auf dem Schirm ist.
+bool videoAreaVisible() {
+    return VideoLogic_GetOutput() != VideoOutput::None || ViewCameraPreview_IsOpen();
+}
+
+// Warum gerade kein Bildschirmfoto herausgegeben wird; nullptr = erlaubt.
+// Mit sichtbarem Video nur im Testbild-Betrieb, und erst wenn die Bildflaeche
+// sicher das Testbild zeigt. Die Kamera des Tab5 kennt kein Testbild.
+const char* shotRefusal() {
+    if (ViewCameraPreview_IsOpen()) return "camera-visible";
+    if (VideoLogic_GetOutput() == VideoOutput::None) return nullptr;
+    if (!VideoLogic_GetTestPattern()) return "camera-visible";
+    if (VideoLogic_GetTestPatternFrames() < PATTERN_SETTLE_FRAMES) return "pattern-starting";
+    return nullptr;
+}
+
+void shotRelease() {
+    if (s_shot.frame) heap_caps_free(s_shot.frame);
+    s_shot = Shot();
+}
+
+// Haelt den Bildschirminhalt fest. Die LVGL-Sperre bleibt fuer das ganze Bild
+// gehalten, damit es aus einem Guss ist.
+bool shotCapture() {
+    const size_t frameBytes = (size_t)SCREEN_W * SCREEN_H * sizeof(uint16_t);
+    const size_t rleCap     = DiagCodec_Rle565MaxBytes(SCREEN_W);
+    const size_t textCap    = sizeof(REPLY_PREFIX) + 2 + DiagCodec_Base64Length(rleCap) + 2;
+    const size_t rgbBytes   = (size_t)SCREEN_W * 3;
+
+    uint8_t* block = (uint8_t*)heap_caps_malloc(frameBytes + rleCap + textCap + rgbBytes, MALLOC_CAP_SPIRAM);
+    if (!block) return false;
+
+    s_shot.frame   = (uint16_t*)block;
+    s_shot.rle     = block + frameBytes;
+    s_shot.text    = (char*)(s_shot.rle + rleCap);
+    s_shot.rleCap  = rleCap;
+    s_shot.textCap = textCap;
+    uint8_t* rgb   = (uint8_t*)s_shot.text + textCap;   // nur waehrend der Aufnahme benutzt
+
+    if (!lvgl_port_lock(LVGL_LOCK_TIMEOUT_MS)) {
+        shotRelease();
+        return false;
+    }
+
+    // Video im Fenster zeichnet LVGL selbst, und zwar erst beim naechsten
+    // Durchlauf. Deshalb vor dem Foto alles Ausstehende zeichnen lassen: erst
+    // dann zeigt der Schirm sicher die aktuelle Bildquelle (das Testbild) und
+    // keinen aelteren Stand. Im Vollbild zeichnet LVGL nicht - dort malt der
+    // Decoder direkt, das Bild steht schon.
+    if (VideoLogic_GetOutput() == VideoOutput::BabyView && !vidFSMode) lv_refr_now(NULL);
+
+    for (int y = 0; y < SCREEN_H; y++) {
+        M5.Display.readRectRGB(0, y, SCREEN_W, 1, rgb);
+        uint16_t* dst = s_shot.frame + (size_t)y * SCREEN_W;
+        for (int x = 0; x < SCREEN_W; x++) {
+            const uint8_t r = rgb[x * 3], g = rgb[x * 3 + 1], b = rgb[x * 3 + 2];
+            dst[x] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+        }
+    }
+    lvgl_port_unlock();
+    return true;
+}
+
+void shotStart() {
+    if (s_shot.frame) { reply("shot busy"); return; }
+    if (const char* reason = shotRefusal()) { reply("shot refused %s", reason); return; }
+
+    const uint32_t t0 = millis();
+    if (!shotCapture()) { reply("shot failed"); return; }
+    reply("shot begin w=%d h=%d fmt=rle565 capture_ms=%lu", SCREEN_W, SCREEN_H, (unsigned long)(millis() - t0));
+}
+
+// Sendet die naechsten Bildzeilen, bis das Budget dieses Aufrufs verbraucht ist.
+void shotContinue() {
+    if (!Serial) { shotRelease(); return; }   // PC abgezogen: nichts mehr zu senden
+
+    const size_t prefix = sizeof(REPLY_PREFIX) - 1;
+    size_t sent = 0;
+    while (s_shot.row < SCREEN_H && sent < SHOT_BUDGET_BYTES) {
+        const uint16_t* pixels = s_shot.frame + (size_t)s_shot.row * SCREEN_W;
+        const size_t n = DiagCodec_Rle565Encode(pixels, SCREEN_W, s_shot.rle, s_shot.rleCap);
+        s_shot.crc    = DiagCodec_Crc32(s_shot.crc, s_shot.rle, n);
+        s_shot.bytes += (uint32_t)n;
+
+        // "@lela d <base64>\n"
+        char* out = s_shot.text;
+        memcpy(out, REPLY_PREFIX, prefix);
+        out[prefix]     = 'd';
+        out[prefix + 1] = ' ';
+        const size_t chars = DiagCodec_Base64Encode(s_shot.rle, n, out + prefix + 2, s_shot.textCap - prefix - 3);
+        out[prefix + 2 + chars] = '\n';
+        const size_t length = prefix + 2 + chars + 1;
+
+        Serial.write((const uint8_t*)out, length);
+        sent += length;
+        s_shot.row++;
+    }
+
+    if (s_shot.row >= SCREEN_H) {
+        reply("shot end rows=%d bytes=%lu crc=%08lx", SCREEN_H, (unsigned long)s_shot.bytes, (unsigned long)s_shot.crc);
+        shotRelease();
+    }
+}
+
+void sendStatus() {
+    const bool wlan = (WiFi.status() == WL_CONNECTED);
+    // Der Reset-Grund steht am Ende: er enthaelt Leerzeichen.
+    reply("status up=%lu wlan=%s rssi=%d heap=%u psram=%u screen=%s video=%d pattern=%d shot=%d crashes=%lu reset=%s",
+          (unsigned long)(millis() / 1000),
+          wlan ? WiFi.localIP().toString().c_str() : "-",
+          wlan ? (int)WiFi.RSSI() : 0,
+          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+          screenName(gui.getCurrentScreen()),
+          videoAreaVisible() ? 1 : 0,
+          VideoLogic_GetTestPattern() ? 1 : 0,
+          s_shot.frame ? 1 : 0,
+          (unsigned long)CrashDiag_GetPanicCount(),
+          CrashDiag_ResetReasonText());
+}
+
+void switchScreen(const char* name) {
+    for (const ScreenName& s : SCREENS) {
+        if (strcmp(name, s.name) != 0) continue;
+        if (!lvgl_port_lock(LVGL_LOCK_TIMEOUT_MS)) { reply("screen failed busy"); return; }
+        gui.switchScreen(s.id, LV_SCR_LOAD_ANIM_NONE);
+        lvgl_port_unlock();
+        reply("screen %s", s.name);
+        return;
+    }
+    reply("screen unknown (dashboard catmat baby ha settings)");
+}
+
+// Testbild statt Kamerabild ein- oder ausschalten (VideoLogic).
+void setPattern(const char* arg) {
+    const bool on = (strcmp(arg, "on") == 0);
+    if (!on && strcmp(arg, "off") != 0) { reply("pattern unknown (on off)"); return; }
+    if (!VideoLogic_SetTestPattern(on)) {
+        // Abgelehnt wird nur das Einschalten: bei sichtbarem Video oder ohne Speicher.
+        reply(VideoLogic_GetOutput() != VideoOutput::None ? "pattern refused video-visible" : "pattern failed no-memory");
+        return;
+    }
+    reply("pattern %s", on ? "on" : "off");
+}
+
+inline bool onScreen(DiagTouchPoint p) {
+    return p.x >= 0 && p.x < SCREEN_W && p.y >= 0 && p.y < SCREEN_H;
+}
+
+// Beginnt eine kuenstliche Geste; "touch done" folgt aus touchContinue().
+void touchStart(DiagTouchPoint from, DiagTouchPoint to, uint16_t steps) {
+    if (s_touchPending) { reply("touch refused busy"); return; }
+    if (!onScreen(from) || !onScreen(to)) { reply("touch refused range"); return; }
+
+    // Auf der Home-Assistant-Ansicht schaltet ein Tipper echte Geraete im
+    // Haus. Die Fernsteuerung fasst dort nichts an.
+    if (gui.getCurrentScreen() == SCREEN_HA) { reply("touch refused ha-screen"); return; }
+
+    if (!lvgl_port_lock(LVGL_LOCK_TIMEOUT_MS)) { reply("touch refused busy"); return; }
+    DiagTouch_Start(from, to, steps);
+    lvgl_port_unlock();
+
+    s_touchPending = true;
+    s_touchStartMs = millis();
+}
+
+// Meldet das Ende der Geste, sobald LVGL das Abheben gesehen hat.
+void touchContinue() {
+    if (!DiagTouch_IsActive()) {
+        s_touchPending = false;
+        reply("touch done");
+        return;
+    }
+    const bool     begun   = DiagTouch_HasBegun();
+    const uint32_t elapsed = millis() - s_touchStartMs;
+    if (elapsed < (begun ? TOUCH_FINISH_TIMEOUT_MS : TOUCH_START_TIMEOUT_MS)) return;
+
+    // Zurueckziehen, damit die Geste nicht irgendwann spaeter unerwartet
+    // ablaeuft. "timeout": LVGL hat nichts davon gesehen. "aborted": der Finger
+    // lag schon auf - LVGL sieht als Naechstes den echten Touchscreen, also ein
+    // Abheben, und fuehrt einen begonnenen Tipper damit noch aus.
+    if (lvgl_port_lock(LVGL_LOCK_TIMEOUT_MS)) {
+        DiagTouch_Cancel();
+        lvgl_port_unlock();
+        s_touchPending = false;
+        reply(begun ? "touch aborted" : "touch timeout");
+    }
+}
+
+void execute(const DiagRequest& request) {
+    const int16_t* n = request.numbers;
+    switch (request.command) {
+    case DiagCommand::None:    break;   // keine Befehlszeile: stillschweigend uebergehen
+    case DiagCommand::Ping:    reply("pong"); break;
+    case DiagCommand::Status:  sendStatus(); break;
+    case DiagCommand::Shot:    shotStart(); break;
+    case DiagCommand::Screen:  switchScreen(request.arg); break;
+    case DiagCommand::Pattern: setPattern(request.arg); break;
+    case DiagCommand::Tap:     touchStart({ n[0], n[1] }, { n[0], n[1] }, DIAG_TOUCH_TAP_STEPS); break;
+    case DiagCommand::Swipe:   touchStart({ n[0], n[1] }, { n[2], n[3] }, DIAG_TOUCH_SWIPE_STEPS); break;
+    case DiagCommand::Help:
+        reply("commands: ping, status, screen <name>, shot, tap <x> <y>, swipe <x1> <y1> <x2> <y2>, pattern <on|off>");
+        break;
+    case DiagCommand::Unknown: reply("unknown (lela help)"); break;
+    }
+}
+
+// Sammelt Zeichen bis zum Zeilenende und fuehrt hoechstens eine Zeile aus.
+void readInput() {
+    size_t budget = INPUT_BUDGET_CHARS;
+    while (budget-- > 0 && Serial.available() > 0) {
+        const int c = Serial.read();
+        if (c < 0) break;
+
+        if (c == '\n' || c == '\r') {
+            const bool usable = (s_lineLen > 0 && !s_lineTooLong);
+            s_line[s_lineLen] = '\0';
+            s_lineLen     = 0;
+            s_lineTooLong = false;
+            if (usable) { execute(DiagCodec_Parse(s_line)); return; }
+            continue;
+        }
+        if (s_lineLen < COMMAND_MAX_CHARS) s_line[s_lineLen++] = (char)c;
+        else                      s_lineTooLong = true;
+    }
+}
+
+} // namespace
+
+void DiagRemote_Update() {
+    readInput();
+    if (s_touchPending) touchContinue();
+    if (s_shot.frame) shotContinue();
+}
+
+#endif // DIAG_TEST_TOOLS

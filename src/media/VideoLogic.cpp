@@ -26,6 +26,7 @@
 #include <ArduinoJson.h>
 #include <M5Unified.hpp>
 #include <lvgl.h>
+#include <esp_heap_caps.h>
 
 // DebugFlags zuerst: VIDEO_USE_PPA entscheidet ueber den PPA-Header. Stuende
 // die Bedingung davor, waere das Makro dort noch nicht definiert - der Header
@@ -44,6 +45,8 @@
 #include "Dma2dGuard.h"
 #include "HangGuard.h"
 #include "BabyCamApi.h"
+#include "VideoFrameFetch.h"
+#include "VideoTestPattern.h"
 #include "ViewBaby.h"
 
 extern bool lvgl_port_lock(uint32_t timeout_ms);
@@ -118,6 +121,28 @@ static volatile bool s_running = false;   // Laufzeitflag beider Tasks
 // Ziel der dekodierten Bilder. Geschrieben vom BabyService (loopTask), gelesen
 // vom Decoder-Task; ein einzelnes Byte, also ohne Sperre konsistent.
 static volatile VideoOutput s_output = VideoOutput::None;
+
+// Wie der Netz-Task die Bilder holt (VideoLogic_SetFetchMode). Aendert sich
+// der Wert, beendet sich die laufende Sitzung selbst; die naechste beginnt
+// mit dem neuen. Nicht gespeichert: nach dem Einschalten gilt der Strom.
+static volatile VideoFetchMode s_fetchMode = VideoFetchMode::Stream;
+
+// Testbild statt Kamerabild (VideoLogic_SetTestPattern). Der Schalter wird in
+// der Hauptschleife gesetzt und vom Decoder-Task je Bild gelesen. Den Zaehler
+// fuehrt der Decoder-Task (noteTestPatternFrame); die Hauptschleife setzt ihn
+// nur beim Einschalten auf 0 - dann zaehlt der Decoder gerade nicht.
+static volatile bool     s_testPattern       = false;
+static volatile uint32_t s_testPatternFrames = 0;
+
+// Puffer des Testbilds: eigener Speicher, in dem nie ein Kamerabild stand.
+// Beim ersten Einschalten fuer die groesste Aufloesung angelegt und bis zum
+// Neustart behalten - LVGL kann noch darauf zeigen, wenn das Testbild laengst
+// wieder aus ist. Inhalt und Groesse fasst nur der Decoder-Task an.
+static uint16_t* s_patternBuf   = nullptr;
+static uint16_t  s_patternW     = 0;
+static uint16_t  s_patternH     = 0;
+static bool      s_patternSwapped  = false;   // Byte-Reihenfolge des Bilds im Puffer (PPA-Weg: vertauscht)
+static bool      s_patternOverlaid = false;   // Einblendung des Vollbilds steht im Puffer
 
 // Video-Overlay. Das Rechteck wird unter der LVGL-Sperre geschrieben und unter
 // ihr gelesen (renderFrame) - so sieht der Decoder nie ein halb gesetztes.
@@ -616,6 +641,107 @@ static void logBadFrame(const uint8_t* b, size_t len) {
 // ==============================================================================
 // Netzwerk-Task
 // ==============================================================================
+// ------------------------------------------------------------------------------
+// Einzelabruf (Messaufbau 13.12.2026, siehe VideoFrameFetch.h)
+// ------------------------------------------------------------------------------
+// Holt Bild um Bild mit je einer eigenen Anfrage, solange der Einzelabruf
+// gewaehlt ist. Slots, Warteschlangen und Messwerte sind dieselben wie beim
+// Strom - der Decoder merkt keinen Unterschied.
+//
+// Messwerte in [VideoProf]: "Warten" = Verbinden bis zum ersten Bildbyte,
+// "Empfang" = erstes Bildbyte bis Endmarke, "KB/Bild" = alles, was je Bild
+// vom Socket kam (Kopfzeilen, Bild und mitgelesene Fuellbytes).
+//
+// Rueckgabe: true, wenn das Ende gewollt war (Umschalten, Stopp, WLAN weg);
+// false, wenn die Kamera nicht mehr antwortet - der Aufrufer meldet sich dann
+// neu an. backoff wird mit dem ersten gelungenen Bild zurueckgesetzt.
+static bool runSingleFrameSession(uint32_t& backoff) {
+    // So viele Fehlschlaege in Folge gelten als "Kamera antwortet nicht mehr".
+    static const uint8_t  MAX_FAILURES_IN_ROW = 3;
+    static const uint32_t FAILURE_PAUSE_MS    = 200;
+    // Zeigt niemand ein Bild, wird gar nichts geholt. Beim Strom laeuft der
+    // Empfang in dieser Zeit weiter; hier kostet das Warten keine Funkzeit.
+    static const uint32_t NO_OUTPUT_POLL_MS   = 100;
+
+    HttpUrlParts target = {};
+    int     targetQuality = -1;   // camQuality, fuer die target gebaut wurde
+    uint8_t failures      = 0;
+
+    Serial.println("[Video] Einzelabruf laeuft (je Bild eine Anfrage, Fuellbytes bleiben bei der Kamera).");
+
+    while (s_running && s_fetchMode == VideoFetchMode::SingleFrame && WiFi.status() == WL_CONNECTED) {
+        if (s_output == VideoOutput::None) {
+            if (!waitInterruptible(NO_OUTPUT_POLL_MS)) break;
+            continue;
+        }
+
+        // Die Qualitaet steht als Startwert in der Adresse und gilt bei JEDER
+        // Anfrage neu (api_RE.md, Abschnitt 9). Nach einer Aenderung muss die
+        // Adresse also neu gebaut werden - sonst stellt das naechste Bild die
+        // Kamera wieder zurueck.
+        if (targetQuality != camQuality) {
+            targetQuality = camQuality;
+            const String url = streamUrl();
+            if (!HttpUrl_Split(url.c_str(), &target)) {
+                Serial.printf("[Video] Einzelabruf mit dieser Adresse nicht moeglich (%s) - zurueck zum Strom.\n",
+                              url.c_str());
+                s_fetchMode = VideoFetchMode::Stream;
+                return true;
+            }
+        }
+
+        // Freien Slot holen - Rueckstaufuehrung wie beim Strom.
+        uint8_t slot;
+        if (xQueueReceive(s_freeQ, &slot, pdMS_TO_TICKS(1000)) != pdTRUE) {
+            statInc(s_statDropped);
+            logNoFreeSlot();
+            continue;
+        }
+
+        size_t cap = 0;
+        uint8_t* buf = VideoDecoder_GetInputBuffer(slot, &cap);
+        if (!buf) {
+            xQueueSend(s_freeQ, &slot, 0);
+            statInc(s_statDropped);
+            if (!waitInterruptible(FAILURE_PAUSE_MS)) break;
+            continue;
+        }
+
+        const uint32_t t0 = micros();
+        VideoFetchResult res;
+        const VideoFetchStatus st = VideoFrameFetch_Get(target, camUuid.c_str(), buf, cap,
+                                                        STREAM_STALL_MS, &s_running, &res);
+        if (st != VideoFetchStatus::Ok) {
+            xQueueSend(s_freeQ, &slot, 0);
+            if (st == VideoFetchStatus::Aborted) break;
+
+            statInc(s_statDropped);
+            Serial.printf("[Video] Einzelabruf: %s (HTTP %d, %u Bytes empfangen).\n",
+                          VideoFrameFetch_StatusText(st), res.httpStatus, (unsigned)res.receivedBytes);
+            if (++failures >= MAX_FAILURES_IN_ROW) return false;
+            if (!waitInterruptible(FAILURE_PAUSE_MS)) break;
+            continue;
+        }
+        failures = 0;
+        backoff  = RECONNECT_MIN_MS;   // die Kamera antwortet
+
+        s_statWaitUs     += res.waitUs;
+        s_statRecvUs     += res.recvUs;
+        s_statDownloadUs += (micros() - t0);
+        s_statBytes      += (uint32_t)res.receivedBytes;
+
+        FrameRef ref = { slot, (uint32_t)res.jpegBytes };
+        if (xQueueSend(s_fullQ, &ref, pdMS_TO_TICKS(200)) != pdTRUE) {
+            xQueueSend(s_freeQ, &slot, 0);
+            statInc(s_statDropped);
+        }
+    }
+    return true;
+}
+
+// ------------------------------------------------------------------------------
+// Task: WLAN abwarten, Kamera suchen, anmelden, Bilder holen (Strom oder einzeln)
+// ------------------------------------------------------------------------------
 static void videoNetTask(void*) {
     uint32_t backoff = RECONNECT_MIN_MS;
 
@@ -662,6 +788,17 @@ static void videoNetTask(void*) {
         // Streamstart durchgesetzt.
         BabyCamApi_SetSpeed(camSpeed);
         BabyCamApi_SetQuality(camQuality);
+
+        // --- Einzelabruf statt Strom (Messaufbau, siehe VideoFrameFetch.h) ----
+        if (s_fetchMode == VideoFetchMode::SingleFrame) {
+            setStatus("Verbinde...");
+            if (!runSingleFrameSession(backoff) && s_running) {
+                setStatus("Verbindung verloren - neuer Versuch...");
+                if (!waitInterruptible(backoff)) break;
+                backoff = (backoff * 2 > RECONNECT_MAX_MS) ? RECONNECT_MAX_MS : backoff * 2;
+            }
+            continue;
+        }
 
         // --- Stream oeffnen ---------------------------------------------------
         setStatus("Verbinde...");
@@ -740,7 +877,7 @@ static void videoNetTask(void*) {
         // --- Bilder lesen -----------------------------------------------------
         uint32_t lastFrameMs = millis();
 
-        while (s_running && stream->connected()) {
+        while (s_running && stream->connected() && s_fetchMode == VideoFetchMode::Stream) {
             if (millis() - lastFrameMs > STREAM_STALL_MS) {
                 Serial.println("[Video] Keine Bilder mehr - Verbindung wird erneuert.");
                 break;
@@ -857,7 +994,8 @@ static void videoNetTask(void*) {
 
         http.end();
 
-        if (s_running) {
+        // Ein Wechsel zum Einzelabruf ist kein Verbindungsverlust: ohne Pause weiter.
+        if (s_running && s_fetchMode == VideoFetchMode::Stream) {
             setStatus("Verbindung verloren - neuer Versuch...");
             waitInterruptible(backoff);
         }
@@ -1037,18 +1175,21 @@ static void pushFrameFast(int x, int y, int w, int h, const uint8_t* pixels) {
 // Overlay-Zweig von renderFrame(). Rechteck und Ziel werden unter der Sperre
 // gelesen: blendet die Oberflaeche das Overlay gerade aus (Dialog, Alarm),
 // darf kein Bild mehr ueber sie gemalt werden.
-static void renderPip(const DecodedFrame& f) {
+// Rueckgabe: true, wenn das Bild gezeichnet wurde.
+static bool renderPip(const DecodedFrame& f) {
 #if VIDEO_USE_PPA
     const uint32_t tLock = micros();
     HangGuard_Activity(HangSlot::VideoDecoder, "LVGL-Sperre (Overlay)");
     if (!lvgl_port_lock(100)) {
         s_statLockUs += (micros() - tLock);
-        return;
+        return false;
     }
     s_statLockUs += (micros() - tLock);
 
+    bool shown = false;
     const PipRect r = s_pipRect;
     if (s_output == VideoOutput::Pip && r.w > 0 && r.h > 0) {
+        shown = true;
         const uint32_t tPush = micros();
         HangGuard_Activity(HangSlot::VideoDecoder, "PPA (Overlay)");
         pushFramePip(f, r);
@@ -1057,19 +1198,84 @@ static void renderPip(const DecodedFrame& f) {
         s_pipLastFrameMs = now ? now : 1;   // 0 bedeutet "noch nie"
     }
     lvgl_port_unlock();
+    return shown;
 #else
     // Ohne PPA gibt es kein Overlay: der Weg ueber M5GFX ist auf dem
     // gedrehten Panel zu langsam (siehe VIDEO_USE_PPA in DebugFlags.h).
     (void)f;
+    return false;
 #endif
 }
 
-static void renderFrame(const DecodedFrame& f) {
+// Fuehrt den Zaehler fuer VideoLogic_GetTestPatternFrames(). Nach jedem Bild
+// im Decoder-Task rufen: `pattern` sagt, ob es ein Testbild war, `shown`, ob
+// der Anzeigeweg es angenommen hat (verworfene Bilder zaehlen nicht - von
+// ihnen steht nichts auf dem Schirm). Ein Kamerabild oder ein Wechsel von
+// Ausgabeweg oder Vollbild beginnt die Zaehlung neu; das Bild des Wechsels
+// selbst zaehlt nicht mit, weil offen ist, auf welchem Weg es gezeichnet wurde.
+static void noteTestPatternFrame(bool pattern, bool shown) {
+    static VideoOutput lastOutput = VideoOutput::None;
+    static bool        lastFs     = false;
+
+    if (!shown) return;
+
+    const VideoOutput output = s_output;
+    const bool        fs     = vidFSMode;
+    if (!pattern || output != lastOutput || fs != lastFs) s_testPatternFrames = 0;
+    else                                                  s_testPatternFrames = s_testPatternFrames + 1;
+    lastOutput = output;
+    lastFs     = fs;
+}
+
+// Stellt im Testbild-Betrieb das anzuzeigende Bild bereit - OHNE das Kamerabild
+// zu dekodieren: aus dem JPEG werden nur Breite und Hoehe gelesen, damit die
+// Oberflaeche dieselbe Geometrie bekommt wie im Betrieb.
+//
+// Warum nicht dekodieren und uebermalen (erster Versuch, 14.12.2026): Verwirft
+// der Anzeigeweg Bilder, dekodiert der Decoder irgendwann in den Puffer, den
+// LVGL noch anzeigt. LVGL las ihn, waehrend das Uebermalen erst halb durch war -
+// im Bildschirmfoto stand ein Streifen Kamerabild. Hier gibt es keinen Puffer
+// mehr, in dem Kamerapixel stehen koennten.
+// swapBytes: Byte-Reihenfolge fuer den Anzeigeweg, siehe VideoTestPattern.h.
+static bool makeTestPatternFrame(const uint8_t* jpeg, size_t len, bool swapBytes, DecodedFrame* out) {
+    uint16_t w = 0, h = 0;
+    if (!s_patternBuf || !VideoDecoder_Probe(jpeg, len, &w, &h)) return false;
+    if ((size_t)w * h > (size_t)VIDEO_MAX_WIDTH * VIDEO_MAX_HEIGHT) return false;
+
+    // Das Bild steht fest und wird nur bei anderer Groesse oder anderem
+    // Anzeigeweg (Wechsel Fenster/Vollbild) neu gemalt. Das
+    // ganze Bild je Bild neu zu fuellen waere reine Rechenzeit (ueber 150 ms bei
+    // 1280x720) in einem Task, der Vorrang vor der Hauptschleife hat - die kam
+    // dann nicht mehr an die LVGL-Sperre, HangGuard hat neu gestartet (14.12.2026).
+    if (w != s_patternW || h != s_patternH || swapBytes != s_patternSwapped) {
+        VideoTestPattern_Fill(s_patternBuf, w, h, swapBytes);
+        s_patternW        = w;
+        s_patternH        = h;
+        s_patternSwapped  = swapBytes;
+        s_patternOverlaid = false;
+    }
+    // Die Einblendung des Vollbilds (VideoOverlay, ohne Hintergrund) steht vom
+    // letzten Bild noch im Puffer: nur ihren Streifen wiederherstellen, sonst
+    // ueberlagern sich die Ziffern.
+    if (s_patternOverlaid) {
+        VideoTestPattern_FillRows(s_patternBuf, w, h, swapBytes, OVERLAY_MARGIN, OVERLAY_HEIGHT);
+        s_patternOverlaid = false;
+    }
+
+    out->pixels = (uint8_t*)s_patternBuf;
+    out->width  = w;
+    out->height = h;
+    out->slot   = 0;   // nur der Index der LVGL-Bildbeschreibung (s_imgDsc)
+    return true;
+}
+
+// Rueckgabe: true, wenn das Bild an die Anzeige ging (gezeichnet oder LVGL
+// als Bildquelle uebergeben); false, wenn es verworfen wurde.
+static bool renderFrame(const DecodedFrame& f) {
     static bool lastFS = false;
 
     if (s_output == VideoOutput::Pip) {
-        renderPip(f);
-        return;
+        return renderPip(f);
     }
 
     if (vidFSMode) {
@@ -1084,7 +1290,7 @@ static void renderFrame(const DecodedFrame& f) {
         HangGuard_Activity(HangSlot::VideoDecoder, "LVGL-Sperre (Vollbild)");
         if (!lvgl_port_lock(100)) {         // Bild verwerfen statt kollidieren
             s_statLockUs += (micros() - tLock);
-            return;
+            return false;
         }
         s_statLockUs += (micros() - tLock);
 
@@ -1093,7 +1299,7 @@ static void renderFrame(const DecodedFrame& f) {
         // Vollbild-Transfer wuerde dann direkt ueber die neue Ansicht malen.
         if (!vidFSMode || s_output != VideoOutput::BabyView) {
             lvgl_port_unlock();
-            return;
+            return false;
         }
 
         if (!lastFS) {
@@ -1118,7 +1324,7 @@ static void renderFrame(const DecodedFrame& f) {
         s_statPushUs += (micros() - tPush);
 
         lvgl_port_unlock();
-        return;
+        return true;
     }
 
     if (lastFS) {
@@ -1147,6 +1353,7 @@ static void renderFrame(const DecodedFrame& f) {
         lvgl_port_unlock();
         s_statPushUs += (micros() - tPushW);
     }
+    return gotLock;
 }
 
 // Fuer den HangGuard-Bericht (hangContext): welches Bild war in Arbeit?
@@ -1220,10 +1427,11 @@ static void videoDecodeTask(void*) {
 #if VIDEO_USE_PPA
         // BGR nur fuer den LVGL-Weg (Baby-Ansicht im Fenster). Vollbild und
         // Overlay laufen ueber den PPA.
-        VideoDecoder_SetBgrOrder(s_output == VideoOutput::BabyView && !vidFSMode);
+        const bool lvglPath = (s_output == VideoOutput::BabyView && !vidFSMode);
 #else
-        VideoDecoder_SetBgrOrder(true);
+        const bool lvglPath = true;
 #endif
+        VideoDecoder_SetBgrOrder(lvglPath);
 
         size_t cap = 0;
         const uint8_t* jpeg = VideoDecoder_GetInputBuffer(ref.slot, &cap);
@@ -1232,7 +1440,11 @@ static void videoDecodeTask(void*) {
         const uint32_t t0 = micros();
         HangGuard_Activity(HangSlot::VideoDecoder, "JPEG-Decoder");
         s_hangJpegBytes = ref.size;
-        const bool ok = jpeg && VideoDecoder_Decode(jpeg, ref.size, &frame);
+        // Testbild-Betrieb: das Kamerabild wird gar nicht erst dekodiert. Den
+        // Schalter nur EINMAL lesen, damit Bild und Zaehlung zusammenpassen.
+        const bool testPattern = s_testPattern;
+        const bool ok = jpeg && (testPattern ? makeTestPatternFrame(jpeg, ref.size, !lvglPath, &frame)
+                                             : VideoDecoder_Decode(jpeg, ref.size, &frame));
         if (ok) { s_hangLastW = frame.width; s_hangLastH = frame.height; }
         const uint32_t t1 = micros();
 
@@ -1244,7 +1456,16 @@ static void videoDecodeTask(void*) {
             continue;
         }
 
-        renderFrame(frame);
+        const bool shown = renderFrame(frame);
+        noteTestPatternFrame(testPattern, shown);
+        if (testPattern) {
+            // Im Vollbild malt renderFrame die Einblendung ins Bild selbst.
+            if (vidFSMode) s_patternOverlaid = true;
+            // Ohne Dekodieren fehlt die Wartezeit auf den Hardware-Decoder, in
+            // der sonst die Hauptschleife (niedrigerer Vorrang, derselbe Kern)
+            // an die Reihe kommt. Ihr hier ausdruecklich Zeit lassen.
+            vTaskDelay(1);
+        }
         const uint32_t t2 = micros();
 
         s_statDecodeUs += (t1 - t0);
@@ -1274,7 +1495,7 @@ static void videoDecodeTask(void*) {
             // hw_cdc_isr_handler) - genau das hat den letzten Absturz erzeugt,
             // und zwar mitten in dieser Zeile ("[VideoPr" im Protokoll).
             if (Serial)
-            Serial.printf("[VideoProf] %ux%u | %lu Bilder in %lu ms = %d fps | je Bild: "
+            Serial.printf("[VideoProf] %ux%u | Abruf %s | %lu Bilder in %lu ms = %d fps | je Bild: "
                           "Download %.1f ms, Decode %.1f ms, Anzeige %.1f ms | "
                           "(Warten %.1f ms, Empfang %.1f ms, davon Leerlauf %.1f ms in %.0f Pausen "
                           "= %.1f KB je Schub, laengste %.1f ms) | "
@@ -1282,6 +1503,7 @@ static void videoDecodeTask(void*) {
                           "%.0f KB/Bild = %.1f Mbit/s | verworfen %lu | Fehler %lu/%lu"
                           " | DMA2D-Rettungen %lu (max %lu Zyklen) | RSSI %d dBm\n",
                           (unsigned)frame.width, (unsigned)frame.height,
+                          (s_fetchMode == VideoFetchMode::SingleFrame) ? "einzeln" : "Strom",
                           (unsigned long)profFrames, (unsigned long)elapsed, currentFps,
                           s_statDownloadUs / 1000.0f / n,
                           s_statDecodeUs   / 1000.0f / n,
@@ -1465,4 +1687,48 @@ uint32_t VideoLogic_MsSinceLastPipFrame() {
     const uint32_t last = s_pipLastFrameMs;
     if (last == 0) return UINT32_MAX;
     return millis() - last;
+}
+
+void VideoLogic_SetFetchMode(VideoFetchMode mode) {
+    if (s_fetchMode == mode) return;
+    s_fetchMode = mode;   // der Netz-Task bemerkt den Wechsel beim naechsten Bild
+    Serial.printf("[Video] Bildabruf umgestellt: %s.\n",
+                  (mode == VideoFetchMode::SingleFrame) ? "Einzelabruf" : "Strom");
+}
+
+VideoFetchMode VideoLogic_GetFetchMode() {
+    return s_fetchMode;
+}
+
+bool VideoLogic_SetTestPattern(bool on) {
+    if (on == s_testPattern) return true;
+    if (on) {
+        // Nur ohne sichtbares Video: sonst stuende bis zum naechsten Bild noch
+        // ein Kamerabild auf dem Schirm, waehrend das Testbild schon als "ein" gilt.
+        if (s_output != VideoOutput::None) return false;
+
+        if (!s_patternBuf) {
+            // Wie die Decoderpuffer: PSRAM, auf Cache-Zeilen ausgerichtet (der
+            // PPA liest den Puffer per DMA).
+            const size_t CACHE_LINE = 64;
+            const size_t bytes = ((size_t)VIDEO_MAX_WIDTH * VIDEO_MAX_HEIGHT * VIDEO_BYTES_PER_PX + CACHE_LINE - 1)
+                                 / CACHE_LINE * CACHE_LINE;
+            s_patternBuf = (uint16_t*)heap_caps_aligned_alloc(CACHE_LINE, bytes, MALLOC_CAP_SPIRAM);
+            if (!s_patternBuf) return false;
+        }
+        s_patternW          = 0;   // erzwingt das Fuellen beim ersten Bild
+        s_patternH          = 0;
+        s_testPatternFrames = 0;
+    }
+    s_testPattern = on;
+    Serial.printf("[Video] Testbild statt Kamerabild: %s.\n", on ? "ein" : "aus");
+    return true;
+}
+
+bool VideoLogic_GetTestPattern() {
+    return s_testPattern;
+}
+
+uint32_t VideoLogic_GetTestPatternFrames() {
+    return s_testPattern ? s_testPatternFrames : 0;
 }
