@@ -42,6 +42,20 @@ enum class AirTapStrength : uint8_t {
     Strong = 2,
 };
 
+struct AirTapDiag {
+    float    peakSh     = 0.0f;
+    float    preWMed    = 0.0f;
+    float    postWMax   = 0.0f;
+    float    minPreA    = 1.0f;
+    float    gdCross    = 1.0f;
+    float    axisDot    = 1.0f;
+    float    hpN[3]     = { 1.0f, 0.0f, 0.0f };
+    bool     passed     = false;
+    char     reason[16] = "none";
+    uint32_t tsMs       = 0;
+    uint32_t seq        = 0;
+};
+
 struct AirMouseOut {
     int         dx;        // ganzzahliges Maus-Delta X zum Senden
     int         dy;        // ganzzahliges Maus-Delta Y zum Senden
@@ -79,6 +93,21 @@ public:
     uint8_t       calibProgressPct() const { return m_calProgress; }
     bool          calibWasDisturbed() const { return m_disturbed; }
 
+    // 3-Klopf-Kalibrierung ("Klopfen einlernen") & USB-Diagnose
+    void          startTapCalibration();
+    void          cancelTapCalibration();
+    void          resetTapCalibration();
+    bool          isTapCalibrating() const { return m_tapCalActive; }
+    uint8_t       tapCalibCount() const { return m_tapCalCount; }
+    bool          consumeTapCalibDone();
+    bool          isTapCalibrated() const { return m_tapCalibrated; }
+    float         getTapCalMedian() const { return m_tapCalMed; }
+    float         getTapCalThresh() const { return m_tapCalThresh; }
+    float         getTapEffectiveThresh() const;
+    void          getTapAxis(float out[3]) const;
+    void          applyTapCalibration(float med, float thresh, float ax, float ay, float az);
+    AirTapDiag    getLastTapDiag() const { return m_lastTapDiag; }
+
     // Lebenszyklus waehrend Steuerung / Klick-Daempfung
     void beginHold();
     void endHold();
@@ -114,21 +143,51 @@ private:
     float          m_yawSign        = -1.0f;
     float          m_pitchAxis[3]   = { 1.0f, 0.0f, 0.0f };
     float          m_rollAxis[3]    = { 0.0f, 1.0f, 0.0f };
+    bool           m_tapCalibrated  = false;
+    float          m_tapCalMed      = 0.0f;
+    float          m_tapCalThresh   = 0.48f;
+    float          m_tapAxis[3]     = { 1.0f, 0.0f, 0.0f };
 
     // Laufzeit-Zustand
+    struct TapSample {
+        float am;
+        float wm;
+        float sh;
+        float hp[3];
+        float grav[3];
+    };
+    static constexpr uint8_t TAP_RING_LEN = 36;
+
     bool           m_gravInit       = false;
     float          m_grav[3]        = { 0.0f, 0.0f, 1.0f };
-    float          m_gravHist[25][3]= {{0}};
-    uint8_t        m_gravHistIdx    = 0;
-    bool           m_gravHistFilled = false;
-    float          m_prevAcc[3]     = { 0.0f, 0.0f, 1.0f };
-    bool           m_prevAccInit    = false;
+    TapSample      m_tapRing[TAP_RING_LEN] = {};
+    uint8_t        m_tapRingHead    = 0;
+    uint8_t        m_tapRingCount   = 0;
+    bool           m_tapCandActive  = false;
+    uint8_t        m_tapCandAge     = 0;
+    float          m_tapCandSh      = 0.0f;
+    float          m_tapCandHp[3]   = { 0.0f, 0.0f, 0.0f };
     bool           m_tapLpInit      = false;
     float          m_tapLp[3]       = { 0.0f, 0.0f, 1.0f };
     bool           m_hasLastTap     = false;
     uint32_t       m_lastTapUs      = 0;
     bool           m_hasPendingTap  = false;
     uint32_t       m_pendingTapUs   = 0;
+    bool           m_tapCalActive   = false;
+    bool           m_tapCalDone     = false;
+    uint8_t        m_tapCalCount    = 0;
+    float          m_tapCalPeaks[3] = { 0.0f, 0.0f, 0.0f };
+    float          m_tapCalAxes[3][3] = {{0}};
+    AirTapDiag     m_lastTapDiag    = {};
+    struct SentDelta { int16_t dx; int16_t dy; };
+    static constexpr uint8_t SENT_HIST_LEN = 8;
+    SentDelta      m_sentHist[SENT_HIST_LEN] = {};
+    uint8_t        m_sentHistHead   = 0;
+    int            m_tapPreDx       = 0;
+    int            m_tapPreDy       = 0;
+    bool           m_tapPreFreeze   = false;
+    bool           m_zuptAccInit    = false;
+    float          m_zuptPrevAcc[3] = { 0.0f, 0.0f, 1.0f };
     uint32_t       m_lastUs         = 0;
     bool           m_holdBlankActive= false;
     uint32_t       m_holdStartUs    = 0;

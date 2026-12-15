@@ -64,6 +64,7 @@ static lv_obj_t*  s_optHorizBtn[2]  = { nullptr, nullptr };
 static lv_obj_t*  s_optSensBtn[3]   = { nullptr, nullptr, nullptr };
 static lv_obj_t*  s_optTapBtn[3]    = { nullptr, nullptr, nullptr };
 static lv_obj_t*  s_optTapStrBtn[3] = { nullptr, nullptr, nullptr };
+static lv_obj_t*  s_optTapCalBtn    = nullptr;
 static lv_obj_t*  s_optInvBtn[2]    = { nullptr, nullptr };
 static lv_obj_t*  s_optBgBtn[3]     = { nullptr, nullptr, nullptr };
 static lv_obj_t*  s_optBgMuteBtn[2] = { nullptr, nullptr };
@@ -78,6 +79,14 @@ static lv_obj_t*  s_calTitle        = nullptr;
 static lv_obj_t*  s_calDesc         = nullptr;
 static lv_obj_t*  s_calBar          = nullptr;
 static lv_obj_t*  s_calSkipBtn      = nullptr;
+
+// 3-Klopf-Kalibrierung ("Klopfen einlernen")
+static lv_obj_t*  s_tapCalOverlay   = nullptr;
+static lv_obj_t*  s_tapCalDot[3]    = { nullptr, nullptr, nullptr };
+static lv_obj_t*  s_tapCalDotLbl[3] = { nullptr, nullptr, nullptr };
+static lv_obj_t*  s_tapCalStatusLbl = nullptr;
+static lv_obj_t*  s_tapCalDiagLbl   = nullptr;
+static lv_obj_t*  s_tapCalBar       = nullptr;
 static lv_timer_t* s_pollTimer      = nullptr;
 static lv_timer_t* s_airTimer       = nullptr;
 
@@ -96,7 +105,12 @@ static int      s_airSendY         = 0;
 static int      s_airLastDotX      = 999;
 static int      s_airLastDotY      = 999;
 static uint32_t s_airLastSendMs    = 0;
+static uint32_t s_lastBarSig       = 0xFFFFFFFFu;
+static bool     s_targetBarDirty   = false;
 static AirCalibStage s_prevCalStage = AirCalibStage::Idle;
+static uint8_t       s_prevTapCalCount = 0;
+static uint32_t      s_prevTapDiagSeq  = 0;
+static uint32_t      s_tapCalStartSeq  = 0;
 
 // Air-Mouse Scroll-Feld Zustand
 static lv_point_t s_airScrollStartPt = {0, 0};
@@ -120,7 +134,7 @@ static lv_point_t s_scrollLastPt   = {0, 0};
 static int      s_scrollAccY       = 0;
 
 static bool onHwRemoteKey(uint8_t mod, uint8_t hidKey, const char*) {
-    if (!s_overlay || s_cfgOverlay || s_calOverlay || s_airOptOverlay) return false;
+    if (!s_overlay || s_cfgOverlay || s_calOverlay || s_tapCalOverlay || s_airOptOverlay) return false;
     if (s_kbBox && !lv_obj_has_flag(s_kbBox, LV_OBJ_FLAG_HIDDEN)) return false;
     LelaRemote_SendHid((uint8_t)s_curTarget, mod, hidKey);
     return true;
@@ -204,6 +218,17 @@ static void refreshAirOptionsUi() {
             lv_obj_set_style_opa(s_optTapStrBtn[i], tapOn ? LV_OPA_COVER : LV_OPA_40, 0);
         }
     }
+    if (s_optTapCalBtn && lv_obj_is_valid(s_optTapCalBtn)) {
+        const bool tapCal = s_airEngine.isTapCalibrated();
+        lv_obj_set_style_bg_color(s_optTapCalBtn, tapCal ? c.okBg : c.surface2, 0);
+        lv_obj_t* l = lv_obj_get_child(s_optTapCalBtn, 0);
+        if (l) {
+            lv_label_set_text(l, tapCal ? (LV_SYMBOL_OK " Eingel.") : "Einlernen");
+            lv_obj_set_style_text_color(l, tapCal ? c.ok : c.text, 0);
+        }
+        if (M5.Imu.isEnabled()) lv_obj_clear_state(s_optTapCalBtn, LV_STATE_DISABLED);
+        else                    lv_obj_add_state(s_optTapCalBtn, LV_STATE_DISABLED);
+    }
 
     const bool inv = s_airEngine.getInvertY();
     styleSeg(s_optInvBtn[0], !inv);
@@ -223,10 +248,19 @@ static void refreshAirOptionsUi() {
             lv_label_set_text(s_optCalSubLbl, "Kein Lagesensor erkannt");
             lv_obj_set_style_text_color(s_optCalSubLbl, c.danger, 0);
         } else if (s_airEngine.isCalibrated()) {
-            lv_label_set_text_fmt(s_optCalSubLbl, "Kalibriert · Rauschen %.1f °/s", s_airEngine.getNoiseFloor());
+            if (s_airEngine.isTapCalibrated()) {
+                lv_label_set_text_fmt(s_optCalSubLbl, "Kalibriert · %.1f °/s · Klopfen %.2f g",
+                                      s_airEngine.getNoiseFloor(), s_airEngine.getTapEffectiveThresh());
+            } else {
+                lv_label_set_text_fmt(s_optCalSubLbl, "Kalibriert · Rauschen %.1f °/s", s_airEngine.getNoiseFloor());
+            }
             lv_obj_set_style_text_color(s_optCalSubLbl, c.ok, 0);
         } else {
-            lv_label_set_text(s_optCalSubLbl, "Noch nicht kalibriert");
+            if (s_airEngine.isTapCalibrated()) {
+                lv_label_set_text_fmt(s_optCalSubLbl, "Sensor offen · Klopfen %.2f g", s_airEngine.getTapEffectiveThresh());
+            } else {
+                lv_label_set_text(s_optCalSubLbl, "Noch nicht kalibriert");
+            }
             lv_obj_set_style_text_color(s_optCalSubLbl, c.warn, 0);
         }
     }
@@ -242,6 +276,7 @@ static void closeAirOptionsDialog() {
     s_optSensBtn[0] = s_optSensBtn[1] = s_optSensBtn[2] = nullptr;
     s_optTapBtn[0]  = s_optTapBtn[1]  = s_optTapBtn[2]  = nullptr;
     s_optTapStrBtn[0] = s_optTapStrBtn[1] = s_optTapStrBtn[2] = nullptr;
+    s_optTapCalBtn  = nullptr;
     s_optInvBtn[0]  = s_optInvBtn[1]  = nullptr;
     s_optBgBtn[0]   = s_optBgBtn[1]   = s_optBgBtn[2] = nullptr;
     s_optBgMuteBtn[0] = s_optBgMuteBtn[1] = nullptr;
@@ -546,6 +581,151 @@ static void openAirCalibDialog() {
     updateCalibUi(AirCalibStage::StillBias, 0, false);
 }
 
+static void closeTapCalibDialog() {
+    if (s_tapCalOverlay && lv_obj_is_valid(s_tapCalOverlay)) {
+        lv_obj_del_async(s_tapCalOverlay);
+    }
+    s_tapCalOverlay   = nullptr;
+    s_tapCalDot[0]    = s_tapCalDot[1] = s_tapCalDot[2] = nullptr;
+    s_tapCalDotLbl[0] = s_tapCalDotLbl[1] = s_tapCalDotLbl[2] = nullptr;
+    s_tapCalStatusLbl = nullptr;
+    s_tapCalDiagLbl   = nullptr;
+    s_tapCalBar       = nullptr;
+}
+
+static void updateTapCalibUi() {
+    if (!s_tapCalOverlay || !lv_obj_is_valid(s_tapCalOverlay)) return;
+    const UiColors& c = UiTheme::c();
+    const uint8_t cnt = s_airEngine.tapCalibCount();
+    for (int i = 0; i < 3; i++) {
+        if (!s_tapCalDot[i] || !lv_obj_is_valid(s_tapCalDot[i])) continue;
+        const bool done = (i < (int)cnt);
+        const bool next = (i == (int)cnt);
+        lv_obj_set_style_bg_color(s_tapCalDot[i], done ? c.okBg : (next ? c.primary : c.surface2), 0);
+        if (s_tapCalDotLbl[i] && lv_obj_is_valid(s_tapCalDotLbl[i])) {
+            lv_label_set_text_fmt(s_tapCalDotLbl[i], done ? LV_SYMBOL_OK : "%d", i + 1);
+            lv_obj_set_style_text_color(s_tapCalDotLbl[i], done ? c.ok : (next ? c.onPrimary : c.muted), 0);
+        }
+    }
+    if (s_tapCalBar && lv_obj_is_valid(s_tapCalBar)) {
+        lv_bar_set_value(s_tapCalBar, (int32_t)cnt * 100 / 3, LV_ANIM_OFF);
+    }
+    if (s_tapCalStatusLbl && lv_obj_is_valid(s_tapCalStatusLbl)) {
+        lv_label_set_text_fmt(s_tapCalStatusLbl, "%u / 3 Klopfer erfasst", (unsigned)cnt);
+    }
+    if (s_tapCalDiagLbl && lv_obj_is_valid(s_tapCalDiagLbl)) {
+        const AirTapDiag d = s_airEngine.getLastTapDiag();
+        if (d.seq == s_tapCalStartSeq) {
+            lv_label_set_text(s_tapCalDiagLbl, "Bereit – bitte 3× deutlich auf den Akku klopfen");
+            lv_obj_set_style_text_color(s_tapCalDiagLbl, c.muted, 0);
+        } else if (d.passed) {
+            lv_label_set_text_fmt(s_tapCalDiagLbl, "Erkannt: %.2f g (preW %.0f°/s, gd %.3f)",
+                                  d.peakSh, d.preWMed, d.gdCross);
+            lv_obj_set_style_text_color(s_tapCalDiagLbl, c.ok, 0);
+        } else {
+            lv_label_set_text_fmt(s_tapCalDiagLbl, "Ignoriert (%s, %.2f g) – Tab5 ruhig halten",
+                                  d.reason, d.peakSh);
+            lv_obj_set_style_text_color(s_tapCalDiagLbl, c.warn, 0);
+        }
+    }
+}
+
+static void openTapCalibDialog() {
+    if (!s_overlay || s_tapCalOverlay || !M5.Imu.isEnabled()) return;
+    s_prevTapCalCount = 0;
+    s_prevTapDiagSeq  = s_airEngine.getLastTapDiag().seq;
+    s_tapCalStartSeq  = s_prevTapDiagSeq;
+    s_airEngine.startTapCalibration();
+
+    const UiColors& c = UiTheme::c();
+    s_tapCalOverlay = lv_obj_create(s_overlay);
+    lv_obj_set_size(s_tapCalOverlay, 1280, 720);
+    lv_obj_set_style_bg_color(s_tapCalOverlay, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_tapCalOverlay, LV_OPA_80, 0);
+    lv_obj_set_style_border_width(s_tapCalOverlay, 0, 0);
+    lv_obj_clear_flag(s_tapCalOverlay, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* card = lv_obj_create(s_tapCalOverlay);
+    lv_obj_set_size(card, 560, 356);
+    lv_obj_center(card);
+    lv_obj_set_style_bg_color(card, c.side, 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(card, c.divider, 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_radius(card, 24, 0);
+    lv_obj_set_style_pad_all(card, 24, 0);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* title = UIHelper::createLabel(card, "Klopfen einlernen", &lv_font_montserrat_24, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_set_style_text_color(title, c.text, 0);
+
+    // 3 Schritt-Badges
+    for (int i = 0; i < 3; i++) {
+        s_tapCalDot[i] = lv_obj_create(card);
+        lv_obj_set_size(s_tapCalDot[i], 52, 52);
+        lv_obj_align(s_tapCalDot[i], LV_ALIGN_TOP_MID, (i - 1) * 84, 46);
+        lv_obj_set_style_radius(s_tapCalDot[i], LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_width(s_tapCalDot[i], 0, 0);
+        lv_obj_clear_flag(s_tapCalDot[i], LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        s_tapCalDotLbl[i] = lv_label_create(s_tapCalDot[i]);
+        lv_label_set_text_fmt(s_tapCalDotLbl[i], "%d", i + 1);
+        lv_obj_set_style_text_font(s_tapCalDotLbl[i], &lv_font_montserrat_20, 0);
+        lv_obj_center(s_tapCalDotLbl[i]);
+    }
+
+    s_tapCalStatusLbl = UIHelper::createLabel(card, "0 / 3 Klopfer erfasst", &lv_font_montserrat_20, LV_ALIGN_TOP_MID, 0, 114);
+    lv_obj_set_style_text_color(s_tapCalStatusLbl, c.text, 0);
+
+    lv_obj_t* desc = UIHelper::createLabel(card,
+        "3× wie gewohnt auf das Tab5 klopfen (z. B. von oben auf den Akku) – kurz pausieren dazwischen.",
+        &lv_font_montserrat_14, LV_ALIGN_TOP_MID, 0, 148);
+    lv_obj_set_width(desc, 500);
+    lv_obj_set_style_text_align(desc, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(desc, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_color(desc, c.muted, 0);
+
+    s_tapCalBar = lv_bar_create(card);
+    lv_obj_set_size(s_tapCalBar, 460, 10);
+    lv_obj_align(s_tapCalBar, LV_ALIGN_TOP_MID, 0, 198);
+    lv_bar_set_range(s_tapCalBar, 0, 100);
+    lv_bar_set_value(s_tapCalBar, 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_tapCalBar, c.surface2, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_tapCalBar, c.primary, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(s_tapCalBar, 5, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_tapCalBar, 5, LV_PART_INDICATOR);
+
+    s_tapCalDiagLbl = UIHelper::createLabel(card, "Bereit – bitte 3× deutlich auf den Akku klopfen",
+                                            &lv_font_montserrat_14, LV_ALIGN_TOP_MID, 0, 222);
+    lv_obj_set_style_text_color(s_tapCalDiagLbl, c.muted, 0);
+
+    if (s_airEngine.isTapCalibrated()) {
+        lv_obj_t* bReset = makeActionBtn(card, "Zurücksetzen", &lv_font_montserrat_16, 0, [](lv_event_t*) {
+            playToneI2S(650, 30, true);
+            s_airEngine.resetTapCalibration();
+            closeTapCalibDialog();
+            refreshAirOptionsUi();
+        });
+        lv_obj_set_size(bReset, 168, 44);
+        lv_obj_set_style_bg_color(bReset, c.surface2, 0);
+        lv_obj_set_style_text_color(bReset, c.danger, 0);
+        lv_obj_set_style_radius(bReset, LV_RADIUS_CIRCLE, 0);
+        lv_obj_align(bReset, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    }
+
+    lv_obj_t* bCancel = makeActionBtn(card, tr(StrId::Cancel), &lv_font_montserrat_16, 0, [](lv_event_t*) {
+        playToneI2S(600, 30, true);
+        s_airEngine.cancelTapCalibration();
+        closeTapCalibDialog();
+    });
+    lv_obj_set_size(bCancel, 150, 44);
+    lv_obj_set_style_bg_color(bCancel, c.surface2, 0);
+    lv_obj_set_style_text_color(bCancel, c.text, 0);
+    lv_obj_set_style_radius(bCancel, LV_RADIUS_CIRCLE, 0);
+    lv_obj_align(bCancel, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+
+    updateTapCalibUi();
+}
+
 static void openAirOptionsDialog() {
     if (!s_overlay || s_airOptOverlay) return;
     s_airEngine.freezeCursorMs(200);
@@ -668,16 +848,21 @@ static void openAirOptionsDialog() {
         }, (void*)(uintptr_t)i);
     }
 
-    // Zeile 5: Klopfstaerke
+    // Zeile 5: Klopfstaerke + Einlernen
     lv_obj_t* r3s = makeOptRow(270, "Klopfstärke");
     static const char* TAP_STR_LABELS[3] = { "Leicht", "Mittel", "Stark" };
     for (int i = 0; i < 3; i++) {
-        s_optTapStrBtn[i] = makeSegPill(r3s, (2 - i) * 102, 94, TAP_STR_LABELS[i], [](lv_event_t* e) {
+        s_optTapStrBtn[i] = makeSegPill(r3s, 276 - i * 78, 72, TAP_STR_LABELS[i], [](lv_event_t* e) {
             playToneI2S(850, 20, true);
             s_airEngine.setTapStrength((AirTapStrength)(uintptr_t)lv_event_get_user_data(e));
+            refreshAirOptionsUi();
             updateAirUiButtons();
         }, (void*)(uintptr_t)i);
     }
+    s_optTapCalBtn = makeSegPill(r3s, 0, 112, "Einlernen", [](lv_event_t*) {
+        playToneI2S(900, 30, true);
+        openTapCalibDialog();
+    }, nullptr);
 
     // Zeile 6: Y-Achse
     lv_obj_t* r4 = makeOptRow(326, "Vertikale Achse");
@@ -774,8 +959,31 @@ static void refreshStatusHeader() {
     }
 }
 
+static void rebuildTargetBar();
+
+static bool isTargetBarPressed() {
+    if (!s_targetBar || !lv_obj_is_valid(s_targetBar)) return false;
+    const uint32_t cnt = lv_obj_get_child_cnt(s_targetBar);
+    for (uint32_t i = 0; i < cnt; i++) {
+        lv_obj_t* ch = lv_obj_get_child(s_targetBar, i);
+        if (ch && lv_obj_has_state(ch, LV_STATE_PRESSED)) return true;
+    }
+    return false;
+}
+
+static void scheduleTargetBarRebuild() {
+    s_targetBarDirty = true;
+    lv_async_call([](void*) {
+        if (s_targetBarDirty && s_targetBar && lv_obj_is_valid(s_targetBar) && !isTargetBarPressed()) {
+            s_targetBarDirty = false;
+            rebuildTargetBar();
+        }
+    }, nullptr);
+}
+
 static void rebuildTargetBar() {
     if (!s_targetBar || !lv_obj_is_valid(s_targetBar)) return;
+    s_targetBarDirty = false;
     lv_obj_clean(s_targetBar);
     const uint8_t cnt = LelaRemote_Count();
     const UiColors& c = UiTheme::c();
@@ -783,10 +991,12 @@ static void rebuildTargetBar() {
         RemoteTargetProfile p = {};
         if (!LelaRemote_GetCopy(i, &p)) continue;
         lv_obj_t* b = lv_btn_create(s_targetBar);
-        lv_obj_set_height(b, 42);
+        lv_obj_set_height(b, 50);
         lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_pad_hor(b, 16, 0);
         lv_obj_set_style_shadow_width(b, 0, 0);
+        lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+        lv_obj_set_ext_click_area(b, 6);
         const bool sel = ((int)i == s_curTarget);
         const bool onl = LelaRemote_IsOnline(i);
         lv_obj_set_style_bg_color(b, sel ? c.primary : HaTheme::control(), 0);
@@ -804,15 +1014,18 @@ static void rebuildTargetBar() {
         lv_obj_set_style_text_font(l, &lv_font_montserrat_16, 0);
         lv_obj_center(l);
 
+        lv_obj_add_event_cb(b, [](lv_event_t*) {
+            if (s_airMode) s_airEngine.freezeCursorMs(100);
+        }, LV_EVENT_PRESSED, NULL);
         lv_obj_add_event_cb(b, [](lv_event_t* e) {
             playToneI2S(800, 30, true);
             releaseActiveDrags();
             updateAirUiButtons();
             s_curTarget = (int)(uintptr_t)lv_event_get_user_data(e);
             RemoteBg_SetTarget((uint8_t)s_curTarget);
-            rebuildTargetBar();
             LelaRemote_Ping((uint8_t)s_curTarget);
             refreshStatusHeader();
+            scheduleTargetBarRebuild();
         }, LV_EVENT_CLICKED, (void*)(uintptr_t)i);
     }
 
@@ -834,10 +1047,12 @@ static void rebuildTargetBar() {
         if (known) continue;
 
         lv_obj_t* b = lv_btn_create(s_targetBar);
-        lv_obj_set_height(b, 42);
+        lv_obj_set_height(b, 50);
         lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_pad_hor(b, 14, 0);
         lv_obj_set_style_shadow_width(b, 0, 0);
+        lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+        lv_obj_set_ext_click_area(b, 6);
         lv_obj_set_style_bg_color(b, c.ok, 0);
         lv_obj_set_style_text_color(b, c.onPrimary, 0);
 
@@ -847,6 +1062,9 @@ static void rebuildTargetBar() {
         lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
         lv_obj_center(l);
 
+        lv_obj_add_event_cb(b, [](lv_event_t*) {
+            if (s_airMode) s_airEngine.freezeCursorMs(100);
+        }, LV_EVENT_PRESSED, NULL);
         lv_obj_add_event_cb(b, [](lv_event_t* e) {
             playToneI2S(900, 30, true);
             const uint8_t di = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
@@ -855,9 +1073,25 @@ static void rebuildTargetBar() {
                 s_curTarget = adopted;
                 RemoteBg_SetTarget((uint8_t)s_curTarget);
             }
-            rebuildTargetBar();
             refreshStatusHeader();
+            scheduleTargetBarRebuild();
         }, LV_EVENT_CLICKED, (void*)(uintptr_t)d);
+    }
+
+    lv_obj_update_layout(s_targetBar);
+    const bool needsScroll = (lv_obj_get_scroll_right(s_targetBar) > 0);
+    if (needsScroll) {
+        lv_obj_add_flag(s_targetBar, LV_OBJ_FLAG_SCROLLABLE);
+    } else {
+        lv_obj_scroll_to_x(s_targetBar, 0, LV_ANIM_OFF);
+        lv_obj_clear_flag(s_targetBar, LV_OBJ_FLAG_SCROLLABLE);
+    }
+    const uint32_t childCnt = lv_obj_get_child_cnt(s_targetBar);
+    for (uint32_t k = 0; k < childCnt; k++) {
+        lv_obj_t* ch = lv_obj_get_child(s_targetBar, k);
+        if (!ch) continue;
+        if (needsScroll) lv_obj_add_flag(ch, LV_OBJ_FLAG_SCROLL_CHAIN);
+        else             lv_obj_clear_flag(ch, LV_OBJ_FLAG_SCROLL_CHAIN);
     }
 }
 
@@ -921,7 +1155,7 @@ static void airTimerCb(lv_timer_t*) {
     M5.Imu.getAccelData(&ax, &ay, &az);
 
     const bool dialogBusy = (s_cfgOverlay != nullptr || s_calOverlay != nullptr ||
-                             s_airOptOverlay != nullptr ||
+                             s_tapCalOverlay != nullptr || s_airOptOverlay != nullptr ||
                              (s_kbBox && !lv_obj_has_flag(s_kbBox, LV_OBJ_FLAG_HIDDEN)));
     const bool steerActive = !dialogBusy && (s_airEngine.getFreeMode()
                                 ? (!s_airPaused)
@@ -946,14 +1180,51 @@ static void airTimerCb(lv_timer_t*) {
         return;
     }
 
-    if (steerActive && out.tapEvent == AirTapEvent::LeftClick) {
-        playToneI2S(1050, 18, true);
-        LelaRemote_SendClick((uint8_t)s_curTarget, 0, 0);
+    if (s_airEngine.consumeTapCalibDone()) {
+        playToneI2S(1200, 70, true);
+        closeTapCalibDialog();
+        refreshAirOptionsUi();
+        updateAirUiButtons();
+        return;
+    }
+    if (s_airEngine.isTapCalibrating() || s_tapCalOverlay != nullptr) {
+        const uint8_t tc = s_airEngine.tapCalibCount();
+        const uint32_t seq = s_airEngine.getLastTapDiag().seq;
+        if (tc != s_prevTapCalCount) {
+            s_prevTapCalCount = tc;
+            s_prevTapDiagSeq  = seq;
+            playToneI2S(950, 35, true);
+            updateTapCalibUi();
+        } else if (seq != s_prevTapDiagSeq) {
+            s_prevTapDiagSeq = seq;
+            updateTapCalibUi();
+        }
+        return;
     }
 
     if (steerActive) {
+        static uint32_t s_lastUiDiagSeq = 0;
+        const AirTapDiag diag = s_airEngine.getLastTapDiag();
+        if (diag.seq != s_lastUiDiagSeq) {
+            s_lastUiDiagSeq = diag.seq;
+            LelaRemote_SendTapDiag((uint8_t)s_curTarget, diag,
+                                   s_airEngine.getTapEffectiveThresh(), s_airEngine.isTapCalibrated());
+        }
+
         s_airSendX += out.dx;
         s_airSendY += out.dy;
+
+        if (out.tapEvent == AirTapEvent::LeftClick) {
+            if (s_airSendX != 0 || s_airSendY != 0) {
+                LelaRemote_SendMove((uint8_t)s_curTarget, s_airSendX, s_airSendY);
+                s_airSendX = 0;
+                s_airSendY = 0;
+                s_airLastSendMs = nowMs;
+            }
+            playToneI2S(1050, 18, true);
+            LelaRemote_SendClick((uint8_t)s_curTarget, 0, 0);
+        }
+
         if (nowMs - s_airLastSendMs >= 16) {
             if (s_airSendX != 0 || s_airSendY != 0) {
                 LelaRemote_SendMove((uint8_t)s_curTarget, s_airSendX, s_airSendY);
@@ -1243,6 +1514,8 @@ static void cleanupAll() {
     if (s_airTimer)  { lv_timer_del(s_airTimer);  s_airTimer = nullptr; }
     s_overlay = nullptr;
     s_targetBar = nullptr;
+    s_lastBarSig = 0xFFFFFFFFu;
+    s_targetBarDirty = false;
     s_statusDot = nullptr;
     s_statusLbl = nullptr;
     s_viewTrackpad = nullptr;
@@ -1284,6 +1557,7 @@ static void cleanupAll() {
     s_optSensBtn[0] = s_optSensBtn[1] = s_optSensBtn[2] = nullptr;
     s_optTapBtn[0]  = s_optTapBtn[1]  = s_optTapBtn[2]  = nullptr;
     s_optTapStrBtn[0] = s_optTapStrBtn[1] = s_optTapStrBtn[2] = nullptr;
+    s_optTapCalBtn  = nullptr;
     s_optInvBtn[0]  = s_optInvBtn[1]  = nullptr;
     s_optBgBtn[0]   = s_optBgBtn[1]   = s_optBgBtn[2] = nullptr;
     s_optBgMuteBtn[0] = s_optBgMuteBtn[1] = nullptr;
@@ -1296,7 +1570,14 @@ static void cleanupAll() {
     s_calDesc = nullptr;
     s_calBar = nullptr;
     s_calSkipBtn = nullptr;
+    s_tapCalOverlay = nullptr;
+    s_tapCalDot[0] = s_tapCalDot[1] = s_tapCalDot[2] = nullptr;
+    s_tapCalDotLbl[0] = s_tapCalDotLbl[1] = s_tapCalDotLbl[2] = nullptr;
+    s_tapCalStatusLbl = nullptr;
+    s_tapCalDiagLbl = nullptr;
+    s_tapCalBar = nullptr;
     s_airEngine.cancelCalibration();
+    s_airEngine.cancelTapCalibration();
     s_airEngine.endHold();
     RemoteBg_OnDialogClosed();
 }
@@ -1331,6 +1612,8 @@ void HaDialogRemotePad::show(int initialTargetIdx) {
     s_airClickDown = false;
     s_airHoldDragSent = false;
     s_airDblClickDueMs = 0;
+    s_lastBarSig = 0xFFFFFFFFu;
+    s_targetBarDirty = false;
 
     const UiColors& c = UiTheme::c();
 
@@ -1356,14 +1639,16 @@ void HaDialogRemotePad::show(int initialTargetIdx) {
     lv_obj_clear_flag(top, LV_OBJ_FLAG_SCROLLABLE);
 
     s_targetBar = lv_obj_create(top);
-    lv_obj_set_size(s_targetBar, 500, 52);
+    lv_obj_set_size(s_targetBar, 500, 56);
     lv_obj_align(s_targetBar, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_set_style_bg_opa(s_targetBar, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(s_targetBar, 0, 0);
     lv_obj_set_style_pad_all(s_targetBar, 0, 0);
     lv_obj_set_style_pad_column(s_targetBar, 8, 0);
     lv_obj_set_flex_flow(s_targetBar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_targetBar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scroll_dir(s_targetBar, LV_DIR_HOR);
+    lv_obj_clear_flag(s_targetBar, LV_OBJ_FLAG_SCROLL_ELASTIC | LV_OBJ_FLAG_SCROLL_MOMENTUM);
 
     s_statusDot = lv_obj_create(top);
     lv_obj_set_size(s_statusDot, 12, 12);
@@ -2023,14 +2308,17 @@ void HaDialogRemotePad::show(int initialTargetIdx) {
 
     s_pollTimer = lv_timer_create([](lv_timer_t*) {
         static uint8_t tick = 0;
-        static uint32_t lastBarSig = 0xFFFFFFFFu;
         refreshStatusHeader();
         uint32_t sig = ((uint32_t)LelaRemote_Count() << 16) | ((uint32_t)LelaRemote_DiscoveredCount() << 8);
         for (uint8_t i = 0; i < LelaRemote_Count() && i < 8; i++) {
             if (LelaRemote_IsOnline(i)) sig |= (1u << i);
         }
-        if (sig != lastBarSig) {
-            lastBarSig = sig;
+        if (sig != s_lastBarSig) {
+            s_lastBarSig = sig;
+            s_targetBarDirty = true;
+        }
+        if (s_targetBarDirty && !isTargetBarPressed()) {
+            s_targetBarDirty = false;
             rebuildTargetBar();
         }
         if (s_cfgOverlay && s_discBox && lv_obj_is_valid(s_discBox)) {

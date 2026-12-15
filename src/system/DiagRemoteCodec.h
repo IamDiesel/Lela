@@ -38,6 +38,8 @@ enum class DiagCommand : uint8_t {
     Tap,       // tippen, Zahlen = x y
     Swipe,     // wischen, Zahlen = x1 y1 x2 y2
     Pattern,   // Testbild statt Kamerabild, Argument = on | off
+    Imu,       // 200-Hz IMU Rohdaten-Mitschnitt, Argument = <sek> | stop
+    TapCal,    // Back-Tap Kalibrierung & Diagnose auslesen / zuruecksetzen
 };
 
 static const size_t DIAG_REQUEST_MAX_NUMBERS = 4;

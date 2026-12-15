@@ -1,6 +1,7 @@
 #include "LelaRemoteClient.h"
 #include "HaWebsocketLogic.h"
 #include "HaPsramAllocator.h"
+#include "RemoteBgService.h"
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <LittleFS.h>
@@ -163,6 +164,42 @@ void LelaRemote_Update() {
         JsonDocument doc;
         if (deserializeJson(doc, buf) != DeserializationError::Ok) continue;
         const String cmd = String(doc["c"] | "");
+        if (cmd == "settapcal") {
+            const IPAddress fromIp = s_udp.remoteIP();
+            const uint16_t fromPort = s_udp.remotePort();
+            const String fromStr = fromIp.toString();
+            bool authOk = true;
+            const char* rxTok = doc["t"] | "";
+            for (uint8_t i = 0; i < s_count; i++) {
+                if (s_targets[i].prof.host[0] == '\0') continue;
+                IPAddress parsedHost;
+                if (fromStr == s_targets[i].prof.host ||
+                    (parsedHost.fromString(s_targets[i].prof.host) && parsedHost == fromIp)) {
+                    if (s_targets[i].prof.token[0] != '\0' && strcmp(rxTok, s_targets[i].prof.token) != 0) {
+                        authOk = false;
+                    }
+                    break;
+                }
+            }
+            if (authOk) {
+                if ((doc["reset"] | 0) != 0) {
+                    RemoteBg_Engine().resetTapCalibration();
+                } else {
+                    const float med = doc["med"] | 0.85f;
+                    const float th  = doc["th"]  | 0.46f;
+                    const float ax  = doc["ax"]  | 1.0f;
+                    const float ay  = doc["ay"]  | 0.0f;
+                    const float az  = doc["az"]  | 0.0f;
+                    RemoteBg_Engine().applyTapCalibration(med, th, ax, ay, az);
+                }
+                static constexpr const char* ACK = "{\"c\":\"tapcal_ack\",\"ok\":1}";
+                if (s_udp.beginPacket(fromIp, fromPort)) {
+                    s_udp.write((const uint8_t*)ACK, strlen(ACK));
+                    s_udp.endPacket();
+                }
+            }
+            continue;
+        }
         if (cmd != "pong" && cmd != "beacon") continue;
 
         const IPAddress fromIp = s_udp.remoteIP();
@@ -446,4 +483,16 @@ void LelaRemote_SendKey(uint8_t idx, const char* keyName) {
             HaWebsocketLogic_CallServiceWithData("remote", "send_command", s_targets[idx].prof.haEntity, dataJson);
         }
     }
+}
+
+void LelaRemote_SendTapDiag(uint8_t idx, const AirTapDiag& d, float effThresh, bool calibrated) {
+    char buf[224];
+    snprintf(buf, sizeof(buf),
+             "{\"c\":\"tapdiag\",\"sh\":%.3f,\"pw\":%.1f,\"pow\":%.1f,\"ma\":%.3f,"
+             "\"gd\":%.4f,\"ax\":%.2f,\"ok\":%d,\"rsn\":\"%s\",\"th\":%.3f,"
+             "\"cal\":%d,\"hx\":%.3f,\"hy\":%.3f,\"hz\":%.3f",
+             d.peakSh, d.preWMed, d.postWMax, d.minPreA, d.gdCross, d.axisDot,
+             d.passed ? 1 : 0, d.reason, effThresh, calibrated ? 1 : 0,
+             d.hpN[0], d.hpN[1], d.hpN[2]);
+    sendJson(idx, buf);
 }

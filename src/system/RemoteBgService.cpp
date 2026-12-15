@@ -36,7 +36,6 @@ static void clampTarget() {
 
 static bool isAutoSuspended() {
     if (HaDialogRemotePad::isOpen())   return true;
-    if (ViewQuickSettings::isActive()) return true;
     if (UIHelper::isModalOpen())       return true;
     if (HAWidget::editModeActive)      return true;
     const ScreenID scr = gui.getCurrentScreen();
@@ -268,14 +267,29 @@ void RemoteBg_Update() {
 
     const AirMouseOut out = s_engine.update(gx, gy, gz, ax, ay, az, true, nowUs);
 
-    if (out.tapEvent == AirTapEvent::LeftClick) {
-        if (!s_silentTap) playToneI2S(1050, 16, true);
+    static uint32_t s_lastBgDiagSeq = 0;
+    const AirTapDiag diag = s_engine.getLastTapDiag();
+    if (diag.seq != s_lastBgDiagSeq) {
+        s_lastBgDiagSeq = diag.seq;
         clampTarget();
-        LelaRemote_SendClick(s_targetIdx, 0, 0);
+        LelaRemote_SendTapDiag(s_targetIdx, diag, s_engine.getTapEffectiveThresh(), s_engine.isTapCalibrated());
     }
 
     s_sendX += out.dx;
     s_sendY += out.dy;
+
+    if (out.tapEvent == AirTapEvent::LeftClick) {
+        clampTarget();
+        if (s_sendX != 0 || s_sendY != 0) {
+            LelaRemote_SendMove(s_targetIdx, s_sendX, s_sendY);
+            s_sendX = 0;
+            s_sendY = 0;
+            s_lastSendMs = nowMs;
+        }
+        if (!s_silentTap) playToneI2S(1050, 16, true);
+        LelaRemote_SendClick(s_targetIdx, 0, 0);
+    }
+
     if (nowMs - s_lastSendMs >= 16) {
         if (s_sendX != 0 || s_sendY != 0) {
             clampTarget();

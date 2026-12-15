@@ -150,6 +150,58 @@ static void disp_flush(lv_disp_drv_t * disp_drv, const lv_area_t * area, lv_colo
     lv_disp_flush_ready(disp_drv);
 }
 
+static bool       s_latchedPress        = false;
+static lv_point_t s_latchedPt           = { 0, 0 };
+static int        s_latchedId           = -1;
+static bool       s_prevReportedPressed = false;
+static int        s_prevReportedId      = -1;
+static lv_point_t s_prevReportedPt      = { 0, 0 };
+static int        s_supersededId        = -1;
+static bool       s_pendingSwitchPress  = false;
+static lv_point_t s_pendingSwitchPt     = { 0, 0 };
+static int        s_pendingSwitchId     = -1;
+
+// Multi-Touch: bei gleichzeitigem Halten am Rand gewinnt der zuletzt gedrueckte
+// Finger (hoechstes base_msec), waehrend ein verdrangter Rand-Finger bis zum
+// Loslassen ignoriert wird.
+static bool pickActiveTouch(int* outId, lv_point_t* outPt) {
+    const uint8_t cnt = M5.Touch.getCount();
+    bool supersededStillPressed = false;
+    int bestIdx = -1;
+    uint32_t bestBaseMs = 0;
+
+    for (uint8_t i = 0; i < cnt; i++) {
+        const auto& d = M5.Touch.getDetail(i);
+        if (!d.isPressed()) continue;
+        if ((int)d.id == s_supersededId) {
+            supersededStillPressed = true;
+            continue;
+        }
+        if (bestIdx < 0 || d.base_msec >= bestBaseMs) {
+            bestIdx = (int)i;
+            bestBaseMs = d.base_msec;
+        }
+    }
+    if (!supersededStillPressed) s_supersededId = -1;
+    if (bestIdx < 0) return false;
+
+    const auto& best = M5.Touch.getDetail((std::size_t)bestIdx);
+    *outId = (int)best.id;
+    outPt->x = best.x;
+    outPt->y = best.y;
+    return true;
+}
+
+void Lvgl_SampleTouch() {
+    int id = -1;
+    lv_point_t pt = { 0, 0 };
+    if (pickActiveTouch(&id, &pt)) {
+        s_latchedPress = true;
+        s_latchedPt    = pt;
+        s_latchedId    = id;
+    }
+}
+
 static void touchpad_read(lv_indev_drv_t * indev_drv, lv_indev_data_t * data) {
     M5.update();
 
@@ -166,14 +218,50 @@ static void touchpad_read(lv_indev_drv_t * indev_drv, lv_indev_data_t * data) {
     }
 #endif
 
-    auto touch = M5.Touch.getDetail();
-    
-    if (touch.isPressed()) {
+    if (s_pendingSwitchPress) {
         data->state = LV_INDEV_STATE_PR;
-        data->point.x = touch.x;
-        data->point.y = touch.y;
+        data->point = s_pendingSwitchPt;
+        s_prevReportedPressed = true;
+        s_prevReportedId      = s_pendingSwitchId;
+        s_prevReportedPt      = s_pendingSwitchPt;
+        s_pendingSwitchPress  = false;
+        s_latchedPress        = false;
+        return;
+    }
+
+    int id = -1;
+    lv_point_t pt = { 0, 0 };
+    if (pickActiveTouch(&id, &pt)) {
+        s_latchedPress = false;
+        if (s_prevReportedPressed && s_prevReportedId >= 0 && id != s_prevReportedId) {
+            s_supersededId        = s_prevReportedId;
+            s_pendingSwitchPress  = true;
+            s_pendingSwitchPt     = pt;
+            s_pendingSwitchId     = id;
+            data->state           = LV_INDEV_STATE_REL;
+            data->point           = s_prevReportedPt;
+            s_prevReportedPressed = false;
+            s_prevReportedId      = -1;
+            return;
+        }
+        data->state           = LV_INDEV_STATE_PR;
+        data->point           = pt;
+        s_prevReportedPressed = true;
+        s_prevReportedId      = id;
+        s_prevReportedPt      = pt;
+    } else if (s_latchedPress && !s_prevReportedPressed) {
+        data->state           = LV_INDEV_STATE_PR;
+        data->point           = s_latchedPt;
+        s_prevReportedPressed = true;
+        s_prevReportedId      = s_latchedId;
+        s_prevReportedPt      = s_latchedPt;
+        s_latchedPress        = false;
     } else {
-        data->state = LV_INDEV_STATE_REL;
+        data->state           = LV_INDEV_STATE_REL;
+        data->point           = s_prevReportedPt;
+        s_prevReportedPressed = false;
+        s_prevReportedId      = -1;
+        s_latchedPress        = false;
     }
 }
 
@@ -244,5 +332,9 @@ void Lvgl_Init() {
     lv_indev_drv_init(&indev_drv);
     indev_drv.type = LV_INDEV_TYPE_POINTER;
     indev_drv.read_cb = touchpad_read;
-    lv_indev_drv_register(&indev_drv);
+    indev_drv.scroll_limit = 18;
+    lv_indev_t* indev = lv_indev_drv_register(&indev_drv);
+    if (indev && indev->driver && indev->driver->read_timer) {
+        lv_timer_set_period(indev->driver->read_timer, 15);
+    }
 }

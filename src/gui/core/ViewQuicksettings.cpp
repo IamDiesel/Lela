@@ -74,11 +74,11 @@ static void qsRefreshRemoteBgRow() {
     const RemoteBgState st = RemoteBg_GetState();
     if (s_qsRemSubLbl && lv_obj_is_valid(s_qsRemSubLbl)) {
         if (st == RemoteBgState::Off) {
-            lv_label_set_text(s_qsRemSubLbl, "Aus (AirMouse & Tastatur)");
+            lv_label_set_text(s_qsRemSubLbl, "Aus · Tippen für Remote >");
         } else if (st == RemoteBgState::Active) {
-            lv_label_set_text(s_qsRemSubLbl, (RemoteBg_TargetLabel() + " · Aktiv").c_str());
+            lv_label_set_text(s_qsRemSubLbl, (RemoteBg_TargetLabel() + " · Aktiv >").c_str());
         } else {
-            lv_label_set_text(s_qsRemSubLbl, (RemoteBg_TargetLabel() + " · Pausiert").c_str());
+            lv_label_set_text(s_qsRemSubLbl, (RemoteBg_TargetLabel() + " · Pausiert >").c_str());
         }
     }
     if (s_qsRemPauseBtn && lv_obj_is_valid(s_qsRemPauseBtn)) {
@@ -116,6 +116,12 @@ static VolumeRow s_rows[5];
 
 static void setPercent(lv_obj_t* pill, int v) { lv_label_set_text_fmt(pill, "%d %%", v); }
 
+static void compactQsRow(lv_obj_t* r) {
+    lv_obj_set_style_min_height(r, 62, 0);
+    lv_obj_set_style_pad_top(r, 8, 0);
+    lv_obj_set_style_pad_bottom(r, 8, 0);
+}
+
 static void volumeChanged(lv_event_t* e) {
     VolumeRow* r = (VolumeRow*)lv_event_get_user_data(e);
     *r->vol = lv_slider_get_value(lv_event_get_target(e));
@@ -151,6 +157,7 @@ static void volumeRow(lv_obj_t* card, const char* label, int* vol, bool* mute, i
     VolumeRow& vr = s_rows[id];
     vr = { vol, mute, id, nullptr };
     Row r = row(card, label);
+    compactQsRow(r.obj);
     lv_obj_t* sl = addSlider(r, 0, maxVol, *vol, nullptr, &vr.pill);
     lv_obj_set_width(sl, 180);
     lv_obj_add_event_cb(sl, volumeChanged, LV_EVENT_VALUE_CHANGED, &vr);
@@ -231,7 +238,7 @@ void ViewQuickSettings::toggle(GuiManager* guiManager) {
     // jedem Bildwechsel teuer nachzuzeichnen.
     lv_obj_t* panel = lv_obj_create(quickOverlay);
     lv_obj_remove_style_all(panel);
-    lv_obj_set_width(panel, 680);
+    lv_obj_set_width(panel, 720);
     lv_obj_set_height(panel, LV_SIZE_CONTENT);
     lv_obj_set_style_max_height(panel, 690, 0);
     lv_obj_align(panel, LV_ALIGN_TOP_MID, 0, 16);
@@ -240,8 +247,8 @@ void ViewQuickSettings::toggle(GuiManager* guiManager) {
     lv_obj_set_style_border_color(panel, c.divider, 0);
     lv_obj_set_style_border_width(panel, 1, 0);
     lv_obj_set_style_radius(panel, 24, 0);
-    lv_obj_set_style_pad_all(panel, 20, 0);
-    lv_obj_set_style_pad_row(panel, 16, 0);
+    lv_obj_set_style_pad_all(panel, 16, 0);
+    lv_obj_set_style_pad_row(panel, 10, 0);
     lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(panel, LV_DIR_VER);
     lv_obj_add_flag(panel, LV_OBJ_FLAG_CLICKABLE);       // Klicks nicht zum Overlay durchreichen
@@ -255,6 +262,7 @@ void ViewQuickSettings::toggle(GuiManager* guiManager) {
     // Helligkeit und Lautstaerke
     lv_obj_t* card = section(panel, nullptr);
     Row r = row(card, tr(StrId::QsBrightness));
+    compactQsRow(r.obj);
     lv_obj_t* sl = addSlider(r, DISPLAY_BRIGHTNESS_MIN_PERCENT, DISPLAY_BRIGHTNESS_MAX_PERCENT,
                              brightnessPercent, brightnessChanged, &s_brightPill);
     lv_obj_set_width(sl, 180);
@@ -262,7 +270,8 @@ void ViewQuickSettings::toggle(GuiManager* guiManager) {
     setPercent(s_brightPill, brightnessPercent);
 
     volumeRow(card, tr(StrId::QsVolume), &volMaster, &muteMaster, 100, 0);
-    linkRow(card, tr(StrId::QsMixer), nullptr, tr(StrId::QsMixerSub), mixerToggle);
+    Row mr = linkRow(card, tr(StrId::QsMixer), nullptr, tr(StrId::QsMixerSub), mixerToggle);
+    compactQsRow(mr.obj);
 
     // Mixer (eingeklappt)
     lv_obj_t* mixCard = section(panel, "MIXER");
@@ -273,8 +282,10 @@ void ViewQuickSettings::toggle(GuiManager* guiManager) {
     volumeRow(mixCard, tr(StrId::QsMusic), &volMusic, &muteMusic, 100, 4);
     lv_obj_add_flag(mixer_section, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_t* spkCard = section(panel, nullptr);
-    Row sr = row(spkCard, tr(StrId::NetSpeaker), qsSpeakerStateText());
+    // Dienste (WLAN-Lautsprecher + Hintergrund-Remote in einer gemeinsamen Karte)
+    lv_obj_t* svcCard = section(panel, nullptr);
+    Row sr = row(svcCard, tr(StrId::NetSpeaker), qsSpeakerStateText());
+    compactQsRow(sr.obj);
     s_qsSpkRowObj = sr.obj;
     s_qsSpkSubLbl = sr.desc;
     s_qsSpkStopBtn = addButton(sr.obj, tr(StrId::Stop), Btn::Danger, [](lv_event_t*) {
@@ -298,17 +309,17 @@ void ViewQuickSettings::toggle(GuiManager* guiManager) {
         }
     });
 
-    // Babyphone-Modus
-    lv_obj_t* babyCard = section(panel, tr(StrId::QsBabyModeTitle));
-    r = row(babyCard, tr(StrId::QsModeLabel));
-    const char* babyModes[BABY_MODE_COUNT] = {
-        tr(StrId::QsSegOff), LV_SYMBOL_AUDIO, LV_SYMBOL_VIDEO, LV_SYMBOL_VIDEO " " LV_SYMBOL_AUDIO,
-    };
-    segmented(r.obj, babyModes, BABY_MODE_COUNT, (uint8_t)BabyService_GetMode(), babyModeChanged);
-
-    // Hintergrund-Remote (AirMouse + HW-Tastatur waehrend Video)
-    lv_obj_t* remBgCard = section(panel, nullptr);
-    Row rr = row(remBgCard, "Hintergrund-Remote", "Aus");
+    Row rr = row(svcCard, "Hintergrund-Remote", "Aus · Tippen für Remote >");
+    compactQsRow(rr.obj);
+    lv_obj_add_flag(rr.obj, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(rr.obj, c.surface2, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(rr.obj, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(rr.obj, [](lv_event_t* e) {
+        if (lv_event_get_target(e) != lv_event_get_current_target(e)) return;
+        playToneI2S(800, 40, true);
+        ViewQuickSettings::hide();
+        HaDialogRemotePad::show();
+    }, LV_EVENT_CLICKED, nullptr);
     s_qsRemSubLbl = rr.desc;
     s_qsRemPauseBtn = addButton(rr.obj, "Pause", Btn::Tonal, [](lv_event_t*) {
         playToneI2S(800, 30, true);
@@ -318,35 +329,38 @@ void ViewQuickSettings::toggle(GuiManager* guiManager) {
     s_qsRemSw = addSwitch(rr, RemoteBg_GetState() != RemoteBgState::Off, [](lv_event_t* e) {
         playToneI2S(800, 40, true);
         const bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
-        if (on) RemoteBg_Start();
-        else    RemoteBg_Stop();
+        if (on) {
+            RemoteBg_Start();
+            RemoteBg_Engine().freezeCursorMs(160);
+        } else {
+            RemoteBg_Stop();
+        }
         qsRefreshRemoteBgRow();
     });
     qsRefreshRemoteBgRow();
 
-    // Remote / Bildschirm aus / Ausschalten (kompakt nebeneinander)
+    // Babyphone-Modus
+    lv_obj_t* babyCard = section(panel, tr(StrId::QsBabyModeTitle));
+    r = row(babyCard, tr(StrId::QsModeLabel));
+    compactQsRow(r.obj);
+    const char* babyModes[BABY_MODE_COUNT] = {
+        tr(StrId::QsSegOff), LV_SYMBOL_AUDIO, LV_SYMBOL_VIDEO, LV_SYMBOL_VIDEO " " LV_SYMBOL_AUDIO,
+    };
+    segmented(r.obj, babyModes, BABY_MODE_COUNT, (uint8_t)BabyService_GetMode(), babyModeChanged);
+
+    // Bildschirm aus / Ausschalten (gleichmaessig breit ausgerichtet)
     lv_obj_t* bar = buttonRow(panel);
     lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(bar, 10, 0);
+    lv_obj_set_style_pad_column(bar, 14, 0);
 
     auto styleFootBtn = [](lv_obj_t* b) {
+        lv_obj_set_flex_grow(b, 1);
+        lv_obj_set_height(b, 52);
         lv_obj_set_style_min_width(b, 0, 0);
-        lv_obj_set_style_pad_left(b, 14, 0);
-        lv_obj_set_style_pad_right(b, 14, 0);
-        lv_obj_set_style_text_font(b, &lv_font_montserrat_16, 0);
+        lv_obj_set_style_pad_left(b, 20, 0);
+        lv_obj_set_style_pad_right(b, 20, 0);
+        lv_obj_set_style_text_font(b, &lv_font_montserrat_20, 0);
     };
-
-    const bool remActive = LelaRemote_AnyOnline();
-    lv_obj_t* bRem = addButton(bar, LV_SYMBOL_KEYBOARD " Remote", Btn::Tonal, [](lv_event_t*) {
-        playToneI2S(800, 40, true);
-        ViewQuickSettings::hide();
-        HaDialogRemotePad::show();
-    });
-    styleFootBtn(bRem);
-    if (remActive) {
-        lv_obj_set_style_bg_color(bRem, c.ok, 0);
-        lv_obj_set_style_text_color(bRem, c.onPrimary, 0);
-    }
 
     lv_obj_t* bScr = addButton(bar, (String(LV_SYMBOL_EYE_CLOSE "  ") + tr(StrId::QsScreenOff)).c_str(), Btn::Tonal, ViewPower::btn_screen_off_event_cb, guiManager);
     styleFootBtn(bScr);

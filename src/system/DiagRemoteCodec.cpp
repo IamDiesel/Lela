@@ -56,6 +56,8 @@ const Name COMMANDS[] = {
     { "tap",     DiagCommand::Tap,     2 },
     { "swipe",   DiagCommand::Swipe,   4 },
     { "pattern", DiagCommand::Pattern, 0 },
+    { "imu",     DiagCommand::Imu,     0 },
+    { "tapcal",  DiagCommand::TapCal,  0 },
 };
 
 // Liest genau `count` Zahlen und verlangt danach das Zeilenende.

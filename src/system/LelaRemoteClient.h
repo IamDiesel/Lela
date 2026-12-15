@@ -9,6 +9,8 @@
 
 #include <Arduino.h>
 
+struct AirTapDiag;
+
 struct RemoteTargetProfile {
     char     name[32];
     char     host[64];
@@ -58,3 +60,4 @@ void LelaRemote_SendScroll(uint8_t idx, int dx, int dy);
 void LelaRemote_SendText(uint8_t idx, const char* utf8);
 void LelaRemote_SendHid(uint8_t idx, uint8_t mod, uint8_t hidKey);
 void LelaRemote_SendKey(uint8_t idx, const char* keyName);
+void LelaRemote_SendTapDiag(uint8_t idx, const AirTapDiag& d, float effThresh, bool calibrated);

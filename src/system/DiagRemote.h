@@ -49,3 +49,4 @@
 // Verarbeitet hoechstens eine Befehlszeile und einen Teil eines laufenden
 // Bildschirmfotos je Aufruf.
 void DiagRemote_Update();
+bool DiagRemote_IsImuCapturing();

@@ -8,6 +8,7 @@
 #if !DIAG_TEST_TOOLS
 
 void DiagRemote_Update() {}
+bool DiagRemote_IsImuCapturing() { return false; }
 
 #else
 
@@ -23,6 +24,7 @@ void DiagRemote_Update() {}
 #include "DiagTouch.h"
 #include "GuiManager.h"
 #include "LVGL_Driver.h"
+#include "RemoteBgService.h"
 #include "SharedData.h"   // vidFSMode
 #include "VideoLogic.h"
 #include "ViewCameraPreview.h"
@@ -82,6 +84,14 @@ Shot s_shot;
 bool     s_touchPending = false;   // "touch done" steht noch aus
 uint32_t s_touchStartMs = 0;
 
+// --- IMU-Rohdaten-Mitschnitt (200 Hz) -----------------------------------------
+bool     s_imuActive       = false;
+uint32_t s_imuStartMs      = 0;
+uint32_t s_imuDurMs        = 0;
+uint32_t s_imuStartUs      = 0;
+uint32_t s_imuLastSampleUs = 0;
+uint32_t s_imuSamples      = 0;
+
 struct ScreenName { const char* name; ScreenID id; };
 const ScreenName SCREENS[] = {
     { "dashboard", SCREEN_DASHBOARD },
@@ -101,7 +111,7 @@ const char* screenName(ScreenID id) {
 // Eine Antwortzeile. Als Ganzes geschrieben: HWCDC::write haelt seine Sperre
 // fuer den ganzen Puffer, Logzeilen anderer Tasks geraten also nicht dazwischen.
 void reply(const char* format, ...) {
-    char line[224];
+    char line[256];
     const size_t prefix = sizeof(REPLY_PREFIX) - 1;
     memcpy(line, REPLY_PREFIX, prefix);
 
@@ -261,6 +271,74 @@ void setPattern(const char* arg) {
     reply("pattern %s", on ? "on" : "off");
 }
 
+void imuControl(const char* arg) {
+    if (arg && strcmp(arg, "stop") == 0) {
+        if (s_imuActive) {
+            s_imuActive = false;
+            reply("imu end %lu", (unsigned long)s_imuSamples);
+        } else {
+            reply("imu idle");
+        }
+        return;
+    }
+    if (!M5.Imu.isEnabled()) {
+        reply("imu refused no-imu");
+        return;
+    }
+    long sec = (arg && arg[0]) ? strtol(arg, nullptr, 10) : 15;
+    if (sec < 1) sec = 15;
+    if (sec > 60) sec = 60;
+
+    s_imuActive       = true;
+    s_imuStartMs      = millis();
+    s_imuDurMs        = (uint32_t)sec * 1000UL;
+    s_imuStartUs      = micros();
+    s_imuLastSampleUs = s_imuStartUs - 5000UL;
+    s_imuSamples      = 0;
+    reply("imu begin %lu", (unsigned long)sec);
+}
+
+void tapCalControl(const char* arg) {
+    AirMouseEngine& eng = RemoteBg_Engine();
+    if (arg && strcmp(arg, "reset") == 0) {
+        eng.resetTapCalibration();
+    }
+    const AirTapDiag d = eng.getLastTapDiag();
+    float ax[3] = { 0.0f, 0.0f, 0.0f };
+    eng.getTapAxis(ax);
+    const char* modeStr = (eng.getTapMode() == AirTapMode::SingleTap) ? "1x"
+                        : ((eng.getTapMode() == AirTapMode::DoubleTap) ? "2x" : "off");
+    const char* strStr  = (eng.getTapStrength() == AirTapStrength::Light) ? "light"
+                        : ((eng.getTapStrength() == AirTapStrength::Strong) ? "strong" : "medium");
+    reply("tapcal cal=%d mode=%s str=%s med=%.3f thresh=%.3f eff=%.3f axis=%.3f,%.3f,%.3f last_sh=%.3f last_prew=%.1f last_postw=%.1f last_mina=%.3f last_gd=%.4f last_ax=%.2f last_pass=%d last_rsn=%s",
+          eng.isTapCalibrated() ? 1 : 0, modeStr, strStr,
+          eng.getTapCalMedian(), eng.getTapCalThresh(), eng.getTapEffectiveThresh(),
+          ax[0], ax[1], ax[2],
+          d.peakSh, d.preWMed, d.postWMax, d.minPreA, d.gdCross, d.axisDot,
+          d.passed ? 1 : 0, d.reason);
+}
+
+void imuContinue() {
+    if (!s_imuActive) return;
+    const uint32_t nowMs = millis();
+    if ((nowMs - s_imuStartMs) >= s_imuDurMs) {
+        s_imuActive = false;
+        reply("imu end %lu", (unsigned long)s_imuSamples);
+        return;
+    }
+    const uint32_t nowUs = micros();
+    if ((uint32_t)(nowUs - s_imuLastSampleUs) < 5000UL) return;
+    s_imuLastSampleUs = nowUs;
+
+    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
+    M5.Imu.update();
+    M5.Imu.getAccelData(&ax, &ay, &az);
+    M5.Imu.getGyroData(&gx, &gy, &gz);
+    s_imuSamples++;
+    reply("i %lu %.4f %.4f %.4f %.2f %.2f %.2f",
+          (unsigned long)(nowUs - s_imuStartUs), ax, ay, az, gx, gy, gz);
+}
+
 inline bool onScreen(DiagTouchPoint p) {
     return p.x >= 0 && p.x < SCREEN_W && p.y >= 0 && p.y < SCREEN_H;
 }
@@ -314,10 +392,12 @@ void execute(const DiagRequest& request) {
     case DiagCommand::Shot:    shotStart(); break;
     case DiagCommand::Screen:  switchScreen(request.arg); break;
     case DiagCommand::Pattern: setPattern(request.arg); break;
+    case DiagCommand::Imu:     imuControl(request.arg); break;
+    case DiagCommand::TapCal:  tapCalControl(request.arg); break;
     case DiagCommand::Tap:     touchStart({ n[0], n[1] }, { n[0], n[1] }, DIAG_TOUCH_TAP_STEPS); break;
     case DiagCommand::Swipe:   touchStart({ n[0], n[1] }, { n[2], n[3] }, DIAG_TOUCH_SWIPE_STEPS); break;
     case DiagCommand::Help:
-        reply("commands: ping, status, screen <name>, shot, tap <x> <y>, swipe <x1> <y1> <x2> <y2>, pattern <on|off>");
+        reply("commands: ping, status, screen <name>, shot, tap <x> <y>, swipe <x1> <y1> <x2> <y2>, pattern <on|off>, imu <sec|stop>, tapcal [reset]");
         break;
     case DiagCommand::Unknown: reply("unknown (lela help)"); break;
     }
@@ -349,6 +429,11 @@ void DiagRemote_Update() {
     readInput();
     if (s_touchPending) touchContinue();
     if (s_shot.frame) shotContinue();
+    if (s_imuActive) imuContinue();
+}
+
+bool DiagRemote_IsImuCapturing() {
+    return s_imuActive;
 }
 
 #endif // DIAG_TEST_TOOLS

@@ -300,6 +300,7 @@ void setup() {
 void loop() {
     HangGuard_LoopAlive();
     M5.update(); 
+    Lvgl_SampleTouch();
     CrashDiag_Update();   // Lebenszeichen fuer die Absturz-Diagnose
     ColdRestart_Update(); // Schleifenschutz nach stabiler Laufzeit zuruecksetzen
     BootJingle_Update();
@@ -411,7 +412,9 @@ void loop() {
     // Hinweis: WebSetupLogic_Update() wird bereits in SystemLogic_Update()
     // gerufen. Der fruehere Doppelaufruf an dieser Stelle ist entfernt.
 
-    if (M5.Display.getBrightness() == 0) {
+    if (DiagRemote_IsImuCapturing()) {
+        delay(1);
+    } else if (M5.Display.getBrightness() == 0) {
         delay(100); 
     } else {
         delay(5);

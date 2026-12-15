@@ -80,6 +80,12 @@ void AirMouseEngine::loadFromNvs() {
         const float rx  = p.getFloat("arx", 0.0f);
         const float ry  = p.getFloat("ary", 1.0f);
         const float rz  = p.getFloat("arz", 0.0f);
+        const bool  tc  = p.getBool("tapCal", false);
+        const float tm2 = p.getFloat("tapMed", 0.0f);
+        const float tt2 = p.getFloat("tapTh", 0.48f);
+        const float tax = p.getFloat("tax", 1.0f);
+        const float tay = p.getFloat("tay", 0.0f);
+        const float taz = p.getFloat("taz", 0.0f);
         p.end();
 
         if (isfinite(bx) && isfinite(by) && isfinite(bz)) {
@@ -106,6 +112,25 @@ void AirMouseEngine::loadFromNvs() {
                 m_rollAxis[2] = rz / rlen;
             }
         }
+
+        m_tapCalibrated = false;
+        m_tapCalMed = (isfinite(tm2) && tm2 > 0.0f && tm2 < 5.0f) ? tm2 : 0.0f;
+        m_tapCalThresh = isfinite(tt2) ? clampf(tt2, 0.20f, 1.30f) : 0.48f;
+        if (tc && isfinite(tax) && isfinite(tay) && isfinite(taz)) {
+            const float tv[3] = { tax, tay, taz };
+            const float tlen = len3(tv);
+            if (tlen >= 0.1f) {
+                m_tapAxis[0] = tax / tlen;
+                m_tapAxis[1] = tay / tlen;
+                m_tapAxis[2] = taz / tlen;
+                m_tapCalibrated = true;
+            }
+        }
+        if (!m_tapCalibrated) {
+            m_tapAxis[0] = 1.0f; m_tapAxis[1] = 0.0f; m_tapAxis[2] = 0.0f;
+            m_tapCalMed = 0.0f;
+            m_tapCalThresh = 0.48f;
+        }
     }
 }
 
@@ -131,6 +156,12 @@ void AirMouseEngine::saveToNvs() {
         p.putFloat("arx", m_rollAxis[0]);
         p.putFloat("ary", m_rollAxis[1]);
         p.putFloat("arz", m_rollAxis[2]);
+        p.putBool("tapCal", m_tapCalibrated);
+        p.putFloat("tapMed", m_tapCalMed);
+        p.putFloat("tapTh", m_tapCalThresh);
+        p.putFloat("tax", m_tapAxis[0]);
+        p.putFloat("tay", m_tapAxis[1]);
+        p.putFloat("taz", m_tapAxis[2]);
         p.end();
     }
 }
@@ -166,6 +197,84 @@ void AirMouseEngine::setHorizMode(AirHorizMode mode) {
 void AirMouseEngine::setTapStrength(AirTapStrength s) {
     m_tapStrength = s;
     saveToNvs();
+}
+
+float AirMouseEngine::getTapEffectiveThresh() const {
+    static constexpr float DEFAULT_THRESH[3] = { 0.35f, 0.48f, 0.65f };
+    static constexpr float CAL_MULT[3]       = { 0.78f, 1.00f, 1.28f };
+    const uint8_t idx = ((uint8_t)m_tapStrength <= 2) ? (uint8_t)m_tapStrength : 1;
+    if (!m_tapCalibrated) {
+        return DEFAULT_THRESH[idx];
+    }
+    return clampf(m_tapCalThresh * CAL_MULT[idx], 0.22f, 1.30f);
+}
+
+void AirMouseEngine::getTapAxis(float out[3]) const {
+    if (!out) return;
+    out[0] = m_tapAxis[0];
+    out[1] = m_tapAxis[1];
+    out[2] = m_tapAxis[2];
+}
+
+void AirMouseEngine::applyTapCalibration(float med, float thresh, float ax, float ay, float az) {
+    if (!isfinite(med) || !isfinite(thresh) || !isfinite(ax) || !isfinite(ay) || !isfinite(az)) return;
+    m_tapCalMed    = clampf(med, 0.20f, 3.0f);
+    m_tapCalThresh = clampf(thresh, 0.22f, 1.25f);
+    const float v[3] = { ax, ay, az };
+    const float n = len3(v);
+    if (n >= 0.1f) {
+        m_tapAxis[0] = ax / n;
+        m_tapAxis[1] = ay / n;
+        m_tapAxis[2] = az / n;
+    } else {
+        m_tapAxis[0] = 1.0f; m_tapAxis[1] = 0.0f; m_tapAxis[2] = 0.0f;
+    }
+    m_tapCalibrated = true;
+    m_tapCalActive  = false;
+    m_tapCalDone    = false;
+    saveToNvs();
+    Serial.printf("[AirMouse] Tap-Kalibrierung uebernommen: med=%.3fg thresh=%.3fg axis=(%.2f,%.2f,%.2f)\n",
+                  m_tapCalMed, m_tapCalThresh, m_tapAxis[0], m_tapAxis[1], m_tapAxis[2]);
+}
+
+void AirMouseEngine::startTapCalibration() {
+    m_tapCalActive  = true;
+    m_tapCalDone    = false;
+    m_tapCalCount   = 0;
+    m_tapCandActive = false;
+    m_hasPendingTap = false;
+    m_hasLastTap    = false;
+    for (int i = 0; i < 3; i++) {
+        m_tapCalPeaks[i] = 0.0f;
+        m_tapCalAxes[i][0] = m_tapCalAxes[i][1] = m_tapCalAxes[i][2] = 0.0f;
+    }
+}
+
+void AirMouseEngine::cancelTapCalibration() {
+    m_tapCalActive  = false;
+    m_tapCalDone    = false;
+    m_tapCalCount   = 0;
+    m_tapCandActive = false;
+}
+
+void AirMouseEngine::resetTapCalibration() {
+    m_tapCalActive  = false;
+    m_tapCalDone    = false;
+    m_tapCalCount   = 0;
+    m_tapCalibrated = false;
+    m_tapCalMed     = 0.0f;
+    m_tapCalThresh  = 0.48f;
+    m_tapAxis[0]    = 1.0f;
+    m_tapAxis[1]    = 0.0f;
+    m_tapAxis[2]    = 0.0f;
+    m_tapCandActive = false;
+    saveToNvs();
+}
+
+bool AirMouseEngine::consumeTapCalibDone() {
+    if (!m_tapCalDone) return false;
+    m_tapCalDone = false;
+    return true;
 }
 
 void AirMouseEngine::resetStillGate() {
@@ -207,6 +316,12 @@ void AirMouseEngine::finishBiasOnly() {
 void AirMouseEngine::beginHold() {
     m_holdStartUs = micros();
     m_holdBlankActive = true;
+    m_tapCandActive = false;
+    m_hasPendingTap = false;
+    m_tapPreFreeze = false;
+    m_tapPreDx = 0;
+    m_tapPreDy = 0;
+    for (uint8_t i = 0; i < SENT_HIST_LEN; i++) m_sentHist[i] = { 0, 0 };
     m_remX = 0.0f;
     m_remY = 0.0f;
     m_euroX.reset();
@@ -215,6 +330,12 @@ void AirMouseEngine::beginHold() {
 
 void AirMouseEngine::endHold() {
     m_holdBlankActive = false;
+    m_tapCandActive = false;
+    m_hasPendingTap = false;
+    m_tapPreFreeze = false;
+    m_tapPreDx = 0;
+    m_tapPreDy = 0;
+    for (uint8_t i = 0; i < SENT_HIST_LEN; i++) m_sentHist[i] = { 0, 0 };
     m_remX = 0.0f;
     m_remY = 0.0f;
 }
@@ -261,7 +382,7 @@ AirMouseOut AirMouseEngine::update(float gx, float gy, float gz,
             m_grav[2] = a[2] / aMag;
             m_gravInit = true;
         }
-    } else if (aMag > 0.5f && aMag < 1.6f) {
+    } else if (aMag > 0.72f && aMag < 1.32f) {
         const float au[3] = { a[0] / aMag, a[1] / aMag, a[2] / aMag };
         float blended[3] = {
             0.90f * m_grav[0] + 0.10f * au[0],
@@ -275,13 +396,6 @@ AirMouseOut AirMouseEngine::update(float gx, float gy, float gz,
             m_grav[2] = blended[2] / bLen;
         }
     }
-
-    // Ringpuffer fuer Lagewechsel-Check (ca. 250 ms Rueckblick bei 100 Hz)
-    m_gravHist[m_gravHistIdx][0] = m_grav[0];
-    m_gravHist[m_gravHistIdx][1] = m_grav[1];
-    m_gravHist[m_gravHistIdx][2] = m_grav[2];
-    m_gravHistIdx = (uint8_t)((m_gravHistIdx + 1) % 25);
-    if (m_gravHistIdx == 0) m_gravHistFilled = true;
 
     // 2) Gefuehrter 3-Schritt-Kalibrierungsassistent
     if (m_calStage != AirCalibStage::Idle) {
@@ -398,8 +512,8 @@ AirMouseOut AirMouseEngine::update(float gx, float gy, float gz,
                               m_pitchAxis[0], m_pitchAxis[1], m_pitchAxis[2]);
             }
         }
-        m_prevAcc[0] = a[0]; m_prevAcc[1] = a[1]; m_prevAcc[2] = a[2];
-        m_prevAccInit = true;
+        m_zuptPrevAcc[0] = a[0]; m_zuptPrevAcc[1] = a[1]; m_zuptPrevAcc[2] = a[2];
+        m_zuptAccInit = true;
         return out;
     }
 
@@ -408,54 +522,245 @@ AirMouseOut AirMouseEngine::update(float gx, float gy, float gz,
 
     // 4) Kontinuierliche Online-ZUPT-Driftkompensation (Zero-Velocity Update)
     float da = 0.0f;
-    if (m_prevAccInit) {
-        const float d[3] = { a[0] - m_prevAcc[0], a[1] - m_prevAcc[1], a[2] - m_prevAcc[2] };
+    if (m_zuptAccInit) {
+        const float d[3] = { a[0] - m_zuptPrevAcc[0], a[1] - m_zuptPrevAcc[1], a[2] - m_zuptPrevAcc[2] };
         da = len3(d);
     }
-    m_prevAcc[0] = a[0]; m_prevAcc[1] = a[1]; m_prevAcc[2] = a[2];
-    m_prevAccInit = true;
+    m_zuptPrevAcc[0] = a[0]; m_zuptPrevAcc[1] = a[1]; m_zuptPrevAcc[2] = a[2];
+    m_zuptAccInit = true;
 
     const float wMag = len3(w);
 
-    // 4b) Pixel-aehnliche Rueckseiten-Klopf-Erkennung (100 Hz High-Pass + Staerke + Hinlege-Veto)
+    // 4b) V2 Rueckseiten-Klopf-Detektor (85-ms Kontextfenster + Pre-Gyro/Drop/Posture/Pickup-Gates)
     if (!m_tapLpInit) {
         m_tapLp[0] = a[0]; m_tapLp[1] = a[1]; m_tapLp[2] = a[2];
         m_tapLpInit = true;
+    }
+    const float hp[3] = { a[0] - m_tapLp[0], a[1] - m_tapLp[1], a[2] - m_tapLp[2] };
+    const float lpAlpha = clampf(dt / (0.0355f + dt), 0.10f, 0.45f);
+    m_tapLp[0] += lpAlpha * hp[0];
+    m_tapLp[1] += lpAlpha * hp[1];
+    m_tapLp[2] += lpAlpha * hp[2];
+    const float shock = len3(hp);
+
+    TapSample& slot = m_tapRing[m_tapRingHead];
+    slot.am      = aMag;
+    slot.wm      = wMag;
+    slot.sh      = shock;
+    slot.hp[0]   = hp[0];
+    slot.hp[1]   = hp[1];
+    slot.hp[2]   = hp[2];
+    slot.grav[0] = m_grav[0];
+    slot.grav[1] = m_grav[1];
+    slot.grav[2] = m_grav[2];
+    m_tapRingHead = (uint8_t)((m_tapRingHead + 1) % TAP_RING_LEN);
+    if (m_tapRingCount < TAP_RING_LEN) m_tapRingCount++;
+
+    if (m_hasLastTap && (uint32_t)(nowUs - m_lastTapUs) >= 160000UL) {
+        m_hasLastTap = false;
+    }
+    if (m_hasPendingTap && (uint32_t)(nowUs - m_pendingTapUs) > 580000UL) {
+        m_hasPendingTap = false;
+    }
+
+    bool tapRewindNow = false;
+    const bool tapWatch = (holding && m_tapMode != AirTapMode::Off) || m_tapCalActive;
+    if (!tapWatch) {
+        m_tapCandActive = false;
+        m_hasPendingTap = false;
+        m_tapPreFreeze  = false;
     } else {
-        const float hp[3] = { a[0] - m_tapLp[0], a[1] - m_tapLp[1], a[2] - m_tapLp[2] };
-        const float shock = len3(hp);
-        m_tapLp[0] = 0.78f * m_tapLp[0] + 0.22f * a[0];
-        m_tapLp[1] = 0.78f * m_tapLp[1] + 0.22f * a[1];
-        m_tapLp[2] = 0.78f * m_tapLp[2] + 0.22f * a[2];
+        const float detThresh = m_tapCalActive ? 0.28f : getTapEffectiveThresh();
+        const float obsThresh = min(0.24f, detThresh);
+        auto capturePreTapRewind = [&]() {
+            int sx = 0, sy = 0;
+            for (int k = 1; k <= 4; k++) {
+                const int idx = ((int)m_sentHistHead + (int)SENT_HIST_LEN - k) % (int)SENT_HIST_LEN;
+                sx += m_sentHist[idx].dx;
+                sy += m_sentHist[idx].dy;
+            }
+            if (sx > 45) sx = 45; else if (sx < -45) sx = -45;
+            if (sy > 45) sy = 45; else if (sy < -45) sy = -45;
+            m_tapPreDx = sx;
+            m_tapPreDy = sy;
+            for (uint8_t k = 0; k < SENT_HIST_LEN; k++) m_sentHist[k] = { 0, 0 };
+        };
 
-        if (m_hasLastTap && (nowUs - m_lastTapUs) >= 120000UL) {
-            m_hasLastTap = false;
-        }
-        if (m_hasPendingTap && (nowUs - m_pendingTapUs) > 480000UL) {
-            m_hasPendingTap = false;
-        }
-
-        if (m_tapMode != AirTapMode::Off && !m_hasLastTap) {
-            static constexpr float TAP_THRESH[3] = { 0.24f, 0.38f, 0.58f };
-            const float tapThresh = TAP_THRESH[(uint8_t)m_tapStrength % 3];
-            const float gravDot = m_gravHistFilled ? dot3(m_grav, m_gravHist[m_gravHistIdx]) : 1.0f;
-            const bool postureShifted = (gravDot < 0.985f); // > ~10 Grad Lagewechsel (Hinlegen/Aufheben)
-
-            if (shock > tapThresh && shock < 2.0f && wMag < 60.0f && !postureShifted) {
-                m_lastTapUs = nowUs;
-                m_hasLastTap = true;
-                freezeCursorMs(180);
-                if (m_tapMode == AirTapMode::SingleTap) {
-                    out.tapEvent = AirTapEvent::LeftClick;
+        if (!m_tapCandActive) {
+            if (!m_hasLastTap && shock > obsThresh && m_tapRingCount >= 24) {
+                m_tapCandActive = true;
+                m_tapCandAge    = 0;
+                m_tapCandSh     = shock;
+                m_tapCandHp[0]  = hp[0];
+                m_tapCandHp[1]  = hp[1];
+                m_tapCandHp[2]  = hp[2];
+                if (shock > detThresh) {
+                    m_tapPreFreeze = true;
+                    capturePreTapRewind();
                 } else {
-                    if (m_hasPendingTap && (nowUs - m_pendingTapUs) <= 480000UL) {
-                        m_hasPendingTap = false;
-                        out.tapEvent = AirTapEvent::LeftClick;
-                    } else {
-                        m_pendingTapUs = nowUs;
-                        m_hasPendingTap = true;
+                    m_tapPreFreeze = false;
+                    m_tapPreDx = 0;
+                    m_tapPreDy = 0;
+                }
+            }
+        } else {
+            m_tapCandAge++;
+            if (m_tapCandAge <= 4 && shock > m_tapCandSh) {
+                m_tapCandSh    = shock;
+                m_tapCandHp[0] = hp[0];
+                m_tapCandHp[1] = hp[1];
+                m_tapCandHp[2] = hp[2];
+                m_tapCandAge   = 0;
+            }
+            if (!m_tapPreFreeze && m_tapCandSh > detThresh) {
+                m_tapPreFreeze = true;
+                capturePreTapRewind();
+            }
+            if (m_tapCandAge >= 8) {
+                if (m_tapRingCount >= 32) {
+                    auto ringAt = [&](int back) -> const TapSample& {
+                        const int idx = ((int)m_tapRingHead + (int)TAP_RING_LEN - 1 - back) % (int)TAP_RING_LEN;
+                        return m_tapRing[idx];
+                    };
+
+                    const int age = (int)m_tapCandAge;
+                    float preW[16];
+                    int   preWN = 0;
+                    float preShMax = 0.0f;
+                    for (int back = age + 7; back <= age + 22 && preWN < 16; back++) {
+                        const TapSample& s = ringAt(back);
+                        preW[preWN++] = s.wm;
+                        if (s.sh > preShMax) preShMax = s.sh;
+                    }
+                    for (int i = 1; i < preWN; i++) {
+                        const float v = preW[i];
+                        int j = i - 1;
+                        while (j >= 0 && preW[j] > v) {
+                            preW[j + 1] = preW[j];
+                            j--;
+                        }
+                        preW[j + 1] = v;
+                    }
+                    const float preWMed = (preWN > 0) ? preW[preWN / 2] : 0.0f;
+
+                    float minPreA = 9.9f;
+                    for (int back = age + 2; back <= age + 22; back++) {
+                        const float amVal = ringAt(back).am;
+                        if (amVal < minPreA) minPreA = amVal;
+                    }
+
+                    float postWMax = 0.0f;
+                    for (int back = 0; back <= age - 2; back++) {
+                        const float wmVal = ringAt(back).wm;
+                        if (wmVal > postWMax) postWMax = wmVal;
+                    }
+
+                    const float gdCross = dot3(ringAt(age + 18).grav, ringAt(0).grav);
+
+                    float hpN[3] = { 1.0f, 0.0f, 0.0f };
+                    const float hpLen = len3(m_tapCandHp);
+                    if (hpLen > 1e-4f) {
+                        hpN[0] = m_tapCandHp[0] / hpLen;
+                        hpN[1] = m_tapCandHp[1] / hpLen;
+                        hpN[2] = m_tapCandHp[2] / hpLen;
+                    }
+                    const float axisDot = m_tapCalibrated ? fabsf(dot3(hpN, m_tapAxis)) : 1.0f;
+
+                    const char* failReason = nullptr;
+                    if (m_tapCandSh < detThresh)                                       failReason = "below_th";
+                    else if (m_tapCandSh > 2.2f)                                       failReason = "too_hard";
+                    else if (preWMed > 65.0f)                                          failReason = "pre_gyro";
+                    else if (postWMax > 195.0f)                                        failReason = "post_gyro";
+                    else if (minPreA < 0.85f)                                          failReason = "pre_drop";
+                    else if (gdCross < 0.980f)                                         failReason = "posture";
+                    else if (preShMax > m_tapCandSh * 0.45f && preShMax > 0.30f)       failReason = "recoil";
+                    else if (preWMed < 2.5f && postWMax > 80.0f)                       failReason = "pickup";
+                    else if (!m_tapCalActive && m_tapCalibrated && axisDot < 0.45f)    failReason = "axis";
+
+                    const bool ok = (failReason == nullptr);
+                    m_lastTapDiag.peakSh   = m_tapCandSh;
+                    m_lastTapDiag.preWMed  = preWMed;
+                    m_lastTapDiag.postWMax = postWMax;
+                    m_lastTapDiag.minPreA  = minPreA;
+                    m_lastTapDiag.gdCross  = gdCross;
+                    m_lastTapDiag.axisDot  = axisDot;
+                    m_lastTapDiag.hpN[0]   = hpN[0];
+                    m_lastTapDiag.hpN[1]   = hpN[1];
+                    m_lastTapDiag.hpN[2]   = hpN[2];
+                    m_lastTapDiag.passed   = ok;
+                    snprintf(m_lastTapDiag.reason, sizeof(m_lastTapDiag.reason), "%s", ok ? "ok" : failReason);
+                    m_lastTapDiag.tsMs     = millis();
+                    m_lastTapDiag.seq++;
+
+                    if (ok) {
+                        m_hasLastTap = true;
+                        m_lastTapUs  = nowUs;
+                        if (m_tapCalActive) {
+                            if (m_tapCalCount < 3) {
+                                m_tapCalPeaks[m_tapCalCount]   = m_tapCandSh;
+                                m_tapCalAxes[m_tapCalCount][0] = hpN[0];
+                                m_tapCalAxes[m_tapCalCount][1] = hpN[1];
+                                m_tapCalAxes[m_tapCalCount][2] = hpN[2];
+                                m_tapCalCount++;
+                            }
+                            if (m_tapCalCount >= 3) {
+                                float p[3] = { m_tapCalPeaks[0], m_tapCalPeaks[1], m_tapCalPeaks[2] };
+                                if (p[0] > p[1]) { float t = p[0]; p[0] = p[1]; p[1] = t; }
+                                if (p[1] > p[2]) { float t = p[1]; p[1] = p[2]; p[2] = t; }
+                                if (p[0] > p[1]) { float t = p[0]; p[0] = p[1]; p[1] = t; }
+                                m_tapCalMed    = p[1];
+                                m_tapCalThresh = clampf(0.55f * m_tapCalMed, 0.25f, 1.10f);
+
+                                float sumAx[3] = { m_tapCalAxes[0][0], m_tapCalAxes[0][1], m_tapCalAxes[0][2] };
+                                for (int k = 1; k < 3; k++) {
+                                    const float sgn = (dot3(m_tapCalAxes[k], sumAx) < 0.0f) ? -1.0f : 1.0f;
+                                    sumAx[0] += sgn * m_tapCalAxes[k][0];
+                                    sumAx[1] += sgn * m_tapCalAxes[k][1];
+                                    sumAx[2] += sgn * m_tapCalAxes[k][2];
+                                }
+                                const float sLen = len3(sumAx);
+                                if (sLen > 0.1f) {
+                                    m_tapAxis[0] = sumAx[0] / sLen;
+                                    m_tapAxis[1] = sumAx[1] / sLen;
+                                    m_tapAxis[2] = sumAx[2] / sLen;
+                                } else {
+                                    m_tapAxis[0] = 1.0f; m_tapAxis[1] = 0.0f; m_tapAxis[2] = 0.0f;
+                                }
+                                m_tapCalibrated = true;
+                                m_tapCalActive  = false;
+                                m_tapCalDone    = true;
+                                saveToNvs();
+                                Serial.printf("[AirMouse] Tap kalibriert: med=%.3fg thresh=%.3fg axis=(%.2f,%.2f,%.2f)\n",
+                                              m_tapCalMed, m_tapCalThresh, m_tapAxis[0], m_tapAxis[1], m_tapAxis[2]);
+                            }
+                        } else {
+                            tapRewindNow = m_tapPreFreeze;
+                            freezeCursorMs(170);
+                            m_remX = 0.0f;
+                            m_remY = 0.0f;
+                            m_euroX.reset();
+                            m_euroY.reset();
+                            if (m_tapMode == AirTapMode::SingleTap) {
+                                out.tapEvent = AirTapEvent::LeftClick;
+                            } else {
+                                if (m_hasPendingTap) {
+                                    const uint32_t gapUs = (uint32_t)(nowUs - m_pendingTapUs);
+                                    if (gapUs >= 140000UL && gapUs <= 560000UL) {
+                                        m_hasPendingTap = false;
+                                        out.tapEvent = AirTapEvent::LeftClick;
+                                    } else {
+                                        m_pendingTapUs = nowUs;
+                                    }
+                                } else {
+                                    m_hasPendingTap = true;
+                                    m_pendingTapUs  = nowUs;
+                                }
+                            }
+                        }
                     }
                 }
+                m_tapCandActive = false;
+                m_tapPreFreeze  = false;
             }
         }
     }
@@ -533,11 +838,29 @@ AirMouseOut AirMouseEngine::update(float gx, float gy, float gz,
     out.normX = clampf(filtH / 60.0f, -1.0f, 1.0f);
     out.normY = clampf(filtV / 60.0f, -1.0f, 1.0f);
 
-    // 7) Klick-Blanking (Touch-Freeze + Halten-Start) + Praezisionskurve
-    if (m_holdBlankActive && (nowUs - m_holdStartUs) >= 55000UL) {
+    // 7) Klick-Blanking (Touch-Freeze + Halten-Start + Pre-Freeze/Rewind) + Praezisionskurve
+    auto pushSentHist = [&](int16_t sx, int16_t sy) {
+        m_sentHist[m_sentHistHead] = { sx, sy };
+        m_sentHistHead = (uint8_t)((m_sentHistHead + 1) % SENT_HIST_LEN);
+    };
+
+    if (m_holdBlankActive && (uint32_t)(nowUs - m_holdStartUs) >= 55000UL) {
         m_holdBlankActive = false;
     }
-    if (!holding || isFrozen(nowUs) || (!m_freeMode && m_holdBlankActive)) {
+    if (tapRewindNow) {
+        out.dx = -m_tapPreDx;
+        out.dy = -m_tapPreDy;
+        m_tapPreDx = 0;
+        m_tapPreDy = 0;
+        pushSentHist(0, 0);
+        return out;
+    }
+    if (m_tapPreFreeze || !holding || isFrozen(nowUs) || (!m_freeMode && m_holdBlankActive)) {
+        if (m_tapPreFreeze) {
+            m_remX = 0.0f;
+            m_remY = 0.0f;
+        }
+        pushSentHist(0, 0);
         return out;
     }
 
@@ -569,6 +892,7 @@ AirMouseOut AirMouseEngine::update(float gx, float gy, float gz,
     if (dx > 50) dx = 50; else if (dx < -50) dx = -50;
     if (dy > 50) dy = 50; else if (dy < -50) dy = -50;
 
+    pushSentHist((int16_t)dx, (int16_t)dy);
     out.dx = dx;
     out.dy = dy;
     return out;

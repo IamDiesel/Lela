@@ -8,6 +8,8 @@ Dieses Verzeichnis enthält die Begleit-Apps (Companions) für **Windows** und *
 * `windows\LelaRemoteWin.cs` & `windows\build.bat` — Quelltext und Build-Skript.
 * `LelaRemote-AndroidTV.apk` — Fertig gebaute Android-TV-Begleit-APK.
 * `android\` — Kompletter Android-Gradle-Quelltext.
+* `LelaRemote-WearOS.apk` — Fertig gebaute Wear-OS-Controller-APK (z. B. Pixel Watch 4: Air-Mouse, Wrist-Pinch-Klick, Kronen-Scroll & Zielscheiben-Kalibrierung).
+* `wear\` — Kompletter Wear-OS-Gradle-Quelltext.
 
 ## Einrichtung Windows Laptop
 
@@ -27,6 +29,16 @@ Dieses Verzeichnis enthält die Begleit-Apps (Companions) für **Windows** und *
    * Angezeigte **Geräte-IP** notieren.
    * Auf **„Bedienungshilfe öffnen“** klicken und **„LelaRemote Maus & Steuerung“** einschalten (dadurch erhält die App Rechte für Mauszeiger, Klicks, Scrollen und Tasten ohne zusätzliche Overlay-Berechtigung).
 3. Ab dem nächsten Start startet der Dienst automatisch beim Hochfahren (`BOOT_COMPLETED`).
+
+## Einrichtung Pixel Watch / Wear OS
+
+1. Auf der Uhr unter *Einstellungen → Entwickleroptionen → Kabelloses Debugging* aktivieren und im selben WLAN per ADB verbinden:
+   ```cmd
+   adb pair <Uhr-IP>:<Pair-Port>
+   adb connect <Uhr-IP>:<Port>
+   adb install -r LelaRemote-WearOS.apk
+   ```
+2. App **LelaRemote** auf der Uhr öffnen (fordert WLAN an, sucht PC/Android TV per Discovery und steuert über Handgelenk-Zeiger + Pinch-Klick + Drehkrone).
 
 ## Einrichtung auf dem Tab5 (Lela OS)
 
