@@ -152,11 +152,13 @@ extern int volMaster;
 extern int volUI;
 extern int volAlarm;
 extern int volBaby;
+extern int volMusic;
 
 extern bool muteMaster;
 extern bool muteUI;
 extern bool muteAlarm;
 extern bool muteBaby;
+extern bool muteMusic;
 
 extern int thresholdVal; 
 extern bool isDarkMode; 

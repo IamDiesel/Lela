@@ -2,6 +2,8 @@
 #include "I18n.h"
 #include "SharedData.h"
 #include "BabyService.h"
+#include "SlimprotoClient.h"
+#include "RemoteBgService.h"
 #include "CrashDiag.h"
 #include <WiFi.h>
 #include <M5Unified.h>
@@ -12,6 +14,8 @@ static lv_obj_t * top_label_clock = nullptr;
 static lv_obj_t * top_icon_ble = nullptr;
 static lv_obj_t * top_icon_ha = nullptr;
 static lv_obj_t * top_icon_baby = nullptr;   // laufender Babyphone-Modus
+static lv_obj_t * top_icon_music = nullptr;  // laufende WLAN-Musikwiedergabe
+static lv_obj_t * top_icon_remote = nullptr; // Hintergrund-Remote aktiv/pausiert
 static lv_obj_t * top_label_audio_warn = nullptr;   // Hinweis nach Absturz
 
 static lv_obj_t * top_icon_bat = nullptr;
@@ -28,6 +32,8 @@ static int s_top_wifiStatus = -1;
 static int s_top_batteryPercent = -1;
 static bool s_top_lastCharging = false; 
 static int s_top_babyMode = -1;
+static int s_top_musicPlaying = -1;
+static int s_top_remoteBgState = -1;
 
 static uint32_t s_last_slow_update = 0;
 static int s_cachedWifiStatus = 0;
@@ -59,6 +65,8 @@ void ViewTopbar_Create(lv_obj_t* parent, bool themed) {
     s_top_batteryPercent = -1;
     s_top_lastCharging = false;
     s_top_babyMode = -1;
+    s_top_musicPlaying = -1;
+    s_top_remoteBgState = -1;
     
     s_last_slow_update = 0; 
     s_topbarStatusMsg = "";
@@ -105,6 +113,18 @@ void ViewTopbar_Create(lv_obj_t* parent, bool themed) {
     lv_obj_set_style_text_color(top_icon_baby, themed ? UiTheme::c().accent : lv_color_hex(0x00A0FF), 0);
     lv_label_set_text(top_icon_baby, "");
     lv_obj_align(top_icon_baby, LV_ALIGN_TOP_MID, 270, 20);
+
+    top_icon_music = lv_label_create(top_bar_obj);
+    lv_obj_set_style_text_font(top_icon_music, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(top_icon_music, s_col.ok, 0);
+    lv_label_set_text(top_icon_music, "");
+    lv_obj_align(top_icon_music, LV_ALIGN_TOP_MID, 80, 20);
+
+    top_icon_remote = lv_label_create(top_bar_obj);
+    lv_obj_set_style_text_font(top_icon_remote, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(top_icon_remote, s_col.ok, 0);
+    lv_label_set_text(top_icon_remote, "");
+    lv_obj_align(top_icon_remote, LV_ALIGN_TOP_MID, 340, 20);
 
     // Nach einem Absturz kann der Ton stumm bleiben, bis das Geraet einmal
     // stromlos war (siehe CrashDiag_AudioMayBeMuted). Der Zustand aendert
@@ -186,6 +206,24 @@ void ViewTopbar_Update() {
         // Neu ausrichten: die Breite haengt vom Text ab (rechts neben dem Akku).
         lv_obj_align(top_icon_baby, LV_ALIGN_TOP_MID, 270, 20);
         s_top_babyMode = (int)babyMode;
+    }
+
+    const int musicPlay = (Slimproto_GetState() == SlimState::Playing) ? 1 : 0;
+    if (s_top_musicPlaying != musicPlay && top_icon_music) {
+        lv_label_set_text(top_icon_music, musicPlay ? LV_SYMBOL_AUDIO : "");
+        s_top_musicPlaying = musicPlay;
+    }
+
+    const int remBgState = (int)RemoteBg_GetState();
+    if (s_top_remoteBgState != remBgState && top_icon_remote) {
+        if (remBgState == (int)RemoteBgState::Off) {
+            lv_label_set_text(top_icon_remote, "");
+        } else {
+            lv_obj_set_style_text_color(top_icon_remote,
+                (remBgState == (int)RemoteBgState::Paused) ? s_col.warn : s_col.ok, 0);
+            lv_label_set_text(top_icon_remote, LV_SYMBOL_KEYBOARD);
+        }
+        s_top_remoteBgState = remBgState;
     }
 
     bool fastBlink = (millis() % 600 < 300);

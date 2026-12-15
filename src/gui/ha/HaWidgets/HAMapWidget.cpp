@@ -29,7 +29,7 @@ HAMapWidget::HAMapWidget(lv_obj_t* parent, int tab_idx, String type, String enti
     lv_obj_set_style_clip_corner(container, true, 0);
 
     // Kein Symbol; der Name dient als Titel oben links auf der Karte.
-    lv_obj_add_flag(icon_label, LV_OBJ_FLAG_HIDDEN);
+    setIconVisible(false);
     lv_obj_set_style_bg_color(name_label, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(name_label, LV_OPA_50, 0);
     lv_obj_set_style_pad_hor(name_label, 8, 0);

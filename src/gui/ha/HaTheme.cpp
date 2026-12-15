@@ -1,5 +1,5 @@
 // ==============================================================================
-// HaTheme - Farben der HA-App im Farbschema (siehe HaTheme.h)
+// HaTheme - 3-Ebenen-Farb- und Designsystem der HA-App
 // ==============================================================================
 #include "HaTheme.h"
 #include "UiTheme.h"
@@ -8,13 +8,6 @@
 
 namespace {
 
-// ------------------------------------------------------------------------------
-// Feste Paare {dunkel, hell}
-// ------------------------------------------------------------------------------
-// Dunkel = gespeicherter/Standardwert (unveraendert wie bisher). Hell = kraeftigerer
-// Ton derselben Farbe (Material 700-900 bzw. abgedunkelt), Kontrast gerechnet:
-// >= 3:1 auf Weiss und auf der getoenten An-Kachel (12 %). Ausnahmen bewusst:
-// Aus-Grau 0x555555 (soll zuruecktreten) und 0x222222 ("fast unsichtbar").
 struct Pair { uint32_t dark; uint32_t light; };
 
 constexpr Pair PAIRS[] = {
@@ -25,19 +18,89 @@ constexpr Pair PAIRS[] = {
     { 0xFFEB3B, 0x8D7A00 }, { 0xFFC107, 0x9A6B00 }, { 0xFF9800, 0xB35C00 }, { 0xFF5722, 0xD84315 },
     { 0x795548, 0x5D4037 }, { 0x9E9E9E, 0x616161 }, { 0x607D8B, 0x455A64 }, { 0xFFFFFF, 0x15171A },
     { 0xAAAAAA, 0x5B616A }, { 0x555555, 0x8A9099 }, { 0x222222, 0xD5D8DD },
-    // --- Standardfarben der Widget-Typen (nicht in der Palette) ---
-    { 0xFFD700, 0x8F7400 },   // Licht an (gold)
-    { 0x9B59B6, 0x7D3C98 },   // Aktion (violett)
-    { 0x00A0FF, 0x0A74C2 },   // Medien / Akzent
-    { 0x3498DB, 0x1F6FB2 },   // Sensor, Klima kuehlen, Rollladen
-    { 0x1ABC9C, 0x117A65 },   // Sauger
-    { 0x888888, 0x6B7280 },   // Sensor aus, Klima aus
-    { 0xE74C3C, 0xC0392B },   // Klima heizen, Fehler
-    { 0x2ECC71, 0x1E8449 },   // Klima auto, Akku ok
+    // --- Standardfarben ---
+    { 0xFFD700, 0x8F7400 },
+    { 0x9B59B6, 0x7D3C98 },
+    { 0x00A0FF, 0x0A74C2 },
+    { 0x3498DB, 0x1F6FB2 },
+    { 0x1ABC9C, 0x117A65 },
+    { 0x888888, 0x6B7280 },
+    { 0xE74C3C, 0xC0392B },
+    { 0x2ECC71, 0x1E8449 },
 };
-constexpr size_t PALETTE_COUNT = 23;   // die ersten 23 Paare
+constexpr size_t PALETTE_COUNT = 23;
 
-bool s_autoAdapt = true;
+// ------------------------------------------------------------------------------
+// Ebene 1: 6 Theme-Stile (LVGL 8.3 Geometrie- und Flaechen-Tokens)
+// ------------------------------------------------------------------------------
+constexpr HaThemeSpec THEME_SPECS[(size_t)HaThemeStyle::Count] = {
+    // ClassicTile: r=16, btn=10, disc=kreis, border=1, tint=12%, bMix=35%, stripe=0, shadow=6
+    { 16, 10, 99, 1, 12, 35, 0,  6 },
+    // SoftPill:    r=22, btn=99, disc=kreis, border=1, tint=16%, bMix=38%, stripe=0, shadow=14
+    { 22, 99, 99, 1, 16, 38, 0, 14 },
+    // VividJewel:  r=18, btn=12, disc=12,    border=1, tint=26%, bMix=60%, stripe=0, shadow=0
+    { 18, 12, 12, 1, 26, 60, 0,  0 },
+    // NordicFlat:  r=14, btn=8,  disc=10,    border=1, tint=7%,  bMix=25%, stripe=4, shadow=0
+    { 14,  8, 10, 1,  7, 25, 4,  0 },
+    // PanelPro:    r=16, btn=10, disc=12,    border=2, tint=14%, bMix=75%, stripe=0, shadow=0
+    { 16, 10, 12, 2, 14, 75, 0,  0 },
+    // WarmBento:   r=24, btn=99, disc=kreis, border=1, tint=14%, bMix=40%, stripe=0, shadow=10
+    { 24, 99, 99, 1, 14, 40, 0, 10 },
+};
+
+// ------------------------------------------------------------------------------
+// Ebene 2: 8 Standard-Farbpaletten (je 7 Rollen + Neutral, Dark/Light)
+// ------------------------------------------------------------------------------
+struct PaletteSet {
+    Pair roles[8]; // Light, Sensor, Heat, Cool, Ok, Action, Alert, Neutral
+};
+
+constexpr PaletteSet COLOR_PALETTES[(size_t)HaColorPalette::Count] = {
+    // 0: Modern (Klassisch)
+    {{
+        { 0xFFB300, 0xB4690E }, { 0x03A9F4, 0x0284C7 }, { 0xFF7043, 0xDC4C1E }, { 0x29B6F6, 0x0288D1 },
+        { 0x4CAF50, 0x2E7D32 }, { 0xAB47BC, 0x7B1FA2 }, { 0xEF5350, 0xC62828 }, { 0x7A8494, 0x64748B }
+    }},
+    // 1: CozyHome (Wohnlich Warm)
+    {{
+        { 0xF3B659, 0xA86714 }, { 0x7BB6A6, 0x2D7A68 }, { 0xE8836B, 0xC04F36 }, { 0x8FBCE6, 0x3B78B2 },
+        { 0x8EC07C, 0x3D7A38 }, { 0xC88EC2, 0x8E4B8A }, { 0xE06C75, 0xB8333E }, { 0x9C9286, 0x7B7065 }
+    }},
+    // 2: Vibrant (Leuchtend)
+    {{
+        { 0xFFD166, 0xC47F00 }, { 0x0A84FF, 0x0066CC }, { 0xFF6B4A, 0xD93F1C }, { 0x5AC8FA, 0x0077BE },
+        { 0x30D158, 0x1E8E3E }, { 0xBF5AF2, 0x892CDC }, { 0xFF453A, 0xC92A2A }, { 0x8E8E93, 0x6E6E73 }
+    }},
+    // 3: NordicSoft (Nordisch Sanft)
+    {{
+        { 0xE5C07B, 0x9C7422 }, { 0x6FA3D6, 0x2B6299 }, { 0xD6856C, 0xA84E36 }, { 0x7BB3C9, 0x2F6E85 },
+        { 0x78B89A, 0x2E7355 }, { 0xA792D1, 0x6A539C }, { 0xD46A6A, 0xA83232 }, { 0x848B98, 0x6B7280 }
+    }},
+    // 4: Ocean (Ozean & Smaragd)
+    {{
+        { 0xF5B742, 0xB4690E }, { 0x0EA5E9, 0x0369A1 }, { 0xF97316, 0xC2410C }, { 0x14B8A6, 0x0F766E },
+        { 0x10B981, 0x047857 }, { 0x6366F1, 0x4338CA }, { 0xF43F5E, 0xBE123C }, { 0x8A99B0, 0x5D6C82 }
+    }},
+    // 5: Sunset (Abendrot)
+    {{
+        { 0xF6AD55, 0xB75E09 }, { 0xED8936, 0xC05621 }, { 0xF56565, 0xC53030 }, { 0x63B3ED, 0x2B6CB0 },
+        { 0x68D391, 0x2F855A }, { 0xD53F8C, 0x97266D }, { 0xFC8181, 0xB91C1C }, { 0x988C84, 0x6E625B }
+    }},
+    // 6: Signal (Signalkontrast)
+    {{
+        { 0xFACC15, 0xA16207 }, { 0x22D3EE, 0x0E7490 }, { 0xFB923C, 0xC2410C }, { 0x38BDF8, 0x0369A1 },
+        { 0x4ADE80, 0x15803D }, { 0xE879F9, 0xA21CAF }, { 0xFB7185, 0xBE123C }, { 0x9FB0C8, 0x475569 }
+    }},
+    // 7: Graphite (Graphit Akzent)
+    {{
+        { 0xE2E8F0, 0x334155 }, { 0x60A5FA, 0x2563EB }, { 0xF59E0B, 0xB45309 }, { 0x94A3B8, 0x475569 },
+        { 0x34D399, 0x059669 }, { 0xCBD5E1, 0x475569 }, { 0xF87171, 0xDC2626 }, { 0x64748B, 0x64748B }
+    }},
+};
+
+bool           s_autoAdapt = true;
+HaThemeStyle   s_style     = HaThemeStyle::ClassicTile;
+HaColorPalette s_palette   = HaColorPalette::Modern;
 
 // ------------------------------------------------------------------------------
 // Rechenhilfen
@@ -98,16 +161,12 @@ uint32_t fromHsl(float h, float s, float l) {
     return (to8(r) << 16) | (to8(g) << 8) | to8(b);
 }
 
-// Berechnete Gegenfarbe fuer Farben ohne festes Paar.
 uint32_t computeLight(uint32_t dark) {
     float h, s, l;
     toHsl(dark, h, s, l);
     if (s < 0.15f) {
-        // Grauton: spiegeln (hell <-> dunkel), Extreme vermeiden.
         return fromHsl(h, s, fminf(0.92f, fmaxf(0.08f, 1.0f - l)));
     }
-    // Bunt: gleicher Farbton, abdunkeln bis der Kontrast auf Weiss reicht
-    // (3,2 statt 3,0: Reserve fuer die getoente Kachel).
     uint32_t c = dark;
     while (l > 0.05f) {
         c = fromHsl(h, s, l);
@@ -125,7 +184,11 @@ void init() {
     Preferences p;
     p.begin("catmat", true);
     s_autoAdapt = p.getBool("haAutoCol", true);
+    uint8_t st  = p.getUChar("haStyle", 0);
+    uint8_t pal = p.getUChar("haPal", 0);
     p.end();
+    s_style   = (st  < (uint8_t)HaThemeStyle::Count)   ? (HaThemeStyle)st   : HaThemeStyle::ClassicTile;
+    s_palette = (pal < (uint8_t)HaColorPalette::Count) ? (HaColorPalette)pal : HaColorPalette::Modern;
 }
 
 bool autoAdapt() { return s_autoAdapt; }
@@ -137,6 +200,43 @@ void setAutoAdapt(bool on) {
     p.begin("catmat", false);
     p.putBool("haAutoCol", on);
     p.end();
+}
+
+HaThemeStyle style() { return s_style; }
+
+void setStyle(HaThemeStyle s) {
+    if ((uint8_t)s >= (uint8_t)HaThemeStyle::Count) s = HaThemeStyle::ClassicTile;
+    if (s == s_style) return;
+    s_style = s;
+    Preferences p;
+    p.begin("catmat", false);
+    p.putUChar("haStyle", (uint8_t)s);
+    p.end();
+}
+
+const HaThemeSpec& spec() {
+    return THEME_SPECS[(size_t)s_style];
+}
+
+HaColorPalette paletteId() { return s_palette; }
+
+void setPaletteId(HaColorPalette pal) {
+    if ((uint8_t)pal >= (uint8_t)HaColorPalette::Count) pal = HaColorPalette::Modern;
+    if (pal == s_palette) return;
+    s_palette = pal;
+    Preferences p;
+    p.begin("catmat", false);
+    p.putUChar("haPal", (uint8_t)pal);
+    p.end();
+}
+
+uint32_t roleDark(HaColorRole role) {
+    return COLOR_PALETTES[(size_t)s_palette].roles[(size_t)role].dark;
+}
+
+uint32_t roleColor(HaColorRole role) {
+    const Pair& pr = COLOR_PALETTES[(size_t)s_palette].roles[(size_t)role];
+    return UiTheme::isDark() ? pr.dark : pr.light;
 }
 
 uint32_t lightOf(uint32_t darkHex) {
@@ -155,17 +255,72 @@ uint32_t user(uint32_t darkHex, bool widgetAdapt) {
     return (s_autoAdapt && widgetAdapt) ? themed(darkHex) : (darkHex & 0xFFFFFF);
 }
 
-lv_color_t card()       { return UiTheme::c().surface; }
-lv_color_t cardOff()    { return UiTheme::isDark() ? lv_color_hex(0x141518) : UiTheme::c().surface2; }
-lv_color_t cardBorder() { return UiTheme::isDark() ? lv_color_hex(0x33363C) : lv_color_hex(0xD5D8DD); }
-
-lv_color_t cardOn(uint32_t accent) {
-    if (UiTheme::isDark()) return UiTheme::c().surface2;
-    // Hell: Weiss mit 12 % Widget-Farbe (lv_color_mix: Anteil der ERSTEN Farbe).
-    return lv_color_mix(lv_color_hex(accent), UiTheme::c().surface, 31);
+lv_color_t card() {
+    const bool dark = UiTheme::isDark();
+    switch (s_style) {
+        case HaThemeStyle::WarmBento:
+            return dark ? lv_color_hex(0x211E1B) : lv_color_hex(0xFFFDF9);
+        case HaThemeStyle::PanelPro:
+            return dark ? lv_color_hex(0x11161F) : lv_color_hex(0xFFFFFF);
+        case HaThemeStyle::VividJewel:
+            return dark ? lv_color_hex(0x161B24) : lv_color_hex(0xFFFFFF);
+        case HaThemeStyle::NordicFlat:
+            return dark ? lv_color_hex(0x191B20) : lv_color_hex(0xFFFFFF);
+        case HaThemeStyle::SoftPill:
+            return dark ? lv_color_hex(0x1C1D22) : lv_color_hex(0xFFFFFF);
+        case HaThemeStyle::ClassicTile:
+        default:
+            return UiTheme::c().surface;
+    }
 }
 
-lv_color_t control() { return UiTheme::c().surface2; }
+lv_color_t cardOff() {
+    if (s_style == HaThemeStyle::ClassicTile) {
+        return UiTheme::isDark() ? lv_color_hex(0x141518) : UiTheme::c().surface2;
+    }
+    return card();
+}
+
+lv_color_t cardBorder() {
+    const bool dark = UiTheme::isDark();
+    switch (s_style) {
+        case HaThemeStyle::WarmBento:  return dark ? lv_color_hex(0x322D27) : lv_color_hex(0xE7DFD3);
+        case HaThemeStyle::PanelPro:   return dark ? lv_color_hex(0x253042) : lv_color_hex(0xC5D0DE);
+        case HaThemeStyle::VividJewel: return dark ? lv_color_hex(0x242D3D) : lv_color_hex(0xD6DFEC);
+        case HaThemeStyle::NordicFlat: return dark ? lv_color_hex(0x262932) : lv_color_hex(0xE5E7EB);
+        case HaThemeStyle::SoftPill:   return dark ? lv_color_hex(0x2A2C34) : lv_color_hex(0xE5E5EA);
+        case HaThemeStyle::ClassicTile:
+        default:                       return dark ? lv_color_hex(0x2B313B) : lv_color_hex(0xD5D8DD);
+    }
+}
+
+lv_color_t cardOn(uint32_t accent) {
+    const uint8_t pct = spec().activeTintPct;
+    const uint8_t mix = (uint8_t)((pct * 255) / 100);
+    return lv_color_mix(lv_color_hex(accent & 0xFFFFFF), card(), mix);
+}
+
+lv_color_t cardBorderOn(uint32_t accent) {
+    const uint8_t pct = spec().activeBorderMixPct;
+    const uint8_t mix = (uint8_t)((pct * 255) / 100);
+    return lv_color_mix(lv_color_hex(accent & 0xFFFFFF), cardBorder(), mix);
+}
+
+lv_color_t iconDiscBg(uint32_t accent, bool active) {
+    const uint8_t mix = UiTheme::isDark() ? (active ? 52 : 30) : (active ? 38 : 22);
+    return lv_color_mix(lv_color_hex(accent & 0xFFFFFF), card(), mix);
+}
+
+lv_color_t unavailableCard() {
+    return UiTheme::isDark() ? lv_color_hex(0x14161A) : lv_color_hex(0xECEFF3);
+}
+
+lv_color_t control() {
+    if (s_style == HaThemeStyle::WarmBento) {
+        return UiTheme::isDark() ? lv_color_hex(0x2D2924) : lv_color_hex(0xF2ECE3);
+    }
+    return UiTheme::c().surface2;
+}
 
 bool isNeutral(uint32_t rgb) {
     float h, s, l;
@@ -174,17 +329,15 @@ bool isNeutral(uint32_t rgb) {
 }
 
 lv_color_t onColor(uint32_t bgRgb) {
-    // Die Schrift mit dem hoeheren Kontrast gewinnt.
     return contrast(bgRgb & 0xFFFFFF, 0xFFFFFF) >= contrast(bgRgb & 0xFFFFFF, 0x15171A)
          ? lv_color_white() : lv_color_hex(0x15171A);
 }
 
 lv_color_t track() {
-    return UiTheme::isDark() ? lv_color_hex(0x3A3D44) : lv_color_hex(0xD5D8DD);
+    return UiTheme::isDark() ? lv_color_hex(0x333944) : lv_color_hex(0xD5D8DD);
 }
 
 const uint32_t* palette(size_t* count) {
-    // Die Dunkel-Werte der ersten PALETTE_COUNT Paare, einmalig herausgezogen.
     static uint32_t s_pal[PALETTE_COUNT];
     static bool s_init = false;
     if (!s_init) {

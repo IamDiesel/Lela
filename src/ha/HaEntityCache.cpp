@@ -221,6 +221,14 @@ static void recursivelyAddTrackedEntities(const HAWidgetDef &w, std::vector<Stri
             tracked.push_back(id);
         }
     }
+    // Erweiterte Multi-Entity-Widgets (Calendar, HistoryGraph, PowerFlow, Energy)
+    for (const auto &id : w.extra_entities)
+    {
+        if (id.indexOf('.') > 0 && std::find(tracked.begin(), tracked.end(), id) == tracked.end())
+        {
+            tracked.push_back(id);
+        }
+    }
 }
 
 void HaEntityCache::UpdateTrackedEntities()
@@ -605,4 +613,74 @@ float HaEntityCache::GetStep(String id)
 {
     const char *key = isClimate(id) ? "target_temp_step" : "step";
     return read<float>(id, 1.0f, [key](JsonObjectConst, JsonObjectConst a) { return (float)(a[key] | 1.0f); });
+}
+
+String HaEntityCache::GetDeviceClass(String id)
+{
+    return GetAttrString(id, "device_class", "");
+}
+
+uint32_t HaEntityCache::GetSupportedFeatures(String id)
+{
+    return read<uint32_t>(id, 0u, [](JsonObjectConst, JsonObjectConst a) -> uint32_t {
+        return a["supported_features"].is<uint32_t>() ? a["supported_features"].as<uint32_t>() : 0u;
+    });
+}
+
+String HaEntityCache::GetAttrString(String id, const char* attr, const String& fallback)
+{
+    if (!attr) return fallback;
+    return read<String>(id, fallback, [attr, &fallback](JsonObjectConst, JsonObjectConst a) {
+        JsonVariantConst v = a[attr];
+        if (v.isNull()) return fallback;
+        if (v.is<const char*>()) return String(v.as<const char*>());
+        String s;
+        serializeJson(v, s);
+        return s;
+    });
+}
+
+float HaEntityCache::GetAttrFloat(String id, const char* attr, float fallback)
+{
+    if (!attr) return fallback;
+    return read<float>(id, fallback, [attr, fallback](JsonObjectConst, JsonObjectConst a) {
+        JsonVariantConst v = a[attr];
+        return v.is<float>() ? v.as<float>() : fallback;
+    });
+}
+
+int HaEntityCache::GetAttrInt(String id, const char* attr, int fallback)
+{
+    if (!attr) return fallback;
+    return read<int>(id, fallback, [attr, fallback](JsonObjectConst, JsonObjectConst a) {
+        return intOr(a[attr], fallback);
+    });
+}
+
+bool HaEntityCache::GetAttrBool(String id, const char* attr, bool fallback)
+{
+    if (!attr) return fallback;
+    return read<bool>(id, fallback, [attr, fallback](JsonObjectConst, JsonObjectConst a) {
+        JsonVariantConst v = a[attr];
+        return v.is<bool>() ? v.as<bool>() : fallback;
+    });
+}
+
+std::vector<String> HaEntityCache::GetAttrStringList(String id, const char* attr)
+{
+    if (!attr) return {};
+    return read<std::vector<String>>(id, {}, [attr](JsonObjectConst, JsonObjectConst a) {
+        return toStringList(a[attr]);
+    });
+}
+
+String HaEntityCache::GetWeatherForecastJson(String id)
+{
+    return read<String>(id, "", [](JsonObjectConst, JsonObjectConst a) {
+        JsonVariantConst f = a["forecast"];
+        if (f.isNull()) return String("");
+        String out;
+        serializeJson(f, out);
+        return out;
+    });
 }

@@ -48,14 +48,14 @@ void HATextWidget::setAlignments(int i_align, int t_align, int s_align, int i_ma
 
 void HATextWidget::updateState(String state) {
     HAWidget::updateState(state);
-    
+
     if (active_text_widget == this && keyboard_lbl) {
         lv_label_set_text_fmt(keyboard_lbl, tr(StrId::HaTextCurrentFmt), state.c_str());
     }
-    
-    lv_label_set_text(lbl_value, state.c_str());
-    
-    lv_obj_set_style_text_color(icon_label, lv_color_hex(HaTheme::themed(0x03A9F4)), 0); 
+
+    const bool unavail = (state == "unavailable");
+    lv_label_set_text(lbl_value, unavail ? "--" : state.c_str());
+    applyCardStyle(false, roleColorOnOr(HaColorRole::Sensor), unavail);
 }
 
 void HATextWidget::close_keyboard() {

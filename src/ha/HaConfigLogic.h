@@ -81,6 +81,13 @@ struct HAWidgetDef {
     double map_lon = 0;
     int    map_view_zoom = 0;
 
+    // --- NEUE WIDGET-OPTIONEN (Sensor-Look, PIN, Markdown, Multi-Entity, History) ---
+    uint8_t sensor_look = 0;       // 0=Standard/Chart, 1=Fuellbalken, 2=Bogen/Gauge, 3=Sparkline
+    String  pin_code = "";         // "" = HA-Code/Bestaetigung, "confirm" = Nur Bestaetigen, sonst lokaler PIN
+    String  markdown_text = "";    // Text oder Jinja2-Template fuer Markdown-Kachel
+    std::vector<String> extra_entities; // Zusatz-Entitaeten (Calendar, HistoryGraph, PowerFlow, Energy) bzw. Remote-Befehle
+    int     history_hours = 24;    // Zeitraum fuer HistoryGraph (6, 24, 168)
+
     // Sichtbarkeitsbedingungen und Ordner-Kinder
     String conditions_type = "AND"; // Entweder "AND" oder "OR"
     std::vector<HACondition> conditions;

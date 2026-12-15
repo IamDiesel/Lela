@@ -21,6 +21,7 @@
 #include "HaEntitySync.h"
 #include "HaEntityCatalog.h"
 #include "HaTrackHistory.h"
+#include "HaQueryService.h"
 #include "HaPsramAllocator.h"
 #include "HeapMonitor.h"
 #include "HaConfigLogic.h"
@@ -261,6 +262,7 @@ void onMessageCallback(WebsocketsMessage message) {
     if (HaEntitySync::HandleMessage(type, msgId, success, payload)) return;
     if (HaEntityCatalog::HandleMessage(type, msgId, success, payload)) return;
     if (HaTrackHistory::HandleMessage(type, msgId, success, payload)) return;
+    if (HaQueryService::HandleMessage(type, msgId, success, payload)) return;
 
     // Ereignisse ohne Empfaenger, z. B. eines gerade abgemeldeten Abos.
     if (type == "event" || type == "pong") return;
@@ -296,6 +298,7 @@ void onMessageCallback(WebsocketsMessage message) {
         HaEntitySync::OnAuthenticated();
         HaEntityCatalog::OnAuthenticated();
         HaTrackHistory::OnAuthenticated();
+        HaQueryService::OnAuthenticated();
     }
     else if (type == "auth_invalid") {
         // Nicht hier schliessen: wir stecken mitten in haClient.poll().
@@ -426,6 +429,7 @@ static void haWsTask(void *pvParameters) {
     // er diese Daten anfasst.
     HaEntitySync::Reset();
     HaEntityCatalog::Clear();
+    HaQueryService::OnDisconnected();
     // Letzter Stand fuer den naechsten Start der HA-App (auch nach Neustart).
     // Unter der Prioritaet der Oberflaeche (loopTask, 1, derselbe Kern): das
     // Flash-Schreiben soll den gerade entstehenden Bildschirm nicht bremsen.
@@ -451,6 +455,7 @@ void HaWebsocketLogic_Start() {
     HaEntityCache::Init();
     HaEntityCatalog::Init();
     HaTrackHistory::Init();
+    HaQueryService::Init();
 
     // Laeuft der Task noch (auch wenn Stop() ihn gerade beenden wollte), wird
     // er einfach weiterverwendet. Frueher wartete Start() aktiv im loopTask,
@@ -595,6 +600,8 @@ void HaWebsocketLogic_ProcessPendingResponses() {
 
     PendingResponse i;
     if (takeResponse(s_pendingImport, i)) processImportResponse(i);
+
+    HaQueryService::ProcessPending();
 }
 
 void HaWebsocketLogic_CancelImport() {

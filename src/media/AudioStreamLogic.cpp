@@ -127,6 +127,22 @@ static volatile uint32_t  s_streamGen  = 0;
 // Abtastrate der Samples im Ring. BabyCam immer 44100; HTTP-Quellen melden
 // ihre Rate ueber die Senke. M5Unified resampled je Kanal auf die Ausgaberate.
 static volatile uint32_t  s_streamRate = AUDIO_RATE;
+
+// ------------------------------------------------------------------------------
+// Musik-Ringpuffer (PSRAM, Single-Producer Slimproto / Consumer Audio-Task)
+// ------------------------------------------------------------------------------
+static const size_t   MUSIC_RING_BYTES = 128 * 1024;
+static const size_t   MUSIC_PREBUF_BYTES = 12 * 1024;
+static uint8_t*       s_mRing      = nullptr;
+static size_t         s_mHead      = 0;
+static size_t         s_mTail      = 0;
+static bool           s_mPrimed    = false;
+static portMUX_TYPE   s_mMux       = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool  s_mActive    = false;
+static volatile bool  s_mPaused    = false;
+static volatile bool  s_mEof       = false;
+static volatile uint32_t s_mRate   = AUDIO_RATE;
+static volatile uint8_t  s_mGain   = 255;
 // Konfiguration beim Start des Gegensprechens (Ziel-Port). Nur Audio-Task.
 static AudioSourceConfig  s_cfgPtt     = {};
 // Sprachaufbereitung (VoiceProcessor): Einstellungen wie s_cfgPending von der
@@ -168,6 +184,8 @@ enum AudioCmd : uint8_t {
     CMD_STOP_PTT,
     CMD_RESTART_BABY,   // neue Quellen-Einstellung: laufende Wiedergabe neu starten
     CMD_RESET_CODEC,    // Diagnose: Teil der Audio-Kette zuruecksetzen (AudioCodecTab5)
+    CMD_START_MUSIC,    // Slimproto / WLAN-Lautsprecher aktiv
+    CMD_STOP_MUSIC,
 };
 
 static QueueHandle_t s_cmdQ   = nullptr;
@@ -689,6 +707,69 @@ static void feedSpeaker() {
     s_chunkIdx = (uint8_t)((s_chunkIdx + 1) % CHUNK_SLOTS);
 }
 
+static size_t mRingUsed() {
+    taskENTER_CRITICAL(&s_mMux);
+    const size_t u = (s_mHead >= s_mTail) ? (s_mHead - s_mTail) : (MUSIC_RING_BYTES - s_mTail + s_mHead);
+    taskEXIT_CRITICAL(&s_mMux);
+    return u;
+}
+
+static size_t mRingRead(uint8_t* dst, size_t len) {
+    taskENTER_CRITICAL(&s_mMux);
+    const size_t avail = (s_mHead >= s_mTail) ? (s_mHead - s_mTail) : (MUSIC_RING_BYTES - s_mTail + s_mHead);
+    if (avail < len) len = avail;
+    len &= ~(size_t)1;
+    if (len > 0 && s_mRing) {
+        const size_t first = (s_mTail + len <= MUSIC_RING_BYTES) ? len : (MUSIC_RING_BYTES - s_mTail);
+        memcpy(dst, s_mRing + s_mTail, first);
+        if (first < len) memcpy(dst + first, s_mRing, len - first);
+        s_mTail = (s_mTail + len) % MUSIC_RING_BYTES;
+    } else {
+        len = 0;
+    }
+    taskEXIT_CRITICAL(&s_mMux);
+    return len;
+}
+
+static void feedMusicSpeaker() {
+    if (s_spkState != SPK_STREAM || !s_mRing || !s_mActive || s_mPaused) return;
+
+    const size_t used = mRingUsed();
+    if (!s_mPrimed) {
+        if (used < MUSIC_PREBUF_BYTES && !s_mEof) return;
+        if (used == 0) return;
+        s_mPrimed = true;
+    }
+    if (used == 0) {
+        s_mPrimed = false;
+        return;
+    }
+
+    int16_t* buf = s_chunk[s_chunkIdx];
+    if (!buf) return;
+    if (!AudioHw_Lock(20)) return;
+    if (M5.Speaker.isPlaying(0) >= 2) {
+        AudioHw_Unlock();
+        return;
+    }
+
+    const size_t got = mRingRead((uint8_t*)buf, CHUNK_BYTES);
+    if (got < 2) { AudioHw_Unlock(); return; }
+
+    int vol = (int)((muteMaster ? 0 : volMaster / 100.0f) *
+                    (muteMusic  ? 0 : volMusic  / 100.0f) *
+                    (s_mGain / 255.0f) * 255.0f);
+    if (vol > 255) vol = 255;
+    if (vol < 0)   vol = 0;
+    if ((int32_t)(s_duckUntilMs - millis()) > 0) vol /= 3;
+
+    M5.Speaker.setChannelVolume(0, vol);
+    M5.Speaker.playRaw(buf, got / 2, s_mRate, false, 1, 0);
+    AudioHw_Unlock();
+
+    s_chunkIdx = (uint8_t)((s_chunkIdx + 1) % CHUNK_SLOTS);
+}
+
 // ------------------------------------------------------------------------------
 // Senke fuer die Quellen (AudioSourceTypes.h) - nur aus dem Empfangs-Task
 // ------------------------------------------------------------------------------
@@ -1145,7 +1226,17 @@ static void audioTask(void*) {
                 if (isPTTActive) { s_resumeBabyAfterPTT = false; break; }
                 if (!isAudioStreaming) break;
                 stopBabyStream();
-                speakerSet(SPK_UI);            // Klicks und Alarm bleiben hoerbar
+                if (!s_mActive) speakerSet(SPK_UI); // Klicks/Alarm oder weiter mit Musik
+                break;
+
+            case CMD_START_MUSIC:
+                if (isPTTActive || isAudioStreaming) break;
+                if (!speakerSet(SPK_STREAM)) speakerFallbackToUI();
+                break;
+
+            case CMD_STOP_MUSIC:
+                if (isPTTActive || isAudioStreaming) break;
+                speakerSet(SPK_UI);
                 break;
 
             case CMD_RESTART_BABY:
@@ -1281,6 +1372,8 @@ static void audioTask(void*) {
                 if (s_resumeBabyAfterPTT) {
                     s_resumeBabyAfterPTT = false;
                     startBabyStream();         // faellt bei Fehler selbst auf UI zurueck
+                } else if (s_mActive) {
+                    if (!speakerSet(SPK_STREAM)) speakerFallbackToUI();
                 } else {
                     speakerFallbackToUI();
                 }
@@ -1311,6 +1404,12 @@ static void audioTask(void*) {
             continue;
         }
 
+        if (s_mActive && s_spkState == SPK_STREAM) {
+            feedMusicSpeaker();
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 }
@@ -1326,7 +1425,8 @@ static void post(AudioCmd c) {
 // aufgebautes Audio-System waere schlimmer als gar keines: es haette Puffer
 // belegt, die niemand mehr nutzt.
 static void initCleanup() {
-    if (s_ring) { heap_caps_free(s_ring); s_ring = nullptr; }
+    if (s_ring)  { heap_caps_free(s_ring);  s_ring  = nullptr; }
+    if (s_mRing) { heap_caps_free(s_mRing); s_mRing = nullptr; }
     for (int i = 0; i < CHUNK_SLOTS; i++) {
         if (s_chunk[i]) { heap_caps_free(s_chunk[i]); s_chunk[i] = nullptr; }
     }
@@ -1354,7 +1454,8 @@ void AudioStreamLogic_Init() {
 
     // Der Jitterpuffer (64 KB) bleibt im PSRAM - er wird selten und in grossen
     // Bloecken angefasst, da faellt der Unterschied nicht ins Gewicht.
-    s_ring = (uint8_t*)heap_caps_malloc(RING_BYTES, MALLOC_CAP_SPIRAM);
+    s_ring  = (uint8_t*)heap_caps_malloc(RING_BYTES, MALLOC_CAP_SPIRAM);
+    s_mRing = (uint8_t*)heap_caps_malloc(MUSIC_RING_BYTES, MALLOC_CAP_SPIRAM);
 
     // Die Haeppchen dagegen ins interne SRAM: aus ihnen liest die I2S-DMA
     // direkt. 3 KB kosten nichts, und DMA aus internem Speicher spart der
@@ -1496,6 +1597,89 @@ bool AudioStreamLogic_SupportsPTT() {
 }
 
 void AudioStreamLogic_Stop() {
+    AudioStreamLogic_MusicStop();
     post(CMD_STOP_PTT);
     post(CMD_STOP_BABY);
+}
+
+bool AudioStreamLogic_MusicStart(uint32_t sampleRate) {
+    if (!s_mRing) return false;
+    if (sampleRate < 8000 || sampleRate > 96000) sampleRate = AUDIO_RATE;
+    AudioStreamLogic_MusicFlush();
+    s_mRate = sampleRate;
+    s_mPaused = false;
+    s_mEof = false;
+    s_mActive = true;
+    post(CMD_START_MUSIC);
+    return true;
+}
+
+void AudioStreamLogic_MusicStop() {
+    s_mActive = false;
+    s_mPaused = false;
+    s_mEof = false;
+    AudioStreamLogic_MusicFlush();
+    post(CMD_STOP_MUSIC);
+}
+
+void AudioStreamLogic_MusicFlush() {
+    taskENTER_CRITICAL(&s_mMux);
+    s_mHead = 0;
+    s_mTail = 0;
+    s_mPrimed = false;
+    s_mEof = false;
+    taskEXIT_CRITICAL(&s_mMux);
+}
+
+void AudioStreamLogic_MusicSetPaused(bool paused) {
+    s_mPaused = paused;
+}
+
+void AudioStreamLogic_MusicMarkEof() {
+    s_mEof = true;
+}
+
+size_t AudioStreamLogic_MusicWrite(const int16_t* mono, size_t samples) {
+    if (!s_mRing || !mono || samples == 0 || !s_mActive) return 0;
+    if (AudioStreamLogic_IsMusicPreempted() || s_mPaused) return 0;
+
+    const size_t bytes = samples * sizeof(int16_t);
+    const uint32_t start = millis();
+    for (;;) {
+        if (!s_mActive || AudioStreamLogic_IsMusicPreempted() || s_mPaused) return 0;
+        taskENTER_CRITICAL(&s_mMux);
+        const size_t used = (s_mHead >= s_mTail) ? (s_mHead - s_mTail) : (MUSIC_RING_BYTES - s_mTail + s_mHead);
+        const size_t freeB = MUSIC_RING_BYTES - used - 1;
+        if (freeB >= bytes) {
+            const size_t first = (s_mHead + bytes <= MUSIC_RING_BYTES) ? bytes : (MUSIC_RING_BYTES - s_mHead);
+            memcpy(s_mRing + s_mHead, mono, first);
+            if (first < bytes) memcpy(s_mRing, ((const uint8_t*)mono) + first, bytes - first);
+            s_mHead = (s_mHead + bytes) % MUSIC_RING_BYTES;
+            taskEXIT_CRITICAL(&s_mMux);
+            return bytes;
+        }
+        taskEXIT_CRITICAL(&s_mMux);
+        if (millis() - start >= 180) return 0;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+}
+
+void AudioStreamLogic_MusicSetGain(uint8_t gain0to255) {
+    s_mGain = gain0to255;
+}
+
+bool AudioStreamLogic_IsMusicActive() {
+    return s_mActive;
+}
+
+bool AudioStreamLogic_IsMusicPreempted() {
+    return isAudioStreaming || isPTTActive;
+}
+
+size_t AudioStreamLogic_MusicBufferUsed() {
+    return mRingUsed();
+}
+
+size_t AudioStreamLogic_MusicBufferSize() {
+    return MUSIC_RING_BYTES;
 }

@@ -19,6 +19,7 @@
 #include "HaDialogFolder.h" 
 #include "HaDialogMap.h"
 #include "HaTrackHistory.h"
+#include "HaQueryService.h"
 #include "HaTheme.h"
 #include "UiTheme.h"
 #include "HeapMonitor.h"
@@ -478,6 +479,7 @@ void ViewHomeAssistant::update() {
 }
 
 void ViewHomeAssistant::clearWidgets() {
+    HaQueryService::CancelAll();
     tab_progress.clear();
     for (HAWidget* w : widgets) {
         if (w->container && lv_obj_is_valid(w->container)) {

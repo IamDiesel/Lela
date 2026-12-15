@@ -155,3 +155,11 @@ inline bool HaWebsocketLogic_SupportsColor(String id) { return HaEntityCache::Su
 inline bool HaWebsocketLogic_SupportsColorTemp(String id) { return HaEntityCache::SupportsColorTemp(id); }
 inline int HaWebsocketLogic_GetColorTemp(String id) { return HaEntityCache::GetColorTemp(id); }
 inline void HaWebsocketLogic_CallLightServiceTemp(String id, int bri, int mireds) { HaServiceCaller::CallLightServiceTemp(id, bri, mireds); }
+inline String HaWebsocketLogic_GetDeviceClass(String id) { return HaEntityCache::GetDeviceClass(id); }
+inline uint32_t HaWebsocketLogic_GetSupportedFeatures(String id) { return HaEntityCache::GetSupportedFeatures(id); }
+inline String HaWebsocketLogic_GetAttrString(String id, const char* attr, const String& fb = "") { return HaEntityCache::GetAttrString(id, attr, fb); }
+inline float HaWebsocketLogic_GetAttrFloat(String id, const char* attr, float fb = NAN) { return HaEntityCache::GetAttrFloat(id, attr, fb); }
+inline int HaWebsocketLogic_GetAttrInt(String id, const char* attr, int fb = -1) { return HaEntityCache::GetAttrInt(id, attr, fb); }
+inline bool HaWebsocketLogic_GetAttrBool(String id, const char* attr, bool fb = false) { return HaEntityCache::GetAttrBool(id, attr, fb); }
+inline std::vector<String> HaWebsocketLogic_GetAttrStringList(String id, const char* attr) { return HaEntityCache::GetAttrStringList(id, attr); }
+inline String HaWebsocketLogic_GetWeatherForecastJson(String id) { return HaEntityCache::GetWeatherForecastJson(id); }

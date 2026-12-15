@@ -9,6 +9,8 @@
 #include "CameraProfiles.h"
 #include "ViewTopbar.h"
 #include "ViewBabySettings.h"
+#include "RemoteBgService.h"
+#include "HaDialogRemotePad.h"
 #include "UiTheme.h"      // Rollenfarben (Hell/Dunkel)
 #include "DebugFlags.h"
 #if DIAG_TEST_TOOLS
@@ -36,6 +38,10 @@ static lv_obj_t * lbl_cam_bat_fs = nullptr;
 static lv_obj_t * btn_profile = nullptr;
 static lv_obj_t * lbl_profile = nullptr;
 static lv_obj_t * profile_overlay = nullptr;
+static lv_obj_t * btn_remote_bg = nullptr;
+static lv_obj_t * lbl_remote_bg = nullptr;
+static int s_lastRemBgState = -1;
+static bool s_remLongHandled = false;
 
 // Zuletzt gesetzte Farbe des Alarmknopfs (0xRRGGBB); ungueltig = 0xFFFFFFFF,
 // damit der erste Durchlauf immer zeichnet.
@@ -58,6 +64,7 @@ static void view_baby_del_cb(lv_event_t * e) {
     btn_mute = nullptr; lbl_mute = nullptr; btn_settings = nullptr;
     lbl_cam_bat_main = nullptr; lbl_cam_bat_fs = nullptr;
     btn_profile = nullptr; lbl_profile = nullptr; profile_overlay = nullptr;
+    btn_remote_bg = nullptr; lbl_remote_bg = nullptr; s_remLongHandled = false;
 }
 
 // Knopf und Symbol folgen dem Modus des BabyService, siehe syncModeControls().
@@ -279,6 +286,32 @@ static void updateProfileButton() {
     lv_label_set_text(lbl_profile, (String(LV_SYMBOL_VIDEO " ") + prof.name).c_str());
 }
 
+static void syncRemoteBgButton() {
+    if (!btn_remote_bg || !lbl_remote_bg) return;
+    const RemoteBgState st = RemoteBg_GetState();
+    if ((int)st == s_lastRemBgState) return;
+    s_lastRemBgState = (int)st;
+
+    const UiColors& c = UiTheme::c();
+    if (st == RemoteBgState::Active) {
+        lv_obj_set_style_bg_color(btn_remote_bg, c.ok, 0);
+        lv_obj_set_style_border_width(btn_remote_bg, 0, 0);
+        lv_obj_set_style_text_color(btn_remote_bg, c.onPrimary, 0);
+        lv_label_set_text(lbl_remote_bg, LV_SYMBOL_PAUSE " Remote");
+    } else if (st == RemoteBgState::Paused) {
+        lv_obj_set_style_bg_color(btn_remote_bg, c.warnBg, 0);
+        lv_obj_set_style_border_width(btn_remote_bg, 1, 0);
+        lv_obj_set_style_border_color(btn_remote_bg, c.warn, 0);
+        lv_obj_set_style_text_color(btn_remote_bg, c.warn, 0);
+        lv_label_set_text(lbl_remote_bg, LV_SYMBOL_PLAY " Remote");
+    } else {
+        lv_obj_set_style_bg_color(btn_remote_bg, c.surface2, 0);
+        lv_obj_set_style_border_width(btn_remote_bg, 0, 0);
+        lv_obj_set_style_text_color(btn_remote_bg, c.text, 0);
+        lv_label_set_text(lbl_remote_bg, LV_SYMBOL_KEYBOARD " Remote");
+    }
+}
+
 static void closeProfileModal() {
     if (profile_overlay) {
         lv_obj_del_async(profile_overlay);
@@ -356,6 +389,7 @@ static void openProfileModal() {
             closeProfileModal();
             updateProfileButton();
             syncModeControls();
+    syncRemoteBgButton();
             if (BabyMode_HasVideo(BabyService_GetMode())) {
                 setStatusLabel(tr(StrId::VidConnecting));
             }
@@ -388,6 +422,7 @@ static void openProfileModal() {
 
 lv_obj_t* ViewBaby::build() {
     s_lastBtnColor = 0xFFFFFFFF; s_lastBtnStateForText = -1;
+    s_lastRemBgState = -1; s_remLongHandled = false;
 
     // Der Modus bleibt beim Betreten erhalten - laeuft schon Video oder Ton,
     // geht es nahtlos weiter. Die Ansicht haelt die Kamerasitzung auch im
@@ -514,6 +549,52 @@ lv_obj_t* ViewBaby::build() {
     lv_obj_center(lbl_profile);
     updateProfileButton();
 
+    btn_remote_bg = lv_btn_create(scr);
+    lv_obj_set_size(btn_remote_bg, 112, 54);
+    lv_obj_align(btn_remote_bg, LV_ALIGN_TOP_LEFT, 10, 156);
+    lv_obj_set_style_shadow_width(btn_remote_bg, 0, 0);
+    lv_obj_set_style_radius(btn_remote_bg, 22, 0);
+    lv_obj_set_style_pad_hor(btn_remote_bg, 8, 0);
+    lv_obj_clear_flag(btn_remote_bg, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_ext_click_area(btn_remote_bg, 6);
+    lv_obj_add_event_cb(btn_remote_bg, [](lv_event_t* e) {
+        const lv_event_code_t code = lv_event_get_code(e);
+        if (code == LV_EVENT_PRESSED) {
+            s_remLongHandled = false;
+        } else if (code == LV_EVENT_LONG_PRESSED) {
+            s_remLongHandled = true;
+            if (RemoteBg_GetState() == RemoteBgState::Off) {
+                playToneI2S(850, 40, true);
+                HaDialogRemotePad::show(RemoteBg_GetTarget());
+            } else {
+                playToneI2S(550, 60, true);
+                RemoteBg_Stop();
+                syncRemoteBgButton();
+            }
+        } else if (code == LV_EVENT_SHORT_CLICKED) {
+            if (s_remLongHandled) return;
+            const RemoteBgState st = RemoteBg_GetState();
+            if (st == RemoteBgState::Off) {
+                playToneI2S(900, 30, true);
+                RemoteBg_Start();
+            } else if (st == RemoteBgState::Active) {
+                playToneI2S(650, 25, true);
+                RemoteBg_Pause();
+            } else {
+                playToneI2S(900, 25, true);
+                RemoteBg_Resume();
+            }
+            syncRemoteBgButton();
+        }
+    }, LV_EVENT_ALL, nullptr);
+    lbl_remote_bg = lv_label_create(btn_remote_bg);
+    lv_obj_set_width(lbl_remote_bg, 96);
+    lv_label_set_long_mode(lbl_remote_bg, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(lbl_remote_bg, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_align(lbl_remote_bg, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(lbl_remote_bg);
+    syncRemoteBgButton();
+
     btn_ptt = lv_btn_create(scr);
     lv_obj_set_size(btn_ptt, 180, 80); 
     lv_obj_align(btn_ptt, LV_ALIGN_BOTTOM_MID, -100, -20); 
@@ -572,6 +653,7 @@ lv_obj_t* ViewBaby::build() {
     // Bewusst nicht ViewBaby_SetStatus(): waehrend build() ist die Ansicht
     // noch nicht als aktueller Bildschirm eingetragen.
     syncModeControls();
+    syncRemoteBgButton();
     if (s_lastCamRemotePaused)                       setStatusLabel(tr(StrId::BabyCamPaused));
     else if (BabyMode_HasVideo(BabyService_GetMode())) setStatusLabel(tr(StrId::VidConnecting));
 
@@ -624,6 +706,7 @@ void ViewBaby::update() {
     // lbl_cam_bat_fs updaten wir gar nicht mehr, das macht dein VideoOverlay!
 
     syncModeControls();
+    syncRemoteBgButton();
 
     // Sicherheitsventil: Video wegen knappen Speichers pausiert. Einmal beim
     // Eintreten melden; das Fortsetzen meldet der Video-Task selbst

@@ -25,6 +25,7 @@
 
 #include "WifiConnect.h"
 #include "DisplayBrightness.h"
+#include "Tab5Keyboard.h"
 
 using namespace SettingsUi;
 
@@ -71,11 +72,26 @@ static void brightnessReleased(lv_event_t*) {
     DisplayBrightness_Save();
 }
 
-// Globale Gegenfarben der HA-Widgets (HaTheme). Wirkt beim naechsten Oeffnen
-// der HA-App.
+// Globale Gegenfarben, Kachelstil und Farbpalette der HA-Widgets (HaTheme).
 static void haAdaptChanged(lv_event_t* e) {
     playToneI2S(800, 60, true);
     HaTheme::setAutoAdapt(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+static void haStyleChanged(lv_event_t* e) {
+    playToneI2S(800, 60, true);
+    uint16_t sel = lv_dropdown_get_selected(lv_event_get_target(e));
+    if (sel < (uint16_t)HaThemeStyle::Count) {
+        HaTheme::setStyle((HaThemeStyle)sel);
+    }
+}
+
+static void haPaletteChanged(lv_event_t* e) {
+    playToneI2S(800, 60, true);
+    uint16_t sel = lv_dropdown_get_selected(lv_event_get_target(e));
+    if (sel < (uint16_t)HaColorPalette::Count) {
+        HaTheme::setPaletteId((HaColorPalette)sel);
+    }
 }
 
 void SettingsDisplay_Build(lv_obj_t* parent) {
@@ -101,6 +117,20 @@ void SettingsDisplay_Build(lv_obj_t* parent) {
     lv_label_set_text_fmt(s_brightVal, "%d %%", brightnessPercent);
 
     card = section(pg, tr(StrId::DispSecHa), tr(StrId::DispSecHaDesc));
+
+    String styleOpts = String(tr(StrId::HaStyleClassicTile)) + "\n" + tr(StrId::HaStyleSoftPill) + "\n"
+                     + tr(StrId::HaStyleVividJewel) + "\n" + tr(StrId::HaStyleNordicFlat) + "\n"
+                     + tr(StrId::HaStylePanelPro) + "\n" + tr(StrId::HaStyleWarmBento);
+    r = row(card, tr(StrId::DispHaStyle));
+    addDropdown(r, styleOpts.c_str(), (uint16_t)HaTheme::style(), haStyleChanged, 280);
+
+    String palOpts = String(tr(StrId::HaPalModern)) + "\n" + tr(StrId::HaPalCozyHome) + "\n"
+                   + tr(StrId::HaPalVibrant) + "\n" + tr(StrId::HaPalNordicSoft) + "\n"
+                   + tr(StrId::HaPalOcean) + "\n" + tr(StrId::HaPalSunset) + "\n"
+                   + tr(StrId::HaPalSignal) + "\n" + tr(StrId::HaPalGraphite);
+    r = row(card, tr(StrId::DispHaPalette));
+    addDropdown(r, palOpts.c_str(), (uint16_t)HaTheme::paletteId(), haPaletteChanged, 280);
+
     r = row(card, tr(StrId::DispHaAdapt));
     addSwitch(r, HaTheme::autoAdapt(), haAdaptChanged);
 }
@@ -112,8 +142,14 @@ static lv_obj_t* s_ipVal     = nullptr;
 static lv_obj_t* s_batVal    = nullptr;
 static lv_obj_t* s_heapVal   = nullptr;
 static lv_obj_t* s_upVal     = nullptr;
+static lv_obj_t* s_hwKbdChip = nullptr;
 static lv_obj_t* s_btnReboot = nullptr;
 static uint32_t  s_rebootArmedMs = 0;
+
+static void hwKbdHideChanged(lv_event_t* e) {
+    playToneI2S(800, 60, true);
+    Tab5Keyboard_SetHideOsk(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
 
 static void openPage(lv_event_t* e) {
     playToneI2S(800, 60, true);
@@ -170,12 +206,24 @@ void SettingsSystem_Build(lv_obj_t* parent) {
     r = row(card, tr(StrId::SysRebootRow), tr(StrId::SysRebootDesc));
     s_btnReboot = addButton(r.obj, tr(StrId::SysRebootBtn), Btn::Danger, rebootClicked);
 
+    card = section(pg, tr(StrId::SysSecHwKbd));
+    r = row(card, tr(StrId::SysHwKbdRow));
+    s_hwKbdChip = chip(r, "", Chip::Neutral);
+    r = row(card, tr(StrId::SysHwKbdHideOsk), tr(StrId::SysHwKbdHideOskDesc));
+    addSwitch(r, Tab5Keyboard_GetHideOsk(), hwKbdHideChanged);
+
     refreshSystem();
 }
 
 // Live-Werte ohne Drossel (Aufbau) bzw. gedrosselt (Hauptschleife).
 static void refreshSystem() {
     if (!s_ipVal) return;
+
+    if (s_hwKbdChip && lv_obj_is_valid(s_hwKbdChip)) {
+        const bool kConn = Tab5Keyboard_IsConnected();
+        setChip(s_hwKbdChip, tr(kConn ? StrId::SysHwKbdConnected : StrId::SysHwKbdMissing),
+                kConn ? Chip::Ok : Chip::Neutral);
+    }
 
     char buf[48];
     const String ip = ipText();

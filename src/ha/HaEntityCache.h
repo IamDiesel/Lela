@@ -120,6 +120,16 @@ public:
     static float GetMax(String entity_id);
     static float GetStep(String entity_id);
 
+    // Generische Attribut-Getter fuer erweiterte Domains
+    static String GetDeviceClass(String entity_id);
+    static uint32_t GetSupportedFeatures(String entity_id);
+    static String GetAttrString(String entity_id, const char* attr, const String& fallback = "");
+    static float GetAttrFloat(String entity_id, const char* attr, float fallback = NAN);
+    static int GetAttrInt(String entity_id, const char* attr, int fallback = -1);
+    static bool GetAttrBool(String entity_id, const char* attr, bool fallback = false);
+    static std::vector<String> GetAttrStringList(String entity_id, const char* attr);
+    static String GetWeatherForecastJson(String entity_id);
+
     static uint32_t GetCacheVersion();
     // Aenderungszaehler einer Entitaet (0 = unbekannt). Aendert sich bei jeder
     // Aenderung genau dieser Entitaet (Zustand oder Attribut).

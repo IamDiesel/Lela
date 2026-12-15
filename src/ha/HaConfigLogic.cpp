@@ -189,6 +189,16 @@ static void deserializeWidget(JsonObject wObj, HAWidgetDef& wDef) {
     wDef.map_lat = wObj["map_lat"] | 0.0;
     wDef.map_lon = wObj["map_lon"] | 0.0;
 
+    wDef.sensor_look   = wObj["sensor_look"] | 0;
+    wDef.pin_code      = wObj["pin"] | "";
+    wDef.markdown_text = wObj["md_text"] | "";
+    wDef.history_hours = wObj["hist_h"] | 24;
+    if (wObj["extra_ents"].is<JsonArray>()) {
+        for (JsonVariant e : wObj["extra_ents"].as<JsonArray>()) {
+            wDef.extra_entities.push_back(e.as<String>());
+        }
+    }
+
     wDef.conditions_type = wObj["conditions_type"] | "AND";
     if (wObj["conditions"].is<JsonArray>()) {
         for (JsonObject j_c : wObj["conditions"].as<JsonArray>()) {
@@ -265,6 +275,15 @@ static void serializeWidget(JsonObject wObj, const HAWidgetDef& w) {
             wObj["map_lat"] = w.map_lat;
             wObj["map_lon"] = w.map_lon;
         }
+    }
+
+    if (w.sensor_look != 0) wObj["sensor_look"] = w.sensor_look;
+    if (w.pin_code.length() > 0) wObj["pin"] = w.pin_code;
+    if (w.markdown_text.length() > 0) wObj["md_text"] = w.markdown_text;
+    if (w.history_hours != 24) wObj["hist_h"] = w.history_hours;
+    if (!w.extra_entities.empty()) {
+        JsonArray j_extra = wObj["extra_ents"].to<JsonArray>();
+        for (const auto& id : w.extra_entities) j_extra.add(id);
     }
 
     if (w.conditions.size() > 0) {

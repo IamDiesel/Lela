@@ -72,3 +72,18 @@ void AudioHw_DuckStream(uint32_t durationMs);
 // false, solange der Lautsprecher abgeschaltet ist (Halbduplex waehrend PTT)
 // oder gerade umkonfiguriert wird. Toene sind dann zu unterdruecken.
 bool AudioHw_SpeakerUsable();
+
+// ------------------------------------------------------------------------------
+// Musik-Senke (WLAN-Lautsprecher / Slimproto) mit Vorrang fuer Babyphone/PTT
+// ------------------------------------------------------------------------------
+bool   AudioStreamLogic_MusicStart(uint32_t sampleRate);
+void   AudioStreamLogic_MusicStop();
+void   AudioStreamLogic_MusicFlush();
+void   AudioStreamLogic_MusicSetPaused(bool paused);
+void   AudioStreamLogic_MusicMarkEof();
+size_t AudioStreamLogic_MusicWrite(const int16_t* mono, size_t samples);
+void   AudioStreamLogic_MusicSetGain(uint8_t gain0to255);
+bool   AudioStreamLogic_IsMusicActive();
+bool   AudioStreamLogic_IsMusicPreempted();
+size_t AudioStreamLogic_MusicBufferUsed();
+size_t AudioStreamLogic_MusicBufferSize();

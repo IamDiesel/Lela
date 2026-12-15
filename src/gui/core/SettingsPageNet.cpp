@@ -14,6 +14,7 @@
 #include "WifiQr.h"
 #include "QrScanner.h"
 #include "ViewCameraPreview.h"
+#include "SlimprotoClient.h"
 #include <Preferences.h>
 #include <WiFi.h>
 #include <vector>
@@ -31,8 +32,11 @@ static void openPage(lv_event_t* e) {
 // ==============================================================================
 // Bereich "Verbindungen"
 // ==============================================================================
-static lv_obj_t* s_wifiChip = nullptr;
-static lv_obj_t* s_mqttChip = nullptr;
+static lv_obj_t* s_wifiChip   = nullptr;
+static lv_obj_t* s_mqttChip   = nullptr;
+static lv_obj_t* s_webEdSwitch = nullptr;
+static Row       s_webEdRow;
+static lv_obj_t* s_spkVal     = nullptr;
 
 static void netSwitchChanged(lv_event_t* e) {
     playToneI2S(800, 60, true);
@@ -41,6 +45,13 @@ static void netSwitchChanged(lv_event_t* e) {
     if (strcmp(key, "wifiEn") == 0) wifiEnabled = on;   // SystemLogic schaltet das WLAN
     else                            mqttEnabled = on;
     Preferences p; p.begin("catmat", false); p.putBool(key, on); p.end();
+    refreshNet();
+}
+
+static void webEditorChanged(lv_event_t* e) {
+    playToneI2S(800, 60, true);
+    const bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+    WebSetupLogic_SetEditorEnabled(on);
     refreshNet();
 }
 
@@ -59,15 +70,47 @@ void SettingsNet_Build(lv_obj_t* parent) {
     addSwitch(r, mqttEnabled, netSwitchChanged, (void*)"mqttEn");
 
     card = section(pg, tr(StrId::NetSecSetup), tr(StrId::NetSecSetupDesc));
+    s_webEdRow = row(card, tr(StrId::NetWebEditor), tr(StrId::NetWebEditorOffDesc));
+    s_webEdSwitch = addSwitch(s_webEdRow, WebSetupLogic_IsEditorEnabled(), webEditorChanged);
     linkRow(card, tr(StrId::NetWebSetup), tr(StrId::NetWebSetupDesc), tr(StrId::Open),
             openPage, (void*)(uintptr_t)SettingsPage::WebSetup);
+    linkRow(card, tr(StrId::NetSpeaker), tr(StrId::NetSpeakerSub), "",
+            openPage, (void*)(uintptr_t)SettingsPage::Speaker, &s_spkVal);
 
     refreshNet();
 }
 
 // Live-Werte ohne Drossel (Aufbau) bzw. gedrosselt (Hauptschleife).
 static void refreshNet() {
+    const bool edOn = WebSetupLogic_IsEditorEnabled();
+    if (s_webEdSwitch && lv_obj_is_valid(s_webEdSwitch)) {
+        const bool checked = lv_obj_has_state(s_webEdSwitch, LV_STATE_CHECKED);
+        if (edOn != checked) {
+            if (edOn) lv_obj_add_state(s_webEdSwitch, LV_STATE_CHECKED);
+            else      lv_obj_clear_state(s_webEdSwitch, LV_STATE_CHECKED);
+        }
+    }
+    if (s_webEdRow.desc) {
+        if (edOn && WiFi.status() == WL_CONNECTED) {
+            char ubuf[96];
+            snprintf(ubuf, sizeof(ubuf), tr(StrId::NetWebEditorDescFmt), WiFi.localIP().toString().c_str());
+            setDesc(s_webEdRow, ubuf);
+        } else {
+            setDesc(s_webEdRow, tr(StrId::NetWebEditorOffDesc));
+        }
+    }
     if (!s_wifiChip || !s_mqttChip) return;
+
+    if (s_spkVal && lv_obj_is_valid(s_spkVal)) {
+        const SlimState st = Slimproto_GetState();
+        const char* txt = tr(StrId::Off);
+        if (st == SlimState::Playing)        txt = tr(StrId::NetSpeakerPlaying);
+        else if (st == SlimState::Preempted) txt = tr(StrId::NetSpeakerPreempted);
+        else if (st == SlimState::Paused)    txt = tr(StrId::NetSpeakerPaused);
+        else if (st == SlimState::Connected) txt = tr(StrId::Connected);
+        else if (st == SlimState::Searching) txt = tr(StrId::NetSpeakerSearching);
+        lv_label_set_text(s_spkVal, txt);
+    }
 
     char buf[64];
     if (!wifiEnabled) {
@@ -518,4 +561,94 @@ void SettingsWebSetup_Build(lv_obj_t* parent) {
     if (WiFi.status() != WL_CONNECTED) lv_obj_add_state(b, LV_STATE_DISABLED);
     r = row(card, tr(StrId::WebSetupAp), tr(StrId::WebSetupApDesc));
     addButton(r.obj, tr(StrId::WebSetupShowQr), Btn::Tonal, startAp);
+}
+
+// ==============================================================================
+// Unterseite "WLAN-Lautsprecher" (Slimproto / Music Assistant)
+// ==============================================================================
+static lv_obj_t* s_spkChip   = nullptr;
+static lv_obj_t* s_spkSw     = nullptr;
+static lv_obj_t* s_taSpkName = nullptr;
+static lv_obj_t* s_taSpkHost = nullptr;
+
+static void refreshSpeaker(bool force);
+
+static void speakerSwitchChanged(lv_event_t* e) {
+    playToneI2S(800, 60, true);
+    Slimproto_SetEnabled(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+    refreshSpeaker(true);
+}
+
+static void speakerSaveClicked(lv_event_t*) {
+    playToneI2S(800, 100, true);
+    if (s_taSpkName && lv_obj_is_valid(s_taSpkName)) {
+        Slimproto_SetPlayerName(String(lv_textarea_get_text(s_taSpkName)));
+    }
+    if (s_taSpkHost && lv_obj_is_valid(s_taSpkHost)) {
+        Slimproto_SetServerIp(String(lv_textarea_get_text(s_taSpkHost)));
+    }
+    Settings_Back();
+}
+
+void SettingsSpeaker_Build(lv_obj_t* parent) {
+    lv_obj_t* pg = page(parent);
+    header(pg, tr(StrId::NetSpeaker), tr(StrId::NetSpeakerSub), tr(StrId::NavNet), Settings_BackCb);
+
+    lv_obj_t* card = section(pg, tr(StrId::NetSpeakerEnable), tr(StrId::NetSpeakerApplyDesc));
+    Row r = row(card, tr(StrId::NetSpeakerEnable), tr(StrId::NetSpeakerEnableDesc));
+    s_spkSw = addSwitch(r, Slimproto_IsEnabled(), speakerSwitchChanged);
+    setTransient(s_spkSw);
+
+    r = row(card, tr(StrId::NetSpeakerStatus));
+    s_spkChip = chip(r, "", Chip::Neutral);
+
+    r = row(card, tr(StrId::NetSpeakerName));
+    s_taSpkName = addTextarea(r, Slimproto_GetPlayerName().c_str(), "Lela Tab5", 320);
+
+    r = row(card, tr(StrId::NetSpeakerServer));
+    s_taSpkHost = addTextarea(r, Slimproto_GetServerIp().c_str(), "Auto (UDP 3483)", 320);
+
+    lv_obj_t* bar = actions(pg);
+    addButton(bar, tr(StrId::Cancel), Btn::Tonal, Settings_DiscardCb);
+    addButton(bar, tr(StrId::Apply), Btn::Primary, speakerSaveClicked);
+
+    refreshSpeaker(true);
+}
+
+static void refreshSpeaker(bool force) {
+    if (!s_spkChip || !lv_obj_is_valid(s_spkChip)) return;
+    static uint32_t last = 0;
+    const uint32_t now = millis();
+    if (!force && last != 0 && now - last < 500) return;
+    last = now;
+
+    const SlimState st = Slimproto_GetState();
+    switch (st) {
+        case SlimState::Off:
+            setChip(s_spkChip, tr(StrId::Off), Chip::Neutral);
+            break;
+        case SlimState::Searching:
+            setChip(s_spkChip, tr(StrId::NetSpeakerSearching), Chip::Warn);
+            break;
+        case SlimState::Connected: {
+            const String srv = Slimproto_GetConnectedServer();
+            String txt = tr(StrId::Connected);
+            if (srv.length() > 0) txt += " (" + srv + ")";
+            setChip(s_spkChip, txt.c_str(), Chip::Ok);
+            break;
+        }
+        case SlimState::Playing:
+            setChip(s_spkChip, tr(StrId::NetSpeakerPlaying), Chip::Ok);
+            break;
+        case SlimState::Paused:
+            setChip(s_spkChip, tr(StrId::NetSpeakerPaused), Chip::Neutral);
+            break;
+        case SlimState::Preempted:
+            setChip(s_spkChip, tr(StrId::NetSpeakerPreempted), Chip::Warn);
+            break;
+    }
+}
+
+void SettingsSpeaker_Update() {
+    refreshSpeaker(false);
 }

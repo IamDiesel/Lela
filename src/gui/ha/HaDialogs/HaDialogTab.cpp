@@ -7,6 +7,7 @@
 #include "HaWebsocketLogic.h"
 #include "SharedData.h"
 #include "UIHelper.h"
+#include "Tab5Keyboard.h"
 
 lv_obj_t* HaDialogTab::kb_overlay = nullptr;
 lv_obj_t* HaDialogTab::ta_new_tab = nullptr;
@@ -27,6 +28,7 @@ void HaDialogTab::createOverlay(const char* placeholder_or_text, bool is_placeho
     lv_obj_set_size(ta_new_tab, 600, 80);
     lv_obj_align(ta_new_tab, LV_ALIGN_TOP_MID, 0, 100);
     lv_obj_set_style_text_font(ta_new_tab, &lv_font_montserrat_36, 0);
+    lv_textarea_set_one_line(ta_new_tab, true);
     
     if (is_placeholder) {
         lv_textarea_set_placeholder_text(ta_new_tab, placeholder_or_text);
@@ -39,6 +41,12 @@ void HaDialogTab::createOverlay(const char* placeholder_or_text, bool is_placeho
     lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_keyboard_set_textarea(kb, ta_new_tab);
     lv_obj_add_state(ta_new_tab, LV_STATE_FOCUSED);
+    Tab5Keyboard_SetFocusedTextarea(ta_new_tab);
+    if (Tab5Keyboard_ShouldHideOsk()) lv_obj_add_flag(kb, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_add_event_cb(kb_overlay, [](lv_event_t*) { Tab5Keyboard_SetFocusedTextarea(nullptr); }, LV_EVENT_DELETE, NULL);
+    lv_obj_add_event_cb(ta_new_tab, kb_event_cb, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(ta_new_tab, kb_event_cb, LV_EVENT_CANCEL, NULL);
 
     lv_obj_add_event_cb(kb, [](lv_event_t* e){
         lv_event_code_t code = lv_event_get_code(e);

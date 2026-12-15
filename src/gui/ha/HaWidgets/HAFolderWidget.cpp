@@ -12,7 +12,7 @@ HAFolderWidget::HAFolderWidget(lv_obj_t* parent, int tab_idx, String type, Strin
     lv_obj_set_style_bg_opa(container, 0, 0);
     lv_obj_set_style_border_width(container, 0, 0);
     
-    lv_obj_add_flag(icon_label, LV_OBJ_FLAG_HIDDEN);
+    setIconVisible(false);
     lv_obj_add_flag(name_label, LV_OBJ_FLAG_HIDDEN);
     
     placeholder_lbl = lv_label_create(container);

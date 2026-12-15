@@ -8,20 +8,39 @@
 #include "HaDialogAdd.h"
 #include "HaConfigLogic.h"
 #include "HaWebsocketLogic.h"
+#include "WebSetupLogic.h"
 #include "SharedData.h"
+#include <WiFi.h>
 
 lv_obj_t* HaEditToolbar::btn_import = nullptr;
 lv_obj_t* HaEditToolbar::btn_delete_tab = nullptr; 
 lv_obj_t* HaEditToolbar::btn_rename_tab = nullptr; 
 lv_obj_t* HaEditToolbar::btn_add_widget = nullptr; 
+lv_obj_t* HaEditToolbar::btn_web_editor = nullptr;
 lv_obj_t* HaEditToolbar::btn_tab_left = nullptr;
 lv_obj_t* HaEditToolbar::btn_tab_right = nullptr;
+
+void HaEditToolbar::updateWebEditorBtn() {
+    if (!btn_web_editor || !lv_obj_is_valid(btn_web_editor)) return;
+    lv_obj_t* lbl = lv_obj_get_child(btn_web_editor, 0);
+    const bool active = WebSetupLogic_IsEditorEnabled() && (WiFi.status() == WL_CONNECTED);
+    lv_obj_set_style_bg_color(btn_web_editor, lv_color_hex(active ? 0x27AE60 : 0x2980B9), 0);
+    if (lbl) {
+        if (active) {
+            const String txt = String(LV_SYMBOL_WIFI " ") + WiFi.localIP().toString() + " (Aus)";
+            lv_label_set_text(lbl, txt.c_str());
+        } else {
+            lv_label_set_text(lbl, LV_SYMBOL_WIFI " Web-Editor");
+        }
+    }
+}
 
 void HaEditToolbar::resetState() {
     btn_import = nullptr;
     btn_delete_tab = nullptr; 
     btn_rename_tab = nullptr; 
     btn_add_widget = nullptr; 
+    btn_web_editor = nullptr;
     btn_tab_left = nullptr;
     btn_tab_right = nullptr;
 }
@@ -150,6 +169,24 @@ void HaEditToolbar::show() {
     lv_obj_t* lbl_addw = lv_label_create(btn_add_widget); 
     lv_label_set_text(lbl_addw, (String(LV_SYMBOL_PLUS " ") + tr(StrId::HaAddWidgetBtn)).c_str()); 
     lv_obj_center(lbl_addw);
+
+    btn_web_editor = lv_btn_create(ViewHomeAssistant::screen);
+    lv_obj_set_size(btn_web_editor, 270, 50);
+    lv_obj_align(btn_web_editor, LV_ALIGN_BOTTOM_LEFT, 285, -30);
+    lv_obj_t* lbl_webed = lv_label_create(btn_web_editor);
+    lv_obj_center(lbl_webed);
+    updateWebEditorBtn();
+
+    lv_obj_add_event_cb(btn_web_editor, [](lv_event_t* e) {
+        const bool next = !WebSetupLogic_IsEditorEnabled();
+        if (next && WiFi.status() != WL_CONNECTED) {
+            playToneI2S(300, 150, true);
+            return;
+        }
+        WebSetupLogic_SetEditorEnabled(next);
+        playToneI2S(800, 80, true);
+        updateWebEditorBtn();
+    }, LV_EVENT_CLICKED, NULL);
 }
 
 void HaEditToolbar::hide() {
@@ -165,6 +202,7 @@ void HaEditToolbar::hide() {
     if (btn_delete_tab) { lv_obj_del_async(btn_delete_tab); btn_delete_tab = nullptr; }
     if (btn_rename_tab) { lv_obj_del_async(btn_rename_tab); btn_rename_tab = nullptr; }
     if (btn_add_widget) { lv_obj_del_async(btn_add_widget); btn_add_widget = nullptr; }
+    if (btn_web_editor) { lv_obj_del_async(btn_web_editor); btn_web_editor = nullptr; }
     
     if (ViewHomeAssistant::trash_btn) { 
         lv_obj_del_async(ViewHomeAssistant::trash_btn); 

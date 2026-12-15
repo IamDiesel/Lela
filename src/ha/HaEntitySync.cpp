@@ -30,7 +30,7 @@ static const uint32_t RESYNC_DEBOUNCE_MS = 300;
 // Attribute, die die Oberflaeche auswertet (HaEntityCache::ProcessEntity).
 // Alles andere wird schon beim Parsen verworfen.
 static const char* const ATTRIBUTE_WHITELIST[] = {
-    "friendly_name", "icon", "unit_of_measurement",
+    "friendly_name", "icon", "unit_of_measurement", "device_class", "supported_features",
     "battery_level", "fan_speed", "fan_speed_list",
     "options", "min", "max", "step",
     "brightness", "color_temp", "color_temp_kelvin", "supported_color_modes",
@@ -39,7 +39,24 @@ static const char* const ATTRIBUTE_WHITELIST[] = {
     "current_position",
     "current_temperature", "temperature", "hvac_modes",
     "min_temp", "max_temp", "target_temp_step",
-    "latitude", "longitude", "gps_accuracy", "radius",   // Karte (Tracker, Zonen)
+    "latitude", "longitude", "gps_accuracy", "radius",
+    // Fan / Humidifier / WaterHeater / Siren / Remote / Update
+    "percentage", "oscillating", "direction", "preset_mode", "preset_modes",
+    "humidity", "current_humidity", "min_humidity", "max_humidity", "mode", "available_modes",
+    "operation_mode", "operation_list", "away_mode",
+    "available_tones",
+    "current_activity", "activity_list",
+    "installed_version", "latest_version", "in_progress", "release_summary", "title",
+    // Lock / Alarm / Timer / DateTime
+    "code_format", "code_arm_required",
+    "duration", "remaining", "finishes_at",
+    "has_date", "has_time", "year", "month", "day", "hour", "minute", "second",
+    // Weather & Calendar
+    "temperature_unit", "pressure", "pressure_unit",
+    "wind_speed", "wind_speed_unit", "wind_bearing",
+    "visibility", "visibility_unit", "uv_index", "dew_point", "ozone", "apparent_temperature",
+    "forecast",
+    "message", "start_time", "end_time", "location", "description"
 };
 
 // ------------------------------------------------------------------------------

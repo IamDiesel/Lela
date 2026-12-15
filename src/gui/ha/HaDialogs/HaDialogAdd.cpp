@@ -12,6 +12,7 @@
 #include "HAFolderWidget.h" 
 #include "HaWidgetFactory.h" 
 #include "HaDialogFolder.h" 
+#include "Tab5Keyboard.h"
 #include <lvgl.h>
 
 static lv_obj_t* add_widget_overlay = nullptr;
@@ -120,8 +121,8 @@ static void updateAddWidgetPreview() {
         return;
     }
     
-    if (e_type == "folder") {
-        lv_label_set_text(lbl_preview, tr(StrId::HaEmptyFolderStatus));
+    if (e_type == "folder" || e_type == "markdown" || e_type == "power_flow" || e_type == "energy" || e_type == "remote_pad") {
+        lv_label_set_text(lbl_preview, e_type == "folder" ? tr(StrId::HaEmptyFolderStatus) : e_type.c_str());
         lv_obj_set_style_text_color(lbl_preview, lv_color_hex(HaTheme::themed(0x3498DB)), 0);
         return;
     }
@@ -176,17 +177,20 @@ void HaDialogAdd::showAddWidgetDialog(HAFolderWidget* folder) {
     lv_obj_align(lbl, LV_ALIGN_TOP_MID, 0, 10);
 
     dd_widget_type = lv_dropdown_create(panel);
-    lv_dropdown_set_options(dd_widget_type, 
+    lv_dropdown_set_options(dd_widget_type,
         "light\nswitch\ninput_boolean\n"
         "media_player\nvacuum\n"
         "select\ninput_select\n"
         "number\ninput_number\n"
         "text\ninput_text\n"
-        "cover\nclimate\nfan\n"
+        "cover\nclimate\nfan\nhumidifier\nwater_heater\nvalve\nlawn_mower\nsiren\nremote\nupdate\n"
+        "lock\nalarm_control_panel\ntimer\ndate\ntime\ndatetime\ninput_datetime\ntodo\n"
         "input_button\nbutton\nscene\nscript\nautomation\n"
-"sensor\nbinary_sensor\nweather\nperson\ndevice_tracker\n"
+        "sensor\nbinary_sensor\nweather\ncalendar\nperson\ndevice_tracker\n"
+        "markdown\nhistory_graph\npower_flow\nenergy\n"
         "map\n"
-        "folder" 
+        "remote_pad\n"
+        "folder"
     );
     lv_obj_set_width(dd_widget_type, 600);
     lv_obj_set_style_text_font(dd_widget_type, &lv_font_montserrat_24, 0);
@@ -194,6 +198,7 @@ void HaDialogAdd::showAddWidgetDialog(HAFolderWidget* folder) {
 
     ta_widget_entity = lv_textarea_create(panel);
     lv_obj_set_size(ta_widget_entity, 600, 80);
+    lv_textarea_set_one_line(ta_widget_entity, true);
     lv_textarea_set_placeholder_text(ta_widget_entity, tr(StrId::HaWidgetNamePh));
     lv_obj_set_style_text_font(ta_widget_entity, &lv_font_montserrat_24, 0);
     lv_obj_align(ta_widget_entity, LV_ALIGN_TOP_MID, 0, 140);
@@ -245,11 +250,22 @@ void HaDialogAdd::showAddWidgetDialog(HAFolderWidget* folder) {
     lv_keyboard_set_textarea(kb, ta_widget_entity);
     lv_obj_add_flag(kb, LV_OBJ_FLAG_HIDDEN); 
 
+    lv_obj_add_event_cb(add_widget_overlay, [](lv_event_t*) { Tab5Keyboard_SetFocusedTextarea(nullptr); }, LV_EVENT_DELETE, NULL);
+
     lv_obj_add_event_cb(ta_widget_entity, [](lv_event_t* e){
         lv_event_code_t code = lv_event_get_code(e);
         lv_obj_t* keyboard = (lv_obj_t*)lv_event_get_user_data(e);
-        if(code == LV_EVENT_FOCUSED) lv_obj_clear_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
-        if(code == LV_EVENT_DEFOCUSED) lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
+        if(code == LV_EVENT_FOCUSED) {
+            Tab5Keyboard_SetFocusedTextarea(ta_widget_entity);
+            if (!Tab5Keyboard_ShouldHideOsk()) lv_obj_clear_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
+        }
+        if(code == LV_EVENT_DEFOCUSED) {
+            Tab5Keyboard_SetFocusedTextarea(nullptr);
+            lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
+        }
+        if(code == LV_EVENT_READY || code == LV_EVENT_CANCEL) {
+            if (keyboard && lv_obj_is_valid(keyboard)) lv_event_send(keyboard, code, NULL);
+        }
         
         if(code == LV_EVENT_VALUE_CHANGED) {
             updateAddWidgetPreview();
@@ -292,36 +308,80 @@ void HaDialogAdd::showAddWidgetDialog(HAFolderWidget* folder) {
             String cached_icon = HaWebsocketLogic_GetEntityIcon(e_id); 
             
             String w_type = "light";
-            if (e_type == "sensor" || e_type == "binary_sensor" || e_type == "weather" || e_type == "person" || e_type == "device_tracker") w_type = "sensor";
+            if (e_type == "binary_sensor") w_type = "binary_sensor";
+            else if (e_type == "weather") w_type = "weather";
+            else if (e_type == "sensor" || e_type == "person" || e_type == "device_tracker") w_type = "sensor";
             else if (e_type == "button" || e_type == "input_button" || e_type == "script" || e_type == "scene" || e_type == "automation") w_type = "action";
             else if (e_type == "media_player") w_type = "media_player";
             else if (e_type == "vacuum") w_type = "vacuum";
             else if (e_type == "cover") w_type = "cover";
             else if (e_type == "climate") w_type = "climate";
+            else if (e_type == "fan") w_type = "fan";
+            else if (e_type == "humidifier") w_type = "humidifier";
+            else if (e_type == "water_heater") w_type = "water_heater";
+            else if (e_type == "valve") w_type = "valve";
+            else if (e_type == "lawn_mower") w_type = "lawn_mower";
+            else if (e_type == "siren") w_type = "siren";
+            else if (e_type == "remote") w_type = "remote";
+            else if (e_type == "update") w_type = "update";
+            else if (e_type == "lock") w_type = "lock";
+            else if (e_type == "alarm_control_panel") w_type = "alarm_control_panel";
+            else if (e_type == "timer") w_type = "timer";
+            else if (e_type == "date" || e_type == "time" || e_type == "datetime" || e_type == "input_datetime") w_type = "date";
+            else if (e_type == "todo") w_type = "todo";
+            else if (e_type == "calendar") w_type = "calendar";
+            else if (e_type == "markdown") w_type = "markdown";
+            else if (e_type == "history_graph") w_type = "history_graph";
+            else if (e_type == "power_flow") w_type = "power_flow";
+            else if (e_type == "energy") w_type = "energy";
             else if (e_type == "select" || e_type == "input_select") w_type = "select";
             else if (e_type == "number" || e_type == "input_number") w_type = "number";
             else if (e_type == "text" || e_type == "input_text") w_type = "text";
-            else if (e_type == "folder") w_type = "folder"; 
+            else if (e_type == "remote_pad") w_type = "remote_pad";
+            else if (e_type == "folder") w_type = "folder";
             const HaWidgetKind kind = HaWidgetKindFromString(w_type);
-            
-            if (input_txt.length() > 0 || kind == HaWidgetKind::Folder) {
+
+            const bool entityOptional = (kind == HaWidgetKind::Folder || kind == HaWidgetKind::Markdown ||
+                                         kind == HaWidgetKind::PowerFlow || kind == HaWidgetKind::Energy ||
+                                         kind == HaWidgetKind::HistoryGraph || kind == HaWidgetKind::RemotePad);
+            if (input_txt.length() > 0 || entityOptional) {
                 uint16_t act_tab = lv_tabview_get_tab_act(ViewHomeAssistant::tabview);
                 if(act_tab >= HaConfigLogic::dashboards.size()) act_tab = 0;
                 ViewHomeAssistant::currentActiveTab = act_tab;
 
                 HAWidgetDef def;
-                def.entity_id = e_id;
+                def.entity_id = (kind == HaWidgetKind::Markdown || kind == HaWidgetKind::PowerFlow || kind == HaWidgetKind::Energy)
+                                && input_txt.length() == 0 ? String("") : e_id;
+                if (kind == HaWidgetKind::RemotePad) def.entity_id = input_txt.length() > 0 ? input_txt : String("0");
                 def.type = w_type;
                 def.x = 20; def.y = 20; def.w = 160; def.h = 105;
-                def.name = friendly_name; 
+                def.name = friendly_name;
                 if (kind == HaWidgetKind::Folder && def.name == "") def.name = tr(StrId::HaNewFolderName);
-                def.mdi_icon = cached_icon; 
+                else if (kind == HaWidgetKind::PowerFlow && def.name == "") def.name = tr(StrId::HaPowerFlowTitle);
+                else if (kind == HaWidgetKind::Energy && def.name == "") def.name = tr(StrId::HaEnergySolar);
+                else if (kind == HaWidgetKind::Markdown && def.name == "") def.name = "Markdown";
+                else if (kind == HaWidgetKind::RemotePad && def.name == "") def.name = "Fernbedienung";
+                def.mdi_icon = cached_icon;
                 def.color_on = "";
                 def.color_off = "";
 
                 if (kind == HaWidgetKind::Cover || kind == HaWidgetKind::Vacuum || kind == HaWidgetKind::Climate ||
-                    kind == HaWidgetKind::Text || kind == HaWidgetKind::Folder) {
-                    def.w = 340; 
+                    kind == HaWidgetKind::Text || kind == HaWidgetKind::Folder || kind == HaWidgetKind::WaterHeater ||
+                    kind == HaWidgetKind::Valve || kind == HaWidgetKind::LawnMower || kind == HaWidgetKind::Timer ||
+                    kind == HaWidgetKind::Humidifier || kind == HaWidgetKind::Alarm) {
+                    def.w = 340;
+                    def.h = 115;
+                } else if (kind == HaWidgetKind::Weather || kind == HaWidgetKind::Todo || kind == HaWidgetKind::Calendar ||
+                           kind == HaWidgetKind::HistoryGraph || kind == HaWidgetKind::PowerFlow || kind == HaWidgetKind::Energy) {
+                    def.w = 340;
+                    def.h = 230;
+                } else if (kind == HaWidgetKind::Markdown) {
+                    def.w = 340;
+                    def.h = 160;
+                    def.markdown_text = input_txt.length() > 0 ? input_txt : String("# Info\n- Bereit");
+                } else if (kind == HaWidgetKind::RemotePad) {
+                    def.w = 340;
+                    def.h = 210;
                 }
                 
                 if (kind == HaWidgetKind::Vacuum) {

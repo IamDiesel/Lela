@@ -45,6 +45,8 @@ public:
     // Teilstring-Suche in ID und Name, ohne Gross-/Kleinschreibung.
     // onlyWithLocation: nur Entitaeten mit Koordinaten (Kartenwidget).
     static std::vector<String> Search(const String& query, size_t maxResults, bool onlyWithLocation = false);
+    // Kompakter JSON-Export [{"i":...,"n":...,"ic":...},...] fuer den Web-Konfigurator (PSRAM).
+    static String ExportJson(const String& query, size_t maxResults = 60);
 
     static bool   Contains(const String& entityId);
     static String GetName(const String& entityId);

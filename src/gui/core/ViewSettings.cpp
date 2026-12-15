@@ -78,7 +78,8 @@ static SettingsPage areaOf(SettingsPage p) {
         case SettingsPage::Wifi:
         case SettingsPage::WifiEdit:
         case SettingsPage::WifiNew:
-        case SettingsPage::WebSetup:     return SettingsPage::Net;
+        case SettingsPage::WebSetup:
+        case SettingsPage::Speaker:      return SettingsPage::Net;
         case SettingsPage::BleScanMat:
         case SettingsPage::BleScanKippy: return SettingsPage::Cat;
         case SettingsPage::Diag:
@@ -116,6 +117,7 @@ static void buildPage(SettingsPage p) {
         case SettingsPage::WifiEdit:     SettingsWifiEdit_Build(s_content);       break;
         case SettingsPage::WifiNew:      SettingsWifiNew_Build(s_content);        break;
         case SettingsPage::WebSetup:     SettingsWebSetup_Build(s_content);       break;
+        case SettingsPage::Speaker:      SettingsSpeaker_Build(s_content);        break;
         case SettingsPage::BleScanMat:   SettingsBleScan_Build(s_content, false); break;
         case SettingsPage::BleScanKippy: SettingsBleScan_Build(s_content, true);  break;
         case SettingsPage::Diag:         SettingsDiag_Build(s_content);           break;
@@ -132,6 +134,7 @@ static void updatePage(SettingsPage p) {
         case SettingsPage::Camera:       SettingsCamera_Update();     break;
         case SettingsPage::WifiNew:      SettingsWifiNew_Update();    break;
         case SettingsPage::WebSetup:     SettingsWebSetup_Update();   break;
+        case SettingsPage::Speaker:      SettingsSpeaker_Update();    break;
         case SettingsPage::BleScanMat:
         case SettingsPage::BleScanKippy: SettingsBleScan_Update();    break;
         case SettingsPage::Diag:         SettingsDiag_Update();       break;

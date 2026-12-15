@@ -1,44 +1,82 @@
 #pragma once
 // ==============================================================================
-// HaTheme - Farben der HA-App im Farbschema (dunkel / hell)
+// HaTheme - 3-Ebenen-Farb- und Designsystem der HA-App (dunkel / hell)
 // ==============================================================================
-// Baut auf UiTheme auf und ergaenzt, was nur die HA-App braucht:
-//
-//  1. Kacheln: Grundflaeche, "an" und "aus". Im hellen Schema wird eine
-//     eingeschaltete Kachel leicht in der Widget-Farbe getoent (12 %), eine
-//     ausgeschaltete ist neutral grau. Im dunklen Schema hebt sich "an" als
-//     hellere Flaeche ab (wie bisher).
-//
-//  2. Zustandsfarben (Symbol an/aus, Diagrammlinie, Klima heizen/kuehlen ...)
-//     werden immer als DUNKEL-WERT angegeben - so sind sie gespeichert
-//     (`color_on`/`color_off` im Widget-JSON) und so stehen die Standardwerte
-//     im Code. Fuer das helle Schema liefert themed()/user() die GEGENFARBE:
-//       - Palette und Standardfarben: feste Paare (Kontrast >= 3:1 auf Weiss
-//         und auf der getoenten Kachel, siehe Tabelle in HaTheme.cpp).
-//       - jede andere Farbe: berechnet (gleicher Farbton, abgedunkelt bis der
-//         Kontrast reicht; Grautoene werden gespiegelt).
-//
-//  3. Abschalten der Gegenfarbe fuer NUTZERFARBEN: global (Einstellungen ->
-//     Anzeige, NVS "haAutoCol") und je Widget (Bearbeiten -> Anzeige). Dann
-//     gilt die gewaehlte Farbe unveraendert in beiden Schemata. Standardfarben
-//     (keine Nutzerwahl) passen sich immer an.
-//
-// Wie UiTheme gelten die Farben beim AUFBAU. Die HA-Ansicht uebernimmt ein
-// neues Schema beim naechsten Oeffnen (siehe GuiManager::reloadCurrentScreen).
-// Bewusst fest in beiden Schemata: Stopp-/Loeschen-Rot, Kartenkacheln (OSM).
+// Ebene 1: Theme-Stil (ClassicTile, SoftPill, VividJewel, NordicFlat, PanelPro,
+//          WarmBento) - Form, Radius, Rahmen, Icon-Disc, Aktiv-Tint, Buttons.
+// Ebene 2: Standard-Farbpalette (8 Paletten x 7 Rollen) fuer alle Widget-Typen.
+// Ebene 3: Individuelle Widget-Farben (`color_on` / `color_off`) uebersteuern
+//          bei Bedarf nur das jeweilige Widget (inkl. color_adapt).
 // ==============================================================================
 
 #include <lvgl.h>
 #include <stddef.h>
 #include <stdint.h>
 
+enum class HaThemeStyle : uint8_t {
+    ClassicTile = 0,
+    SoftPill,
+    VividJewel,
+    NordicFlat,
+    PanelPro,
+    WarmBento,
+    Count
+};
+
+enum class HaColorPalette : uint8_t {
+    Modern = 0,
+    CozyHome,
+    Vibrant,
+    NordicSoft,
+    Ocean,
+    Sunset,
+    Signal,
+    Graphite,
+    Count
+};
+
+enum class HaColorRole : uint8_t {
+    Light = 0,
+    Sensor,
+    Heat,
+    Cool,
+    Ok,
+    Action,
+    Alert,
+    Neutral
+};
+
+struct HaThemeSpec {
+    uint8_t radius;             // Eckenradius der Kachel
+    uint8_t btnRadius;          // Button-Radius (99 = Pille)
+    uint8_t discRadius;         // Icon-Disc Radius (99 = Kreis)
+    uint8_t borderWidth;        // Rahmenbreite in px
+    uint8_t activeTintPct;      // Anteil Akzentfarbe in aktiver Kachel (0..40)
+    uint8_t activeBorderMixPct; // Anteil Akzentfarbe im aktiven Rahmen (0..80)
+    uint8_t leftStripePx;       // Linker Akzentstreifen bei Aktiv (0 = aus)
+    uint8_t shadowWidth;        // Dezenter Kartenschatten (0 = aus)
+};
+
 namespace HaTheme {
-    // Laedt die globale Einstellung (NVS). Nach UiTheme::init().
+    // Laedt NVS ("haAutoCol", "haStyle", "haPal"). Nach UiTheme::init().
     void init();
 
     // Globale Einstellung "Gegenfarben automatisch" (Standard: an).
     bool autoAdapt();
     void setAutoAdapt(bool on);
+
+    // Ebene 1: Kachelstil
+    HaThemeStyle style();
+    void setStyle(HaThemeStyle s);
+    const HaThemeSpec& spec();
+
+    // Ebene 2: Standard-Farbpalette
+    HaColorPalette paletteId();
+    void setPaletteId(HaColorPalette p);
+    // Liefert die Rollenfarbe im aktuellen Schema (dark oder light).
+    uint32_t roleColor(HaColorRole role);
+    // Liefert die Rollenfarbe als Dunkel-Wert (fuer HAWidget-Fallbacks / Picker).
+    uint32_t roleDark(HaColorRole role);
 
     // Standard-/Systemfarbe (Dunkel-Wert) -> Farbe im aktuellen Schema.
     uint32_t themed(uint32_t darkHex);
@@ -51,18 +89,20 @@ namespace HaTheme {
     // (fuer die Vorschau im Bearbeiten-Dialog).
     uint32_t lightOf(uint32_t darkHex);
 
-    // Kacheln
-    lv_color_t card();                    // Grundflaeche (ohne an/aus)
+    // Kacheln & Flaechen
+    lv_color_t card();                    // Grundflaeche (inaktiv / neutral)
     lv_color_t cardOn(uint32_t accent);   // eingeschaltet; accent = wirksame Symbolfarbe
     lv_color_t cardOff();                 // ausgeschaltet
     lv_color_t cardBorder();
+    lv_color_t cardBorderOn(uint32_t accent);
+    lv_color_t iconDiscBg(uint32_t accent, bool active = true);
+    lv_color_t unavailableCard();
 
     // Bedienelemente auf Kacheln und in Dialogen
     lv_color_t control();                 // Knopfflaeche (+/-, Auf/Ab, Auswahl)
     lv_color_t track();                   // Regler-Spur, Diagrammraster
 
-    // Grauton (geringe Saettigung)? Graue Knoepfe werden zur Bedienflaeche
-    // control(), bunte behalten ihre (angepasste) Farbe.
+    // Grauton (geringe Saettigung)?
     bool isNeutral(uint32_t rgb);
     // Lesbare Schriftfarbe auf einer beliebigen Flaeche: Weiss oder fast Schwarz.
     lv_color_t onColor(uint32_t bgRgb);

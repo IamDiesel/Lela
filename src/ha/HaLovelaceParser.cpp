@@ -98,13 +98,19 @@ void HaLovelaceParser::parseCards(const String& payload, int targetViewIndex, in
         
         String widgetType = "light";
         int currentCardW = cardW;
+        int currentCardH = cardH;
         int itemsToAdvance = 1;
 
-        // Personen und Tracker zeigen ihren Zustand (Zone) - wie im
-        // Hinzufuegen-Dialog. Frueher fielen sie auf "light" zurueck und
-        // meldeten beim Tippen "Service not found".
-        if (entity.startsWith("sensor.") || entity.startsWith("binary_sensor.") || entity.startsWith("weather.") || entity.startsWith("sun.")
-            || entity.startsWith("person.") || entity.startsWith("device_tracker.")) {
+        if (entity.startsWith("binary_sensor.")) {
+            widgetType = "binary_sensor";
+        }
+        else if (entity.startsWith("weather.")) {
+            widgetType = "weather";
+            currentCardW = (cardW * 2) + margin;
+            currentCardH = (cardH * 2) + margin;
+            itemsToAdvance = 2;
+        }
+        else if (entity.startsWith("sensor.") || entity.startsWith("sun.") || entity.startsWith("person.") || entity.startsWith("device_tracker.")) {
             widgetType = "sensor";
         }
         else if (entity.startsWith("button.") || entity.startsWith("input_button.") || entity.startsWith("script.") || entity.startsWith("automation.") || entity.startsWith("scene.")) {
@@ -119,28 +125,85 @@ void HaLovelaceParser::parseCards(const String& payload, int targetViewIndex, in
         else if (entity.startsWith("input_number.") || entity.startsWith("number.")) {
             widgetType = "number";
         }
-        // Rolllaeden
         else if (entity.startsWith("cover.")) {
             widgetType = "cover";
-            currentCardW = (cardW * 2) + margin; // Doppelte Breite!
-            itemsToAdvance = 2; // Nimmt 2 Spalten auf dem Dashboard ein
+            currentCardW = (cardW * 2) + margin;
+            itemsToAdvance = 2;
         }
-        // Klima / Thermostate
         else if (entity.startsWith("climate.")) {
             widgetType = "climate";
-            currentCardW = (cardW * 2) + margin; // Doppelte Breite
-            itemsToAdvance = 2; 
+            currentCardW = (cardW * 2) + margin;
+            itemsToAdvance = 2;
         }
-        // Texteingaben
         else if (entity.startsWith("text.") || entity.startsWith("input_text.")) {
             widgetType = "text";
-            currentCardW = (cardW * 2) + margin; // Doppelte Breite fuer gute Lesbarkeit!
-            itemsToAdvance = 2; 
+            currentCardW = (cardW * 2) + margin;
+            itemsToAdvance = 2;
         }
         else if (entity.startsWith("vacuum.")) {
             widgetType = "vacuum";
             currentCardW = (cardW * 2) + margin;
-            itemsToAdvance = 2; 
+            itemsToAdvance = 2;
+        }
+        else if (entity.startsWith("fan.")) {
+            widgetType = "fan";
+        }
+        else if (entity.startsWith("humidifier.")) {
+            widgetType = "humidifier";
+            currentCardW = (cardW * 2) + margin;
+            itemsToAdvance = 2;
+        }
+        else if (entity.startsWith("water_heater.")) {
+            widgetType = "water_heater";
+            currentCardW = (cardW * 2) + margin;
+            itemsToAdvance = 2;
+        }
+        else if (entity.startsWith("valve.")) {
+            widgetType = "valve";
+            currentCardW = (cardW * 2) + margin;
+            itemsToAdvance = 2;
+        }
+        else if (entity.startsWith("lawn_mower.")) {
+            widgetType = "lawn_mower";
+            currentCardW = (cardW * 2) + margin;
+            itemsToAdvance = 2;
+        }
+        else if (entity.startsWith("siren.")) {
+            widgetType = "siren";
+        }
+        else if (entity.startsWith("remote.")) {
+            widgetType = "remote";
+        }
+        else if (entity.startsWith("update.")) {
+            widgetType = "update";
+        }
+        else if (entity.startsWith("lock.")) {
+            widgetType = "lock";
+        }
+        else if (entity.startsWith("alarm_control_panel.")) {
+            widgetType = "alarm_control_panel";
+            currentCardW = (cardW * 2) + margin;
+            itemsToAdvance = 2;
+        }
+        else if (entity.startsWith("timer.")) {
+            widgetType = "timer";
+            currentCardW = (cardW * 2) + margin;
+            itemsToAdvance = 2;
+        }
+        else if (entity.startsWith("date.") || entity.startsWith("time.") || entity.startsWith("datetime.") || entity.startsWith("input_datetime.")) {
+            widgetType = "date";
+        }
+        else if (entity.startsWith("todo.")) {
+            widgetType = "todo";
+            currentCardW = (cardW * 2) + margin;
+            currentCardH = (cardH * 2) + margin;
+            itemsToAdvance = 2;
+        }
+        else if (entity.startsWith("calendar.")) {
+            widgetType = "calendar";
+            currentCardW = (cardW * 2) + margin;
+            currentCardH = (cardH * 2) + margin;
+            itemsToAdvance = 2;
         }
 
         if (customIcon.length() == 0) customIcon = HaWebsocketLogic_GetCachedIcon(entity);
@@ -149,7 +212,7 @@ void HaLovelaceParser::parseCards(const String& payload, int targetViewIndex, in
         HAWidgetDef wDef;
         wDef.entity_id = entity; wDef.type = widgetType;
         wDef.x = margin + (i % cols) * (cardW + margin); wDef.y = margin + (i / cols) * (cardH + margin);
-        wDef.name = customName; wDef.mdi_icon = customIcon; wDef.w = currentCardW; wDef.h = cardH;
+        wDef.name = customName; wDef.mdi_icon = customIcon; wDef.w = currentCardW; wDef.h = currentCardH;
         wDef.icon_align = LV_ALIGN_TOP_MID; wDef.text_align = LV_ALIGN_BOTTOM_MID;
         
         wDef.tap_action_domain = ta_dom;
@@ -223,8 +286,82 @@ void HaLovelaceParser::parseCards(const String& payload, int targetViewIndex, in
         if (node.is<JsonObject>()) {
             JsonObject obj = node.as<JsonObject>();
 
-            if (String(obj["type"] | "") == "map") {
+            const String cType = String(obj["type"] | "");
+
+            if (cType == "map") {
                 addMapWidget(obj);
+                return;
+            }
+            if (cType == "markdown") {
+                HAWidgetDef wDef;
+                wDef.type = "markdown";
+                wDef.name = obj["title"] | "";
+                wDef.markdown_text = obj["content"] | "";
+                wDef.w = cardW * 2 + margin;
+                wDef.h = cardH * 2 + margin;
+                mapWidgets.push_back(wDef);
+                return;
+            }
+            if (cType == "history-graph") {
+                HAWidgetDef wDef;
+                wDef.type = "history_graph";
+                wDef.name = obj["title"] | "";
+                wDef.history_hours = obj["hours_to_show"] | 24;
+                wDef.w = cardW * 3 + margin * 2;
+                wDef.h = cardH * 2 + margin;
+                if (obj["entities"].is<JsonArray>()) {
+                    for (JsonVariant item : obj["entities"].as<JsonArray>()) {
+                        String id = item.is<JsonObject>() ? String(item["entity"] | "") : item.as<String>();
+                        id.trim();
+                        if (id.indexOf('.') > 0) {
+                            if (wDef.entity_id.length() == 0) wDef.entity_id = id;
+                            else wDef.extra_entities.push_back(id);
+                        }
+                    }
+                }
+                mapWidgets.push_back(wDef);
+                return;
+            }
+            if (cType == "calendar") {
+                HAWidgetDef wDef;
+                wDef.type = "calendar";
+                wDef.name = obj["title"] | "";
+                wDef.w = cardW * 2 + margin;
+                wDef.h = cardH * 2 + margin;
+                if (obj["entities"].is<JsonArray>()) {
+                    for (JsonVariant item : obj["entities"].as<JsonArray>()) {
+                        String id = item.is<JsonObject>() ? String(item["entity"] | "") : item.as<String>();
+                        id.trim();
+                        if (id.indexOf('.') > 0) {
+                            if (wDef.entity_id.length() == 0) wDef.entity_id = id;
+                            else wDef.extra_entities.push_back(id);
+                        }
+                    }
+                }
+                mapWidgets.push_back(wDef);
+                return;
+            }
+            if (cType.startsWith("energy-")) {
+                HAWidgetDef wDef;
+                wDef.type = "energy";
+                wDef.name = obj["title"] | "Energie";
+                wDef.w = cardW * 2 + margin;
+                wDef.h = cardH * 2 + margin;
+                mapWidgets.push_back(wDef);
+                return;
+            }
+            if (cType.indexOf("power-flow") != -1) {
+                HAWidgetDef wDef;
+                wDef.type = "power_flow";
+                wDef.name = obj["title"] | "Leistungsfluss";
+                wDef.w = cardW * 2 + margin;
+                wDef.h = cardH * 2 + margin;
+                mapWidgets.push_back(wDef);
+                return;
+            }
+            if (cType == "weather-forecast" || cType == "todo-list") {
+                String e = obj["entity"] | "";
+                if (e.length() > 0) addWidget(e, obj["name"] | "", obj["icon"] | "", "", "", "");
                 return;
             }
 

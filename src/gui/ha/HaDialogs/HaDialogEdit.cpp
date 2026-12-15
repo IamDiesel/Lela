@@ -5,6 +5,7 @@
 #include "ViewHomeAssistant.h"
 #include "SharedData.h"
 #include "UIHelper.h"
+#include "Tab5Keyboard.h"
 
 // --- Alle modularen Tabs ---
 #include "EditTabSize.h"
@@ -14,6 +15,7 @@
 #include "EditTabCondition.h"
 #include "EditTabSensor.h" 
 #include "EditTabMap.h"
+#include "EditTabExtra.h"
 
 // Bildschirmtastatur und der Platz, den eine Vorschlagsliste unter einem
 // Eingabefeld braucht (Roller mit 3 Zeilen).
@@ -33,6 +35,7 @@ int HaDialogEdit::orig_i_margin = 0; int HaDialogEdit::orig_t_margin = 0; int Ha
 int HaDialogEdit::orig_c_w = 0; int HaDialogEdit::orig_c_h = 0; int HaDialogEdit::orig_c_x = 0; int HaDialogEdit::orig_c_y = 0;
 
 void HaDialogEdit::resetState() {
+    Tab5Keyboard_SetFocusedTextarea(nullptr);
     for (auto tab : active_tabs) { delete tab; }
     active_tabs.clear();
 
@@ -79,29 +82,33 @@ void HaDialogEdit::bindKeyboard(lv_obj_t* ta, int mode) {
         int m = (int)(intptr_t)lv_event_get_user_data(e);
         
         if(code == LV_EVENT_FOCUSED) {
-            if (kb && lv_obj_is_valid(kb)) {
-                lv_keyboard_set_textarea(kb, target);
-                lv_keyboard_set_mode(kb, m);
-                lv_obj_clear_flag(kb, LV_OBJ_FLAG_HIDDEN);
-            }
-            if (edit_panel && lv_obj_is_valid(edit_panel)) {
-                lv_obj_align(edit_panel, LV_ALIGN_TOP_MID, 0, 10);
+            Tab5Keyboard_SetFocusedTextarea(target);
+            if (!Tab5Keyboard_ShouldHideOsk()) {
+                if (kb && lv_obj_is_valid(kb)) {
+                    lv_keyboard_set_textarea(kb, target);
+                    lv_keyboard_set_mode(kb, m);
+                    lv_obj_clear_flag(kb, LV_OBJ_FLAG_HIDDEN);
+                }
+                if (edit_panel && lv_obj_is_valid(edit_panel)) {
+                    lv_obj_align(edit_panel, LV_ALIGN_TOP_MID, 0, 10);
 
-                // Feld samt Platz fuer die Vorschlagsliste darunter muss ueber
-                // der Tastatur liegen. Sonst den Dialog so weit nach oben
-                // schieben (frueher verdeckte die Tastatur z. B. Min/Max und
-                // die zweite Bedingung).
-                lv_obj_update_layout(edit_panel);
-                lv_area_t a;
-                lv_obj_get_coords(target, &a);
-                const lv_coord_t limit = (720 - KEYBOARD_HEIGHT) - SUGGESTION_SPACE;
-                if (a.y2 > limit) {
-                    lv_obj_align(edit_panel, LV_ALIGN_TOP_MID, 0, 10 - (a.y2 - limit));
+                    // Feld samt Platz fuer die Vorschlagsliste darunter muss ueber
+                    // der Tastatur liegen. Sonst den Dialog so weit nach oben
+                    // schieben (frueher verdeckte die Tastatur z. B. Min/Max und
+                    // die zweite Bedingung).
+                    lv_obj_update_layout(edit_panel);
+                    lv_area_t a;
+                    lv_obj_get_coords(target, &a);
+                    const lv_coord_t limit = (720 - KEYBOARD_HEIGHT) - SUGGESTION_SPACE;
+                    if (a.y2 > limit) {
+                        lv_obj_align(edit_panel, LV_ALIGN_TOP_MID, 0, 10 - (a.y2 - limit));
+                    }
                 }
             }
         }
         
         if(code == LV_EVENT_DEFOCUSED) {
+            Tab5Keyboard_SetFocusedTextarea(nullptr);
             if (kb && lv_obj_is_valid(kb)) {
                 lv_obj_add_flag(kb, LV_OBJ_FLAG_HIDDEN);
             }
@@ -129,6 +136,8 @@ void HaDialogEdit::showWidgetEditDialog(HAWidget* w) {
     edit_panel = lv_obj_create(overlay);
     lv_obj_set_size(edit_panel, 860, 580); 
     UIHelper::themePanel(edit_panel);
+    lv_obj_set_style_pad_all(edit_panel, 0, 0);
+    lv_obj_clear_flag(edit_panel, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(edit_panel, LV_OBJ_FLAG_CLICKABLE); 
     lv_obj_clear_flag(edit_panel, LV_OBJ_FLAG_GESTURE_BUBBLE); 
 
@@ -136,7 +145,7 @@ void HaDialogEdit::showWidgetEditDialog(HAWidget* w) {
     else lv_obj_align(edit_panel, LV_ALIGN_BOTTOM_MID, 0, -10);
 
     lv_obj_t* tv = lv_tabview_create(edit_panel, LV_DIR_TOP, 50);
-    lv_obj_set_size(tv, 860, 500); 
+    lv_obj_set_size(tv, lv_pct(100), 500); 
     lv_obj_align(tv, LV_ALIGN_TOP_MID, 0, 0);
     lv_obj_set_style_text_font(lv_tabview_get_tab_btns(tv), &lv_font_montserrat_24, 0);
 
@@ -166,6 +175,7 @@ void HaDialogEdit::showWidgetEditDialog(HAWidget* w) {
         active_tabs.push_back(new EditTabSensor());
     }
     if (isMap) active_tabs.push_back(new EditTabMap());
+    if (EditTabExtra::supports(w->getKind())) active_tabs.push_back(new EditTabExtra());
     if (!isMap) active_tabs.push_back(new EditTabAction());
     active_tabs.push_back(new EditTabCondition());
     
@@ -174,8 +184,8 @@ void HaDialogEdit::showWidgetEditDialog(HAWidget* w) {
         tab->buildUI(t, w, kb);
     }
 
-    UIHelper::createButton(edit_panel, 180, 50, LV_ALIGN_BOTTOM_RIGHT, -20, -15, 0x27AE60, tr(StrId::Apply), btn_save_event_cb);
-    UIHelper::createButton(edit_panel, 180, 50, LV_ALIGN_BOTTOM_RIGHT, -220, -15, 0x555555, tr(StrId::Cancel), btn_cancel_event_cb);
+    UIHelper::createButton(edit_panel, 180, 50, LV_ALIGN_BOTTOM_RIGHT, -20, -14, 0x27AE60, tr(StrId::Apply), btn_save_event_cb);
+    UIHelper::createButton(edit_panel, 180, 50, LV_ALIGN_BOTTOM_RIGHT, -220, -14, 0x555555, tr(StrId::Cancel), btn_cancel_event_cb);
 }
 
 void HaDialogEdit::handleWidgetDeleteDrop(HAWidget* w) {

@@ -4,6 +4,7 @@
 #include "SharedData.h"
 #include "LVGL_Driver.h"
 #include "BabyService.h"
+#include "RemoteBgService.h"
 #include "DisplayBrightness.h"
 #include <WiFi.h>
 #include <M5Unified.h>
@@ -55,6 +56,7 @@ void ViewPower::btn_screen_off_event_cb(lv_event_t * e) {
 
     DisplayBrightness_Off();
     BabyService_SetDisplayOn(false);   // Video nicht mehr dekodieren, Audio laeuft weiter
+    RemoteBg_OnScreenOff();
     ViewQuickSettings::hide(); // Schliesst das Menue im Hintergrund
 }
 

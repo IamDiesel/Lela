@@ -84,6 +84,8 @@
 #include "WifiConnect.h"
 #include "DisplayBrightness.h"
 #include "DiagRemote.h"    // Fernsteuerung ueber USB (nur mit DIAG_TEST_TOOLS)
+#include "Tab5Keyboard.h"
+#include "RemoteBgService.h"
 
 
 extern bool lvgl_port_lock(uint32_t timeout_ms);
@@ -306,6 +308,8 @@ void loop() {
     
     if (lvgl_port_lock(0)) {
         HangGuard_UiAlive();
+        Tab5Keyboard_Update();
+        RemoteBg_Update();
         
         if (!vidFSMode) {
             lv_timer_handler();

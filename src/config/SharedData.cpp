@@ -152,11 +152,13 @@ int volMaster = 80;
 int volUI = 100;
 int volAlarm = 100;
 int volBaby = 100;
+int volMusic = 80;
 
 bool muteMaster = false;
 bool muteUI = false;
 bool muteAlarm = false;
 bool muteBaby = false;
+bool muteMusic = false;
 
 int thresholdVal = 150;
 bool isDarkMode = true;
@@ -334,10 +336,12 @@ void Data_Init() {
     volUI = preferences.getInt("volU", 100);
     volAlarm = preferences.getInt("volA", 100);
     volBaby = preferences.getInt("volB", 100);
+    volMusic = preferences.getInt("vMus", 80);
     muteMaster = preferences.getBool("mutM", false);
     muteUI = preferences.getBool("mutU", false);
     muteAlarm = preferences.getBool("mutA", false);
     muteBaby = preferences.getBool("mutB", false);
+    muteMusic = preferences.getBool("mMus", false);
 
     // Einmalige Bereinigung nach der Trennung von Quittierung und Mixer (siehe
     // SharedData.h): Unter der alten Doppelfunktion konnte eine Quittierung
@@ -522,10 +526,12 @@ namespace SharedData {
         preferences.putInt("volU", volUI);
         preferences.putInt("volA", volAlarm);
         preferences.putInt("volB", volBaby);
+        preferences.putInt("vMus", volMusic);
         preferences.putBool("mutM", muteMaster);
         preferences.putBool("mutU", muteUI);
         preferences.putBool("mutA", muteAlarm);
         preferences.putBool("mutB", muteBaby);
+        preferences.putBool("mMus", muteMusic);
         // Bewusst NUR der Mixer: Hier standen frueher auch WLAN-, Kamera- und
         // Stream-Werte. Jede Lautstaerkeaenderung schrieb sie mit - darunter
         // die gerade von der Kamera gemeldete Aufloesung in die Einstellung

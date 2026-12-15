@@ -19,7 +19,14 @@ public:
     //     (nullptr, wenn der Dialog einen eigenen DELETE-Handler hat)
     //   - 'black': schwarzer Hintergrund mit Deckkraft 'opa'; false = Farbe
     //     des Themes (nur der Bearbeiten-Dialog, leicht abgedunkelt)
-    static lv_obj_t* createModalOverlay(lv_obj_t* parent, lv_opa_t opa, lv_obj_t** slot = nullptr, bool black = true);
+    //   - 'closeOnBackdrop': schliesst Overlay asynchron beim Antippen ausserhalb
+    static lv_obj_t* createModalOverlay(lv_obj_t* parent, lv_opa_t opa, lv_obj_t** slot = nullptr, bool black = true, bool closeOnBackdrop = false);
+
+    // Einheitliche moderne Popup-Kopfzeile (Titel + optionaler Status-Badge + Schliessen-Button)
+    static lv_obj_t* createDialogHeader(lv_obj_t* panel, const char* title, const char* statusBadge,
+                                        lv_event_cb_t onClose, void* userData = nullptr,
+                                        lv_obj_t** outBadge = nullptr);
+    static void stylePillButton(lv_obj_t* btn, uint32_t accentRgb, bool filled = true);
 
     // true, solange mindestens ein ueber createModalOverlay() angelegter
     // Dialog offen ist. Das Video-Overlay blendet sich dann aus - es wuerde

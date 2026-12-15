@@ -32,7 +32,7 @@ static const uint32_t LOAD_TIMEOUT_MS = 15000;
 // ist auf 1500 Eintraege begrenzt; HA kappt Template-Ausgaben ohnehin bei
 // 256 KB, und 1500 Eintraege bleiben sicher darunter.
 static const char CATALOG_TEMPLATE[] = R"JINJA(
-{%- set d = ['light','switch','input_boolean','media_player','vacuum','select','input_select','number','input_number','text','input_text','cover','climate','fan','input_button','button','scene','script','automation','sensor','binary_sensor','weather','person','device_tracker','zone'] -%}
+{%- set d = ['light','switch','input_boolean','media_player','vacuum','select','input_select','number','input_number','text','input_text','cover','climate','fan','humidifier','water_heater','valve','lawn_mower','siren','remote','update','lock','alarm_control_panel','timer','date','time','datetime','input_datetime','todo','calendar','input_button','button','scene','script','automation','sensor','binary_sensor','weather','person','device_tracker','zone'] -%}
 [{%- for s in (states | selectattr('domain','in',d) | list)[:1500] -%}
 {"i":{{ s.entity_id | to_json }},"n":{{ s.name | to_json }}
 {%- if s.attributes.icon is defined %},"ic":{{ s.attributes.icon | to_json }}{% endif -%}
@@ -226,6 +226,38 @@ std::vector<String> HaEntityCatalog::Search(const String& query, size_t maxResul
         }
     }
     return hits;
+}
+
+String HaEntityCatalog::ExportJson(const String& query, size_t maxResults) {
+    String q = query;
+    q.trim();
+
+    JsonDocument doc(HaPsramAlloc());
+    JsonArray arr = doc.to<JsonArray>();
+
+    Lock lock;
+    if (lock.ok() && s_catalog) {
+        size_t added = 0;
+        for (JsonObjectConst e : s_list) {
+            const char* id   = e["i"];
+            const char* name = e["n"];
+            if (q.length() > 0 && !containsIgnoreCase(id, q.c_str()) && !containsIgnoreCase(name, q.c_str())) {
+                continue;
+            }
+            JsonObject obj = arr.add<JsonObject>();
+            obj["i"] = id ? id : "";
+            obj["n"] = name ? name : "";
+            const char* ic = e["ic"];
+            if (ic && ic[0]) obj["ic"] = ic;
+            if (e["g"] | 0) obj["g"] = 1;
+            added++;
+            if (added >= maxResults) break;
+        }
+    }
+
+    String out;
+    serializeJson(doc, out);
+    return out;
 }
 
 bool HaEntityCatalog::Contains(const String& entityId) {

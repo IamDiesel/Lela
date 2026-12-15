@@ -22,7 +22,7 @@ enum class SettingsPage : uint8_t {
     // Bereiche der Seitenleiste (Reihenfolge = Reihenfolge der Leiste)
     Cat = 0, Baby, Net, Display, System,
     // Unterseiten
-    Camera, Audio, Talk, Wifi, WebSetup, BleScanMat, BleScanKippy, Diag, Screenshot,
+    Camera, Audio, Talk, Wifi, WebSetup, Speaker, BleScanMat, BleScanKippy, Diag, Screenshot,
     // Unterseite einer Unterseite: "Zurueck" fuehrt zu Wifi (ViewSettings: parentOf)
     WifiEdit, WifiNew,
 };
@@ -71,6 +71,8 @@ void SettingsWifiEdit_Build(lv_obj_t* parent);   // ein gemerktes Netz: feste IP
 void SettingsWebSetup_Build(lv_obj_t* parent);
 void SettingsWebSetup_Update();   // Setup von selbst beendet (Zeitlimit) -> Auswahl
 void SettingsWebSetup_Leave();    // Seite verlassen -> laufendes Setup beenden
+void SettingsSpeaker_Build(lv_obj_t* parent);
+void SettingsSpeaker_Update();
 
 void SettingsDisplay_Build(lv_obj_t* parent);
 void SettingsSystem_Build(lv_obj_t* parent);

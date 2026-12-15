@@ -5,19 +5,19 @@
 class EditTabSensor : public IEditTab {
 private:
     HAWidget* current_widget = nullptr;
-    
-    // UI Elemente exklusiv für diesen Tab
+
+    lv_obj_t* dd_look = nullptr;
     lv_obj_t* cb_chart = nullptr;
     lv_obj_t* slider_chart_w = nullptr;
     lv_obj_t* slider_chart_h = nullptr;
     lv_obj_t* slider_chart_x = nullptr;
     lv_obj_t* slider_chart_y = nullptr;
-    
+
     lv_obj_t* lbl_c_w_val = nullptr;
     lv_obj_t* lbl_c_h_val = nullptr;
     lv_obj_t* lbl_c_x_val = nullptr;
     lv_obj_t* lbl_c_y_val = nullptr;
-    
+
     lv_obj_t* ta_chart_min = nullptr;
     lv_obj_t* ta_chart_max = nullptr;
 

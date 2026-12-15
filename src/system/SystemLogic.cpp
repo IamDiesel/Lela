@@ -27,6 +27,10 @@
 #include "TlsMemory.h"
 #include "MapTileService.h"
 #include "WifiConnect.h"
+#include "Tab5Keyboard.h"
+#include "LelaRemoteClient.h"
+#include "RemoteBgService.h"
+#include "SlimprotoClient.h"
 
 #include <time.h> 
 
@@ -39,6 +43,10 @@ void SystemLogic_Init() {
     BabyCamApi_Init();
     BabyService_Init();
     MapTileService_Init();
+    Tab5Keyboard_Init();
+    LelaRemote_Init();
+    RemoteBg_Init();
+    Slimproto_Init();
     
     MqttLogic_Init(); 
     WebSetupLogic_Init(); 
@@ -61,6 +69,7 @@ void SystemLogic_Update() {
     // V-05: Kameradaten aus dem Hintergrundtask uebernehmen. Bewusst hier, im
     // selben Kontext, aus dem die Oberflaeche sie liest.
     BabyCamApi_Update();
+    LelaRemote_Update();
 
     // Web-Setup: Im eigenen Setup-WLAN (Modus 1) arbeitet der Funk als
     // Zugangspunkt - dann ruht nur die WLAN-Steuerung des Heimnetzes (An/Aus,

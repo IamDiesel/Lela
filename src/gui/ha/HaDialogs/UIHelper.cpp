@@ -54,9 +54,86 @@ lv_obj_t* UIHelper::createButton(lv_obj_t* parent, int w, int h, int align, int 
 
 void UIHelper::themePanel(lv_obj_t* panel) {
     const UiColors& c = UiTheme::c();
+    const HaThemeSpec& sp = HaTheme::spec();
     lv_obj_set_style_bg_color(panel, c.surface, 0);
     lv_obj_set_style_text_color(panel, c.text, 0);   // erben alle Labels ohne eigene Farbe
-    lv_obj_set_style_border_color(panel, c.divider, 0);
+    lv_obj_set_style_border_color(panel, HaTheme::cardBorder(), 0);
+    lv_obj_set_style_radius(panel, sp.radius, 0);
+    lv_obj_set_style_border_width(panel, sp.borderWidth, 0);
+}
+
+void UIHelper::stylePillButton(lv_obj_t* btn, uint32_t accentRgb, bool filled) {
+    if (!btn) return;
+    const HaThemeSpec& sp = HaTheme::spec();
+    lv_coord_t rad = (sp.btnRadius >= 99) ? LV_RADIUS_CIRCLE : sp.btnRadius;
+    lv_obj_set_style_radius(btn, rad, 0);
+    lv_obj_set_style_shadow_width(btn, 0, 0);
+    lv_obj_set_style_border_width(btn, filled ? 0 : 1, 0);
+    if (filled) {
+        lv_obj_set_style_bg_color(btn, lv_color_hex(accentRgb), 0);
+        lv_obj_set_style_text_color(btn, HaTheme::onColor(accentRgb), 0);
+    } else {
+        lv_obj_set_style_bg_color(btn, HaTheme::control(), 0);
+        lv_obj_set_style_border_color(btn, HaTheme::cardBorder(), 0);
+        lv_obj_set_style_text_color(btn, UiTheme::c().text, 0);
+    }
+    lv_obj_set_style_bg_opa(btn, LV_OPA_80, LV_STATE_PRESSED);
+}
+
+lv_obj_t* UIHelper::createDialogHeader(lv_obj_t* panel, const char* title, const char* statusBadge,
+                                       lv_event_cb_t onClose, void* userData, lv_obj_t** outBadge) {
+    lv_obj_t* hdr = lv_obj_create(panel);
+    lv_obj_set_size(hdr, lv_pct(100), 56);
+    lv_obj_align(hdr, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_set_style_bg_opa(hdr, 0, 0);
+    lv_obj_set_style_border_width(hdr, 0, 0);
+    lv_obj_set_style_pad_hor(hdr, 18, 0);
+    lv_obj_set_style_pad_ver(hdr, 6, 0);
+    lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* lbl = lv_label_create(hdr);
+    lv_label_set_text(lbl, title ? title : "");
+    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(lbl, UiTheme::c().text, 0);
+    lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(lbl, lv_pct(62));
+    lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 0, 0);
+
+    if (statusBadge && strlen(statusBadge) > 0) {
+        lv_obj_t* badge = lv_obj_create(hdr);
+        lv_obj_set_size(badge, LV_SIZE_CONTENT, 30);
+        lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(badge, HaTheme::control(), 0);
+        lv_obj_set_style_border_width(badge, 0, 0);
+        lv_obj_set_style_pad_hor(badge, 12, 0);
+        lv_obj_set_style_pad_ver(badge, 4, 0);
+        lv_obj_clear_flag(badge, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_align(badge, LV_ALIGN_RIGHT_MID, -56, 0);
+
+        lv_obj_t* bl = lv_label_create(badge);
+        lv_label_set_text(bl, statusBadge);
+        lv_obj_set_style_text_font(bl, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(bl, UiTheme::c().text, 0);
+        lv_obj_center(bl);
+        if (outBadge) *outBadge = bl;
+    } else if (outBadge) {
+        *outBadge = nullptr;
+    }
+
+    lv_obj_t* btnClose = lv_btn_create(hdr);
+    lv_obj_set_size(btnClose, 44, 44);
+    lv_obj_align(btnClose, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_set_style_radius(btnClose, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(btnClose, HaTheme::control(), 0);
+    lv_obj_set_style_text_color(btnClose, UiTheme::c().text, 0);
+    lv_obj_set_style_shadow_width(btnClose, 0, 0);
+    lv_obj_t* xl = lv_label_create(btnClose);
+    lv_label_set_text(xl, LV_SYMBOL_CLOSE);
+    lv_obj_set_style_text_font(xl, &lv_font_montserrat_20, 0);
+    lv_obj_center(xl);
+    if (onClose) lv_obj_add_event_cb(btnClose, onClose, LV_EVENT_CLICKED, userData);
+    UiSound_AttachClick(btnClose);
+    return hdr;
 }
 
 void UIHelper::themeDropdown(lv_obj_t* dd) {
@@ -183,7 +260,7 @@ bool UIHelper::isModalOpen() {
     return s_openModals > 0;
 }
 
-lv_obj_t* UIHelper::createModalOverlay(lv_obj_t* parent, lv_opa_t opa, lv_obj_t** slot, bool black) {
+lv_obj_t* UIHelper::createModalOverlay(lv_obj_t* parent, lv_opa_t opa, lv_obj_t** slot, bool black, bool closeOnBackdrop) {
     lv_obj_t* overlay = lv_obj_create(parent);
     s_openModals++;
     lv_obj_add_event_cb(overlay, [](lv_event_t*) {
@@ -192,9 +269,20 @@ lv_obj_t* UIHelper::createModalOverlay(lv_obj_t* parent, lv_opa_t opa, lv_obj_t*
     lv_obj_set_size(overlay, SCREEN_W, SCREEN_H);
     lv_obj_set_style_bg_color(overlay, black ? lv_color_black() : UiTheme::c().bg, 0);
     lv_obj_set_style_bg_opa(overlay, opa, 0);
+    lv_obj_set_style_border_width(overlay, 0, 0);
+    lv_obj_set_style_radius(overlay, 0, 0);
+    lv_obj_set_style_pad_all(overlay, 0, 0);
     lv_obj_add_flag(overlay, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(overlay, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(overlay, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    if (closeOnBackdrop) {
+        lv_obj_add_event_cb(overlay, [](lv_event_t* e) {
+            if (lv_event_get_target(e) == lv_event_get_current_target(e)) {
+                UiSound_Click();
+                lv_obj_del_async(lv_event_get_target(e));
+            }
+        }, LV_EVENT_CLICKED, nullptr);
+    }
     if (slot) trackOverlay(overlay, slot);
     return overlay;
 }

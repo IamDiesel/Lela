@@ -1,4 +1,5 @@
 #include "WebSetupLogic.h"
+#include "WebHaEditor.h"
 #include "I18n.h"
 #include "SharedData.h"
 #include "CameraProfiles.h"
@@ -30,6 +31,23 @@ static bool   haImportTooBig  = false;
 static String haImportMessage = "";
 static bool serverRunning = false; // Speichert den Status des Webservers
 static volatile bool s_stopRequested = false;   // WebSetupLogic_RequestStop()
+static bool s_webEditorEnabled = false;         // HA Web-Konfigurator im Heimnetz (nur bei Bedarf)
+static uint32_t s_webEditorLastActivityMs = 0;
+static constexpr uint32_t WEB_EDITOR_TIMEOUT_MS = 30UL * 60UL * 1000UL;
+
+bool WebSetupLogic_IsEditorEnabled() {
+    return s_webEditorEnabled;
+}
+
+void WebSetupLogic_SetEditorEnabled(bool on) {
+    s_webEditorEnabled = on;
+    if (on) s_webEditorLastActivityMs = millis();
+}
+
+void WebSetupLogic_TouchActivity() {
+    if (webSetupMode > 0) webSetupStartTime = millis();
+    if (s_webEditorEnabled) s_webEditorLastActivityMs = millis();
+}
 
 // Wert fuer ein HTML-Attribut (value='...', data-...='...'). Ohne das
 // zerbrach z. B. ein Passwort mit ' oder < das Formular.
@@ -148,6 +166,9 @@ static Lang portalLang() {
 }
 
 void WebSetupLogic_Init() {
+    s_webEditorEnabled = false;
+    WebHaEditor_RegisterRoutes();
+
     // --- HTML AUSLIEFERN (Setup) ---
     server.on("/", HTTP_GET, []() {
         const Lang lang = portalLang();
@@ -199,6 +220,8 @@ void WebSetupLogic_Init() {
         html += "<div class='langbar'>" + String(trLang(lang, StrId::WebLangLabel)) + ": ";
         html += "<a href='/?lang=de'" + String(lang == Lang::De ? " class='act'" : "") + ">Deutsch</a> · ";
         html += "<a href='/?lang=en'" + String(lang == Lang::En ? " class='act'" : "") + ">English</a></div>";
+
+        html += "<a href='/ha_editor' class='btn-export' style='background-color:#27AE60;'>" + String(trLang(lang, StrId::WebHaEditorBtn)) + "</a>";
 
         html += "<h2>" + String(trLang(lang, StrId::WebHaBackupTitle)) + "</h2>";
         html += "<p style='font-size: 14px; color: #aaa;'>" + String(trLang(lang, StrId::WebHaBackupDesc)) + "</p>";
@@ -883,8 +906,15 @@ void WebSetupLogic_Update() {
         }
     }
 
+    if (s_webEditorEnabled && (millis() - s_webEditorLastActivityMs > WEB_EDITOR_TIMEOUT_MS)) {
+        s_webEditorEnabled = false;
+        Serial.println("[WebEditor] Nach 30 Min. Inaktivitaet automatisch beendet.");
+    }
+
+    const bool wantLanServer = s_webEditorEnabled && (WiFi.status() == WL_CONNECTED);
+
     // --- NEU: Webserver intelligent starten / stoppen ---
-    if (pendingScreenshotMode == 1 && !serverRunning) {
+    if ((pendingScreenshotMode == 1 || wantLanServer) && !serverRunning) {
         server.begin();
         serverRunning = true;
     }
@@ -901,8 +931,8 @@ void WebSetupLogic_Update() {
             endSetup();
         }
 
-        // Webserver sauber beenden, wenn Screenshot UND Setup Mode inaktiv sind
-        if (webSetupMode == 0 && pendingScreenshotMode == 0) {
+        // Webserver sauber beenden, wenn Screenshot, Setup Mode UND LAN-Editor inaktiv sind
+        if (webSetupMode == 0 && pendingScreenshotMode == 0 && !wantLanServer) {
             server.stop();
             serverRunning = false;
         }

@@ -5,6 +5,7 @@
 #include "SettingsUi.h"
 #include "UiTheme.h"
 #include "UiSound.h"      // Tastentoene
+#include "Tab5Keyboard.h"
 #include <string.h>
 
 namespace SettingsUi {
@@ -461,7 +462,15 @@ void setTransient(lv_obj_t* control) {
 static const lv_coord_t KB_HEIGHT = 300;
 
 static void keyboardShow(lv_obj_t* ta, bool digits) {
+    Tab5Keyboard_SetFocusedTextarea(ta);
     if (!s_kb) return;
+    if (Tab5Keyboard_ShouldHideOsk()) {
+        lv_keyboard_set_textarea(s_kb, nullptr);
+        lv_obj_add_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
+        if (s_page_obj) lv_obj_set_style_pad_bottom(s_page_obj, 32, 0);
+        lv_obj_scroll_to_view_recursive(ta, LV_ANIM_OFF);
+        return;
+    }
     lv_keyboard_set_textarea(s_kb, ta);
     lv_keyboard_set_mode(s_kb, digits ? LV_KEYBOARD_MODE_NUMBER : LV_KEYBOARD_MODE_TEXT_LOWER);
     lv_obj_clear_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
@@ -474,6 +483,7 @@ static void keyboardShow(lv_obj_t* ta, bool digits) {
 }
 
 static void keyboardHide() {
+    Tab5Keyboard_SetFocusedTextarea(nullptr);
     if (!s_kb) return;
     lv_keyboard_set_textarea(s_kb, nullptr);
     lv_obj_add_flag(s_kb, LV_OBJ_FLAG_HIDDEN);

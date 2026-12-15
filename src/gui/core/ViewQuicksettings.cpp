@@ -26,6 +26,10 @@
 #include "SettingsUi.h"
 #include "UiTheme.h"
 #include "DisplayBrightness.h"
+#include "SlimprotoClient.h"
+#include "LelaRemoteClient.h"
+#include "RemoteBgService.h"
+#include "HaDialogRemotePad.h"
 #include <M5Unified.h>
 #include <Preferences.h>
 
@@ -34,6 +38,63 @@ using namespace SettingsUi;
 static lv_obj_t* quickOverlay   = nullptr;
 static lv_obj_t* mixer_section  = nullptr;
 static lv_obj_t* s_brightPill   = nullptr;
+static lv_obj_t* s_qsSpkRowObj  = nullptr;
+static lv_obj_t* s_qsSpkSubLbl  = nullptr;
+static lv_obj_t* s_qsSpkStopBtn = nullptr;
+static lv_obj_t* s_qsRemSubLbl   = nullptr;
+static lv_obj_t* s_qsRemPauseBtn = nullptr;
+static lv_obj_t* s_qsRemSw       = nullptr;
+
+static const char* qsSpeakerStateText() {
+    switch (Slimproto_GetState()) {
+        case SlimState::Off:       return tr(StrId::Off);
+        case SlimState::Searching: return tr(StrId::NetSpeakerSearching);
+        case SlimState::Connected: return tr(StrId::Connected);
+        case SlimState::Playing:   return tr(StrId::NetSpeakerPlaying);
+        case SlimState::Paused:    return tr(StrId::NetSpeakerPaused);
+        case SlimState::Preempted: return tr(StrId::NetSpeakerPreempted);
+    }
+    return tr(StrId::Off);
+}
+
+static void qsRefreshSpeakerRow() {
+    if (!s_qsSpkSubLbl || !lv_obj_is_valid(s_qsSpkSubLbl)) return;
+    lv_label_set_text(s_qsSpkSubLbl, qsSpeakerStateText());
+    if (s_qsSpkStopBtn && lv_obj_is_valid(s_qsSpkStopBtn)) {
+        const SlimState st = Slimproto_GetState();
+        if (st == SlimState::Playing || st == SlimState::Paused) {
+            lv_obj_clear_flag(s_qsSpkStopBtn, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_qsSpkStopBtn, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+static void qsRefreshRemoteBgRow() {
+    const RemoteBgState st = RemoteBg_GetState();
+    if (s_qsRemSubLbl && lv_obj_is_valid(s_qsRemSubLbl)) {
+        if (st == RemoteBgState::Off) {
+            lv_label_set_text(s_qsRemSubLbl, "Aus (AirMouse & Tastatur)");
+        } else if (st == RemoteBgState::Active) {
+            lv_label_set_text(s_qsRemSubLbl, (RemoteBg_TargetLabel() + " · Aktiv").c_str());
+        } else {
+            lv_label_set_text(s_qsRemSubLbl, (RemoteBg_TargetLabel() + " · Pausiert").c_str());
+        }
+    }
+    if (s_qsRemPauseBtn && lv_obj_is_valid(s_qsRemPauseBtn)) {
+        if (st == RemoteBgState::Off) {
+            lv_obj_add_flag(s_qsRemPauseBtn, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_clear_flag(s_qsRemPauseBtn, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_t* lbl = lv_obj_get_child(s_qsRemPauseBtn, 0);
+            if (lbl) lv_label_set_text(lbl, (st == RemoteBgState::Paused) ? "Weiter" : "Pause");
+        }
+    }
+    if (s_qsRemSw && lv_obj_is_valid(s_qsRemSw)) {
+        if (st != RemoteBgState::Off) lv_obj_add_state(s_qsRemSw, LV_STATE_CHECKED);
+        else                           lv_obj_clear_state(s_qsRemSw, LV_STATE_CHECKED);
+    }
+}
 
 // Babyphone-Modus: ein Segment je Modus, Reihenfolge wie BabyMode.
 static const int BABY_MODE_COUNT = 4;
@@ -51,7 +112,7 @@ struct VolumeRow {
     int       id;
     lv_obj_t* pill;
 };
-static VolumeRow s_rows[4];
+static VolumeRow s_rows[5];
 
 static void setPercent(lv_obj_t* pill, int v) { lv_label_set_text_fmt(pill, "%d %%", v); }
 
@@ -69,8 +130,10 @@ static void volumeReleased(lv_event_t* e) {
     else if (r->id == 1 && !muteMaster && !muteUI)    vol = (volMaster / 100.0f) * (volUI / 100.0f);
     else if (r->id == 2 && !muteMaster && !muteAlarm) vol = (volMaster / 100.0f) * (volAlarm / 100.0f);
     else if (r->id == 3 && !muteMaster && !muteBaby)  vol = (volMaster / 100.0f) * (volBaby / 100.0f);
+    else if (r->id == 4 && !muteMaster && !muteMusic) vol = (volMaster / 100.0f) * (volMusic / 100.0f);
     const uint8_t chan = (r->id == 0) ? 0 : (uint8_t)(r->id - 1);
-    if (vol > 0.01f) playBingI2S(chan);
+    if (vol > 0.01f && r->id <= 3) playBingI2S(chan);
+    else if (vol > 0.01f)          playToneI2S(800, 30, true);
     SharedData::Save();
 }
 
@@ -138,6 +201,12 @@ void ViewQuickSettings::hide() {
         quickOverlay = nullptr;
         mixer_section = nullptr;
         s_brightPill = nullptr;
+        s_qsSpkRowObj = nullptr;
+        s_qsSpkSubLbl = nullptr;
+        s_qsSpkStopBtn = nullptr;
+        s_qsRemSubLbl = nullptr;
+        s_qsRemPauseBtn = nullptr;
+        s_qsRemSw = nullptr;
     }
 }
 
@@ -201,7 +270,33 @@ void ViewQuickSettings::toggle(GuiManager* guiManager) {
     volumeRow(mixCard, tr(StrId::QsUi), &volUI, &muteUI, 100, 1);
     volumeRow(mixCard, tr(StrId::QsAlarm), &volAlarm, &muteAlarm, 100, 2);
     volumeRow(mixCard, tr(StrId::QsBaby), &volBaby, &muteBaby, 150, 3);
+    volumeRow(mixCard, tr(StrId::QsMusic), &volMusic, &muteMusic, 100, 4);
     lv_obj_add_flag(mixer_section, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_t* spkCard = section(panel, nullptr);
+    Row sr = row(spkCard, tr(StrId::NetSpeaker), qsSpeakerStateText());
+    s_qsSpkRowObj = sr.obj;
+    s_qsSpkSubLbl = sr.desc;
+    s_qsSpkStopBtn = addButton(sr.obj, tr(StrId::Stop), Btn::Danger, [](lv_event_t*) {
+        playToneI2S(600, 60, true);
+        Slimproto_StopPlayback();
+        qsRefreshSpeakerRow();
+    });
+    const SlimState spkSt = Slimproto_GetState();
+    if (spkSt != SlimState::Playing && spkSt != SlimState::Paused) {
+        lv_obj_add_flag(s_qsSpkStopBtn, LV_OBJ_FLAG_HIDDEN);
+    }
+    addSwitch(sr, Slimproto_IsEnabled(), [](lv_event_t* e) {
+        playToneI2S(800, 40, true);
+        const bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+        Slimproto_SetEnabled(on);
+        if (s_qsSpkSubLbl && lv_obj_is_valid(s_qsSpkSubLbl)) {
+            lv_label_set_text(s_qsSpkSubLbl, on ? tr(StrId::NetSpeakerSearching) : tr(StrId::Off));
+        }
+        if (!on && s_qsSpkStopBtn && lv_obj_is_valid(s_qsSpkStopBtn)) {
+            lv_obj_add_flag(s_qsSpkStopBtn, LV_OBJ_FLAG_HIDDEN);
+        }
+    });
 
     // Babyphone-Modus
     lv_obj_t* babyCard = section(panel, tr(StrId::QsBabyModeTitle));
@@ -211,8 +306,51 @@ void ViewQuickSettings::toggle(GuiManager* guiManager) {
     };
     segmented(r.obj, babyModes, BABY_MODE_COUNT, (uint8_t)BabyService_GetMode(), babyModeChanged);
 
-    // Bildschirm aus / Ausschalten
+    // Hintergrund-Remote (AirMouse + HW-Tastatur waehrend Video)
+    lv_obj_t* remBgCard = section(panel, nullptr);
+    Row rr = row(remBgCard, "Hintergrund-Remote", "Aus");
+    s_qsRemSubLbl = rr.desc;
+    s_qsRemPauseBtn = addButton(rr.obj, "Pause", Btn::Tonal, [](lv_event_t*) {
+        playToneI2S(800, 30, true);
+        RemoteBg_TogglePause();
+        qsRefreshRemoteBgRow();
+    });
+    s_qsRemSw = addSwitch(rr, RemoteBg_GetState() != RemoteBgState::Off, [](lv_event_t* e) {
+        playToneI2S(800, 40, true);
+        const bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+        if (on) RemoteBg_Start();
+        else    RemoteBg_Stop();
+        qsRefreshRemoteBgRow();
+    });
+    qsRefreshRemoteBgRow();
+
+    // Remote / Bildschirm aus / Ausschalten (kompakt nebeneinander)
     lv_obj_t* bar = buttonRow(panel);
-    addButton(bar, (String(LV_SYMBOL_EYE_CLOSE "  ") + tr(StrId::QsScreenOff)).c_str(), Btn::Tonal, ViewPower::btn_screen_off_event_cb, guiManager);
-    addButton(bar, (String(LV_SYMBOL_POWER "  ") + tr(StrId::QsPowerOff)).c_str(), Btn::Danger, ViewPower::btn_shutdown_event_cb);
+    lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(bar, 10, 0);
+
+    auto styleFootBtn = [](lv_obj_t* b) {
+        lv_obj_set_style_min_width(b, 0, 0);
+        lv_obj_set_style_pad_left(b, 14, 0);
+        lv_obj_set_style_pad_right(b, 14, 0);
+        lv_obj_set_style_text_font(b, &lv_font_montserrat_16, 0);
+    };
+
+    const bool remActive = LelaRemote_AnyOnline();
+    lv_obj_t* bRem = addButton(bar, LV_SYMBOL_KEYBOARD " Remote", Btn::Tonal, [](lv_event_t*) {
+        playToneI2S(800, 40, true);
+        ViewQuickSettings::hide();
+        HaDialogRemotePad::show();
+    });
+    styleFootBtn(bRem);
+    if (remActive) {
+        lv_obj_set_style_bg_color(bRem, c.ok, 0);
+        lv_obj_set_style_text_color(bRem, c.onPrimary, 0);
+    }
+
+    lv_obj_t* bScr = addButton(bar, (String(LV_SYMBOL_EYE_CLOSE "  ") + tr(StrId::QsScreenOff)).c_str(), Btn::Tonal, ViewPower::btn_screen_off_event_cb, guiManager);
+    styleFootBtn(bScr);
+
+    lv_obj_t* bPwr = addButton(bar, (String(LV_SYMBOL_POWER "  ") + tr(StrId::QsPowerOff)).c_str(), Btn::Danger, ViewPower::btn_shutdown_event_cb);
+    styleFootBtn(bPwr);
 }
