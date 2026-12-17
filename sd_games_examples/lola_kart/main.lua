@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Lola-Kart 3D (SD-Karte / Lua 5.4 Direct-PPA)
--- 5 Strecken · Lola-Cup Grand Prix & Siegerehrung · 9 Fahrer · 3 Tempostufen
+-- 6 Strecken · Lola-Cup Grand Prix & Siegerehrung · 9 Fahrer · 3 Tempostufen
 -- ============================================================================
 
 local W, H = 640, 332
@@ -72,6 +72,17 @@ local TRACKS = {
     startTxt = "Ab durchs ganze Wohnzimmer!",
     stallTxt = "Unterm Moebel verheddert!",
     puddleTxt = "Huch! Umgekipptes Wasserglas!",
+    bgFile = "sprites/bg_track5.png",
+  },
+  {
+    id = 6,
+    name = "Lolas grosser Ausflug",
+    short = "Ausflug",
+    gantry = "LOLAS GROSSER AUSFLUG",
+    boostTxt = "BALKON-TURBO!!",
+    startTxt = "Ab ueber die Katzenleiter!",
+    stallTxt = "In der Hecke verheddert!",
+    puddleTxt = "Platsch! Nass geworden!",
     bgFile = "sprites/bg_track5.png",
   },
 }
@@ -267,6 +278,19 @@ local sprCatTree, sprBasket, sprBlocks, sprRoboVac, sprVinyl, sprRedSofa
 local sprLantern, sprOwl, sprStarLamp, sprTrophy
 local sprSpeaker, sprTable
 
+local Z6_NAMES = {
+  "BALKON", "KATZENLEITER", "WOHNANLAGE", "SPIELPLATZ",
+  "FLUSS-SPRUNG", "FLUSSBRUECKE", "DUPLEX-GARAGE", "BALKON-SPRUNG",
+}
+local Z6_CALLOUTS = {
+  [2] = "KATZENLEITER! GLEITER AUF!",
+  [3] = "DURCHS GRUENSTUECK!",
+  [4] = "UM HOLZBURG & SANDKASTEN!",
+  [5] = "MEGA-SPRUNG UEBER DEN FLUSS!",
+  [6] = "UEBER DIE FLUSSBRUECKE!",
+  [7] = "AB IN DIE DUPLEX-TIEFGARAGE!",
+  [8] = "2. MEGA-SPRUNG AUF DEN BALKON!",
+}
 local Z5_NAMES = {
   "TEPPICH-START",
   "DOBBY-TUNNEL",
@@ -299,7 +323,7 @@ local assistOn = false  -- KEIN Autosteuern als Standard
 local imuOn = false     -- IMU-Lenkrad optional
 local res3dMode = 2     -- 3D-Aufloesung: 1=320p, 2=480p (Standard), 3=640p
 local hasImu = false
-local bestTenths = { {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }
+local bestTenths = { {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }
 local gpBestPts = { 0, 0, 0 }
 local gpBestMedal = { 0, 0, 0 } -- 1=Gold, 2=Silber, 3=Bronze
 
@@ -318,6 +342,9 @@ local mapPts = {}
 local boxSegs = { 32, 92, 160, 228, 296, 360 }
 local boxRespawn = {}
 local vacuums = {}
+local dynObs = {}
+local gliderTimer = 0
+local gliderDustTimer = 0
 
 -- Rennzustand
 local racers = {}
@@ -622,8 +649,435 @@ local function evalTrack3D(zPos, laneX)
   local tx = s0.tx + (s1.tx - s0.tx) * t
   local ty = s0.ty + (s1.ty - s0.ty) * t
   local tz = s0.tz + (s1.tz - s0.tz) * t
-  local hw = 6.0
+  local hw = (s0.hw or 6.0) + ((s1.hw or 6.0) - (s0.hw or 6.0)) * t
   return wx + rx * (laneX * hw), wy, wz + rz * (laneX * hw), tx, ty, tz, rx, rz, i0
+end
+
+local function evalDynObsX(ob, now)
+  if ob.kind == "garageCar" then
+    local cyc = (now * ob.spd + ob.phase) % 6.283185
+    if cyc < 1.8 then
+      return 1.05, true -- blinkt weiss vor dem Ausparken
+    elseif cyc < 3.1 then
+      local t = (cyc - 1.8) / 1.3
+      return 1.05 - t * 0.77, true
+    elseif cyc < 4.2 then
+      return 0.28, false
+    elseif cyc < 5.5 then
+      local t = (cyc - 4.2) / 1.3
+      return 0.28 + t * 0.77, false
+    end
+    return 1.05, false
+  end
+  return math.sin(now * ob.spd + ob.phase) * ob.amp, false
+end
+
+local function buildOuting3D()
+  use3d = true
+  SEG_LEN = 480
+  NUM_SEGS = 480
+  TRACK_LEN = NUM_SEGS * SEG_LEN
+  boxSegs = { 16, 62, 108, 154, 198, 250, 294, 334, 382, 424, 456 }
+  if r3d.set_res then r3d.set_res(res3dMode) end
+  r3d.clear()
+
+  local function wrapAngle(a)
+    while a > math.pi do a = a - 2 * math.pi end
+    while a < -math.pi do a = a + 2 * math.pi end
+    return a
+  end
+
+  local function catmull(p0, p1, p2, p3, t)
+    local t2, t3 = t * t, t * t * t
+    local function cr(a, b, c, d)
+      return 0.5 * ((2 * b) + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3)
+    end
+    return cr(p0[1], p1[1], p2[1], p3[1]), cr(p0[2], p1[2], p2[2], p3[2]), cr(p0[3], p1[3], p2[3], p3[3]), cr(p0[4], p1[4], p2[4], p3[4])
+  end
+
+  -- 1) 380x420 Outdoor + Tiefgarage 3D-Rundkurs (50 Kontrollpunkte: x, y, z, halbe Breite hw)
+  local cps = {
+    -- Sektor 1: Balkon-Start & Ziel (Y=24, mittelbreit 5.5)
+    { 196.0,  24.0, 344.0, 5.5 },
+    { 176.0,  24.0, 344.0, 5.5 },
+    { 156.0,  24.0, 344.0, 5.4 },
+    -- Sektor 2: Katzenleiter-Abfahrt mit Gleiter-Flug (Y=24 -> 0, schmal 4.7 -> breit 6.2)
+    { 138.0,  22.5, 336.0, 4.8 },
+    { 128.0,  15.5, 312.0, 4.7 },
+    { 126.0,   6.0, 286.0, 4.9 },
+    { 128.0,   0.0, 260.0, 6.2 },
+    -- Sektor 3: Wohnanlage & Gruenstueck (Y=0, sehr breit 7.2)
+    { 148.0,   0.0, 240.0, 7.2 },
+    { 170.0,   0.0, 218.0, 7.3 },
+    { 172.0,   0.0, 194.0, 7.2 },
+    { 152.0,   0.0, 176.0, 7.0 },
+    { 120.0,   0.0, 174.0, 6.8 },
+    {  88.0,   0.0, 172.0, 6.5 },
+    -- Sektor 4: Spielplatz-Schleife aussen um Holzburg & Sandkasten (Y=0, 6.2-6.4)
+    {  66.0,   0.0, 152.0, 6.2 },
+    {  64.0,   0.0, 122.0, 6.2 },
+    {  82.0,   0.0,  96.0, 6.2 },
+    { 118.0,   0.0,  90.0, 6.3 },
+    { 156.0,   0.0,  92.0, 6.4 },
+    { 196.0,   0.0,  96.0, 6.4 },
+    -- Sektor 5: Anlauf & 1. Megajump ueber den Fluss + Suedufer-Driftkurve (Y=0 -> 15.5 -> 0)
+    { 234.0,   1.8,  92.0, 6.2 },
+    { 264.0,  11.5,  82.0, 6.0 },
+    { 282.0,  15.5,  64.0, 6.0 },
+    { 282.0,  11.0,  44.0, 6.0 },
+    { 268.0,   1.2,  26.0, 6.5 },
+    { 238.0,   0.0,  16.0, 6.8 },
+    { 194.0,   0.0,  14.0, 6.9 },
+    { 146.0,   0.0,  14.0, 6.9 },
+    {  98.0,   0.0,  16.0, 6.8 },
+    {  54.0,   0.0,  22.0, 6.4 },
+    {  30.0,   0.0,  34.0, 5.6 },
+    -- Sektor 6: 3D-Bogenbruecke ueber den Fluss (schmaler 5.1) -> Westweg -> Entenfamilie
+    {  24.0,   4.0,  48.0, 5.1 },
+    {  24.0,   8.5,  60.0, 5.1 },
+    {  24.0,   4.0,  72.0, 5.1 },
+    {  24.0,   0.0,  98.0, 6.2 },
+    {  24.0,   0.0, 134.0, 6.4 },
+    {  24.0,   0.0, 170.0, 6.4 },
+    {  30.0,   0.0, 200.0, 6.0 },
+    -- Sektor 7: Abfahrt & Tiefgaragen-Tunnel mit Duplex-Garagen links & rechts (Y=0 -> -14, schmal 5.4)
+    {  48.0,  -4.0, 222.0, 5.4 },
+    {  76.0, -11.0, 234.0, 5.4 },
+    { 108.0, -14.0, 240.0, 5.4 },
+    { 146.0, -14.0, 244.0, 5.4 },
+    { 184.0, -14.0, 250.0, 5.4 },
+    { 218.0, -14.0, 260.0, 5.4 },
+    { 240.0, -14.0, 276.0, 5.4 },
+    { 246.0, -14.0, 298.0, 5.4 },
+    -- Sektor 8: Steile Tiefgaragen-Ausfahrt & 2. Megajump rauf auf den Balkon! (Y=-14 -> +30 -> +24)
+    { 246.0,  -8.0, 320.0, 5.5 },
+    { 246.0,   4.0, 340.0, 5.6 },
+    { 242.0,  18.0, 353.0, 5.7 },
+    { 228.0,  29.5, 356.0, 5.8 },
+    { 212.0,  28.0, 350.0, 5.7 },
+  }
+
+  local m = #cps
+  segs = {}
+  boxRespawn = {}
+  vacuums = {}
+  dynObs = {}
+  for i = 1, NUM_SEGS do
+    local f = ((i - 1) / NUM_SEGS) * m
+    local idx = math.floor(f)
+    local t = f - idx
+    local p0 = cps[((idx - 1) % m) + 1]
+    local p1 = cps[(idx % m) + 1]
+    local p2 = cps[((idx + 1) % m) + 1]
+    local p3 = cps[((idx + 2) % m) + 1]
+    local wx, wy, wz, hw = catmull(p0, p1, p2, p3, t)
+    local zId, tun = 1, 0
+    if i <= 26 then
+      zId = 1
+    elseif i <= 68 then
+      zId = 2
+    elseif i <= 132 then
+      zId = 3
+    elseif i <= 194 then
+      zId = 4
+    elseif i <= 286 then
+      zId = 5
+    elseif i <= 356 then
+      zId = 6
+    elseif i <= 434 then
+      zId = 7
+      if i >= 368 and i <= 432 then tun = 3 end
+    else
+      zId = 8
+    end
+    segs[i] = {
+      wx = clamp(wx, 10.0, 370.0),
+      wy = wy,
+      wz = clamp(wz, 8.0, 410.0),
+      hw = clamp(hw, 4.6, 7.5),
+      tx = 0, ty = 0, tz = 1, rx = 1, rz = 0, yaw = 0,
+      ds = 4.8, dYaw = 0,
+      curve = 0, y = wy * 25.0,
+      propL = 0, propR = 0,
+      boost = false, boostLane = 0,
+      puddle = false, puddleLane = 0,
+      jumpRamp = false, rampLane = 0,
+      glide = false, launchBoost = false,
+      hasBoxes = false, zone = zId, tunnel = tun,
+    }
+  end
+
+  for i = 1, NUM_SEGS do
+    local nxt = segs[(i % NUM_SEGS) + 1]
+    local cur = segs[i]
+    local dx, dy, dz = nxt.wx - cur.wx, nxt.wy - cur.wy, nxt.wz - cur.wz
+    local len = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if len < 0.001 then len = 1.0 end
+    cur.ds = len
+    cur.tx, cur.ty, cur.tz = dx / len, dy / len, dz / len
+    local hLen = math.sqrt(dx * dx + dz * dz)
+    if hLen < 0.001 then hLen = 1.0 end
+    cur.rx = dz / hLen
+    cur.rz = -dx / hLen
+    cur.yaw = math.atan(dx, dz)
+  end
+  for i = 1, NUM_SEGS do
+    local nxt = segs[(i % NUM_SEGS) + 1]
+    local dYaw = wrapAngle(nxt.yaw - segs[i].yaw)
+    segs[i].dYaw = dYaw
+    segs[i].curve = clamp(dYaw * 24.0, -4.4, 4.4)
+  end
+
+  for _, bi in ipairs(boxSegs) do
+    segs[bi].hasBoxes = true
+  end
+  for _, bs in ipairs({
+    {12, 0.0}, {74, -0.22}, {122, 0.25}, {170, 0.0}, {210, 0.0},
+    {264, 0.20}, {314, 0.0}, {396, -0.20}, {444, 0.0}, {456, 0.0},
+  }) do
+    segs[bs[1]].boost = true; segs[bs[1]].boostLane = bs[2]
+  end
+  for i = 28, 52 do segs[i].glide = true end
+  segs[27].launchBoost = true; segs[28].launchBoost = true
+  for i = 202, 228 do segs[i].glide = true end
+  segs[199].launchBoost = true; segs[201].launchBoost = true
+  for i = 456, 476 do segs[i].glide = true end
+  segs[452].launchBoost = true; segs[455].launchBoost = true
+  for _, ps in ipairs({ {98, -0.35}, {278, 0.32} }) do
+    segs[ps[1]].puddle = true; segs[ps[1]].puddleLane = ps[2]
+  end
+
+  dynObs = {
+    { kind = "mower",     seg = 84,  z =  83.5 * SEG_LEN, amp = 0.72, spd = 1.35, phase = 0.2, low = false, hitTxt = "Vorsicht, Maeh-Roboter!",          okTxt = "Schnipp-Schnapp umkurvt!",        alertedLap = 0 },
+    { kind = "ball",      seg = 116, z = 115.5 * SEG_LEN, amp = 0.78, spd = 2.05, phase = 1.4, low = true,  hitTxt = "Boing! Vom Fussball gestoppt!",    okTxt = "Sauber am Ball vorbei!",          alertedLap = 0 },
+    { kind = "sandball",  seg = 160, z = 159.5 * SEG_LEN, amp = 0.70, spd = 1.55, phase = 2.6, low = true,  hitTxt = "Huch, Riesen-Sandball!",           okTxt = "Spielplatz-Slalom!",              alertedLap = 0 },
+    { kind = "beetle",    seg = 186, z = 185.5 * SEG_LEN, amp = 0.68, spd = 1.85, phase = 0.9, low = true,  hitTxt = "Autsch! Frecher Garten-Kaefer!",   okTxt = "Ueber den Kaefer gehuepft!",      alertedLap = 0 },
+    { kind = "ducks",     seg = 330, z = 329.5 * SEG_LEN, amp = 0.76, spd = 0.85, phase = 3.1, low = false, hitTxt = "Quak! Entenfamilie hat Vorfahrt!", okTxt = "Entenfamilie brav vorbeigelassen!", alertedLap = 0 },
+    { kind = "garageCar", seg = 404, z = 403.5 * SEG_LEN, amp = 0.56, spd = 0.95, phase = 0.5, low = false, hitTxt = "Vorsicht, Duplex-Ausparker!",      okTxt = "Am Ausparker vorbei!",            alertedLap = 0 },
+  }
+
+  local lawnA    = gfx.rgb(104, 174,  76)
+  local lawnB    = gfx.rgb( 92, 162,  66)
+  local meadowA  = gfx.rgb(118, 186,  82)
+  local meadowB  = gfx.rgb(102, 172,  72)
+  local wallLt   = gfx.rgb(236, 234, 228)
+  local wallSd   = gfx.rgb(206, 204, 198)
+  local roofBrn  = gfx.rgb(118,  86,  74)
+  local roofBrnD = gfx.rgb( 92,  66,  56)
+  local roofRed  = gfx.rgb(176,  82,  64)
+  local roofRedD = gfx.rgb(142,  64,  50)
+  local roofGry  = gfx.rgb( 84,  92, 104)
+  local woodA    = gfx.rgb(186, 134,  78)
+  local woodB    = gfx.rgb(154, 108,  60)
+  local woodDk   = gfx.rgb(112,  76,  42)
+  local hedgeC   = gfx.rgb( 52, 118,  48)
+  local hedgeT   = gfx.rgb( 68, 138,  58)
+  local concA    = gfx.rgb( 78,  86,  98)
+  local concB    = gfx.rgb( 64,  72,  84)
+  local concDk   = gfx.rgb( 46,  52,  62)
+  local steelC   = gfx.rgb(142, 152, 166)
+  local waterA   = gfx.rgb( 48, 148, 224)
+  local waterB   = gfx.rgb( 76, 176, 242)
+  local sandC    = gfx.rgb(236, 206, 132)
+  local winC     = gfx.rgb( 56,  84, 118)
+
+  local Z6_PAL = {
+    [1] = { rA = gfx.rgb(198,194,186), rB = gfx.rgb(184,180,172), cA = gfx.rgb(220,38,38),   cB = gfx.rgb(248,250,252), ln = C.amber,    pad = C.padCyan },
+    [2] = { rA = woodA,                rB = woodB,                cA = woodDk,               cB = C.amber,              ln = C.amber,    pad = C.padCyan },
+    [3] = { rA = gfx.rgb(116,126,138), rB = gfx.rgb(104,114,126), cA = gfx.rgb(248,250,252), cB = gfx.rgb(34,197,94),   ln = C.white,    pad = C.padCyan },
+    [4] = { rA = gfx.rgb(168,136, 98), rB = gfx.rgb(152,122, 86), cA = C.amber,              cB = C.red,                ln = C.white,    pad = C.gold    },
+    [5] = { rA = gfx.rgb(122,134,146), rB = gfx.rgb(108,120,132), cA = C.padCyan,            cB = C.white,              ln = C.gold,     pad = C.padCyan },
+    [6] = { rA = gfx.rgb(164,128, 92), rB = gfx.rgb(148,114, 80), cA = C.white,              cB = C.blue,               ln = C.white,    pad = C.padCyan },
+    [7] = { rA = concA,                rB = concB,                cA = C.amber,              cB = concDk,               ln = C.padCyan,  pad = C.amber   },
+    [8] = { rA = gfx.rgb(110,120,134), rB = gfx.rgb( 96,106,120), cA = C.orange,             cB = C.amber,              ln = C.gold,     pad = C.gold    },
+  }
+
+  for i = 1, NUM_SEGS do
+    local s0 = segs[i]
+    local s1 = segs[(i % NUM_SEGS) + 1]
+    local hw0, hw1 = s0.hw, s1.hw
+    local y0, y1 = s0.wy + 0.45, s1.wy + 0.45
+    local l0x, l0z = s0.wx - s0.rx * hw0, s0.wz - s0.rz * hw0
+    local r0x, r0z = s0.wx + s0.rx * hw0, s0.wz + s0.rz * hw0
+    local l1x, l1z = s1.wx - s1.rx * hw1, s1.wz - s1.rz * hw1
+    local r1x, r1z = s1.wx + s1.rx * hw1, s1.wz + s1.rz * hw1
+    local zp = Z6_PAL[s0.zone] or Z6_PAL[3]
+    local odd = ((math.floor(i / 2)) % 2 == 0)
+    local roadCol = odd and zp.rA or zp.rB
+    if i <= 3 then roadCol = (i % 2 == 0) and C.white or C.padDark end
+    if s0.glide then roadCol = odd and gfx.rgb(56, 189, 248) or gfx.rgb(14, 165, 233) end
+    r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, roadCol, 175, 1)
+
+    if s0.zone == 2 and (i % 2 == 0) then
+      local rl0x, rl0z = s0.wx - s0.rx * (hw0 * 0.85), s0.wz - s0.rz * (hw0 * 0.85)
+      local rr0x, rr0z = s0.wx + s0.rx * (hw0 * 0.85), s0.wz + s0.rz * (hw0 * 0.85)
+      local rl1x, rl1z = s1.wx - s1.rx * (hw1 * 0.85), s1.wz - s1.rz * (hw1 * 0.85)
+      local rr1x, rr1z = s1.wx + s1.rx * (hw1 * 0.85), s1.wz + s1.rz * (hw1 * 0.85)
+      r3d.add_quad(rl1x,y1+0.09,rl1z, rr1x,y1+0.09,rr1z, rr0x,y0+0.09,rr0z, rl0x,y0+0.09,rl0z, woodDk, 120, 1)
+    elseif i % 2 == 0 and i > 4 then
+      local dw = 0.28
+      r3d.add_quad(s1.wx-s1.rx*dw,y1+0.06,s1.wz-s1.rz*dw, s1.wx+s1.rx*dw,y1+0.06,s1.wz+s1.rz*dw, s0.wx+s0.rx*dw,y0+0.06,s0.wz+s0.rz*dw, s0.wx-s0.rx*dw,y0+0.06,s0.wz-s0.rz*dw, zp.ln, 100, 1)
+    end
+
+    local cw = 0.72
+    local ch = (s0.zone == 2 or s0.zone == 6 or s0.zone == 1) and 0.95 or 0.36
+    local cuCol = ((math.floor(i / 2)) % 2 == 0) and zp.cA or zp.cB
+    local lo0x, lo0z = l0x - s0.rx * cw, l0z - s0.rz * cw
+    local ro0x, ro0z = r0x + s0.rx * cw, r0z + s0.rz * cw
+    local lo1x, lo1z = l1x - s1.rx * cw, l1z - s1.rz * cw
+    local ro1x, ro1z = r1x + s1.rx * cw, r1z + s1.rz * cw
+    r3d.add_quad(lo1x,y1+ch,lo1z, l1x,y1,l1z, l0x,y0,l0z, lo0x,y0+ch,lo0z, cuCol, 100, 1)
+    r3d.add_quad(r1x,y1,r1z, ro1x,y1+ch,ro1z, ro0x,y0+ch,ro0z, r0x,y0,r0z, cuCol, 100, 1)
+
+    if (i % 4 == 0) and (math.abs(s0.dYaw) > 0.055 or s0.launchBoost) then
+      local side = (s0.dYaw > 0) and -1 or 1
+      local cx = s0.wx + s0.rx * (side * (hw0 + 1.8))
+      local cz = s0.wz + s0.rz * (side * (hw0 + 1.8))
+      local p0x, p0z = cx - s0.rx * 1.1, cz - s0.rz * 1.1
+      local p1x, p1z = cx + s0.rx * 1.1, cz + s0.rz * 1.1
+      local chCol = ((math.floor(i / 4)) % 2 == 0) and C.amber or C.orange
+      r3d.add_quad(p0x, y0 + 3.4, p0z, p1x, y0 + 3.4, p1z, p1x, y0 + 0.8, p1z, p0x, y0 + 0.8, p0z, chCol, 130, 2)
+    end
+
+    if s0.tunnel == 3 and (i % 2 == 0) then
+      local s2 = segs[((i + 1) % NUM_SEGS) + 1]
+      local tw = hw0 + 6.5
+      local ceilY = -2.2
+      local tl0x, tl0z = s0.wx - s0.rx * tw, s0.wz - s0.rz * tw
+      local tr0x, tr0z = s0.wx + s0.rx * tw, s0.wz + s0.rz * tw
+      local tl1x, tl1z = s2.wx - s2.rx * tw, s2.wz - s2.rz * tw
+      local tr1x, tr1z = s2.wx + s2.rx * tw, s2.wz + s2.rz * tw
+      r3d.add_quad(tl0x, ceilY, tl0z, tr0x, ceilY, tr0z, tr1x, ceilY, tr1z, tl1x, ceilY, tl1z, concDk, 120, 1)
+      r3d.add_quad(tl0x, ceilY, tl0z, tl1x, ceilY, tl1z, tl1x, y0 - 0.5, tl1z, tl0x, y0 - 0.5, tl0z, concB, 120, 1)
+      r3d.add_quad(tr1x, ceilY, tr1z, tr0x, ceilY, tr0z, tr0x, y0 - 0.5, tr0z, tr1x, y0 - 0.5, tr1z, concB, 120, 1)
+      if i % 8 == 0 then
+        local nw = 2.6
+        r3d.add_quad(s0.wx-s0.rx*nw, ceilY-0.18, s0.wz-s0.rz*nw, s0.wx+s0.rx*nw, ceilY-0.18, s0.wz+s0.rz*nw, s2.wx+s2.rx*nw, ceilY-0.18, s2.wz+s2.rz*nw, s2.wx-s2.rx*nw, ceilY-0.18, s2.wz-s2.rz*nw, C.white, 130, 3)
+      end
+      if i >= 376 and i <= 424 and (i % 12 == 0) then
+        local carCols = { C.red, C.blue, C.amber, C.green, C.pink, C.white }
+        for side = -1, 1, 2 do
+          local px = s0.wx + s0.rx * (side * (hw0 + 3.6))
+          local pz = s0.wz + s0.rz * (side * (hw0 + 3.6))
+          local cBot = carCols[((math.floor(i / 12) + (side > 0 and 2 or 0)) % #carCols) + 1]
+          local cTop = carCols[((math.floor(i / 12) + (side > 0 and 4 or 1)) % #carCols) + 1]
+          r3d.add_box(px - 2.4, y0 + 3.8, pz - 2.4, px + 2.4, y0 + 4.4, pz + 2.4, steelC, steelC, concDk, concDk, 115, 61, 0)
+          r3d.add_box(px - 1.9, y0 + 0.1, pz - 1.9, px + 1.9, y0 + 2.6, pz + 1.9, cBot, cBot, concDk, concDk, 115, 61, 0)
+          r3d.add_box(px - 1.9, y0 + 4.4, pz - 1.9, px + 1.9, y0 + 6.9, pz + 1.9, cTop, cTop, concDk, concDk, 115, 61, 0)
+        end
+      end
+    end
+
+    if s0.boost or s0.launchBoost or s0.puddle then
+      local ln = s0.boost and s0.boostLane or (s0.puddle and s0.puddleLane or 0.0)
+      local mc = s0.launchBoost and C.gold or (s0.boost and zp.pad or C.puddle)
+      local pL, pR = ln - 0.34, ln + 0.34
+      local m0lx, m0lz = s0.wx + s0.rx * (pL * hw0), s0.wz + s0.rz * (pL * hw0)
+      local m0rx, m0rz = s0.wx + s0.rx * (pR * hw0), s0.wz + s0.rz * (pR * hw0)
+      local m1lx, m1lz = s1.wx + s1.rx * (pL * hw1), s1.wz + s1.rz * (pL * hw1)
+      local m1rx, m1rz = s1.wx + s1.rx * (pR * hw1), s1.wz + s1.rz * (pR * hw1)
+      r3d.add_quad(m1lx,y1+0.10,m1lz, m1rx,y1+0.10,m1rz, m0rx,y0+0.10,m0rz, m0lx,y0+0.10,m0lz, mc, 165, 3)
+    end
+
+    if i == 2 then
+      local archY = y0 + 12.0
+      r3d.add_box(l0x - 1.0, y0, l0z - 1.0, l0x + 0.4, archY, l0z + 0.4, C.amber, C.pole, C.pole, concDk, 190, 61, 0)
+      r3d.add_box(r0x - 0.4, y0, r0z - 0.4, r0x + 1.0, archY, r0z + 1.0, C.amber, C.pole, C.pole, concDk, 190, 61, 0)
+      r3d.add_quad(l0x, archY, l0z, r0x, archY, r0z, r0x, archY - 2.4, r0z, l0x, archY - 2.4, l0z, C.orange, 190, 3)
+    end
+  end
+
+  r3d.add_box(56.0, 0.0, 362.0, 210.0, 44.0, 404.0, wallLt, wallSd, wallLt, concDk, 260, 61, 0)
+  r3d.add_box(52.0, 44.0, 359.0, 214.0, 56.0, 407.0, roofBrn, roofBrnD, roofBrn, roofBrnD, 260, 61, 0)
+  for wx = 72.0, 192.0, 24.0 do
+    r3d.add_box(wx, 28.0, 361.4, wx + 11.0, 38.0, 362.2, winC, winC, winC, winC, 150, 16, 0)
+    r3d.add_box(wx, 10.0, 361.4, wx + 11.0, 19.0, 362.2, winC, winC, winC, winC, 150, 16, 0)
+  end
+  r3d.add_box(132.0, 21.5, 334.0, 208.0, 24.0, 362.0, wallSd, wallLt, wallSd, concDk, 260, 63, 0)
+  for _, px in ipairs({ 134.0, 168.0, 202.0 }) do
+    r3d.add_box(px, 0.0, 335.0, px + 3.5, 21.5, 338.5, wallSd, wallSd, concB, concDk, 190, 60, 0)
+  end
+  r3d.add_box(144.0, 24.0, 353.0, 160.0, 27.5, 360.0, gfx.rgb(30,64,132), gfx.rgb(24,48,104), gfx.rgb(36,76,154), concDk, 140, 61, 0)
+  r3d.add_box(184.0, 24.0, 353.0, 196.0, 29.0, 360.0, wallLt, wallSd, wallLt, concDk, 140, 61, 0)
+
+  r3d.add_box(42.0, 0.0, 258.0, 92.0, 36.0, 332.0, wallLt, wallSd, wallLt, concDk, 260, 61, 0)
+  r3d.add_box(39.0, 36.0, 255.0, 95.0, 46.0, 335.0, roofRed, roofRedD, roofRed, roofRedD, 260, 61, 0)
+  r3d.add_box(278.0, 0.0, 274.0, 342.0, 40.0, 354.0, wallLt, wallSd, wallLt, concDk, 260, 61, 0)
+  r3d.add_box(275.0, 40.0, 271.0, 345.0, 49.0, 357.0, roofGry, concDk, roofGry, concDk, 260, 61, 0)
+  r3d.add_box(282.0, 0.0, 152.0, 346.0, 38.0, 244.0, wallLt, wallSd, wallLt, concDk, 260, 61, 0)
+  r3d.add_box(279.0, 38.0, 149.0, 349.0, 47.0, 247.0, roofBrn, roofBrnD, roofBrn, roofBrnD, 260, 61, 0)
+  r3d.add_box(196.0, 0.0, 138.0, 256.0, 34.0, 214.0, wallLt, wallSd, wallLt, concDk, 260, 61, 0)
+  r3d.add_box(193.0, 34.0, 135.0, 259.0, 43.0, 217.0, roofBrn, roofBrnD, roofBrn, roofBrnD, 260, 61, 0)
+
+  r3d.add_box(98.0, 0.0, 206.0, 136.0, 4.5, 216.0, hedgeT, hedgeC, hedgeC, concDk, 165, 61, 0)
+  r3d.add_box(144.0, 0.0, 274.0, 198.0, 4.5, 284.0, hedgeT, hedgeC, hedgeC, concDk, 165, 61, 0)
+
+  r3d.add_quad(86, 0.25, 156, 148, 0.25, 156, 148, 0.25, 108, 86, 0.25, 108, sandC, 210, 0)
+  r3d.add_box(84.0, 0.0, 106.0, 150.0, 1.8, 109.0, woodA, woodB, woodDk, woodDk, 170, 61, 0)
+  r3d.add_box(84.0, 0.0, 155.0, 150.0, 1.8, 158.0, woodA, woodB, woodDk, woodDk, 170, 61, 0)
+  r3d.add_box(84.0, 0.0, 108.0,  87.0, 1.8, 156.0, woodA, woodB, woodDk, woodDk, 170, 61, 0)
+  r3d.add_box(147.0, 0.0, 108.0, 150.0, 1.8, 156.0, woodA, woodB, woodDk, woodDk, 170, 61, 0)
+  r3d.add_box(96.0, 0.0, 120.0, 110.0, 22.0, 134.0, woodA, woodB, woodDk, woodDk, 220, 61, 0)
+  r3d.add_box(94.0, 22.0, 118.0, 112.0, 26.5, 136.0, C.red, roofRedD, C.red, roofRedD, 220, 61, 0)
+  r3d.add_box(122.0, 0.0, 124.0, 136.0, 18.0, 138.0, woodA, woodB, woodDk, woodDk, 220, 61, 0)
+  r3d.add_box(120.0, 18.0, 122.0, 138.0, 22.0, 140.0, C.blue, gfx.rgb(29,78,216), C.blue, concDk, 220, 61, 0)
+  r3d.add_box(110.0, 10.0, 124.0, 122.0, 13.5, 134.0, woodB, woodDk, woodB, woodDk, 185, 63, 0)
+  r3d.add_quad(96.0, 12.0, 120.0, 104.0, 12.0, 120.0, 104.0, 0.6, 110.0, 96.0, 0.6, 110.0, C.red, 180, 1)
+  r3d.add_box(138.0, 0.2, 112.0, 142.5, 4.2, 116.5, C.amber, C.orange, C.amber, woodDk, 130, 61, 0)
+  r3d.add_box(90.0, 0.0, 144.0, 92.5, 14.0, 146.5, woodDk, woodDk, woodDk, woodDk, 160, 61, 0)
+  r3d.add_box(108.0, 0.0, 144.0, 110.5, 14.0, 146.5, woodDk, woodDk, woodDk, woodDk, 160, 61, 0)
+  r3d.add_box(90.0, 13.0, 144.0, 110.5, 15.0, 146.5, C.red, C.red, C.red, woodDk, 160, 61, 0)
+
+  for rx = 0, 340, 40 do
+    local wc = ((math.floor(rx / 40)) % 2 == 0) and waterA or waterB
+    r3d.add_quad(rx, -1.2, 74.0, rx + 40.0, -1.2, 74.0, rx + 40.0, -1.2, 42.0, rx, -1.2, 42.0, wc, 230, 0)
+  end
+  for _, bz in ipairs({ 48.0, 60.0, 72.0 }) do
+    local bh = (bz == 60.0) and 17.5 or 13.5
+    r3d.add_box(17.5, -1.2, bz - 1.0, 19.2, bh, bz + 1.0, C.white, steelC, C.white, concDk, 195, 61, 0)
+    r3d.add_box(28.8, -1.2, bz - 1.0, 30.5, bh, bz + 1.0, C.white, steelC, C.white, concDk, 195, 61, 0)
+    r3d.add_box(17.5, bh - 1.4, bz - 0.9, 30.5, bh, bz + 0.9, C.blue, steelC, C.blue, concDk, 195, 63, 0)
+  end
+
+  r3d.add_box(42.0, 0.0, 214.0, 56.0, 7.5, 224.0, C.amber, concDk, C.amber, concDk, 175, 61, 0)
+  r3d.add_box(236.0, 0.0, 304.0, 256.0, 6.5, 314.0, concB, C.amber, concDk, concDk, 175, 61, 0)
+
+  local treePts = {
+    { 54, 78 }, { 112, 76 }, { 174, 76 }, { 228, 76 }, { 324, 76 },
+    { 76, 36 }, { 148, 36 }, { 216, 36 }, { 318, 36 },
+    { 46, 178 }, { 166, 146 }, { 268, 256 },
+  }
+  for _, tp in ipairs(treePts) do
+    local tx, tz = tp[1], tp[2]
+    r3d.add_box(tx - 1.4, 0.0, tz - 1.4, tx + 1.4, 11.0, tz + 1.4, woodDk, woodDk, woodDk, woodDk, 160, 60, 0)
+    r3d.add_box(tx - 6.5, 10.5, tz - 6.5, tx + 6.5, 21.5, tz + 6.5, hedgeT, hedgeC, hedgeC, hedgeC, 185, 61, 0)
+  end
+
+  for ix = 0, 8 do
+    local x0, x1 = ix * 42.0, (ix + 1) * 42.0
+    for iz = 0, 9 do
+      local z0, z1 = iz * 42.0, (iz + 1) * 42.0
+      local skip = (iz == 1) or (ix == 1 and iz == 5) or (ix == 5 and (iz == 7 or iz == 8))
+      if not skip then
+        local fc = (iz == 0) and (((ix + iz) % 2 == 0) and meadowA or meadowB) or (((ix + iz) % 2 == 0) and lawnA or lawnB)
+        r3d.add_quad(x0, 0, z1, x1, 0, z1, x1, 0, z0, x0, 0, z0, fc, 230, 0)
+      end
+    end
+  end
+  for ix = 0, 8 do
+    local x0, x1 = ix * 42.0, (ix + 1) * 42.0
+    r3d.add_quad(x0, 0, 84, x1, 0, 84, x1, 0, 74, x0, 0, 74, lawnA, 230, 0)
+  end
+
+  mapPts = {}
+  for i = 1, NUM_SEGS do
+    local s = segs[i]
+    mapPts[i] = {
+      x = 554 + (s.wx / 380.0) * 68,
+      y = 75  - (s.wz / 420.0) * 62,
+    }
+  end
+  if r3d.set_fog then r3d.set_fog(42.0, 0.28, 196) end
 end
 
 local function buildZoomies3D()
@@ -721,6 +1175,7 @@ local function buildZoomies3D()
   segs = {}
   boxRespawn = {}
   vacuums = {}
+  dynObs = {}
   for i = 1, NUM_SEGS do
     local f = ((i - 1) / NUM_SEGS) * m
     local idx = math.floor(f)
@@ -754,6 +1209,7 @@ local function buildZoomies3D()
       wx = clamp(wx, 10.0, 310.0),
       wy = math.max(0.0, wy),
       wz = clamp(wz, 10.0, 352.0),
+      hw = 6.0,
       tx = 0, ty = 0, tz = 1, rx = 1, rz = 0, yaw = 0,
       ds = 4.8, dYaw = 0,
       curve = 0, y = wy * 25.0,
@@ -1057,7 +1513,10 @@ end
 
 local function buildTrack()
   ensureTrackAssets(trackIdx)
-  if trackIdx == 5 and r3d ~= nil then
+  if trackIdx == 6 and r3d ~= nil then
+    buildOuting3D()
+    return
+  elseif trackIdx == 5 and r3d ~= nil then
     buildZoomies3D()
     return
   end
@@ -1069,6 +1528,7 @@ local function buildTrack()
   segs = {}
   boxRespawn = {}
   vacuums = {}
+  dynObs = {}
   for i = 1, NUM_SEGS do
     segs[i] = {
       curve = 0, y = 0, propL = 0, propR = 0,
@@ -1490,6 +1950,7 @@ local function startRace()
   driftHopArmed, driftHopAge = 0, 0
   driftNeutralTimer, driftCounterTimer = 0, 0
   driftAnim, driftPopTimer, driftPopCol = 0, 0, 0
+  gliderTimer, gliderDustTimer = 0, 0
   prevBothSteer, imuDriftHeld, prevImuDriftHeld = false, false, false
   imuSteer, imuBraking = 0, false
   skyScroll = 0
@@ -1554,7 +2015,7 @@ local function startRace()
   sfx.bgm(true)
   sfx.play("countdown")
   if gpActive then
-    game.set_hud(string.format("Cup %d/5 · %s · %s", gpRaceIdx, TRACKS[trackIdx].name, SPEED_TIERS[speedTier].short))
+    game.set_hud(string.format("Cup %d/6 · %s · %s", gpRaceIdx, TRACKS[trackIdx].name, SPEED_TIERS[speedTier].short))
   else
     game.set_hud(TRACKS[trackIdx].name .. " · " .. SPEED_TIERS[speedTier].name)
   end
@@ -1795,8 +2256,22 @@ local function updateRacePhysics(dt)
 
   if hopZ > 0 or hopVz > 0 then
     hopZ = hopZ + hopVz * dt
-    hopVz = hopVz - 1350 * dt
+    local grav = (gliderTimer > 0) and 420 or 1350
+    hopVz = hopVz - grav * dt
+    if gliderTimer > 0 and hopZ > 10 then
+      hopVz = math.max(hopVz, -45)
+    end
     if hopZ <= 0 then hopZ = 0; hopVz = 0 end
+  end
+  if gliderDustTimer > 0 then
+    gliderDustTimer = math.max(0, gliderDustTimer - dt)
+  end
+  if gliderTimer > 0 then
+    gliderTimer = math.max(0, gliderTimer - dt)
+    if gliderTimer <= 0 then
+      gliderDustTimer = 0.28
+      sfx.play("hop")
+    end
   end
 
   if driftPopTimer > 0 then
@@ -1906,7 +2381,7 @@ local function updateRacePhysics(dt)
         local maxYaw = drifting and 0.82 or 1.15
         r.relYaw = clamp(r.relYaw - dTrackYaw, -maxYaw, maxYaw)
         local worldStep = r.speed * ((sg.ds or 4.8) / SEG_LEN) * dt
-        r.x = clamp(r.x + (worldStep * math.sin(r.relYaw)) / 6.0, -1.78, 1.78)
+        r.x = clamp(r.x + (worldStep * math.sin(r.relYaw)) / (sg.hw or 6.0), -1.78, 1.78)
         playerDzStep = dzStep
       else
         local effCurvePush = assistOn and (tier.curvePush * 0.45) or tier.curvePush
@@ -1970,6 +2445,16 @@ local function updateRacePhysics(dt)
           end
         end
       end
+      if not vacAvoid and #dynObs > 0 then
+        for _, ob in ipairs(dynObs) do
+          if math.abs(ob.seg - segIdx) <= 3 or math.abs(ob.seg - aheadIdx) <= 3 then
+            local ox = evalDynObsX(ob, now)
+            if math.abs(r.targetLane - ox) < 0.48 then
+              vacAvoid = (ox > 0) and -0.58 or 0.58
+            end
+          end
+        end
+      end
       local pudAvoid = nil
       for _, chkSg in ipairs({ curSg, next1Sg, aheadSg }) do
         if chkSg and chkSg.puddle and ((idx + segIdx) % 4 ~= 0) and math.abs(r.targetLane - chkSg.puddleLane) < 0.38 then
@@ -2019,7 +2504,7 @@ local function updateRacePhysics(dt)
               sortGpStandingsOrder()
               state = "gp_standings"
               sfx.play(pl.rank <= 3 and "victory" or "clear")
-              game.set_hud(string.format("Cup %d/5 beendet · %d. Platz!", gpRaceIdx, pl.rank))
+              game.set_hud(string.format("Cup %d/6 beendet · %d. Platz!", gpRaceIdx, pl.rank))
             else
               state = "finish"
               sfx.play(r.rank <= 3 and "victory" or "clear")
@@ -2045,6 +2530,27 @@ local function updateRacePhysics(dt)
         showBubble(bTxt, 1.4, (trackIdx == 4) and C.gold or C.padCyan)
       end
       r.boostTimer = math.max(r.boostTimer, 1.1)
+    end
+
+    if sg.launchBoost then
+      r.boostTimer = math.max(r.boostTimer, 1.35)
+      r.speed = math.max(r.speed, maxSpd * 1.05)
+      if r.isPlayer and r._lastLaunchSeg ~= segIdx then
+        r._lastLaunchSeg = segIdx
+        gliderTimer = math.max(gliderTimer, 1.85)
+        if hopZ < 10 then hopVz = 220 end
+        sfx.play("boost")
+        if sg.zone == 2 then
+          showBubble("KATZENLEITER-GLEITER!", 1.5, C.padCyan)
+        else
+          showBubble("MEGA-FLUGSPRUNG!!", 1.6, C.gold)
+        end
+      end
+    elseif sg.glide and r.isPlayer then
+      gliderTimer = math.max(gliderTimer, 0.35)
+    end
+    if not sg.launchBoost and r.isPlayer then
+      r._lastLaunchSeg = nil
     end
 
     -- Gimmick: Sprungrampen (Wohnzimmer, Mondschein & Wohnzimmer-Zoomies)
@@ -2187,6 +2693,39 @@ local function updateRacePhysics(dt)
     end
   end
 
+  -- 5c) 6 dynamische 3D-Hindernisse ("Lolas grosser Ausflug")
+  if #dynObs > 0 then
+    for _, ob in ipairs(dynObs) do
+      local ox = evalDynObsX(ob, now)
+      local hitHalf = (ob.kind == "garageCar") and 0.42 or 0.34
+      for ri = 1, #racers do
+        local r = racers[ri]
+        local dz = math.abs(r.z - ob.z)
+        if dz > TRACK_LEN * 0.5 then dz = TRACK_LEN - dz end
+        if r.isPlayer then
+          local hopped = ob.low and hopZ >= 16
+          if dz < 96 and math.abs(r.x - ox) < hitHalf and not hopped and gliderTimer <= 0 and not (r.starTimer > 0) and r.blinkTimer <= 0 and r.spinTimer <= 0 then
+            r.spinTimer = 0.90
+            r.speed = r.speed * 0.48
+            r.blinkTimer = 1.6
+            releaseDrift(false)
+            sfx.play("hiss")
+            showBubble(ob.hitTxt, 1.5, C.amber)
+            ob.alertedLap = r.lap
+          elseif dz < 130 and (math.abs(r.x - ox) >= hitHalf or hopped) and ob.alertedLap ~= r.lap then
+            ob.alertedLap = r.lap
+            showBubble(ob.okTxt, 1.3, C.green)
+          end
+        elseif dz < 90 and math.abs(r.x - ox) < hitHalf and r.starTimer <= 0 and r.spinTimer <= 0 and r.blinkTimer <= 0 then
+          r.spinTimer = 0.85
+          r.speed = r.speed * 0.62
+          r.blinkTimer = 1.6
+          r.targetLane = (ox > 0) and -0.58 or 0.58
+        end
+      end
+    end
+  end
+
   -- 6) Platzierungen sortieren & frecher Ueberhol-Spruch
   for i = 1, #racers do
     local rnk = 1
@@ -2204,12 +2743,13 @@ local function updateRacePhysics(dt)
   prevPlRank = pl.rank
 
   local baseIdx = (math.floor(pl.z / SEG_LEN) % NUM_SEGS) + 1
-  if trackIdx == 5 and pl.lap == 1 then
+  if (trackIdx == 5 or trackIdx == 6) and pl.lap == 1 then
     local zNow = segs[baseIdx].zone or 1
     if zNow ~= lastZoneId then
       lastZoneId = zNow
-      if Z5_CALLOUTS[zNow] then
-        showBubble(Z5_CALLOUTS[zNow], 1.5, C.amber)
+      local co = (trackIdx == 6) and Z6_CALLOUTS[zNow] or Z5_CALLOUTS[zNow]
+      if co then
+        showBubble(co, 1.5, C.amber)
       end
     end
   end
@@ -2218,7 +2758,7 @@ end
 
 local function drawMenu()
   gfx.gradient(14, 24, 46, 26, 44, 82)
-  gfx.text(14, 8, "LOLA-KART 3D  ·  5 STRECKEN  ·  LOLA-CUP", C.amber, 1)
+  gfx.text(14, 8, "LOLA-KART 3D  ·  6 STRECKEN  ·  LOLA-CUP", C.amber, 1)
   gfx.text(14, 21, "Waehle deinen Fahrer:", C.muted, 1)
 
   -- 3x3 Fahrergitter links
@@ -2233,7 +2773,7 @@ local function drawMenu()
     if sel then
       gfx.rect_outline(x + 1, y + 1, cw - 2, ch - 2, C.cardSel, C.amber)
     end
-    drawModularKart2D(1, i, x + 65, y + 72, 0.68, 0, H, false, false)
+    drawModularKart2D(1, i, x + 65, y + 72, 0.68, 0, H, "rear", false, 0)
     local nm = DRIVERS[i].name
     local nw = gfx.text_width(nm, 1)
     gfx.text(x + math.floor((cw - nw) / 2), y + ch - 14, nm, sel and C.amber or C.white, 1)
@@ -2253,18 +2793,18 @@ local function drawMenu()
 
   if isGp then
     gfx.rect_outline(px + 8, 46, pw - 16, 56, C.card, C.amber)
-    gfx.text(px + 16, 53, "LOLA-CUP · 5 RENNEN", C.amber, 1)
-    gfx.text(px + 14, 68, "Ring·Garten·Wohnz·Mond·Zoom.", C.white, 1)
+    gfx.text(px + 16, 53, "LOLA-CUP · 6 RENNEN", C.amber, 1)
+    gfx.text(px + 12, 68, "Ring·Garten·Wohnz·Mond·Zoom·Ausfl", C.white, 1)
     local md = gpBestMedal[speedTier] or 0
     local mTxt = (md == 1) and "GOLD" or ((md == 2) and "SILBER" or ((md == 3) and "BRONZE" or "POKAL"))
     local bp = gpBestPts[speedTier] or 0
-    local rec = (bp > 0) and string.format("Rekord: %d/50 Pkt · %s", bp, mTxt) or "Noch kein Pokal erfahren"
+    local rec = (bp > 0) and string.format("Rekord: %d/60 Pkt · %s", bp, mTxt) or "Noch kein Pokal erfahren"
     gfx.text(px + 16, 84, rec, (bp > 0) and C.green or C.muted, 1)
   else
-    local trLabels = { "1: Ring", "2: Garten", "3: Wohnz.", "4: Mond", "5: WOHNZ.-ZOOMIES" }
-    local trCols   = { C.orange, C.greenDk, C.pink, C.blue, C.pink }
-    local trRims   = { C.amber,  C.green,   C.amber, C.padCyan, C.amber }
-    for tr = 1, 4 do
+    local trLabels = { "1: Ring", "2: Garten", "3: Wohnz.", "4: Mond", "5: Zoomies 3D", "6: Ausflug 3D" }
+    local trCols   = { C.orange, C.greenDk, C.pink, C.blue, C.pink, C.greenDk }
+    local trRims   = { C.amber,  C.green,   C.amber, C.padCyan, C.amber, C.padCyan }
+    for tr = 1, 6 do
       local row = math.floor((tr - 1) / 2)
       local col = (tr - 1) % 2
       local bx = px + 8 + col * 98
@@ -2274,9 +2814,6 @@ local function drawMenu()
       local lbl = trLabels[tr]
       gfx.text(bx + math.floor((94 - gfx.text_width(lbl, 1)) / 2), by + 5, lbl, active and C.white or C.muted, 1)
     end
-    local active5 = (trackIdx == 5)
-    gfx.rect_outline(px + 8, 84, 192, 19, active5 and trCols[5] or C.card, active5 and trRims[5] or C.border)
-    gfx.text(px + 8 + math.floor((192 - gfx.text_width(trLabels[5], 1)) / 2), 90, trLabels[5], active5 and C.white or C.muted, 1)
   end
 
   gfx.text(px + 10, 105, "TEMPOSTUFE (SCHWIERIGKEIT)", C.muted, 1)
@@ -2311,7 +2848,7 @@ local function drawMenu()
   gfx.text(px + 126, 224, "KART/FARBE", C.amber, 1)
 
   if isGp then
-    gfx.text(px + 10, 244, "5 Strecken · Cup-Wertung: 10-8-6-4-2-1", C.amber, 1)
+    gfx.text(px + 10, 244, "6 Strecken · Cup-Wertung: 10-8-6-4-2-1", C.amber, 1)
   else
     local bt = bestTenths[trackIdx][speedTier] / 10.0
     gfx.text(px + 10, 244, TRACKS[trackIdx].short .. " " .. SPEED_TIERS[speedTier].short .. " · Best: " .. fmtTime(bt), C.amber, 1)
@@ -2560,7 +3097,16 @@ local function drawRaceHudOverlay(pl, now, lastPlX, lastPlY)
   -- 4) Minimap oben rechts (auf Strecke 5 inkl. 2D-Wohnzimmer-Moebelumriss!)
   gfx.rect_alpha(548, 8, 82, 74, C.padDark, 155)
   gfx.rect_outline(548, 8, 82, 74, C.padDark, C.border)
-  if use3d then
+  if use3d and trackIdx == 6 then
+    -- Wohnanlage, goldener Spielplatz-Sandkasten, Flussband & Tiefgarage auf Minimap
+    gfx.rect(565, 11, 27, 8, C.silverDk)
+    gfx.rect(561, 23, 9, 13, C.z5TunSofaBg)
+    gfx.rect(589, 36, 11, 14, C.silverDk)
+    gfx.rect(604, 12, 12, 14, C.silverDk)
+    gfx.rect(569, 47, 12, 9, C.amber)
+    gfx.rect(554, 61, 68, 6, C.blue)
+    gfx.rect(562, 20, 36, 11, C.shadow)
+  elseif use3d then
     -- Rotes L-Sofa, Esstisch, TV-Lowboard & Bass-Box im 320x360-Grundriss auf der Minimap
     gfx.rect(561, 37, 12, 26, C.z5TunSofaBg)
     gfx.rect(573, 57,  4,  6, C.z5TunSofaBg)
@@ -2584,7 +3130,7 @@ local function drawRaceHudOverlay(pl, now, lastPlX, lastPlY)
   -- 5) HUD-Karte oben links
   local kmh = math.floor(pl.speed * SPEED_TIERS[speedTier].kmhScale)
   gfx.rect_alpha(8, 8, 162, 50, C.padDark, 165)
-  local barC = (trackIdx == 2) and C.green or (((trackIdx == 3) or (trackIdx == 5)) and C.pink or ((trackIdx == 4) and C.gold or C.amber))
+  local barC = (trackIdx == 2 or trackIdx == 6) and C.green or (((trackIdx == 3) or (trackIdx == 5)) and C.pink or ((trackIdx == 4) and C.gold or C.amber))
   gfx.rect(8, 8, 3, 50, barC)
   gfx.text(16, 13, string.format("%d. PLATZ", pl.rank), C.amber, 2)
   gfx.text(16, 34, string.format("Runde %d/%d  ·  %d km/h", math.min(pl.lap, TOTAL_LAPS), TOTAL_LAPS, kmh), C.white, 1)
@@ -2592,17 +3138,20 @@ local function drawRaceHudOverlay(pl, now, lastPlX, lastPlY)
     local il = imuBraking and "IMU: BREMSE" or (drifting and "IMU: DRIFT!" or (imuDriftHeld and "IMU: HUEPF" or "IMU: AKTIV"))
     local ic = drifting and ((driftCharge >= 1.60) and C.gold or ((driftCharge >= 0.70) and C.orange or C.padCyan)) or (imuBraking and C.red or C.padCyan)
     gfx.text(16, 46, assistOn and (il .. " · HILFE: AN") or il, ic, 1)
+  elseif gliderTimer > 0 then
+    gfx.text(16, 46, "GLEITER AKTIV!", C.padCyan, 1)
   elseif math.abs(pl.x) > 1.06 and pl.starTimer <= 0 then
-    local offTxt = (math.abs(pl.x) > 1.48) and ((trackIdx == 5) and "WEIT ABSEITS!" or "ABSEITS! BREMSEN!") or ((trackIdx == 5) and "RANDSTREIFEN!" or "ABSEITS!")
+    local offTxt = (math.abs(pl.x) > 1.48) and (use3d and "WEIT ABSEITS!" or "ABSEITS! BREMSEN!") or (use3d and "RANDSTREIFEN!" or "ABSEITS!")
     gfx.text(16, 46, offTxt, (math.abs(pl.x) > 1.48) and C.red or C.amber, 1)
   elseif assistOn then
     gfx.text(16, 46, "HILFE: AN", C.green, 1)
   end
-  if trackIdx == 5 then
+  if use3d then
     local zIdx = (math.floor(pl.z / SEG_LEN) % NUM_SEGS) + 1
     local zn = (segs[zIdx] and segs[zIdx].zone) or 1
+    local zNames = (trackIdx == 6) and Z6_NAMES or Z5_NAMES
     gfx.rect_alpha(8, 60, 162, 16, C.padDark, 155)
-    gfx.text(14, 64, "EBENE: " .. (Z5_NAMES[zn] or ""), C.padCyan, 1)
+    gfx.text(14, 64, "EBENE: " .. (zNames[zn] or ""), C.padCyan, 1)
   end
 
   -- 6) Countdown / Suesse halbtransparente Comic-Sprechblase
@@ -2661,6 +3210,88 @@ local function drawRaceHudOverlay(pl, now, lastPlX, lastPlY)
   drawGlassButton(PAD_ITEM, itemLbl, itemCol, itemCol, inItem or (pl.item ~= nil), (pl.item ~= nil) and 175 or 95, false)
 end
 
+local function drawCatGlider(sx, sy, sc, now, steerVis, isPlayer)
+  local w = math.max(20, math.floor(44 * sc))
+  local h = math.max(7, math.floor(14 * sc))
+  local bob = math.sin(now * 8.0) * 2.5 * sc
+  local cx = math.floor(sx + (steerVis or 0) * 7 * sc)
+  local cy = math.floor(sy - math.floor(48 * sc) + bob)
+  -- Stuetzstreben vom Gleiter zum Kart
+  gfx.line(cx - math.floor(w * 0.45), cy + math.floor(h * 0.6), math.floor(sx - 8 * sc), math.floor(sy - 14 * sc), C.silver)
+  gfx.line(cx + math.floor(w * 0.45), cy + math.floor(h * 0.6), math.floor(sx + 8 * sc), math.floor(sy - 14 * sc), C.silver)
+  -- Bunter Katzenschirm-Fluegel + Katzenohren
+  gfx.rect_outline(cx - w, cy, w * 2, h, C.pink, C.amber)
+  gfx.rect(cx - math.floor(w * 0.45), cy + 1, math.floor(w * 0.9), math.max(3, h - 2), C.padCyan)
+  local ew = math.max(4, math.floor(9 * sc))
+  local eh = math.max(4, math.floor(8 * sc))
+  gfx.rect_outline(cx - math.floor(w * 0.7), cy - eh, ew, eh, C.pink, C.amber)
+  gfx.rect_outline(cx + math.floor(w * 0.7) - ew, cy - eh, ew, eh, C.pink, C.amber)
+  if isPlayer then
+    local wp = math.floor(now * 32) % 20
+    for i = 0, 2 do
+      local yL = 70 + i * 54 + wp
+      gfx.line(18, yL, 48, yL + 10, C.white)
+      gfx.line(W - 18, yL, W - 48, yL + 10, C.white)
+    end
+  end
+end
+
+local function drawDynObstacle3D(ob, sx, sy, sc, now, revBlink)
+  local bx = math.floor(sx)
+  local by = math.floor(sy)
+  local k = ob.kind
+  if k == "mower" then
+    local w = math.max(8, math.floor(0.75 * sc))
+    local h = math.max(5, math.floor(0.45 * sc))
+    gfx.rect_outline(bx - w, by - h, w * 2, h, C.greenDk, C.padDark)
+    gfx.rect(bx - math.floor(w * 0.7), by - h - math.max(2, math.floor(h * 0.35)), math.floor(w * 1.4), math.max(2, math.floor(h * 0.35)), C.green)
+    local ledC = (math.floor(now * 6) % 2 == 0) and C.green or C.amber
+    gfx.circle(bx, by - h, math.max(2, math.floor(3 * sc * 0.14)), ledC)
+  elseif k == "ball" then
+    local r = clamp(math.floor(0.42 * sc), 4, 24)
+    gfx.circle(bx, by - r, r, C.white)
+    gfx.circle(bx - math.floor(r * 0.35), by - math.floor(r * 1.2), math.max(2, math.floor(r * 0.35)), C.padDark)
+    gfx.circle(bx + math.floor(r * 0.35), by - math.floor(r * 0.75), math.max(2, math.floor(r * 0.30)), C.padDark)
+  elseif k == "sandball" then
+    local r = clamp(math.floor(0.50 * sc), 4, 28)
+    local bounce = math.abs(math.sin(now * 4.5)) * math.floor(r * 0.5)
+    gfx.circle(bx, by - r - bounce, r, C.amber)
+    gfx.rect(bx - math.floor(r * 0.7), by - r - bounce - 2, math.floor(r * 1.4), 4, C.red)
+    gfx.circle(bx, by - r - bounce, math.max(2, math.floor(r * 0.35)), C.white)
+  elseif k == "beetle" then
+    local r = clamp(math.floor(0.40 * sc), 4, 22)
+    gfx.circle(bx, by - math.floor(r * 0.8), r, C.red)
+    gfx.circle(bx - math.floor(r * 0.35), by - r, math.max(1, math.floor(r * 0.25)), C.padDark)
+    gfx.circle(bx + math.floor(r * 0.35), by - r, math.max(1, math.floor(r * 0.25)), C.padDark)
+    local w1 = (math.floor(now * 14) % 2 == 0) and 2 or -2
+    gfx.line(bx - r, by - 3, bx - r - 3, by + w1, C.padDark)
+    gfx.line(bx + r, by - 3, bx + r + 3, by - w1, C.padDark)
+  elseif k == "ducks" then
+    local r = clamp(math.floor(0.32 * sc), 3, 18)
+    local dir = (math.cos(now * ob.spd + ob.phase) >= 0) and 1 or -1
+    -- Mama Ente + 2 Entenkueken im Gaensemarsch
+    gfx.circle(bx, by - r, r, C.white)
+    gfx.circle(bx + dir * math.floor(r * 0.8), by - math.floor(r * 1.4), math.max(2, math.floor(r * 0.45)), C.orange)
+    for d = 1, 2 do
+      local kx = bx - dir * d * math.floor(r * 1.8)
+      local kr = math.max(2, math.floor(r * 0.62))
+      local wob = math.floor(math.sin(now * 12 + d) * 2)
+      gfx.circle(kx, by - kr - math.abs(wob), kr, C.gold)
+    end
+  elseif k == "garageCar" then
+    local w = math.max(12, math.floor(1.05 * sc))
+    local h = math.max(8, math.floor(0.70 * sc))
+    gfx.rect_outline(bx - w, by - h, w * 2, h, C.blue, C.padDark)
+    gfx.rect(bx - math.floor(w * 0.72), by - h - math.max(4, math.floor(h * 0.45)), math.floor(w * 1.44), math.max(4, math.floor(h * 0.45)), C.silver)
+    gfx.rect(bx - w + 2, by - math.floor(h * 0.45), 4, 3, C.red)
+    gfx.rect(bx + w - 6, by - math.floor(h * 0.45), 4, 3, C.red)
+    if revBlink and (math.floor(now * 8) % 2 == 0) then
+      gfx.circle(bx - math.floor(w * 0.4), by - math.floor(h * 0.35), math.max(2, math.floor(w * 0.16)), C.white)
+      gfx.circle(bx + math.floor(w * 0.4), by - math.floor(h * 0.35), math.max(2, math.floor(w * 0.16)), C.white)
+    end
+  end
+end
+
 local function drawWorld3D()
   local pl = racers[1]
   local now = game.time()
@@ -2670,28 +3301,34 @@ local function drawWorld3D()
   local camBack = 9.8
   local camHeight = 6.2
   local lookAhead = 16.5
+  local limXMax = (trackIdx == 6) and 376.0 or 314.0
+  local limZMax = (trackIdx == 6) and 416.0 or 354.0
+  local limYMin = (trackIdx == 6) and -12.0 or 3.0
+  local limYMax = (trackIdx == 6) and 95.0 or 134.0
+  local pTun = seg and seg.tunnel or 0
 
   if not cam3dReady then
     cam3dReady = true
     cam3dYaw = targetYaw
-    cam3dX = clamp(px - math.sin(cam3dYaw) * camBack, 6.0, 314.0)
-    cam3dY = clamp(py + camHeight, 3.0, 134.0)
-    cam3dZ = clamp(pz - math.cos(cam3dYaw) * camBack, 6.0, 354.0)
+    cam3dX = clamp(px - math.sin(cam3dYaw) * camBack, 4.0, limXMax)
+    cam3dY = clamp(py + camHeight, limYMin, limYMax)
+    cam3dZ = clamp(pz - math.cos(cam3dYaw) * camBack, 4.0, limZMax)
     cam3dPitch = -0.27
   else
     local dy = targetYaw - cam3dYaw
     while dy > math.pi do dy = dy - 2 * math.pi end
     while dy < -math.pi do dy = dy + 2 * math.pi end
     cam3dYaw = cam3dYaw + dy * 0.16
-    local txCam = clamp(px - math.sin(cam3dYaw) * camBack, 6.0, 314.0)
-    local tzCam = clamp(pz - math.cos(cam3dYaw) * camBack, 6.0, 354.0)
-    local tyCam = clamp(py + camHeight + hopZ * 0.010, 3.0, 134.0)
-    local pTun = seg and seg.tunnel or 0
-    if pTun > 0 and tyCam > 16.0 then tyCam = 16.0 end
+    local txCam = clamp(px - math.sin(cam3dYaw) * camBack, 4.0, limXMax)
+    local tzCam = clamp(pz - math.cos(cam3dYaw) * camBack, 4.0, limZMax)
+    local tyCam = clamp(py + camHeight + hopZ * 0.010, limYMin, limYMax)
+    if pTun == 3 and tyCam > -3.6 then tyCam = -3.6
+    elseif (pTun == 1 or pTun == 2) and tyCam > 16.0 then tyCam = 16.0 end
     cam3dX = cam3dX + (txCam - cam3dX) * 0.36
     cam3dY = cam3dY + (tyCam - cam3dY) * 0.28
     cam3dZ = cam3dZ + (tzCam - cam3dZ) * 0.36
-    if pTun > 0 and cam3dY > 16.0 then cam3dY = 16.0 end
+    if pTun == 3 and cam3dY > -3.6 then cam3dY = -3.6
+    elseif (pTun == 1 or pTun == 2) and cam3dY > 16.0 then cam3dY = 16.0 end
     local lookX = px + tx * lookAhead
     local lookZ = pz + tz * lookAhead
     local lookY = py + 1.5 + ty * 6.5
@@ -2700,7 +3337,8 @@ local function drawWorld3D()
     cam3dPitch = cam3dPitch + (tgtPitch - cam3dPitch) * 0.22
   end
 
-  r3d.render(cam3dX, cam3dY, cam3dZ, cam3dYaw, cam3dPitch, 268, C.padDark)
+  local skyClear = (trackIdx == 6 and pTun == 0) and gfx.rgb(122, 198, 250) or C.padDark
+  r3d.render(cam3dX, cam3dY, cam3dZ, cam3dYaw, cam3dPitch, 268, skyClear)
 
   -- Alle 3D-Sprites (Karts, Item-Boxen & Robo-Feger) von hinten nach vorne mit Z-Buffer zeichnen
   local sprList = {}
@@ -2731,6 +3369,18 @@ local function drawWorld3D()
       if d2 < 19600 then
         sid = sid + 1
         sprList[#sprList + 1] = { id = sid, kind = "v", obj = v, wx = x, wy = y, wz = z, d2 = d2, flip = (math.cos(now * 1.45 + v.phase) < 0) }
+      end
+    end
+  end
+  if #dynObs > 0 then
+    for _, ob in ipairs(dynObs) do
+      local ox, revBlink = evalDynObsX(ob, now)
+      local x, y, z = evalTrack3D(ob.z, ox)
+      local dx, dy, dz = x - cam3dX, y - cam3dY, z - cam3dZ
+      local d2 = dx*dx + dy*dy + dz*dz
+      if d2 < 22500 then
+        sid = sid + 1
+        sprList[#sprList + 1] = { id = sid, kind = "o", obj = ob, revBlink = revBlink, wx = x, wy = y + 0.45, wz = z, d2 = d2 }
       end
     end
   end
@@ -2797,10 +3447,25 @@ local function drawWorld3D()
           elseif r.boostTimer > 0 then
             gfx.circle(sx, sy - math.floor(10 * sc), math.max(5, math.floor(20 * sc)), C.t3Pad)
           end
+          local rSeg = (math.floor(r.z / SEG_LEN) % NUM_SEGS) + 1
+          if (r.isPlayer and gliderTimer > 0) or ((not r.isPlayer) and segs[rSeg] and segs[rSeg].glide) then
+            drawCatGlider(sx, sy, 0.95, now, r.steerVis, r.isPlayer)
+          end
+          if r.isPlayer and gliderDustTimer > 0 then
+            local p = (1.0 - gliderDustTimer / 0.28)
+            local dr = math.max(2, math.floor(7 * (1.0 - p)))
+            gfx.circle(math.floor(sx - 18 - p * 18), math.floor(sy - 4 - p * 6), dr, C.puff)
+            gfx.circle(math.floor(sx + 18 + p * 18), math.floor(sy - 4 - p * 6), dr, C.puff)
+          end
         end
       end
     elseif it.kind == "v" then
       r3d.sprite(sprRoboVac, it.wx, it.wy + 0.48, it.wz, 1.65, 0, it.flip)
+    elseif it.kind == "o" then
+      local vis, osx, osy, osc = r3d.project(it.wx, it.wy, it.wz)
+      if vis and osc > 5 then
+        drawDynObstacle3D(it.obj, osx, osy, osc, now, it.revBlink)
+      end
     else
       r3d.sprite(sprBox, it.wx, it.wy + 0.15, it.wz, 1.95, 0, false)
     end
@@ -3260,7 +3925,7 @@ local function drawGpStandings()
 
   gfx.rect_outline(76, 16, 488, 298, C.panel, C.amber)
 
-  local ttl = string.format("RENNEN %d/5: %s", gpRaceIdx, string.upper(TRACKS[trackIdx].name))
+  local ttl = string.format("RENNEN %d/6: %s", gpRaceIdx, string.upper(TRACKS[trackIdx].name))
   gfx.text(320 - math.floor(gfx.text_width(ttl, 2) / 2), 26, ttl, C.amber, 2)
   local sub = "LOLA-CUP · AKTUELLER PUNKTESTAND"
   gfx.text(320 - math.floor(gfx.text_width(sub, 1) / 2), 48, sub, C.padCyan, 1)
@@ -3281,7 +3946,7 @@ local function drawGpStandings()
     gfx.text(448, ry + 6, string.format("%2d Pkt", tot), isPl and C.amber or C.white, 2)
   end
 
-  local nextLbl = (gpRaceIdx < 5) and "NAECHSTES RENNEN >" or "ZUR SIEGEREHRUNG!"
+  local nextLbl = (gpRaceIdx < 6) and "NAECHSTES RENNEN >" or "ZUR SIEGEREHRUNG!"
   gfx.rect_outline(130, 260, 240, 42, C.orange, C.amber)
   gfx.text(130 + math.floor((240 - gfx.text_width(nextLbl, 1)) / 2), 277, nextLbl, C.white, 1)
 
@@ -3485,9 +4150,9 @@ function on_update(dt)
         return
       end
 
-      -- 2x2 + volle 5. Streckenwahl im Einzelrennen
+      -- 3x2 Streckenwahl im Einzelrennen (Strecken 1..6)
       if gameMode == "single" then
-        for tr = 1, 4 do
+        for tr = 1, 6 do
           local row = math.floor((tr - 1) / 2)
           local col = (tr - 1) % 2
           local bx = px + 8 + col * 98
@@ -3498,12 +4163,6 @@ function on_update(dt)
             sfx.play("click")
             return
           end
-        end
-        if tx >= px + 8 and tx <= px + 200 and ty >= 84 and ty <= 103 then
-          trackIdx = 5
-          game.save_kv("track", trackIdx)
-          sfx.play("click")
-          return
         end
       end
 
@@ -3643,7 +4302,7 @@ function on_update(dt)
       elseif state == "gp_standings" then
         if tx >= 130 and tx <= 370 and ty >= 260 and ty <= 302 then
           sfx.play("click")
-          if gpRaceIdx < 5 then
+          if gpRaceIdx < 6 then
             gpRaceIdx = gpRaceIdx + 1
             trackIdx = gpRaceIdx
             startRace()
@@ -3711,7 +4370,7 @@ function on_update(dt)
       lastHudTick = hudS
       lastHudRank = pl.rank
       if gpActive then
-        game.set_hud(string.format("Cup %d/5 · %s · %d. Pl · Rd %d/%d",
+        game.set_hud(string.format("Cup %d/6 · %s · %d. Pl · Rd %d/%d",
           gpRaceIdx, TRACKS[trackIdx].short, pl.rank, math.min(pl.lap, TOTAL_LAPS), TOTAL_LAPS))
       else
         game.set_hud(string.format("%s · %d. Pl · Rd %d/%d · %s",
