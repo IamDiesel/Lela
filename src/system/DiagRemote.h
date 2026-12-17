@@ -50,3 +50,4 @@
 // Bildschirmfotos je Aufruf.
 void DiagRemote_Update();
 bool DiagRemote_IsImuCapturing();
+bool DiagRemote_IsShotActive();

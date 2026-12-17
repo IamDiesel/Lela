@@ -1,0 +1,8 @@
+{
+  "title": "Flappy Lola",
+  "subtitle": "Flatter mit Lola durch die Hecken und schnapp dir Lachs!",
+  "author": "Lela SDK Beispiel",
+  "version": "1.0",
+  "controls": "tap",
+  "color": "#38bdf8"
+}

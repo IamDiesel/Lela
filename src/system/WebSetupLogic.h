@@ -12,5 +12,9 @@ void WebSetupLogic_RequestStop();
 bool WebSetupLogic_IsEditorEnabled();
 void WebSetupLogic_SetEditorEnabled(bool on);
 
+// Spiele-Manager im Heimnetz unter http://<ip>/games starten (aus bei Neustart)
+bool WebSetupLogic_IsGamesServerEnabled();
+void WebSetupLogic_SetGamesServerEnabled(bool on);
+
 // Verlaengert das Setup-Inaktivitaetsfenster bei laufenden API-Aufrufen.
 void WebSetupLogic_TouchActivity();

@@ -39,7 +39,7 @@ static bool isAutoSuspended() {
     if (UIHelper::isModalOpen())       return true;
     if (HAWidget::editModeActive)      return true;
     const ScreenID scr = gui.getCurrentScreen();
-    if (scr == SCREEN_SETTINGS || scr == (ScreenID)99) return true;
+    if (scr == SCREEN_SETTINGS || scr == SCREEN_LOLA_GAME || scr == SCREEN_LUA_GAME || scr == (ScreenID)99) return true;
     if (s_engine.calibStage() != AirCalibStage::Idle)  return true;
     return false;
 }

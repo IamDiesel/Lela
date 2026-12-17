@@ -1,5 +1,6 @@
 #include "WebSetupLogic.h"
 #include "WebHaEditor.h"
+#include "WebGameManager.h"
 #include "I18n.h"
 #include "SharedData.h"
 #include "CameraProfiles.h"
@@ -32,6 +33,7 @@ static String haImportMessage = "";
 static bool serverRunning = false; // Speichert den Status des Webservers
 static volatile bool s_stopRequested = false;   // WebSetupLogic_RequestStop()
 static bool s_webEditorEnabled = false;         // HA Web-Konfigurator im Heimnetz (nur bei Bedarf)
+static bool s_gamesServerEnabled = false;       // Spiele-Manager /games im Heimnetz (nur bei Bedarf)
 static uint32_t s_webEditorLastActivityMs = 0;
 static constexpr uint32_t WEB_EDITOR_TIMEOUT_MS = 30UL * 60UL * 1000UL;
 
@@ -44,9 +46,18 @@ void WebSetupLogic_SetEditorEnabled(bool on) {
     if (on) s_webEditorLastActivityMs = millis();
 }
 
+bool WebSetupLogic_IsGamesServerEnabled() {
+    return s_gamesServerEnabled;
+}
+
+void WebSetupLogic_SetGamesServerEnabled(bool on) {
+    s_gamesServerEnabled = on;
+    if (on) s_webEditorLastActivityMs = millis();
+}
+
 void WebSetupLogic_TouchActivity() {
     if (webSetupMode > 0) webSetupStartTime = millis();
-    if (s_webEditorEnabled) s_webEditorLastActivityMs = millis();
+    if (s_webEditorEnabled || s_gamesServerEnabled) s_webEditorLastActivityMs = millis();
 }
 
 // Wert fuer ein HTML-Attribut (value='...', data-...='...'). Ohne das
@@ -167,7 +178,9 @@ static Lang portalLang() {
 
 void WebSetupLogic_Init() {
     s_webEditorEnabled = false;
+    s_gamesServerEnabled = false;
     WebHaEditor_RegisterRoutes();
+    WebGameManager_RegisterRoutes();
 
     // --- HTML AUSLIEFERN (Setup) ---
     server.on("/", HTTP_GET, []() {
@@ -906,12 +919,13 @@ void WebSetupLogic_Update() {
         }
     }
 
-    if (s_webEditorEnabled && (millis() - s_webEditorLastActivityMs > WEB_EDITOR_TIMEOUT_MS)) {
+    if ((s_webEditorEnabled || s_gamesServerEnabled) && (millis() - s_webEditorLastActivityMs > WEB_EDITOR_TIMEOUT_MS)) {
         s_webEditorEnabled = false;
+        s_gamesServerEnabled = false;
         Serial.println("[WebEditor] Nach 30 Min. Inaktivitaet automatisch beendet.");
     }
 
-    const bool wantLanServer = s_webEditorEnabled && (WiFi.status() == WL_CONNECTED);
+    const bool wantLanServer = (s_webEditorEnabled || s_gamesServerEnabled) && (WiFi.status() == WL_CONNECTED);
 
     // --- NEU: Webserver intelligent starten / stoppen ---
     if ((pendingScreenshotMode == 1 || wantLanServer) && !serverRunning) {

@@ -51,6 +51,7 @@ static lv_obj_t * label_cat;
 static lv_obj_t * home_cont; 
 static lv_obj_t * away_cont; 
 static lv_obj_t * label_ha_tracker;
+static lv_obj_t * btn_lola = nullptr;
 static lv_obj_t * btn_mute; 
 
 static bool chart_expanded = false;
@@ -235,6 +236,7 @@ static void chart_event_cb(lv_event_t * e) {
         lv_obj_move_foreground(label_latest_val);
         
         lv_obj_add_flag(btn_mute, LV_OBJ_FLAG_HIDDEN); 
+        if (btn_lola) lv_obj_add_flag(btn_lola, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(cat_cont, LV_OBJ_FLAG_HIDDEN); 
         lv_obj_add_flag(label_cat, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(home_cont, LV_OBJ_FLAG_HIDDEN); 
@@ -266,6 +268,7 @@ static void chart_event_cb(lv_event_t * e) {
         }
         
         lv_obj_clear_flag(btn_mute, LV_OBJ_FLAG_HIDDEN); 
+        if (btn_lola) lv_obj_clear_flag(btn_lola, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(cat_cont, LV_OBJ_FLAG_HIDDEN); 
         lv_obj_clear_flag(label_cat, LV_OBJ_FLAG_HIDDEN); 
         lv_obj_clear_flag(label_ha_tracker, LV_OBJ_FLAG_HIDDEN); 
@@ -454,6 +457,27 @@ lv_obj_t* ViewCatMat::build() {
     lv_label_set_text(label_mute, tr(StrId::LoadingDots)); 
     lv_obj_set_style_text_font(label_mute, &lv_font_montserrat_24, 0); 
     lv_obj_center(label_mute);
+
+    btn_lola = lv_btn_create(scr);
+    lv_obj_set_size(btn_lola, 200, 62);
+    lv_obj_align(btn_lola, LV_ALIGN_BOTTOM_RIGHT, -26, -49);
+    lv_obj_set_style_bg_color(btn_lola, lv_color_hex(0xFFB703), 0);
+    lv_obj_set_style_bg_opa(btn_lola, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(btn_lola, 20, 0);
+    lv_obj_set_style_shadow_width(btn_lola, 0, 0);
+    lv_obj_set_style_border_width(btn_lola, 2, 0);
+    lv_obj_set_style_border_color(btn_lola, lv_color_hex(0xFFF1C1), 0);
+    lv_obj_add_event_cb(btn_lola, [](lv_event_t * e) {
+        if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
+            gui.switchScreen(SCREEN_GAME_LAUNCHER, LV_SCR_LOAD_ANIM_NONE);
+        }
+    }, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t * lbl_lola = lv_label_create(btn_lola);
+    lv_label_set_text(lbl_lola, LV_SYMBOL_PLAY " Spiele");
+    lv_obj_set_style_text_font(lbl_lola, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(lbl_lola, lv_color_hex(0x1E1B18), 0);
+    lv_obj_center(lbl_lola);
 
     chart_expanded = false;
     return scr;

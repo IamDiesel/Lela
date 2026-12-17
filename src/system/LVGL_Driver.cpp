@@ -1,6 +1,7 @@
 #include "LVGL_Driver.h"
 #include "DebugFlags.h"
 #include "PanelBlit.h"
+#include "../gui/game/ViewLuaGame.h"
 #if DIAG_TEST_TOOLS
 #include "DiagTouch.h"   // kuenstliche Beruehrung der USB-Fernsteuerung
 #endif
@@ -99,6 +100,7 @@ static void disp_flush(lv_disp_drv_t * disp_drv, const lv_area_t * area, lv_colo
     const bool fast = false;
 #endif
 
+    ViewLuaGame::waitIdle();
     M5.Display.startWrite();
     if (fast) {
         if (!clip) {

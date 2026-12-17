@@ -7,7 +7,10 @@ enum ScreenID {
     SCREEN_CATMAT,
     SCREEN_BABY,
     SCREEN_HA,
-    SCREEN_SETTINGS
+    SCREEN_SETTINGS,
+    SCREEN_LOLA_GAME,
+    SCREEN_GAME_LAUNCHER,
+    SCREEN_LUA_GAME
 };
 
 class GuiManager {

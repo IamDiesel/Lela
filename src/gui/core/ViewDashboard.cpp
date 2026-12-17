@@ -163,6 +163,26 @@ lv_obj_t* ViewDashboard::build() {
     lv_obj_set_style_text_font(lblHA, &lv_font_montserrat_36, 0);
     lv_obj_set_style_text_align(lblHA, LV_TEXT_ALIGN_CENTER, 0);
 
+    lv_obj_t* btnLola = lv_btn_create(scr);
+    lv_obj_set_size(btnLola, 178, 52);
+    lv_obj_align(btnLola, LV_ALIGN_BOTTOM_RIGHT, -26, -120);
+    lv_obj_set_style_radius(btnLola, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(btnLola, lv_color_hex(0x1E293B), 0);
+    lv_obj_set_style_bg_opa(btnLola, LV_OPA_80, 0);
+    lv_obj_set_style_border_color(btnLola, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(btnLola, LV_OPA_50, 0);
+    lv_obj_set_style_border_width(btnLola, 2, 0);
+    lv_obj_set_style_shadow_width(btnLola, 0, 0);
+    lv_obj_add_event_cb(btnLola, [](lv_event_t*) {
+        playToneI2S(900, 40, true);
+        gui.switchScreen(SCREEN_GAME_LAUNCHER, LV_SCR_LOAD_ANIM_NONE);
+    }, LV_EVENT_CLICKED, NULL);
+    lv_obj_t* lblLola = lv_label_create(btnLola);
+    lv_label_set_text(lblLola, LV_SYMBOL_PLAY "  Spiele");
+    lv_obj_set_style_text_font(lblLola, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(lblLola, lv_color_white(), 0);
+    lv_obj_center(lblLola);
+
     ViewTopbar_Create(scr, true);
 
     lv_obj_t* swipe_blocker = lv_obj_create(scr);

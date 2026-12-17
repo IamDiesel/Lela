@@ -13,6 +13,10 @@
 #include <WiFi.h>       
 #include <M5Unified.h>
 #include "ViewHomeAssistant.h" 
+#include "../game/ViewLolaGame.h"
+#include "../game/ViewGameLauncher.h"
+#include "../game/ViewLuaGame.h"
+#include "RemoteBgService.h"
 #include "HAWidgets.h"
 #include "HaWebsocketLogic.h"
 #include "HaConfigLogic.h"
@@ -77,6 +81,17 @@ void GuiManager::switchScreen(ScreenID newScreen, lv_scr_load_anim_t anim_type) 
         ViewHomeAssistant::clearWidgets();
         HaWebsocketLogic_Stop(); 
     }
+    if (currentScreen == SCREEN_LOLA_GAME && newScreen != SCREEN_LOLA_GAME) {
+        ViewLolaGame::onExit();
+        RemoteBg_AttachKeyboard();
+    }
+    if (currentScreen == SCREEN_LUA_GAME && newScreen != SCREEN_LUA_GAME) {
+        ViewLuaGame::onExit();
+        RemoteBg_AttachKeyboard();
+    }
+    if (currentScreen == SCREEN_GAME_LAUNCHER && newScreen != SCREEN_GAME_LAUNCHER) {
+        ViewGameLauncher::onExit();
+    }
 
     ViewQuickSettings::hide();
     
@@ -101,6 +116,15 @@ void GuiManager::switchScreen(ScreenID newScreen, lv_scr_load_anim_t anim_type) 
             break;
         case SCREEN_HA:        
             nextScr = ViewHomeAssistant::build(); 
+            break;
+        case SCREEN_LOLA_GAME:
+            nextScr = ViewLolaGame::build();
+            break;
+        case SCREEN_GAME_LAUNCHER:
+            nextScr = ViewGameLauncher::build();
+            break;
+        case SCREEN_LUA_GAME:
+            nextScr = ViewLuaGame::build();
             break;
     }
     

@@ -412,8 +412,12 @@ void loop() {
     // Hinweis: WebSetupLogic_Update() wird bereits in SystemLogic_Update()
     // gerufen. Der fruehere Doppelaufruf an dieser Stelle ist entfernt.
 
-    if (DiagRemote_IsImuCapturing()) {
+    if (DiagRemote_IsShotActive()) {
+        delay(6);
+    } else if (DiagRemote_IsImuCapturing() || gui.getCurrentScreen() == SCREEN_LOLA_GAME) {
         delay(1);
+    } else if (gui.getCurrentScreen() == SCREEN_LUA_GAME) {
+        delay(3);
     } else if (M5.Display.getBrightness() == 0) {
         delay(100); 
     } else {

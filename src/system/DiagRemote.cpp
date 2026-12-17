@@ -9,6 +9,7 @@
 
 void DiagRemote_Update() {}
 bool DiagRemote_IsImuCapturing() { return false; }
+bool DiagRemote_IsShotActive() { return false; }
 
 #else
 
@@ -28,6 +29,7 @@ bool DiagRemote_IsImuCapturing() { return false; }
 #include "SharedData.h"   // vidFSMode
 #include "VideoLogic.h"
 #include "ViewCameraPreview.h"
+#include "../gui/game/ViewLuaGame.h"
 
 namespace {
 
@@ -99,6 +101,9 @@ const ScreenName SCREENS[] = {
     { "baby",      SCREEN_BABY      },
     { "ha",        SCREEN_HA        },
     { "settings",  SCREEN_SETTINGS  },
+    { "lolagame",  SCREEN_LOLA_GAME     },
+    { "games",     SCREEN_GAME_LAUNCHER },
+    { "luagame",   SCREEN_LUA_GAME      },
 };
 
 const char* screenName(ScreenID id) {
@@ -169,6 +174,8 @@ bool shotCapture() {
         shotRelease();
         return false;
     }
+
+    ViewLuaGame::waitIdle();
 
     // Video im Fenster zeichnet LVGL selbst, und zwar erst beim naechsten
     // Durchlauf. Deshalb vor dem Foto alles Ausstehende zeichnen lassen: erst
@@ -434,6 +441,10 @@ void DiagRemote_Update() {
 
 bool DiagRemote_IsImuCapturing() {
     return s_imuActive;
+}
+
+bool DiagRemote_IsShotActive() {
+    return s_shot.frame != nullptr;
 }
 
 #endif // DIAG_TEST_TOOLS
