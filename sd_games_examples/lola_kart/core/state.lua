@@ -15,9 +15,9 @@ local G = {
   GP_POINTS = { 10, 8, 6, 4, 2, 1 },
 
   C = {},
-  sprDrv = {}, sprDrvSoft = {}, sprDrvTurn = {}, sprDrvDrift = {}, sprPodium = {},
-  sprBody = {}, sprBodySoft = {}, sprBodyTurn = {}, sprBodyDrift = {},
-  sprBodyLip = {}, sprBodySoftLip = {}, sprBodyTurnLip = {}, sprBodyDriftLip = {},
+  sprDrv = {}, sprDrvSoft = {}, sprDrvTurn = {}, sprDrvDrift = {}, sprDrvFront = {}, sprPodium = {},
+  sprBody = {}, sprBodySoft = {}, sprBodyTurn = {}, sprBodyDrift = {}, sprBodyFront = {},
+  sprBodyLip = {}, sprBodySoftLip = {}, sprBodyTurnLip = {}, sprBodyDriftLip = {}, sprBodyFrontLip = {},
   racerKartSpr = {},
   sprBg = {},
 
@@ -193,6 +193,11 @@ function G.refreshKartSlot(slot, kartIdx, colIdx)
   cur.softLip  = mSL and gfx.recolor_paint(mSL, r, g, b, cur.softLip)  or nil
   cur.turnLip  = mTL and gfx.recolor_paint(mTL, r, g, b, cur.turnLip)  or nil
   cur.driftLip = mDL and gfx.recolor_paint(mDL, r, g, b, cur.driftLip) or nil
+  if slot <= 2 then
+    local mF, mFL = G.sprBodyFront[kartIdx], G.sprBodyFrontLip[kartIdx]
+    cur.front    = mF  and gfx.recolor_paint(mF,  r, g, b, cur.front)    or nil
+    cur.frontLip = mFL and gfx.recolor_paint(mFL, r, g, b, cur.frontLip) or nil
+  end
   cur.kartIdx  = kartIdx
   cur.colIdx   = colIdx
   G.racerKartSpr[slot] = cur
@@ -201,7 +206,11 @@ end
 function G.getModularAngleSprites(kartSlot, drvIdx, angleKey)
   local ks = G.racerKartSpr[kartSlot] or G.racerKartSpr[1]
   if not ks then return nil, nil, nil end
-  if angleKey == "drift" then
+  if angleKey == "front" then
+    return ks.front or ks.rear,
+           G.sprDrvFront[drvIdx] or G.sprDrv[drvIdx],
+           ks.frontLip or ks.rearLip
+  elseif angleKey == "drift" then
     return ks.drift or ks.turn or ks.rear,
            G.sprDrvDrift[drvIdx] or G.sprDrvTurn[drvIdx] or G.sprDrv[drvIdx],
            ks.driftLip or ks.turnLip or ks.rearLip

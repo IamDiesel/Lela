@@ -63,16 +63,19 @@ function on_init()
     G.sprDrvSoft[i]  = gfx.load_sprite("sprites/drv_" .. d.id .. "_soft.png")
     G.sprDrvTurn[i]  = gfx.load_sprite("sprites/drv_" .. d.id .. "_turn.png")
     G.sprDrvDrift[i] = gfx.load_sprite("sprites/drv_" .. d.id .. "_drift.png")
+    G.sprDrvFront[i] = gfx.load_sprite("sprites/drv_" .. d.id .. "_front.png")
   end
   for k, kr in ipairs(G.KARTS) do
     G.sprBody[k]         = gfx.load_sprite("sprites/body_" .. kr.id .. ".png")
     G.sprBodySoft[k]     = gfx.load_sprite("sprites/body_" .. kr.id .. "_soft.png")
     G.sprBodyTurn[k]     = gfx.load_sprite("sprites/body_" .. kr.id .. "_turn.png")
     G.sprBodyDrift[k]    = gfx.load_sprite("sprites/body_" .. kr.id .. "_drift.png")
+    G.sprBodyFront[k]    = gfx.load_sprite("sprites/body_" .. kr.id .. "_front.png")
     G.sprBodyLip[k]      = gfx.load_sprite("sprites/body_" .. kr.id .. "_lip.png")
     G.sprBodySoftLip[k]  = gfx.load_sprite("sprites/body_" .. kr.id .. "_soft_lip.png")
     G.sprBodyTurnLip[k]  = gfx.load_sprite("sprites/body_" .. kr.id .. "_turn_lip.png")
     G.sprBodyDriftLip[k] = gfx.load_sprite("sprites/body_" .. kr.id .. "_drift_lip.png")
+    G.sprBodyFrontLip[k] = gfx.load_sprite("sprites/body_" .. kr.id .. "_front_lip.png")
   end
   G.refreshKartSlot(1, G.selKart, G.selKartCol)
 

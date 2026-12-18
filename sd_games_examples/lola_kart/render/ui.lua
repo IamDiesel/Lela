@@ -104,7 +104,7 @@ return function(G)
           gfx.rect_outline(x + cw - 26, y + 4, 22, 13, C.greenDk, C.green)
           gfx.text(x + cw - 21, y + 7, "OK", C.white, 1)
         end
-        G.drawModularKart2D(1, i, x + math.floor(cw * 0.5), y + 66, 0.62, 0, G.H, "rear", false, 0)
+        G.drawModularKart2D(1, i, x + math.floor(cw * 0.5), y + 66, 0.62, 0, G.H, "front", false, 0)
         local nm = (foc and "> " or "") .. G.DRIVERS[i].name
         gfx.text(x + math.floor((cw - gfx.text_width(nm, 1)) / 2), y + ch - 13, nm, foc and C.padCyan or (sel and C.amber or C.white), 1)
       end
@@ -116,7 +116,7 @@ return function(G)
       gfx.text(420, 46, isLogged and "EINGELOGGT [OK]" or "VORSCHAU:", isLogged and C.green or C.padCyan, 1)
       gfx.rect_outline(418, 60, 200, 128, C.card, isLogged and C.orange or C.border)
       local bob = math.sin(now * 6) * 1.2
-      G.drawModularKart2D(1, showDrv, 518, 166 + bob, 1.06, 0, G.H, "rear", false, 0)
+      G.drawModularKart2D(1, showDrv, 518, 166 + bob, 1.06, 0, G.H, "front", false, 0)
       gfx.text(420, 198, drv.name, C.amber, 2)
       local qp = G.getQuip(showDrv, "start")
       if #qp > 31 then qp = string.sub(qp, 1, 30) .. "." end
@@ -139,7 +139,7 @@ return function(G)
       local bob = math.sin(now * 7) * 1.1
       local gPhase = math.floor(now * 0.72) % 3
       local gAng = (gPhase == 0) and "soft" or ((gPhase == 1) and "turn" or "drift")
-      G.drawModularKart2D(prevSlot, G.selDriver, 80, 144 + bob, 1.02, 0, G.H, "rear", false, 0)
+      G.drawModularKart2D(prevSlot, G.selDriver, 80, 144 + bob, 1.02, 0, G.H, "front", false, 0)
       G.drawModularKart2D(prevSlot, G.selDriver, 198, 144 + bob, 1.02, 0, G.H, gAng, false, 0)
       gfx.text(22, 173, krt.name .. " · " .. col.name, C.white, 1)
       gfx.text(22, 187, krt.tag, C.amber, 1)
@@ -227,7 +227,7 @@ return function(G)
       local drv = G.DRIVERS[G.selDriver] or G.DRIVERS[1]
       local krt = G.KARTS[G.selKart] or G.KARTS[1]
       gfx.rect_outline(424, 36, 204, 264, C.panel, C.border)
-      G.drawModularKart2D(1, G.selDriver, 526, 122, 0.88, 0, G.H, "rear", false, 0)
+      G.drawModularKart2D(1, G.selDriver, 526, 122, 0.88, 0, G.H, "front", false, 0)
       gfx.text(436, 134, drv.name, C.amber, 1)
       gfx.text(436, 149, krt.name, C.white, 1)
       gfx.text(436, 166, G.SPEED_TIERS[G.speedTier].short .. " · " .. G.AI_DIFFS[G.aiDiff].name, C.padCyan, 1)
