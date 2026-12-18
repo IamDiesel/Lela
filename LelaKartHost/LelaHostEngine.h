@@ -1,0 +1,63 @@
+#pragma once
+// Portable Lela Lua Game Engine (gfx.*, r3d.*, input.*, sfx.*, game.*, imu.*, net.*)
+#include <stdint.h>
+#include <string>
+#include <vector>
+
+namespace LelaHostEngine {
+
+struct InputState {
+    bool    left    = false;
+    bool    right   = false;
+    bool    up      = false;
+    bool    down    = false;
+    bool    jump    = false;   // Hop / Jump / Confirm alias
+    bool    action  = false;   // Item / Action alias
+    bool    drift   = false;   // Dedicated Drift hold (R1/R2/A)
+    bool    brake   = false;   // Dedicated Brake (B/Down)
+    bool    item    = false;   // Dedicated Item (L1/L2/X/Y)
+    bool    confirm = false;
+    bool    back    = false;
+    bool    start   = false;
+    float   steerAxis  = 0.0f; // -1.0 .. +1.0 analog stick
+    bool    hasGamepad = false;
+    uint8_t source     = 0;    // LelaInputSource (0=Touch,1=Imu,2=Gamepad,3=Keyboard)
+    struct TouchPt { int x, y; };
+    TouchPt touches[4] = {};
+    int     touchCount = 0;
+};
+
+struct GameInfo {
+    std::string id;
+    std::string title;
+};
+
+struct FrameOutput {
+    const uint16_t* rgb565 = nullptr;
+    int             width  = 640;
+    int             height = 332;
+    float           fps    = 0.0f;
+    bool            exitRequested = false;
+    bool            smoothFilter  = false;
+};
+
+bool init(const std::string& gamesRoot, const std::string& gameId,
+          const std::string& deviceName, uint16_t webPort = 8080);
+void shutdown();
+
+bool reloadGame();
+bool switchGame(const std::string& gameId);
+std::vector<GameInfo> listGames();
+
+void setInputState(const InputState& in);
+void setImuState(bool available, float steer, float pitchBack, bool tapEdge);
+void injectRemoteInput(int x, int y, const std::string& btn, int durationMs);
+
+FrameOutput tickAndRender();
+
+std::string getHudText();
+std::string getLastError();
+float       getFps();
+bool        getScreenshotBmp(std::vector<uint8_t>& outBmp);
+
+} // namespace LelaHostEngine

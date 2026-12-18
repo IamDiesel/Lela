@@ -90,6 +90,14 @@ public class MainActivity extends Activity {
         btnAcc.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         row.addView(btnAcc);
 
+        Button btnCal = makeButton("Kalibrierung & Zielscheiben-Test", "#7E22CE");
+        LinearLayout.LayoutParams lpCal = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpCal.leftMargin = dp(12);
+        btnCal.setLayoutParams(lpCal);
+        btnCal.setOnClickListener(v -> startActivity(new Intent(this, CalibrationActivity.class)));
+        row.addView(btnCal);
+
         root.addView(row);
         setContentView(scroll);
 
@@ -118,9 +126,15 @@ public class MainActivity extends Activity {
     private void refreshStatus() {
         boolean accOn = (LelaRemoteAccessibilityService.getInstance() != null);
         boolean svcOn = LelaRemoteService.isRunning();
-        String msg = "Geräte-IP: " + getLocalIp() + "\n"
+        boolean paired = LelaRemoteService.isTvKeysPaired(this);
+        LelaRemoteService svc = LelaRemoteService.getInstance();
+        String wIp = (svc != null) ? svc.getLastWatchIp() : "";
+        String ip = getLocalIp();
+        String msg = "Geräte-IP: " + ip + "  (Web-Steuerung: http://" + ip + ":" + LelaRemoteService.PAIRING_WEB_PORT + ")\n"
+                + "Watch: " + (wIp.isEmpty() ? "Noch nicht gesehen" : wIp) + "\n"
                 + "Netzwerk-Dienst: " + (svcOn ? "Läuft" : "Aus") + "\n"
-                + "Maus-/Tasten-Dienst (Bedienungshilfe): " + (accOn ? "AKTIV" : "INAKTIV – bitte in Bedienungshilfe aktivieren!");
+                + "Maus-/Tasten-Dienst (Bedienungshilfe): " + (accOn ? "AKTIV" : "INAKTIV – bitte in Bedienungshilfe aktivieren!") + "\n"
+                + "TV-Tasten (Philips JointSpace): " + (paired ? "GEKOPPELT (Hardware-Tasten aktiv)" : "Noch nicht gekoppelt");
         tvStatus.setText(msg);
     }
 

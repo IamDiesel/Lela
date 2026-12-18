@@ -44,6 +44,7 @@ enum class SfxId : uint8_t {
     Boost,
     SpinOut,
     Lap,
+    Glider,
     Count
 };
 
@@ -274,6 +275,29 @@ static void buildHiss() {
     s_sfx[(size_t)SfxId::Hiss] = { buf, n };
 }
 
+static void buildGlider() {
+    static constexpr float durS = 0.30f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    uint32_t rng = 0x517CC1B7u;
+    float lp = 0.0f, ph = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float u = (float)i / (float)n;
+        rng = rng * 1664525u + 1013904223u;
+        const float white = ((float)((int32_t)(rng >> 16) - 32768)) / 32768.0f;
+        lp = lp * 0.84f + white * 0.16f;
+        const float f = 240.0f + 340.0f * (1.0f - (1.0f - u) * (1.0f - u));
+        ph += f / (float)kRate;
+        if (ph >= 1.0f) ph -= floorf(ph);
+        const float env = fminf(1.0f, u / 0.08f) * powf(1.0f - u, 0.72f);
+        const float w = 6.2831853f * ph;
+        buf[i] = clamp16(env * (0.42f * lp + 0.38f * (sinf(w) + 0.25f * sinf(2.0f * w))));
+    }
+    edgeFade(buf, n, 4.0f);
+    s_sfx[(size_t)SfxId::Glider] = { buf, n };
+}
+
 static void init() {
     if (s_inited) return;
     s_inited = true;
@@ -312,6 +336,7 @@ static void init() {
     buildSweep(SfxId::SpinOut,   680.0f,  180.0f, 0.32f, 22.0f, 0.66f);
     static constexpr float kLapN[]    = { 587.33f, 739.99f, 880.00f, 1174.66f };
     buildNotes(SfxId::Lap, kLapN, 4, 0.080f, 7.5f, 0.64f);
+    buildGlider();
 
     Serial.printf("[LolaAudio] Synthese fertig (BGM=%u Samples)\n", (unsigned)s_bgm.len);
 }
@@ -475,6 +500,11 @@ static inline void playByName(const char* name, bool enabled) {
     else if (strcasecmp(name, "boost") == 0)    play(SfxId::Boost, true);
     else if (strcasecmp(name, "spin") == 0)     play(SfxId::SpinOut, true);
     else if (strcasecmp(name, "lap") == 0)      play(SfxId::Lap, true);
+    else if (strcasecmp(name, "glider") == 0)   play(SfxId::Glider, true);
+    else if (strcasecmp(name, "bump") == 0)     play(SfxId::Stomp, true);
+    else if (strcasecmp(name, "horn") == 0)     play(SfxId::Meow, true);
+    else if (strcasecmp(name, "shield") == 0)   play(SfxId::Milk, true);
+    else if (strcasecmp(name, "trick") == 0)    play(SfxId::Purr, true);
 }
 
 } // namespace LolaAudio

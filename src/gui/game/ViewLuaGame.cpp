@@ -1,12 +1,15 @@
-#pragma GCC optimize ("O2")
+#pragma GCC optimize ("O3")
 #include "ViewLuaGame.h"
+#include "GameImuCal.h"
 #include "GameMediaDecode.h"
 #include "GamePixelFont.h"
+#include "LelaInput.h"
 #include "LuaRenderer3D.h"
 #include "LolaGameAssets.h"
 #include "LolaGameAudio.h"
 #include "BootAssets.h"
 #include "GuiManager.h"
+#include "HangGuard.h"
 #include "LVGL_Driver.h"
 #include "SharedData.h"
 #include "UiTheme.h"
@@ -16,8 +19,11 @@
 #include <M5Unified.h>
 #include <LGFX_PPA.hpp>
 #include <Preferences.h>
+#include <WiFi.h>
+#include <WiFiUdp.h>
 #include <esp_cache.h>
 #include <esp_heap_caps.h>
+#include <esp_memory_utils.h>
 #include <lua.hpp>
 #include <math.h>
 #include <stdio.h>
@@ -69,9 +75,56 @@ static lv_obj_t*     s_errCard        = nullptr;
 
 static uint16_t*     s_bufs[2]        = { nullptr, nullptr };
 static uint8_t       s_curBuf         = 0;
+static bool          s_fbCpuDirty[2]  = { false, false };
+static bool          s_fbDmaWritten[2] = { false, false };
 static uint16_t*     s_buf            = nullptr;
 static size_t        s_bufAllocBytes  = 0;
+static constexpr int SRAM320_W        = 320;
+static constexpr int SRAM320_H        = 166;
+static uint16_t*     s_sramFb         = nullptr; // 106.2 KB interner DMA-SRAM fuer 320p
+static uint16_t*     s_activeFb       = nullptr;
+static int           s_fbW            = BUF_W;
+static int           s_fbH            = BUF_H;
+static float         s_ppaScaleX      = 2.0f;
+static float         s_ppaScaleY      = 2.0f;
+static int           s_resMode3d      = 3;
 static lgfx::PPASrm* s_ppa            = nullptr;
+
+static inline int sxMap(int x) {
+    if (s_fbW == BUF_W) return x;
+    if (s_fbW == 320)   return x >> 1;
+    return (x * s_fbW) / BUF_W;
+}
+static inline int syMap(int y) {
+    if (s_fbH == BUF_H) return y;
+    if (s_fbH == 166)   return y >> 1;
+    return (y * s_fbH) / BUF_H;
+}
+static inline int swMap(int x, int w) {
+    if (s_fbW == BUF_W) return w;
+    const int pw = sxMap(x + w) - sxMap(x);
+    return (w > 0 && pw < 1) ? 1 : pw;
+}
+static inline int shMap(int y, int h) {
+    if (s_fbH == BUF_H) return h;
+    const int ph = syMap(y + h) - syMap(y);
+    return (h > 0 && ph < 1) ? 1 : ph;
+}
+
+static void freeSramFb() {
+    if (s_sramFb) {
+        heap_caps_free(s_sramFb);
+        s_sramFb = nullptr;
+    }
+}
+
+static void ensureSramFb() {
+    if (s_sramFb) return;
+    const size_t bytes = (((size_t)SRAM320_W * (size_t)SRAM320_H * sizeof(uint16_t)) + 63u) & ~63u;
+    const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    if (largest < bytes + 40960u) return; // >= 40 KB DMA-Puffer fuer WiFi/SDIO freihalten
+    s_sramFb = (uint16_t*)heap_caps_aligned_alloc(64, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+}
 static lv_timer_t*   s_timer          = nullptr;
 static bool          s_playReserved   = false;
 static uint8_t       s_waitClearFrames = 0;
@@ -83,7 +136,7 @@ static int           s_luaHookTicks   = 0;
 static bool          s_running        = false;
 static bool          s_sfxEnabled     = true;
 static uint32_t      s_startMs        = 0;
-static uint32_t      s_lastTickMs     = 0;
+static uint32_t      s_lastTickUs     = 0;
 static int           s_highScore      = 0;
 static char          s_hudStatus[80]  = "";
 static bool          s_hudDirty       = false;
@@ -107,10 +160,14 @@ static constexpr PadRect kDpadD  = {   86, 632,  72, 76 };
 
 static bool s_inLeft = false, s_inRight = false, s_inUp = false, s_inDown = false;
 static bool s_inJump = false, s_inAction = false;
-static bool s_prevJump = false, s_prevAction = false;
-static bool s_edgeJump = false, s_edgeAction = false;
+static bool s_inDrift = false, s_inBrake = false, s_inItem = false;
+static bool s_prevJump = false, s_prevAction = false, s_prevDrift = false, s_prevItem = false;
+static bool s_edgeJump = false, s_edgeAction = false, s_edgeDrift = false, s_edgeDriftRel = false, s_edgeItem = false;
+static volatile bool s_startPulse = false;
+static bool s_edgeStart = false;
+static uint8_t s_inSource = (uint8_t)LelaInputSource::Touch;
 
-static uint32_t s_kbL = 0, s_kbR = 0, s_kbU = 0, s_kbD = 0;
+static uint32_t s_kbL = 0, s_kbR = 0, s_kbU = 0, s_kbD = 0, s_kbJump = 0, s_kbAction = 0;
 static bool s_kbJumpEdge = false, s_kbActEdge = false;
 static char s_lastKeyName[16] = "";
 static uint32_t s_lastKeyUntilMs = 0;
@@ -128,8 +185,20 @@ static uint32_t s_fpsWinStartMs = 0;
 static uint16_t s_fpsFrames     = 0;
 static float    s_curFps        = 0.0f;
 static uint32_t s_sumRenderUs = 0, s_sumSyncUs = 0, s_sumPpaUs = 0, s_sumTotalUs = 0;
+static uint32_t s_sumUpdUs = 0, s_sumBlendUs = 0, s_sum3dUs = 0, s_sumP1Us = 0;
+static uint32_t s_sumRastUs = 0, s_sumOvUs = 0, s_sumCopyUs = 0, s_sumWait0Us = 0, s_sumSprUs = 0, s_sumSprCnt = 0;
 static uint16_t s_perfFrames    = 0;
 static uint32_t s_lastPerfLogMs = 0;
+
+static inline void prepareCpuFbWrite() {
+    if (!s_activeFb || s_activeFb == s_sramFb) return;
+    const int idx = (s_activeFb == s_bufs[1]) ? 1 : 0;
+    if (s_fbDmaWritten[idx]) {
+        esp_cache_msync(s_activeFb, s_bufAllocBytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
+        s_fbDmaWritten[idx] = false;
+    }
+    s_fbCpuDirty[idx] = true;
+}
 
 static void showErrorOverlay(const char* title, const char* msg);
 
@@ -139,6 +208,7 @@ static void waitPpaIdle() {
     while (!s_ppa->available() && (int32_t)(millis() - dl) < 0) {
         delayMicroseconds(100);
     }
+    M5.Display.waitDisplay();
 }
 
 static void setPlayReserved(bool on) {
@@ -174,8 +244,8 @@ static void* luaAllocPsram(void*, void* ptr, size_t osize, size_t nsize) {
 }
 
 static void luaWatchdogHook(lua_State* L, lua_Debug*) {
-    if (++s_luaHookTicks > 18) {
-        luaL_error(L, "Zeitlimit (900k Instruktionen/Frame) ueberschritten");
+    if (++s_luaHookTicks > 60) {
+        luaL_error(L, "Zeitlimit (3M Instruktionen/Frame) ueberschritten");
     }
 }
 
@@ -212,8 +282,8 @@ static void drawSprite8Buf(const LolaSprite8& spr, int bx0, int by0, bool flipX,
 
     const int x0 = (bx0 < 0) ? 0 : bx0;
     const int y0 = (by0 < 0) ? 0 : by0;
-    const int x1 = (bx0 + sw > BUF_W) ? BUF_W : (bx0 + sw);
-    const int y1 = (by0 + sh > BUF_H) ? BUF_H : (by0 + sh);
+    const int x1 = (bx0 + sw > s_fbW) ? s_fbW : (bx0 + sw);
+    const int y1 = (by0 + sh > s_fbH) ? s_fbH : (by0 + sh);
     if (x0 >= x1 || y0 >= y1) return;
 
     const int step = (int)(65536.0f / scale);
@@ -222,7 +292,7 @@ static void drawSprite8Buf(const LolaSprite8& spr, int bx0, int by0, bool flipX,
         const int sy = curY >> 16;
         if ((unsigned)sy >= (unsigned)spr.h) continue;
         const uint8_t* srcRow = spr.pixels + sy * spr.w;
-        uint16_t* dstRow = s_buf + dy * BUF_W;
+        uint16_t* dstRow = s_activeFb + dy * s_fbW;
         int curX = (x0 - bx0) * step;
         for (int dx = x0; dx < x1; dx++, curX += step) {
             int sx = curX >> 16;
@@ -242,8 +312,8 @@ static void drawBootImgBuf(const lv_img_dsc_t* dsc, int bx0, int by0, bool flipX
 
     const int x0 = (bx0 < 0) ? 0 : bx0;
     const int y0 = (by0 < 0) ? 0 : by0;
-    const int x1 = (bx0 + sw > BUF_W) ? BUF_W : (bx0 + sw);
-    const int y1 = (by0 + sh > BUF_H) ? BUF_H : (by0 + sh);
+    const int x1 = (bx0 + sw > s_fbW) ? s_fbW : (bx0 + sw);
+    const int y1 = (by0 + sh > s_fbH) ? s_fbH : (by0 + sh);
     if (x0 >= x1 || y0 >= y1) return;
 
     const int step = (int)(65536.0f / scale);
@@ -251,7 +321,7 @@ static void drawBootImgBuf(const lv_img_dsc_t* dsc, int bx0, int by0, bool flipX
     for (int dy = y0; dy < y1; dy++, curY += step) {
         const int sy = curY >> 16;
         if ((unsigned)sy >= (unsigned)h) continue;
-        uint16_t* dstRow = s_buf + dy * BUF_W;
+        uint16_t* dstRow = s_activeFb + dy * s_fbW;
         const uint8_t* srcRow = dsc->data + sy * w * 3;
         int curX = (x0 - bx0) * step;
         for (int dx = x0; dx < x1; dx++, curX += step) {
@@ -273,25 +343,48 @@ static void drawPngBuf(const DecodedPng& png, int bx0, int by0, bool flipX, floa
     const int sw = (int)(png.w * scale), sh = (int)(png.h * scale);
     if (sw <= 0 || sh <= 0) return;
 
-    const int x0 = (bx0 < 0) ? 0 : bx0;
-    const int y0 = (by0 < 0) ? 0 : by0;
-    const int x1 = (bx0 + sw > BUF_W) ? BUF_W : (bx0 + sw);
-    const int y1 = (by0 + sh > BUF_H) ? BUF_H : (by0 + sh);
-    if (x0 >= x1 || y0 >= y1) return;
+    const bool hasCrop = (png.rowX0 != nullptr && png.rowX1 != nullptr);
+    if (hasCrop && png.cropY0 >= png.cropY1) return;
+
+    int y0 = (by0 < 0) ? 0 : by0;
+    int y1 = (by0 + sh > s_fbH) ? s_fbH : (by0 + sh);
+    if (hasCrop) {
+        const int cy0 = by0 + (int)floorf((float)png.cropY0 * scale);
+        const int cy1 = by0 + (int)ceilf((float)png.cropY1 * scale);
+        if (cy0 > y0) y0 = cy0;
+        if (cy1 < y1) y1 = cy1;
+    }
+    if (y0 >= y1) return;
 
     const int step = (int)(65536.0f / scale);
     int curY = (y0 - by0) * step;
     for (int dy = y0; dy < y1; dy++, curY += step) {
         const int sy = curY >> 16;
         if ((unsigned)sy >= (unsigned)png.h) continue;
-        uint16_t* dstRow = s_buf + dy * BUF_W;
+        int x0, x1;
+        if (hasCrop) {
+            const uint16_t rx0 = png.rowX0[sy];
+            const uint16_t rx1 = png.rowX1[sy];
+            if (rx0 >= rx1) continue;
+            const int fx0 = flipX ? ((int)png.w - (int)rx1) : (int)rx0;
+            const int fx1 = flipX ? ((int)png.w - (int)rx0) : (int)rx1;
+            const int sx0 = bx0 + (int)floorf((float)fx0 * scale);
+            const int sx1 = bx0 + (int)ceilf((float)fx1 * scale);
+            x0 = (sx0 < 0) ? 0 : sx0;
+            x1 = (sx1 > s_fbW) ? s_fbW : sx1;
+        } else {
+            x0 = (bx0 < 0) ? 0 : bx0;
+            x1 = (bx0 + sw > s_fbW) ? s_fbW : (bx0 + sw);
+        }
+        if (x0 >= x1) continue;
+        uint16_t* dstRow = s_activeFb + dy * s_fbW;
         const uint16_t* rgbRow = png.rgb + sy * png.w;
         const uint8_t*  alpRow = png.alpha + sy * png.w;
-        int curX = (x0 - bx0) * step;
-        for (int dx = x0; dx < x1; dx++, curX += step) {
-            int sx = curX >> 16;
+        const int stepX = flipX ? -step : step;
+        int curX = flipX ? ((png.w << 16) - 1 - (x0 - bx0) * step) : ((x0 - bx0) * step);
+        for (int dx = x0; dx < x1; dx++, curX += stepX) {
+            const int sx = curX >> 16;
             if ((unsigned)sx >= (unsigned)png.w) continue;
-            if (flipX) sx = png.w - 1 - sx;
             const uint8_t a = alpRow[sx];
             if (a > 16) {
                 const uint16_t fg = rgbRow[sx];
@@ -319,19 +412,26 @@ static int l_gfx_rgb(lua_State* L) {
 
 static int l_gfx_clear(lua_State* L) {
     const uint16_t col = (uint16_t)luaL_optinteger(L, 1, 0);
-    GameGfx::fillRect32(s_buf, BUF_W, BUF_H, 0, 0, BUF_W, BUF_H, col);
+    if (LuaRenderer3D::isUnifiedActive()) {
+        LuaRenderer3D::pushOverlayRect(0, 0, s_fbW, s_fbH, col);
+        return 0;
+    }
+    prepareCpuFbWrite();
+    GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, 0, 0, s_fbW, s_fbH, col);
     return 0;
 }
 
 static int l_gfx_gradient(lua_State* L) {
     const int r1 = (int)luaL_checkinteger(L, 1), g1 = (int)luaL_checkinteger(L, 2), b1 = (int)luaL_checkinteger(L, 3);
     const int r2 = (int)luaL_checkinteger(L, 4), g2 = (int)luaL_checkinteger(L, 5), b2 = (int)luaL_checkinteger(L, 6);
-    int y0 = (int)luaL_optinteger(L, 7, 0);
-    int y1 = (int)luaL_optinteger(L, 8, BUF_H);
+    int y0 = syMap((int)luaL_optinteger(L, 7, 0));
+    int y1 = syMap((int)luaL_optinteger(L, 8, BUF_H));
     if (y0 < 0) y0 = 0;
-    if (y1 > BUF_H) y1 = BUF_H;
+    if (y1 > s_fbH) y1 = s_fbH;
     const int totalH = y1 - y0;
     if (totalH <= 0) return 0;
+    const bool unified = LuaRenderer3D::isUnifiedActive();
+    if (!unified) prepareCpuFbWrite();
     static constexpr int BANDS = 24;
     for (int i = 0; i < BANDS; i++) {
         const int by0 = y0 + (i * totalH) / BANDS;
@@ -340,7 +440,9 @@ static int l_gfx_gradient(lua_State* L) {
         const uint8_t rr = (uint8_t)(r1 + (r2 - r1) * i / (BANDS - 1));
         const uint8_t gg = (uint8_t)(g1 + (g2 - g1) * i / (BANDS - 1));
         const uint8_t bb = (uint8_t)(b1 + (b2 - b1) * i / (BANDS - 1));
-        GameGfx::fillRect32(s_buf, BUF_W, BUF_H, 0, by0, BUF_W, by1 - by0, GameGfx::c565(rr, gg, bb));
+        const uint16_t col = GameGfx::c565(rr, gg, bb);
+        if (unified) LuaRenderer3D::pushOverlayRect(0, by0, s_fbW, by1 - by0, col);
+        else GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, 0, by0, s_fbW, by1 - by0, col);
     }
     return 0;
 }
@@ -349,7 +451,13 @@ static int l_gfx_rect(lua_State* L) {
     const int x = (int)luaL_checknumber(L, 1), y = (int)luaL_checknumber(L, 2);
     const int w = (int)luaL_checknumber(L, 3), h = (int)luaL_checknumber(L, 4);
     const uint16_t col = (uint16_t)luaL_checkinteger(L, 5);
-    GameGfx::fillRect32(s_buf, BUF_W, BUF_H, x, y, w, h, col);
+    const int px = sxMap(x), py = syMap(y), pw = swMap(x, w), ph = shMap(y, h);
+    if (LuaRenderer3D::isUnifiedActive()) {
+        LuaRenderer3D::pushOverlayRect(px, py, pw, ph, col);
+    } else {
+        prepareCpuFbWrite();
+        GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, px, py, pw, ph, col);
+    }
     return 0;
 }
 
@@ -358,22 +466,43 @@ static int l_gfx_rect_outline(lua_State* L) {
     const int w = (int)luaL_checknumber(L, 3), h = (int)luaL_checknumber(L, 4);
     const uint16_t fill = (uint16_t)luaL_checkinteger(L, 5);
     const uint16_t rim  = (uint16_t)luaL_checkinteger(L, 6);
-    GameGfx::fillRect32(s_buf, BUF_W, BUF_H, x, y, w, h, fill);
-    if (w >= 2 && h >= 2) {
-        GameGfx::fillRect32(s_buf, BUF_W, BUF_H, x, y, w, 1, rim);
-        GameGfx::fillRect32(s_buf, BUF_W, BUF_H, x, y + h - 1, w, 1, rim);
-        GameGfx::fillRect32(s_buf, BUF_W, BUF_H, x, y, 1, h, rim);
-        GameGfx::fillRect32(s_buf, BUF_W, BUF_H, x + w - 1, y, 1, h, rim);
+    const int px = sxMap(x), py = syMap(y), pw = swMap(x, w), ph = shMap(y, h);
+    const int bw = (s_fbW >= 960 && pw >= 4 && ph >= 4) ? 2 : 1;
+    if (LuaRenderer3D::isUnifiedActive()) {
+        LuaRenderer3D::pushOverlayRect(px, py, pw, ph, fill);
+        if (pw >= 2 && ph >= 2) {
+            LuaRenderer3D::pushOverlayRect(px, py, pw, bw, rim);
+            LuaRenderer3D::pushOverlayRect(px, py + ph - bw, pw, bw, rim);
+            LuaRenderer3D::pushOverlayRect(px, py, bw, ph, rim);
+            LuaRenderer3D::pushOverlayRect(px + pw - bw, py, bw, ph, rim);
+        }
+    } else {
+        prepareCpuFbWrite();
+        GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, px, py, pw, ph, fill);
+        if (pw >= 2 && ph >= 2) {
+            GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, px, py, pw, bw, rim);
+            GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, px, py + ph - bw, pw, bw, rim);
+            GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, px, py, bw, ph, rim);
+            GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, px + pw - bw, py, bw, ph, rim);
+        }
     }
     return 0;
 }
 
 static int l_gfx_rect_alpha(lua_State* L) {
+    const uint32_t t0 = micros();
     const int x = (int)luaL_checknumber(L, 1), y = (int)luaL_checknumber(L, 2);
     const int w = (int)luaL_checknumber(L, 3), h = (int)luaL_checknumber(L, 4);
     const uint16_t col = (uint16_t)luaL_checkinteger(L, 5);
     const uint8_t  alp = (uint8_t)constrain((int)luaL_checkinteger(L, 6), 0, 255);
-    GameGfx::blendRect(s_buf, BUF_W, BUF_H, x, y, w, h, col, alp);
+    const int px = sxMap(x), py = syMap(y), pw = swMap(x, w), ph = shMap(y, h);
+    if (LuaRenderer3D::isUnifiedActive()) {
+        LuaRenderer3D::pushOverlayRectAlpha(px, py, pw, ph, col, alp);
+    } else {
+        prepareCpuFbWrite();
+        GameGfx::blendRect(s_activeFb, s_fbW, s_fbH, px, py, pw, ph, col, alp);
+    }
+    s_sumBlendUs += (micros() - t0);
     return 0;
 }
 
@@ -381,28 +510,41 @@ static int l_gfx_circle(lua_State* L) {
     const int cx = (int)luaL_checknumber(L, 1), cy = (int)luaL_checknumber(L, 2);
     const int r  = (int)luaL_checknumber(L, 3);
     const uint16_t col = (uint16_t)luaL_checkinteger(L, 4);
-    if (r <= 0 || !s_buf) return 0;
-    const int r2 = r * r;
-    for (int dy = -r; dy <= r; dy++) {
-        const int py = cy + dy;
-        if (py < 0 || py >= BUF_H) continue;
+    if (r <= 0 || !s_activeFb) return 0;
+    const int pcx = sxMap(cx), pcy = syMap(cy);
+    int pr = (s_fbW == BUF_W) ? r : ((r * s_fbW + (BUF_W >> 1)) / BUF_W);
+    if (pr < 1) pr = 1;
+    if (LuaRenderer3D::isUnifiedActive()) {
+        LuaRenderer3D::pushOverlayCircle(pcx, pcy, pr, col);
+        return 0;
+    }
+    prepareCpuFbWrite();
+    const int r2 = pr * pr;
+    for (int dy = -pr; dy <= pr; dy++) {
+        const int py = pcy + dy;
+        if (py < 0 || py >= s_fbH) continue;
         const int dx = (int)sqrtf((float)(r2 - dy * dy));
-        GameGfx::fillRect32(s_buf, BUF_W, BUF_H, cx - dx, py, dx * 2 + 1, 1, col);
+        GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, pcx - dx, py, dx * 2 + 1, 1, col);
     }
     return 0;
 }
 
 static int l_gfx_line(lua_State* L) {
-    int x0 = (int)luaL_checknumber(L, 1), y0 = (int)luaL_checknumber(L, 2);
-    const int x1 = (int)luaL_checknumber(L, 3), y1 = (int)luaL_checknumber(L, 4);
+    int x0 = sxMap((int)luaL_checknumber(L, 1)), y0 = syMap((int)luaL_checknumber(L, 2));
+    const int x1 = sxMap((int)luaL_checknumber(L, 3)), y1 = syMap((int)luaL_checknumber(L, 4));
     const uint16_t col = (uint16_t)luaL_checkinteger(L, 5);
-    if (!s_buf) return 0;
+    if (!s_activeFb) return 0;
+    if (LuaRenderer3D::isUnifiedActive()) {
+        LuaRenderer3D::pushOverlayLine(x0, y0, x1, y1, col);
+        return 0;
+    }
+    prepareCpuFbWrite();
     const int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     const int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
     int err = dx + dy;
     for (;;) {
-        if ((unsigned)x0 < (unsigned)BUF_W && (unsigned)y0 < (unsigned)BUF_H) {
-            s_buf[y0 * BUF_W + x0] = col;
+        if ((unsigned)x0 < (unsigned)s_fbW && (unsigned)y0 < (unsigned)s_fbH) {
+            s_activeFb[y0 * s_fbW + x0] = col;
         }
         if (x0 == x1 && y0 == y1) break;
         const int e2 = 2 * err;
@@ -412,19 +554,56 @@ static int l_gfx_line(lua_State* L) {
     return 0;
 }
 
+static inline int textPixScale(int sc) {
+    if (s_fbW <= 320)  return (sc > 1) ? (sc / 2) : 1;
+    if (s_fbW >= 1152) return sc * 2;
+    if (s_fbW >= 800)  return (sc == 1) ? 1 : ((sc * 3 + 1) / 2);
+    return sc;
+}
+
 static int l_gfx_text(lua_State* L) {
     const int x = (int)luaL_checknumber(L, 1), y = (int)luaL_checknumber(L, 2);
     const char* str = luaL_checkstring(L, 3);
     const uint16_t col = (uint16_t)luaL_checkinteger(L, 4);
     const int sc = (int)constrain((int)luaL_optinteger(L, 5, 1), 1, 6);
-    GameGfx::drawText(s_buf, BUF_W, BUF_H, x, y, str, col, sc);
+    const int px = sxMap(x), py = syMap(y);
+    if (s_fbW <= 320 && sc == 1) {
+        if (LuaRenderer3D::isUnifiedActive()) {
+            LuaRenderer3D::pushOverlayText(px, py, str, col, 1, true);
+        } else {
+            prepareCpuFbWrite();
+            GameGfx::drawTextMicro(s_activeFb, s_fbW, s_fbH, px, py, str, col);
+        }
+    } else {
+        int psc = textPixScale(sc);
+        if (s_fbW == 512 && sc >= 3) psc = sc - 1;
+        if (LuaRenderer3D::isUnifiedActive()) {
+            LuaRenderer3D::pushOverlayText(px, py, str, col, psc, false);
+        } else {
+            prepareCpuFbWrite();
+            GameGfx::drawText(s_activeFb, s_fbW, s_fbH, px, py, str, col, psc);
+        }
+    }
     return 0;
 }
 
 static int l_gfx_text_width(lua_State* L) {
     const char* str = luaL_checkstring(L, 1);
     const int sc = (int)constrain((int)luaL_optinteger(L, 2, 1), 1, 6);
-    lua_pushinteger(L, GameGfx::measureText(str, sc));
+    int w = GameGfx::measureText(str, sc);
+    if (s_fbW <= 320 && sc == 1) {
+        int cnt = 0;
+        const char* p = str;
+        while (*p) { GameGfx::nextUtf8(p); cnt++; }
+        w = (cnt > 0) ? (cnt * 4 - 1) * 2 : 0;
+    } else if (s_fbW == 512 && sc == 1) {
+        w = (w * 5 + 3) / 4;
+    } else if (s_fbW != BUF_W) {
+        int psc = textPixScale(sc);
+        int pw = GameGfx::measureText(str, psc);
+        w = (pw * BUF_W + (s_fbW / 2)) / s_fbW;
+    }
+    lua_pushinteger(L, w);
     return 1;
 }
 
@@ -440,15 +619,36 @@ static int l_gfx_load_sprite(lua_State* L) {
     const int idx = allocSpriteSlot();
     if (idx < 0) { lua_pushnil(L); return 1; }
 
-    uint8_t* raw = nullptr;
-    size_t   sz  = 0;
-    if (!GameStorage_ReadFile(s_target, rel, &raw, &sz, 512u * 1024u)) {
-        lua_pushnil(L);
-        return 1;
-    }
     DecodedPng png;
-    const bool ok = GameMedia_DecodePng(raw, sz, png, 512, 256);
-    free(raw);
+    bool ok = false;
+    HangGuard_UiAlive();
+    HangGuard_LoopAlive();
+
+    const size_t relLen = strlen(rel);
+    if (relLen > 4 && relLen < 200 && strcmp(rel + relLen - 4, ".png") == 0) {
+        char rawPath[208];
+        memcpy(rawPath, rel, relLen - 4);
+        memcpy(rawPath + relLen - 4, ".r565", 6);
+        uint8_t* raw565 = nullptr;
+        size_t sz565 = 0;
+        if (GameStorage_ReadFile(s_target, rawPath, &raw565, &sz565, 1024u * 1024u)) {
+            ok = GameMedia_DecodeRaw565(raw565, sz565, png, 512, 512);
+            free(raw565);
+        }
+    }
+
+    if (!ok) {
+        uint8_t* raw = nullptr;
+        size_t   sz  = 0;
+        if (!GameStorage_ReadFile(s_target, rel, &raw, &sz, 512u * 1024u)) {
+            lua_pushnil(L);
+            return 1;
+        }
+        ok = GameMedia_DecodePng(raw, sz, png, 512, 512);
+        free(raw);
+    }
+    HangGuard_UiAlive();
+    HangGuard_LoopAlive();
     if (!ok) { lua_pushnil(L); return 1; }
 
     s_sprites[idx].used = true;
@@ -457,6 +657,20 @@ static int l_gfx_load_sprite(lua_State* L) {
     lua_pushinteger(L, idx + 1); // Lua 1-basiertes Handle
     return 1;
 }
+
+static int l_gfx_free_sprite(lua_State* L) {
+    LuaRenderer3D::cancelUnifiedFrame();
+    const int id = (int)luaL_optinteger(L, 1, 0) - 1;
+    if (id >= 0 && id < MAX_LUA_SPRITES && s_sprites[id].used) {
+        if (s_sprites[id].kind == BuiltinKind::None) {
+            GameMedia_FreePng(s_sprites[id].png);
+        }
+        s_sprites[id] = SpriteSlot();
+    }
+    return 0;
+}
+
+static int l_gfx_set_filter(lua_State*) { return 0; }
 
 static int l_gfx_builtin_sprite(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);
@@ -499,15 +713,47 @@ static int l_gfx_builtin_sprite(lua_State* L) {
 
 static int l_gfx_sprite(lua_State* L) {
     const int id = (int)luaL_checkinteger(L, 1) - 1;
-    const int x  = (int)luaL_checknumber(L, 2);
-    const int y  = (int)luaL_checknumber(L, 3);
+    const int x  = sxMap((int)luaL_checknumber(L, 2));
+    const int y  = syMap((int)luaL_checknumber(L, 3));
     const bool flip = lua_toboolean(L, 4) != 0;
-    float sc = (float)luaL_optnumber(L, 5, 1.0);
-    if (sc < 0.1f) sc = 0.1f;
+    float sc = (float)luaL_optnumber(L, 5, 1.0) * ((float)s_fbW / (float)BUF_W);
+    if (sc < 0.05f) sc = 0.05f;
     if (sc > 6.0f) sc = 6.0f;
-    if (id < 0 || id >= MAX_LUA_SPRITES || !s_sprites[id].used || !s_buf) return 0;
+    if (id < 0 || id >= MAX_LUA_SPRITES || !s_sprites[id].used || !s_activeFb) return 0;
 
     const SpriteSlot& sl = s_sprites[id];
+    if (LuaRenderer3D::isUnifiedActive()) {
+        const int step = max(1, (int)(65536.0f / sc));
+        if (sl.kind == BuiltinKind::Sprite8 && sl.spr8) {
+            const int sw = (int)(sl.spr8->w * sc), sh = (int)(sl.spr8->h * sc);
+            if (sw > 0 && sh > 0) {
+                const int y0 = max(0, y), y1 = min(s_fbH, y + sh);
+                LuaRenderer3D::pushOverlaySprite8(sl.spr8->pixels, sl.spr8->palette, sl.spr8->w, sl.spr8->h,
+                                                  x, y, sw, sh, y0, y1, step, 0.0f, flip, false);
+            }
+        } else if (sl.kind == BuiltinKind::BootImg && sl.boot) {
+            const int sw = (int)(sl.boot->header.w * sc), sh = (int)(sl.boot->header.h * sc);
+            if (sw > 0 && sh > 0) {
+                const int y0 = max(0, y), y1 = min(s_fbH, y + sh);
+                LuaRenderer3D::pushOverlayRgb565A(sl.boot->data, sl.boot->header.w, sl.boot->header.h,
+                                                    x, y, sw, sh, y0, y1, step, 0.0f, flip, false);
+            }
+        } else if (sl.png.rgb && sl.png.alpha) {
+            const int sw = (int)(sl.png.w * sc), sh = (int)(sl.png.h * sc);
+            if (sw > 0 && sh > 0) {
+                int y0 = max(0, y), y1 = min(s_fbH, y + sh);
+                if (sl.png.rowX0 && sl.png.rowX1) {
+                    if (sl.png.cropY0 >= sl.png.cropY1) return 0;
+                    y0 = max(y0, y + (int)floorf((float)sl.png.cropY0 * sc));
+                    y1 = min(y1, y + (int)ceilf((float)sl.png.cropY1 * sc));
+                }
+                LuaRenderer3D::pushOverlaySpritePng(&sl.png, x, y, sw, sh, y0, y1, step, 0.0f, flip, false);
+            }
+        }
+        return 0;
+    }
+
+    prepareCpuFbWrite();
     if (sl.kind == BuiltinKind::Sprite8 && sl.spr8) {
         drawSprite8Buf(*sl.spr8, x, y, flip, sc);
     } else if (sl.kind == BuiltinKind::BootImg && sl.boot) {
@@ -520,7 +766,7 @@ static int l_gfx_sprite(lua_State* L) {
 
 static inline void fillSpan32(uint16_t* row, int x0, int x1, uint16_t col) {
     if (x0 < 0) x0 = 0;
-    if (x1 > BUF_W) x1 = BUF_W;
+    if (x1 > s_fbW) x1 = s_fbW;
     if (x0 >= x1) return;
     int rem = x1 - x0;
     uint16_t* dst = row + x0;
@@ -533,13 +779,15 @@ static inline void fillSpan32(uint16_t* row, int x0, int x1, uint16_t col) {
 }
 
 static int l_gfx_road_seg(lua_State* L) {
-    if (!s_buf) return 0;
-    const int   yTop   = (int)lrintf((float)luaL_checknumber(L, 1));
-    const int   yBot   = (int)lrintf((float)luaL_checknumber(L, 2));
-    const float x0     = (float)luaL_checknumber(L, 3);
-    const float rw0    = (float)luaL_checknumber(L, 4);
-    const float x1     = (float)luaL_checknumber(L, 5);
-    const float rw1    = (float)luaL_checknumber(L, 6);
+    if (!s_activeFb) return 0;
+    prepareCpuFbWrite();
+    const float sxScale = (float)s_fbW / (float)BUF_W;
+    const int   yTop   = syMap((int)lrintf((float)luaL_checknumber(L, 1)));
+    const int   yBot   = syMap((int)lrintf((float)luaL_checknumber(L, 2)));
+    const float x0     = (float)luaL_checknumber(L, 3) * sxScale;
+    const float rw0    = (float)luaL_checknumber(L, 4) * sxScale;
+    const float x1     = (float)luaL_checknumber(L, 5) * sxScale;
+    const float rw1    = (float)luaL_checknumber(L, 6) * sxScale;
     const uint16_t grassCol  = (uint16_t)luaL_checkinteger(L, 7);
     const uint16_t curbCol   = (uint16_t)luaL_checkinteger(L, 8);
     const uint16_t roadCol   = (uint16_t)luaL_checkinteger(L, 9);
@@ -552,7 +800,7 @@ static int l_gfx_road_seg(lua_State* L) {
 
     if (yBot <= yTop) return 0;
     const int ys = (yTop < 0) ? 0 : yTop;
-    const int ye = (yBot > BUF_H) ? BUF_H : yBot;
+    const int ye = (yBot > s_fbH) ? s_fbH : yBot;
     if (ys >= ye) return 0;
 
     const float invSpan = 1.0f / (float)(yBot - yTop);
@@ -567,12 +815,12 @@ static int l_gfx_road_seg(lua_State* L) {
         int rr  = cx + rw;
         int cr1 = cx + rw + cw;
 
-        if (cl0 < 0) cl0 = 0; else if (cl0 > BUF_W) cl0 = BUF_W;
-        if (rl  < cl0) rl = cl0; else if (rl > BUF_W) rl = BUF_W;
-        if (rr  < rl)  rr = rl;  else if (rr > BUF_W) rr = BUF_W;
-        if (cr1 < rr)  cr1 = rr; else if (cr1 > BUF_W) cr1 = BUF_W;
+        if (cl0 < 0) cl0 = 0; else if (cl0 > s_fbW) cl0 = s_fbW;
+        if (rl  < cl0) rl = cl0; else if (rl > s_fbW) rl = s_fbW;
+        if (rr  < rl)  rr = rl;  else if (rr > s_fbW) rr = s_fbW;
+        if (cr1 < rr)  cr1 = rr; else if (cr1 > s_fbW) cr1 = s_fbW;
 
-        uint16_t* row = s_buf + y * BUF_W;
+        uint16_t* row = s_activeFb + y * s_fbW;
         if (cl0 > 0)       fillSpan32(row, 0, cl0, grassCol);
         if (rl > cl0)      fillSpan32(row, cl0, rl, curbCol);
         if (rr > rl) {
@@ -603,39 +851,58 @@ static int l_gfx_road_seg(lua_State* L) {
             }
             if (padCol != 0 && rw >= 8) {
                 const int pcx = cx + (int)lrintf(padLane * (float)rw);
-                const int pw  = max(4, (rw * 22) / 100);
-                fillSpan32(row, max(rl, pcx - pw), min(rr, pcx + pw), padCol);
-                if (pw >= 5) {
-                    const int iw = max(2, pw / 2);
-                    fillSpan32(row, max(rl, pcx - iw), min(rr, pcx + iw), 0xFFFFu);
+                const int pw  = max(5, (rw * 24) / 100);
+                const int a0  = max(rl, pcx - pw);
+                const int a1  = min(rr, pcx + pw);
+                fillSpan32(row, a0, a1, 0x18E3u);
+                const int inA0 = max(rl, pcx - pw + 1);
+                const int inA1 = min(rr, pcx + pw - 1);
+                if (inA1 > inA0) {
+                    fillSpan32(row, inA0, inA1, padCol);
+                    const int chevShift = ((y >> 1) & 3) * max(1, pw / 4);
+                    const int cSpan = max(2, pw / 2 - chevShift / 2);
+                    fillSpan32(row, max(inA0, pcx - cSpan), min(inA1, pcx + cSpan), 0xFFFFu);
                 }
             }
             if (puddleCol != 0 && rw >= 10) {
-                const int wcx = cx + (int)lrintf(puddleLane * (float)rw);
-                const int ww  = max(5, (rw * 26) / 100);
-                fillSpan32(row, max(rl, wcx - ww), min(rr, wcx + ww), puddleCol);
+                const float oval = sinf(t * 3.14159265f);
+                if (oval > 0.14f) {
+                    const int wcx = cx + (int)lrintf(puddleLane * (float)rw);
+                    const int ww  = max(4, (int)lrintf((float)rw * 0.27f * oval));
+                    const int wa0 = max(rl, wcx - ww);
+                    const int wa1 = min(rr, wcx + ww);
+                    fillSpan32(row, wa0, wa1, 0x09ADu); // Tiefblauer Rand
+                    if (ww >= 4) {
+                        fillSpan32(row, max(rl, wcx - ww + 1), min(rr, wcx + ww - 1), puddleCol);
+                    }
+                    if (oval > 0.55f && oval < 0.78f && ww >= 6) {
+                        const int rw2 = max(2, ww / 3);
+                        fillSpan32(row, max(rl, wcx - rw2), min(rr, wcx + rw2), 0xDFFFu); // Wasserwelle
+                    }
+                }
             }
         }
-        if (cr1 > rr)      fillSpan32(row, rr, cr1, curbCol);
-        if (cr1 < BUF_W)   fillSpan32(row, cr1, BUF_W, grassCol);
+        if (cr1 > rr)       fillSpan32(row, rr, cr1, curbCol);
+        if (cr1 < s_fbW)    fillSpan32(row, cr1, s_fbW, grassCol);
     }
     return 0;
 }
 
 static int l_gfx_sprite_3d(lua_State* L) {
-    if (!s_buf) return 0;
+    if (!s_activeFb) return 0;
     const int id = (int)luaL_checkinteger(L, 1) - 1;
     if (id < 0 || id >= MAX_LUA_SPRITES || !s_sprites[id].used) return 0;
 
-    const int   cx      = (int)lrintf((float)luaL_checknumber(L, 2));
-    const int   bottomY = (int)lrintf((float)luaL_checknumber(L, 3));
-    float       scale   = (float)luaL_checknumber(L, 4);
-    const float shearPx = (float)luaL_optnumber(L, 5, 0.0);
-    const int   clipY   = (int)luaL_optinteger(L, 6, BUF_H);
+    const float scFb    = (float)s_fbW / (float)BUF_W;
+    const int   cx      = sxMap((int)lrintf((float)luaL_checknumber(L, 2)));
+    const int   bottomY = syMap((int)lrintf((float)luaL_checknumber(L, 3)));
+    float       scale   = (float)luaL_checknumber(L, 4) * scFb;
+    const float shearPx = (float)luaL_optnumber(L, 5, 0.0) * scFb;
+    const int   clipY   = syMap((int)luaL_optinteger(L, 6, BUF_H));
     const bool  flipX   = lua_toboolean(L, 7) != 0;
 
     if (scale < 0.05f) scale = 0.05f;
-    if (scale > 4.5f)  scale = 4.5f;
+    if (scale > 9.0f)  scale = 9.0f;
 
     const SpriteSlot& sl = s_sprites[id];
     int srcW = 0, srcH = 0;
@@ -647,12 +914,26 @@ static int l_gfx_sprite_3d(lua_State* L) {
     const int sw = max(1, (int)lrintf((float)srcW * scale));
     const int sh = max(1, (int)lrintf((float)srcH * scale));
     const int by0 = bottomY - sh;
-    const int yClipEnd = (clipY > 0 && clipY < BUF_H) ? clipY : BUF_H;
+    const int yClipEnd = (clipY > 0 && clipY < s_fbH) ? clipY : s_fbH;
     const int y0 = max(0, by0);
     const int y1 = min(yClipEnd, bottomY);
     if (y0 >= y1) return 0;
 
     const int step = max(1, (int)(65536.0f / scale));
+    if (LuaRenderer3D::isUnifiedActive()) {
+        if (sl.kind == BuiltinKind::None) {
+            LuaRenderer3D::pushOverlaySpritePng(&sl.png, cx, by0, sw, sh, y0, y1, step, shearPx, flipX, true);
+        } else if (sl.kind == BuiltinKind::Sprite8) {
+            LuaRenderer3D::pushOverlaySprite8(sl.spr8->pixels, sl.spr8->palette, srcW, srcH,
+                                              cx, by0, sw, sh, y0, y1, step, shearPx, flipX, true);
+        } else {
+            LuaRenderer3D::pushOverlayRgb565A(sl.boot->data, srcW, srcH,
+                                                cx, by0, sw, sh, y0, y1, step, shearPx, flipX, true);
+        }
+        return 0;
+    }
+
+    prepareCpuFbWrite();
     const int halfSw = sw >> 1;
     const float invSh = 1.0f / (float)sh;
 
@@ -664,10 +945,10 @@ static int l_gfx_sprite_3d(lua_State* L) {
         const int rowCx = cx + (shearPx != 0.0f ? (int)lrintf((1.0f - u) * shearPx) : 0);
         const int bx0 = rowCx - halfSw;
         const int x0 = max(0, bx0);
-        const int x1 = min(BUF_W, bx0 + sw);
+        const int x1 = min(s_fbW, bx0 + sw);
         if (x0 >= x1) continue;
 
-        uint16_t* dstRow = s_buf + dy * BUF_W;
+        uint16_t* dstRow = s_activeFb + dy * s_fbW;
         const int stepX = flipX ? -step : step;
         int curX = flipX ? ((srcW << 16) - 1 - (x0 - bx0) * step) : ((x0 - bx0) * step);
 
@@ -748,10 +1029,14 @@ static int l_gfx_recolor_paint(lua_State* L) {
     int dstIdx = -1;
     bool reuse = false;
     if (optDst >= 0 && optDst < MAX_LUA_SPRITES && optDst != srcIdx && s_sprites[optDst].used &&
-        s_sprites[optDst].kind == BuiltinKind::None && s_sprites[optDst].png.rgb && s_sprites[optDst].png.alpha &&
-        s_sprites[optDst].png.w == w && s_sprites[optDst].png.h == h) {
+        s_sprites[optDst].kind == BuiltinKind::None) {
         dstIdx = optDst;
-        reuse = true;
+        if (s_sprites[optDst].png.rgb && s_sprites[optDst].png.alpha &&
+            s_sprites[optDst].png.w == w && s_sprites[optDst].png.h == h) {
+            reuse = true;
+        } else {
+            GameMedia_FreePng(s_sprites[optDst].png);
+        }
     } else {
         dstIdx = allocSpriteSlot();
         if (dstIdx < 0) { lua_pushnil(L); return 1; }
@@ -770,6 +1055,22 @@ static int l_gfx_recolor_paint(lua_State* L) {
         }
         dstPng.w = w;
         dstPng.h = h;
+        if (src.png.rowX0 && src.png.rowX1) {
+            uint16_t* spans = (uint16_t*)heap_caps_malloc((size_t)h * 2 * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!spans) spans = (uint16_t*)malloc((size_t)h * 2 * sizeof(uint16_t));
+            if (spans) {
+                memcpy(spans, src.png.rowX0, (size_t)h * 2 * sizeof(uint16_t));
+                dstPng.rowX0 = spans;
+                dstPng.rowX1 = spans + h;
+                dstPng.cropY0 = src.png.cropY0;
+                dstPng.cropY1 = src.png.cropY1;
+            } else {
+                dstPng.cropY0 = 0;
+                dstPng.cropY1 = h;
+                dstPng.rowX0 = nullptr;
+                dstPng.rowX1 = nullptr;
+            }
+        }
     }
 
     memcpy(dstPng.alpha, src.png.alpha, nPix);
@@ -808,23 +1109,25 @@ static int l_gfx_recolor_paint(lua_State* L) {
 
     s_sprites[dstIdx].used = true;
     s_sprites[dstIdx].kind = BuiltinKind::None;
+    HangGuard_UiAlive();
     lua_pushinteger(L, dstIdx + 1);
     return 1;
 }
 
 static int l_gfx_bg_scroll(lua_State* L) {
-    if (!s_buf) return 0;
+    if (!s_activeFb) return 0;
+    prepareCpuFbWrite();
     const int id = (int)luaL_checkinteger(L, 1) - 1;
     if (id < 0 || id >= MAX_LUA_SPRITES || !s_sprites[id].used) return 0;
     const SpriteSlot& sl = s_sprites[id];
     if (sl.kind != BuiltinKind::None || !sl.png.rgb || sl.png.w == 0 || sl.png.h == 0) return 0;
 
-    const int y0      = (int)lrintf((float)luaL_checknumber(L, 2));
+    const int y0      = syMap((int)lrintf((float)luaL_checknumber(L, 2)));
     const int scrollX = (int)lrintf((float)luaL_optnumber(L, 3, 0.0));
-    const int targetH = max(1, (int)luaL_optinteger(L, 4, sl.png.h));
+    const int targetH = shMap(0, max(1, (int)luaL_optinteger(L, 4, sl.png.h)));
 
     const int ys = max(0, y0);
-    const int ye = min(BUF_H, y0 + targetH);
+    const int ye = min(s_fbH, y0 + targetH);
     if (ys >= ye) return 0;
 
     const int srcW = sl.png.w;
@@ -834,16 +1137,22 @@ static int l_gfx_bg_scroll(lua_State* L) {
     for (int y = ys; y < ye; y++) {
         const int sy = min(srcH - 1, ((y - y0) * srcH) / targetH);
         const uint16_t* srcRow = sl.png.rgb + sy * srcW;
-        uint16_t* dstRow = s_buf + y * BUF_W;
-
-        int dstX = 0;
-        const int first = min(BUF_W, srcW - shift);
-        memcpy(dstRow, srcRow + shift, (size_t)first * sizeof(uint16_t));
-        dstX += first;
-        while (dstX < BUF_W) {
-            const int chunk = min(BUF_W - dstX, srcW);
-            memcpy(dstRow + dstX, srcRow, (size_t)chunk * sizeof(uint16_t));
-            dstX += chunk;
+        uint16_t* dstRow = s_activeFb + y * s_fbW;
+        if (s_fbW <= BUF_W) {
+            int dstX = 0;
+            const int first = min(s_fbW, srcW - shift);
+            memcpy(dstRow, srcRow + shift, (size_t)first * sizeof(uint16_t));
+            dstX += first;
+            while (dstX < s_fbW) {
+                const int chunk = min(s_fbW - dstX, srcW);
+                memcpy(dstRow + dstX, srcRow, (size_t)chunk * sizeof(uint16_t));
+                dstX += chunk;
+            }
+        } else {
+            for (int x = 0; x < s_fbW; x++) {
+                const int lx = (x * BUF_W) / s_fbW;
+                dstRow[x] = srcRow[(shift + lx) % srcW];
+            }
         }
     }
     return 0;
@@ -854,6 +1163,128 @@ static int l_gfx_bg_scroll(lua_State* L) {
 // ==============================================================================
 static int l_r3d_clear(lua_State*) {
     LuaRenderer3D::clear();
+    return 0;
+}
+
+static int l_r3d_finalize(lua_State*) {
+    HangGuard_UiAlive();
+    HangGuard_LoopAlive();
+    LuaRenderer3D::finalize();
+    HangGuard_UiAlive();
+    HangGuard_LoopAlive();
+    return 0;
+}
+
+static int l_r3d_gen_tex(lua_State* L) {
+    const int      slot   = (int)luaL_checkinteger(L, 1);
+    const char*    preset = luaL_checkstring(L, 2);
+    const uint16_t colA   = (uint16_t)luaL_checkinteger(L, 3);
+    const uint16_t colB   = (uint16_t)luaL_optinteger(L, 4, colA);
+    LuaRenderer3D::genTex(slot, preset, colA, colB);
+    HangGuard_UiAlive();
+    HangGuard_LoopAlive();
+    return 0;
+}
+
+static int l_r3d_load_tex(lua_State* L) {
+    const int slot = (int)luaL_checkinteger(L, 1);
+    if (lua_isinteger(L, 2)) {
+        const int id = (int)lua_tointeger(L, 2) - 1;
+        if (id >= 0 && id < MAX_LUA_SPRITES && s_sprites[id].used && s_sprites[id].kind == BuiltinKind::None) {
+            lua_pushboolean(L, LuaRenderer3D::setTexFromPng(slot, s_sprites[id].png) ? 1 : 0);
+            return 1;
+        }
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const char* rel = luaL_checkstring(L, 2);
+    uint8_t* raw = nullptr;
+    size_t sz = 0;
+    bool ok = false;
+    HangGuard_UiAlive();
+    HangGuard_LoopAlive();
+    if (GameStorage_ReadFile(s_target, rel, &raw, &sz, 256u * 1024u)) {
+        DecodedPng png;
+        if (GameMedia_DecodePng(raw, sz, png)) {
+            ok = LuaRenderer3D::setTexFromPng(slot, png);
+            GameMedia_FreePng(png);
+        }
+        free(raw);
+    }
+    HangGuard_UiAlive();
+    HangGuard_LoopAlive();
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+static int l_r3d_set_tex_scroll(lua_State* L) {
+    const int   slot = (int)luaL_checkinteger(L, 1);
+    const float du   = (float)luaL_checknumber(L, 2);
+    const float dv   = (float)luaL_optnumber(L, 3, 0.0);
+    LuaRenderer3D::setTexScroll(slot, du, dv);
+    return 0;
+}
+
+static int l_r3d_add_tri(lua_State* L) {
+    float x[3], y[3], z[3];
+    for (int i = 0; i < 3; i++) {
+        x[i] = (float)luaL_checknumber(L, 1 + i * 3);
+        y[i] = (float)luaL_checknumber(L, 2 + i * 3);
+        z[i] = (float)luaL_checknumber(L, 3 + i * 3);
+    }
+    const uint16_t col     = (uint16_t)luaL_checkinteger(L, 10);
+    const float    maxDist = (float)luaL_optnumber(L, 11, 0.0);
+    const uint8_t  flags   = (uint8_t)luaL_optinteger(L, 12, 1);
+    const uint8_t  texId   = (uint8_t)luaL_optinteger(L, 13, 0);
+    if (lua_gettop(L) >= 19) {
+        float u[3], v[3];
+        for (int i = 0; i < 3; i++) {
+            u[i] = (float)luaL_checknumber(L, 14 + i * 2);
+            v[i] = (float)luaL_checknumber(L, 15 + i * 2);
+        }
+        LuaRenderer3D::addTri(x, y, z, col, maxDist, flags, texId, u, v);
+    } else {
+        LuaRenderer3D::addTri(x, y, z, col, maxDist, flags, texId, nullptr, nullptr);
+    }
+    return 0;
+}
+
+static int l_r3d_add_quad_tex(lua_State* L) {
+    float x[4], y[4], z[4];
+    for (int i = 0; i < 4; i++) {
+        x[i] = (float)luaL_checknumber(L, 1 + i * 3);
+        y[i] = (float)luaL_checknumber(L, 2 + i * 3);
+        z[i] = (float)luaL_checknumber(L, 3 + i * 3);
+    }
+    const uint16_t col     = (uint16_t)luaL_checkinteger(L, 13);
+    const float    maxDist = (float)luaL_optnumber(L, 14, 0.0);
+    const uint8_t  flags   = (uint8_t)luaL_optinteger(L, 15, 1);
+    const uint8_t  texId   = (uint8_t)luaL_optinteger(L, 16, 0);
+    const float    uScale  = (float)luaL_optnumber(L, 17, 1.0);
+    const float    vScale  = (float)luaL_optnumber(L, 18, 1.0);
+    LuaRenderer3D::addQuadTex(x, y, z, col, maxDist, flags, texId, uScale, vScale);
+    return 0;
+}
+
+static int l_r3d_add_box_tex(lua_State* L) {
+    const float    x0       = (float)luaL_checknumber(L, 1);
+    const float    y0       = (float)luaL_checknumber(L, 2);
+    const float    z0       = (float)luaL_checknumber(L, 3);
+    const float    x1       = (float)luaL_checknumber(L, 4);
+    const float    y1       = (float)luaL_checknumber(L, 5);
+    const float    z1       = (float)luaL_checknumber(L, 6);
+    const uint16_t cTop     = (uint16_t)luaL_checkinteger(L, 7);
+    const uint16_t cSideX   = (uint16_t)luaL_checkinteger(L, 8);
+    const uint16_t cSideZ   = (uint16_t)luaL_checkinteger(L, 9);
+    const uint16_t cBot     = (uint16_t)luaL_checkinteger(L, 10);
+    const float    maxDist  = (float)luaL_optnumber(L, 11, 0.0);
+    const uint8_t  faceMask = (uint8_t)luaL_optinteger(L, 12, 63);
+    const uint8_t  flags    = (uint8_t)luaL_optinteger(L, 13, 0);
+    const uint8_t  texTop   = (uint8_t)luaL_optinteger(L, 14, 0);
+    const uint8_t  texSide  = (uint8_t)luaL_optinteger(L, 15, 0);
+    const float    uvScale  = (float)luaL_optnumber(L, 16, 0.08);
+    LuaRenderer3D::addBoxTex(x0, y0, z0, x1, y1, z1, cTop, cSideX, cSideZ, cBot,
+                             maxDist, faceMask, flags, texTop, texSide, uvScale);
     return 0;
 }
 
@@ -889,6 +1320,97 @@ static int l_r3d_add_box(lua_State* L) {
     return 0;
 }
 
+static int l_r3d_add_quad_sprite(lua_State* L) {
+    const int id = (int)luaL_checkinteger(L, 1) - 1;
+    if (id < 0 || id >= MAX_LUA_SPRITES || !s_sprites[id].used) return 0;
+    const SpriteSlot& sl = s_sprites[id];
+    if (sl.kind != BuiltinKind::None || !sl.png.rgb) return 0;
+    float x[4], y[4], z[4];
+    for (int i = 0; i < 4; i++) {
+        x[i] = (float)luaL_checknumber(L, 2 + i * 3);
+        y[i] = (float)luaL_checknumber(L, 3 + i * 3);
+        z[i] = (float)luaL_checknumber(L, 4 + i * 3);
+    }
+    const float maxDist = (float)luaL_optnumber(L, 14, 0.0);
+    const uint8_t flags = (uint8_t)luaL_optinteger(L, 15, 2);
+    LuaRenderer3D::addQuadSprite(&sl.png, x, y, z, maxDist, flags);
+    return 0;
+}
+
+static int l_r3d_add_prop(lua_State* L) {
+    const int id = (int)luaL_checkinteger(L, 1) - 1;
+    if (id < 0 || id >= MAX_LUA_SPRITES || !s_sprites[id].used) return 0;
+    const SpriteSlot& sl = s_sprites[id];
+    if (sl.kind != BuiltinKind::None || !sl.png.rgb || !sl.png.alpha) return 0;
+    const float wx     = (float)luaL_checknumber(L, 2);
+    const float wy     = (float)luaL_checknumber(L, 3);
+    const float wz     = (float)luaL_checknumber(L, 4);
+    const float worldH = (float)luaL_checknumber(L, 5);
+    const float maxD   = (float)luaL_optnumber(L, 6, 140.0);
+    const bool  flipX  = lua_toboolean(L, 7) != 0;
+    LuaRenderer3D::addProp(&sl.png, wx, wy, wz, worldH, maxD, flipX);
+    return 0;
+}
+
+static void ensurePsramFbCap(int w, int h) {
+    const size_t need = (size_t)w * (size_t)h * sizeof(uint16_t);
+    if (s_bufs[0] && s_bufAllocBytes >= need) return;
+    waitPpaIdle();
+    for (int i = 0; i < 2; i++) {
+        if (s_bufs[i]) {
+            heap_caps_free(s_bufs[i]);
+            s_bufs[i] = nullptr;
+        }
+    }
+    s_bufAllocBytes = 0;
+    s_bufs[0] = (uint16_t*)lgfx::heap_alloc_ppa(need, &s_bufAllocBytes);
+    const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (largest > need + 4u * 1024u * 1024u) {
+        size_t b2 = 0;
+        s_bufs[1] = (uint16_t*)lgfx::heap_alloc_ppa(need, &b2);
+    }
+    s_curBuf = 0;
+    s_buf = s_bufs[0];
+    s_fbCpuDirty[0]   = false;
+    s_fbCpuDirty[1]   = false;
+    s_fbDmaWritten[0] = false;
+    s_fbDmaWritten[1] = false;
+}
+
+static void applyResModeTab5(int mode) {
+    if (mode == 1) {
+        ensureSramFb();
+        s_fbW = SRAM320_W;
+        s_fbH = SRAM320_H;
+        s_ppaScaleX = 4.0f;
+        s_ppaScaleY = 4.0f;
+        s_activeFb = s_sramFb ? s_sramFb : s_buf;
+        if (s_activeFb == s_sramFb) waitPpaIdle();
+        return;
+    }
+    freeSramFb();
+    if (mode == 2)      { s_fbW = 512;  s_fbH = 264; }
+    else if (mode == 4) { s_fbW = 800;  s_fbH = 412; }
+    else if (mode == 5) { s_fbW = 960;  s_fbH = 496; }
+    else if (mode >= 6 && mode <= 8) { s_fbW = 1280; s_fbH = 664; }
+    else if (mode == 9) { s_fbW = 1856; s_fbH = 960; }
+    else                { s_fbW = BUF_W; s_fbH = BUF_H; }
+    ensurePsramFbCap(s_fbW, s_fbH);
+    if (!s_buf && mode == 9) {
+        s_fbW = 1280; s_fbH = 664;
+        ensurePsramFbCap(s_fbW, s_fbH);
+        s_ppaScaleX = 1.0f;
+        s_ppaScaleY = 1.0f;
+    } else if (mode == 9) {
+        s_ppaScaleX = 11.0f / 16.0f;
+        s_ppaScaleY = 11.0f / 16.0f;
+    } else {
+        s_ppaScaleX = 1280.0f / (float)s_fbW;
+        s_ppaScaleY = 664.0f / (float)s_fbH;
+    }
+    s_activeFb = s_buf;
+}
+
 static int l_r3d_render(lua_State* L) {
     if (!s_buf) return 0;
     const float    camX  = (float)luaL_checknumber(L, 1);
@@ -898,12 +1420,25 @@ static int l_r3d_render(lua_State* L) {
     const float    pitch = (float)luaL_checknumber(L, 5);
     const float    fov   = (float)luaL_optnumber(L, 6, 280.0);
     const uint16_t bgCol = (uint16_t)luaL_optinteger(L, 7, 0);
-    LuaRenderer3D::render(s_buf, BUF_W, BUF_H, camX, camY, camZ, yaw, pitch, fov, bgCol);
+
+    applyResModeTab5(s_resMode3d);
+    if (!s_activeFb) return 0;
+
+    const float nativeFov = fov * ((float)s_fbW / (float)BUF_W);
+    const int curIdx = (s_activeFb == s_bufs[1]) ? 1 : 0;
+    if (esp_ptr_external_ram(s_activeFb) && s_fbCpuDirty[curIdx]) {
+        esp_cache_msync(s_activeFb, s_bufAllocBytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
+        s_fbCpuDirty[curIdx] = false;
+    }
+    if (!LuaRenderer3D::beginUnifiedFrame(s_activeFb, s_fbW, s_fbH, camX, camY, camZ, yaw, pitch, nativeFov, bgCol)) {
+        prepareCpuFbWrite();
+        LuaRenderer3D::render(s_activeFb, s_fbW, s_fbH, camX, camY, camZ, yaw, pitch, nativeFov, bgCol);
+    }
     return 0;
 }
 
 static int l_r3d_sprite(lua_State* L) {
-    if (!s_buf) { lua_pushboolean(L, 0); return 1; }
+    if (!s_activeFb) { lua_pushboolean(L, 0); return 1; }
     const int id = (int)luaL_checkinteger(L, 1) - 1;
     if (id < 0 || id >= MAX_LUA_SPRITES || !s_sprites[id].used) {
         lua_pushboolean(L, 0); return 1;
@@ -916,16 +1451,24 @@ static int l_r3d_sprite(lua_State* L) {
     const float wy      = (float)luaL_checknumber(L, 3);
     const float wz      = (float)luaL_checknumber(L, 4);
     const float worldH  = (float)luaL_checknumber(L, 5);
-    const float shearPx = (float)luaL_optnumber(L, 6, 0.0);
+    const float shearPx = (float)luaL_optnumber(L, 6, 0.0) * ((float)s_fbW / (float)BUF_W);
     const bool  flipX   = lua_toboolean(L, 7) != 0;
     float sx = 0, sy = 0, sc = 0;
-    const bool vis = LuaRenderer3D::drawSpritePng(s_buf, BUF_W, BUF_H, sl.png,
-                                                  wx, wy, wz, worldH, shearPx, flipX,
-                                                  sx, sy, sc);
+    bool vis = false;
+    if (LuaRenderer3D::isUnifiedActive()) {
+        vis = LuaRenderer3D::queueSpritePng(sl.png, wx, wy, wz, worldH, shearPx, flipX, sx, sy, sc);
+    } else {
+        prepareCpuFbWrite();
+        vis = LuaRenderer3D::drawSpritePng(s_activeFb, s_fbW, s_fbH, sl.png,
+                                           wx, wy, wz, worldH, shearPx, flipX,
+                                           sx, sy, sc);
+    }
+    const float invX = (float)BUF_W / (float)s_fbW;
+    const float invY = (float)BUF_H / (float)s_fbH;
     lua_pushboolean(L, vis ? 1 : 0);
-    lua_pushnumber(L, sx);
-    lua_pushnumber(L, sy);
-    lua_pushnumber(L, sc);
+    lua_pushnumber(L, sx * invX);
+    lua_pushnumber(L, sy * invY);
+    lua_pushnumber(L, sc * invX);
     return 4;
 }
 
@@ -933,12 +1476,16 @@ static int l_r3d_project(lua_State* L) {
     const float wx = (float)luaL_checknumber(L, 1);
     const float wy = (float)luaL_checknumber(L, 2);
     const float wz = (float)luaL_checknumber(L, 3);
+    const bool zTest = lua_isnoneornil(L, 4) ? true : (lua_toboolean(L, 4) != 0);
     float sx = 0, sy = 0, vz = 0, sc = 0;
-    const bool vis = LuaRenderer3D::project(wx, wy, wz, sx, sy, vz, sc);
+    const bool vis = zTest ? LuaRenderer3D::projectVisible(wx, wy, wz, sx, sy, vz, sc)
+                           : LuaRenderer3D::project(wx, wy, wz, sx, sy, vz, sc);
+    const float invX = (float)BUF_W / (float)s_fbW;
+    const float invY = (float)BUF_H / (float)s_fbH;
     lua_pushboolean(L, vis ? 1 : 0);
-    lua_pushnumber(L, sx);
-    lua_pushnumber(L, sy);
-    lua_pushnumber(L, sc);
+    lua_pushnumber(L, sx * invX);
+    lua_pushnumber(L, sy * invY);
+    lua_pushnumber(L, sc * invX);
     return 4;
 }
 
@@ -958,9 +1505,95 @@ static int l_r3d_set_fog(lua_State* L) {
     return 0;
 }
 
+static int l_r3d_max_res(lua_State* L) {
+    lua_pushinteger(L, 9);
+    return 1;
+}
+
 static int l_r3d_set_res(lua_State* L) {
-    const int mode = (int)luaL_checkinteger(L, 1);
+    const int mode = constrain((int)luaL_checkinteger(L, 1), 1, 9);
+    s_resMode3d = mode;
+    if (mode != 1) freeSramFb();
     LuaRenderer3D::setResolutionMode(mode);
+    return 0;
+}
+
+static int l_r3d_set_track_spline(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    const float segLen = (float)luaL_checknumber(L, 2);
+    const int nRaw = (int)lua_rawlen(L, 1);
+    const int n = (nRaw > 512) ? 512 : nRaw;
+    if (n <= 0 || segLen <= 0.0f) {
+        LuaRenderer3D::clearTrackSpline();
+        return 0;
+    }
+    LuaRenderer3D::TrackSeg3D* tmp = (LuaRenderer3D::TrackSeg3D*)malloc((size_t)n * sizeof(LuaRenderer3D::TrackSeg3D));
+    if (!tmp) return 0;
+    auto readF = [&](int idx, const char* k, float defVal) -> float {
+        lua_getfield(L, idx, k);
+        const float v = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : defVal;
+        lua_pop(L, 1);
+        return v;
+    };
+    for (int i = 0; i < n; i++) {
+        lua_rawgeti(L, 1, i + 1);
+        if (lua_istable(L, -1)) {
+            const int ti = lua_gettop(L);
+            tmp[i].wx = readF(ti, "wx", 0.0f);
+            tmp[i].wy = readF(ti, "wy", 0.0f);
+            tmp[i].wz = readF(ti, "wz", 0.0f);
+            tmp[i].rx = readF(ti, "rx", 1.0f);
+            tmp[i].rz = readF(ti, "rz", 0.0f);
+            tmp[i].tx = readF(ti, "tx", 0.0f);
+            tmp[i].ty = readF(ti, "ty", 0.0f);
+            tmp[i].tz = readF(ti, "tz", 1.0f);
+            tmp[i].hw = readF(ti, "hw", 6.0f);
+        } else {
+            tmp[i] = {};
+            tmp[i].rx = 1.0f;
+            tmp[i].tz = 1.0f;
+            tmp[i].hw = 6.0f;
+        }
+        lua_pop(L, 1);
+    }
+    LuaRenderer3D::setTrackSpline(tmp, n, segLen);
+    free(tmp);
+    return 0;
+}
+
+static int l_r3d_eval_track(lua_State* L) {
+    const float zPos  = (float)luaL_checknumber(L, 1);
+    const float laneX = (float)luaL_checknumber(L, 2);
+    float x = 0, y = 0, z = 0, tx = 0, ty = 0, tz = 1, rx = 1, rz = 0;
+    int segIdx1 = 1;
+    if (!LuaRenderer3D::evalTrackSpline(zPos, laneX, x, y, z, tx, ty, tz, rx, rz, segIdx1)) {
+        return 0;
+    }
+    lua_pushnumber(L, (double)x);
+    lua_pushnumber(L, (double)y);
+    lua_pushnumber(L, (double)z);
+    lua_pushnumber(L, (double)tx);
+    lua_pushnumber(L, (double)ty);
+    lua_pushnumber(L, (double)tz);
+    lua_pushnumber(L, (double)rx);
+    lua_pushnumber(L, (double)rz);
+    lua_pushinteger(L, segIdx1);
+    return 9;
+}
+
+static int l_r3d_set_sky_pano(lua_State* L) {
+    const DecodedPng* png = nullptr;
+    if (lua_isinteger(L, 1)) {
+        const int id = (int)lua_tointeger(L, 1) - 1;
+        if (id >= 0 && id < MAX_LUA_SPRITES && s_sprites[id].used &&
+            s_sprites[id].kind == BuiltinKind::None && s_sprites[id].png.rgb) {
+            png = &s_sprites[id].png;
+        }
+    }
+    const uint16_t topCol    = (uint16_t)luaL_optinteger(L, 2, 0x7E3Fu);
+    const uint16_t groundCol = (uint16_t)luaL_optinteger(L, 3, 0x2467u);
+    const float    bias      = (float)luaL_optnumber(L, 4, 0.0);
+    LuaRenderer3D::setSkyPanorama(png, topCol, groundCol, bias);
     return 0;
 }
 
@@ -973,8 +1606,20 @@ static int l_in_up(lua_State* L)            { lua_pushboolean(L, s_inUp); return
 static int l_in_down(lua_State* L)          { lua_pushboolean(L, s_inDown); return 1; }
 static int l_in_jump(lua_State* L)          { lua_pushboolean(L, s_inJump); return 1; }
 static int l_in_action(lua_State* L)        { lua_pushboolean(L, s_inAction); return 1; }
-static int l_in_jump_pressed(lua_State* L)  { lua_pushboolean(L, s_edgeJump); return 1; }
-static int l_in_action_pressed(lua_State* L){ lua_pushboolean(L, s_edgeAction); return 1; }
+static int l_in_jump_pressed(lua_State* L)   { lua_pushboolean(L, s_edgeJump); return 1; }
+static int l_in_action_pressed(lua_State* L) { lua_pushboolean(L, s_edgeAction); return 1; }
+static int l_in_drift(lua_State* L)          { lua_pushboolean(L, s_inDrift); return 1; }
+static int l_in_drift_pressed(lua_State* L)  { lua_pushboolean(L, s_edgeDrift); return 1; }
+static int l_in_drift_released(lua_State* L) { lua_pushboolean(L, s_edgeDriftRel); return 1; }
+static int l_in_brake(lua_State* L)          { lua_pushboolean(L, s_inBrake); return 1; }
+static int l_in_item(lua_State* L)           { lua_pushboolean(L, s_inItem); return 1; }
+static int l_in_item_pressed(lua_State* L)   { lua_pushboolean(L, s_edgeItem); return 1; }
+static int l_in_source(lua_State* L)         { lua_pushstring(L, lelaInputSourceName(s_inSource)); return 1; }
+static int l_in_steer_axis(lua_State* L)     { lua_pushnumber(L, 0.0); return 1; }
+static int l_in_has_gamepad(lua_State* L)     { lua_pushboolean(L, 0); return 1; }
+static int l_in_back_pressed(lua_State* L)    { lua_pushboolean(L, 0); return 1; }
+static int l_in_confirm_pressed(lua_State* L) { lua_pushboolean(L, (s_edgeJump || s_edgeAction) ? 1 : 0); return 1; }
+static int l_in_start_pressed(lua_State* L)   { lua_pushboolean(L, s_edgeStart ? 1 : 0); return 1; }
 
 static int l_in_touches(lua_State* L) {
     lua_createtable(L, s_touchCount, 0);
@@ -1056,6 +1701,7 @@ static int l_game_fps(lua_State* L)        { lua_pushnumber(L, (double)s_curFps)
 static int l_game_high_score(lua_State* L) { lua_pushinteger(L, s_highScore); return 1; }
 
 static int l_game_save_score(lua_State* L) {
+    waitPpaIdle();
     const int sc = (int)luaL_checkinteger(L, 1);
     if (sc > s_highScore) {
         s_highScore = sc;
@@ -1075,6 +1721,58 @@ static int l_game_set_hud(lua_State* L) {
 static int l_game_exit(lua_State*) {
     s_exitRequested = true;
     return 0;
+}
+
+static int l_game_load_module(lua_State* L) {
+    waitPpaIdle();
+    const char* raw = luaL_checkstring(L, 1);
+    if (!raw || !*raw) return luaL_error(L, "load_module: leeres Modul");
+    char clean[192];
+    size_t j = 0;
+    for (size_t i = 0; raw[i] && j + 6 < sizeof(clean); i++) {
+        char c = raw[i];
+        if (c == '\\') c = '/';
+        if (i == 0 && c == '/') continue;
+        clean[j++] = c;
+    }
+    clean[j] = '\0';
+    if (strstr(clean, "..") != nullptr || clean[0] == '\0') {
+        return luaL_error(L, "load_module: ungueltiger Pfad '%s'", raw);
+    }
+    if (j < 4 || strcmp(clean + j - 4, ".lua") != 0) {
+        strncat(clean, ".lua", sizeof(clean) - j - 1);
+    }
+
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, "_lela_mod_cache");
+    lua_getfield(L, -1, clean);
+    if (!lua_isnil(L, -1)) {
+        lua_remove(L, -2);
+        return 1;
+    }
+    lua_pop(L, 1); // nil
+
+    uint8_t* code = nullptr;
+    size_t codeLen = 0;
+    HangGuard_UiAlive();
+    if (!GameStorage_ReadFile(s_target, clean, &code, &codeLen, 256u * 1024u)) {
+        lua_pop(L, 1);
+        return luaL_error(L, "load_module: '%s' nicht gefunden", clean);
+    }
+    HangGuard_UiAlive();
+    const int rc = luaL_loadbuffer(L, (const char*)code, codeLen, clean);
+    free(code);
+    if (rc != LUA_OK) {
+        return lua_error(L);
+    }
+    lua_call(L, 0, 1);
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        lua_pushboolean(L, 1);
+    }
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, clean);
+    lua_remove(L, -2);
+    return 1;
 }
 
 static void makeLuaKvKey(const char* gameId, const char* key, char out[16]) {
@@ -1098,6 +1796,7 @@ static void makeLuaKvKey(const char* gameId, const char* key, char out[16]) {
 }
 
 static int l_game_load_kv(lua_State* L) {
+    waitPpaIdle();
     const char* key = luaL_checkstring(L, 1);
     const int defVal = (int)luaL_optinteger(L, 2, 0);
     char nvsKey[16];
@@ -1113,6 +1812,7 @@ static int l_game_load_kv(lua_State* L) {
 }
 
 static int l_game_save_kv(lua_State* L) {
+    waitPpaIdle();
     const char* key = luaL_checkstring(L, 1);
     const int val = (int)luaL_checkinteger(L, 2);
     char nvsKey[16];
@@ -1132,51 +1832,52 @@ static int l_game_save_kv(lua_State* L) {
 struct LuaImuState {
     bool     cal          = false;
     bool     filterInit   = false;
-    float    g0[3]        = { 0.0f, -0.707f, -0.707f };
-    float    uPitch[3]    = { 1.0f,  0.0f,   0.0f };
-    float    uBack[3]     = { 0.0f,  0.707f, -0.707f };
+    float    g0[3]        = { -0.70710678f, 0.0f, -0.70710678f };
+    float    uBack[3]     = {  0.70710678f, 0.0f, -0.70710678f };
     float    lpAcc[3]     = { 0.0f,  0.0f,   0.0f };
     float    prevAcc[3]   = { 0.0f,  0.0f,   0.0f };
     float    tapThreshG   = 0.42f;
     uint32_t lastTapMs    = 0;
+    uint32_t recenterAtMs = 0;
 };
 static LuaImuState s_imu;
 
-static void calibrateLuaImu() {
+static void calibrateLuaImu(bool forceLiveRecenter = false) {
     s_imu.cal = false;
     s_imu.filterInit = false;
-    s_imu.uPitch[0] = 1.0f; s_imu.uPitch[1] = 0.0f; s_imu.uPitch[2] = 0.0f;
     s_imu.tapThreshG = 0.42f;
 
+    // Nur Klopf-Schwelle uebernehmen; niemals AirMouse-Lenkachse (apx/apy/apz) einlesen!
     Preferences p;
     if (p.begin("lela_remote", true)) {
-        const float px = p.getFloat("apx", 1.0f);
-        const float py = p.getFloat("apy", 0.0f);
-        const float pz = p.getFloat("apz", 0.0f);
-        const float n  = sqrtf(px * px + py * py + pz * pz);
-        if (isfinite(n) && n > 0.5f) {
-            s_imu.uPitch[0] = px / n; s_imu.uPitch[1] = py / n; s_imu.uPitch[2] = pz / n;
-        }
         const float tt = p.getFloat("tapTh", 0.42f);
         if (isfinite(tt)) s_imu.tapThreshG = constrain(tt, 0.28f, 0.90f);
         p.end();
     }
 
     if (!M5.Imu.isEnabled()) return;
+
+    bool saved = false;
+    GameImuCal::load(s_imu.g0, saved);
+    if (forceLiveRecenter) {
+        GameImuCal::sampleAverageG(s_imu.g0, 14, 3);
+    } else if (!saved) {
+        // Ohne gespeicherte Kalibrierung: Neigung vorne/hinten mitteln, aber seitliche Kippung (Y) auf 0 erzwingen!
+        float avg[3] = { s_imu.g0[0], 0.0f, s_imu.g0[2] };
+        if (GameImuCal::sampleAverageG(avg, 10, 2)) {
+            avg[1] = 0.0f;
+            GameImuCal::normalize3(avg);
+            s_imu.g0[0] = avg[0];
+            s_imu.g0[1] = avg[1];
+            s_imu.g0[2] = avg[2];
+        }
+    }
+
+    GameImuCal::buildBasis(s_imu.g0, s_imu.uBack);
+
     float ax = 0, ay = 0, az = 0;
     M5.Imu.update();
     M5.Imu.getAccelData(&ax, &ay, &az);
-    const float gl = sqrtf(ax * ax + ay * ay + az * az);
-    if (gl < 0.3f) return;
-
-    s_imu.g0[0] = ax / gl; s_imu.g0[1] = ay / gl; s_imu.g0[2] = az / gl;
-    float fx = s_imu.uPitch[1] * s_imu.g0[2] - s_imu.uPitch[2] * s_imu.g0[1];
-    float fy = s_imu.uPitch[2] * s_imu.g0[0] - s_imu.uPitch[0] * s_imu.g0[2];
-    float fz = s_imu.uPitch[0] * s_imu.g0[1] - s_imu.uPitch[1] * s_imu.g0[0];
-    const float fl = sqrtf(fx * fx + fy * fy + fz * fz);
-    if (fl > 0.15f) {
-        s_imu.uBack[0] = fx / fl; s_imu.uBack[1] = fy / fl; s_imu.uBack[2] = fz / fl;
-    }
     s_imu.lpAcc[0] = ax; s_imu.lpAcc[1] = ay; s_imu.lpAcc[2] = az;
     s_imu.prevAcc[0] = ax; s_imu.prevAcc[1] = ay; s_imu.prevAcc[2] = az;
     s_imu.filterInit = true;
@@ -1189,7 +1890,7 @@ static int l_imu_available(lua_State* L) {
 }
 
 static int l_imu_calibrate(lua_State* L) {
-    calibrateLuaImu();
+    calibrateLuaImu(false);
     lua_pushboolean(L, s_imu.cal ? 1 : 0);
     return 1;
 }
@@ -1201,7 +1902,13 @@ static int l_imu_read(lua_State* L) {
         lua_pushboolean(L, 0);
         return 3;
     }
-    if (!s_imu.cal) calibrateLuaImu();
+    if (s_imu.recenterAtMs != 0 && (int32_t)(millis() - s_imu.recenterAtMs) >= 0) {
+        s_imu.recenterAtMs = 0;
+        calibrateLuaImu(true);
+        snprintf(s_hudStatus, sizeof(s_hudStatus), "IMU auf aktuelle Haltung zentriert!");
+        s_hudDirty = true;
+    }
+    if (!s_imu.cal) calibrateLuaImu(false);
 
     float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
     M5.Imu.update();
@@ -1219,19 +1926,8 @@ static int l_imu_read(lua_State* L) {
 
     float steer = 0.0f;
     float pitchBack = 0.0f;
-    const float gl = sqrtf(s_imu.lpAcc[0] * s_imu.lpAcc[0] +
-                           s_imu.lpAcc[1] * s_imu.lpAcc[1] +
-                           s_imu.lpAcc[2] * s_imu.lpAcc[2]);
-    if (gl > 0.4f) {
-        const float gn[3] = { s_imu.lpAcc[0] / gl, s_imu.lpAcc[1] / gl, s_imu.lpAcc[2] / gl };
-        const float rollNow = gn[0] * s_imu.uPitch[0] + gn[1] * s_imu.uPitch[1] + gn[2] * s_imu.uPitch[2];
-        const float roll0   = s_imu.g0[0] * s_imu.uPitch[0] + s_imu.g0[1] * s_imu.uPitch[1] + s_imu.g0[2] * s_imu.uPitch[2];
-        const float dRoll   = rollNow - roll0;
-        if (fabsf(dRoll) > 0.06f) {
-            steer = constrain((dRoll - (dRoll > 0 ? 0.06f : -0.06f)) / 0.36f, -1.0f, 1.0f);
-        }
-        pitchBack = gn[0] * s_imu.uBack[0] + gn[1] * s_imu.uBack[1] + gn[2] * s_imu.uBack[2];
-    }
+    GameImuCal::evalTilt(s_imu.lpAcc[0], s_imu.lpAcc[1], s_imu.lpAcc[2],
+                         s_imu.g0, s_imu.uBack, steer, pitchBack);
 
     const float hx = ax - s_imu.prevAcc[0];
     const float hy = ay - s_imu.prevAcc[1];
@@ -1251,6 +1947,109 @@ static int l_imu_read(lua_State* L) {
     lua_pushnumber(L, pitchBack);
     lua_pushboolean(L, tapEdge ? 1 : 0);
     return 3;
+}
+
+// ==============================================================================
+// Lua Bindings: net.* (WLAN UDP Multiplayer)
+// ==============================================================================
+static WiFiUDP  s_netUdp;
+static bool     s_netOpen = false;
+static uint16_t s_netPort = 0;
+
+static void netCloseInternal() {
+    if (s_netOpen) {
+        s_netUdp.stop();
+        s_netOpen = false;
+        s_netPort = 0;
+    }
+}
+
+static int l_net_open(lua_State* L) {
+    const int port = (int)luaL_optinteger(L, 1, 42110);
+    netCloseInternal();
+    if (WiFi.status() != WL_CONNECTED || port <= 0 || port > 65535) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    if (s_netUdp.begin((uint16_t)port)) {
+        s_netOpen = true;
+        s_netPort = (uint16_t)port;
+        lua_pushboolean(L, 1);
+    } else {
+        lua_pushboolean(L, 0);
+    }
+    return 1;
+}
+
+static int l_net_close(lua_State*) {
+    netCloseInternal();
+    return 0;
+}
+
+static int l_net_send(lua_State* L) {
+    if (!s_netOpen || WiFi.status() != WL_CONNECTED) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const char* ipStr = luaL_checkstring(L, 1);
+    const int port = (int)luaL_checkinteger(L, 2);
+    size_t len = 0;
+    const char* data = luaL_checklstring(L, 3, &len);
+    if (!ipStr || !data || len == 0 || port <= 0 || port > 65535) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    IPAddress dst;
+    if (strcmp(ipStr, "broadcast") == 0) {
+        dst = WiFi.broadcastIP();
+        if (dst == IPAddress(0, 0, 0, 0)) dst = IPAddress(255, 255, 255, 255);
+    } else if (!dst.fromString(ipStr)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    if (!s_netUdp.beginPacket(dst, (uint16_t)port)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    s_netUdp.write((const uint8_t*)data, len);
+    const int ok = s_netUdp.endPacket();
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+static int l_net_recv(lua_State* L) {
+    if (!s_netOpen) { lua_pushnil(L); return 1; }
+    const int sz = s_netUdp.parsePacket();
+    if (sz <= 0) { lua_pushnil(L); return 1; }
+    char buf[512];
+    const int maxRd = (sz < (int)sizeof(buf)) ? sz : (int)sizeof(buf);
+    const int rd = s_netUdp.read((uint8_t*)buf, (size_t)maxRd);
+    if (sz > maxRd) s_netUdp.clear();
+    if (rd <= 0) { lua_pushnil(L); return 1; }
+    const IPAddress rip = s_netUdp.remoteIP();
+    char ipBuf[24];
+    snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", rip[0], rip[1], rip[2], rip[3]);
+    lua_pushlstring(L, buf, (size_t)rd);
+    lua_pushstring(L, ipBuf);
+    lua_pushinteger(L, (lua_Integer)s_netUdp.remotePort());
+    return 3;
+}
+
+static int l_net_local_ip(lua_State* L) {
+    if (WiFi.status() == WL_CONNECTED) {
+        const IPAddress ip = WiFi.localIP();
+        char ipBuf[24];
+        snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+        lua_pushstring(L, ipBuf);
+    } else {
+        lua_pushstring(L, "");
+    }
+    return 1;
+}
+
+static int l_net_device_name(lua_State* L) {
+    lua_pushstring(L, "Tab5");
+    return 1;
 }
 
 static int l_lua_print(lua_State* L) {
@@ -1282,6 +2081,8 @@ static void registerLuaApi(lua_State* L) {
         { "text",           l_gfx_text },
         { "text_width",     l_gfx_text_width },
         { "load_sprite",    l_gfx_load_sprite },
+        { "free_sprite",    l_gfx_free_sprite },
+        { "set_filter",     l_gfx_set_filter },
         { "builtin_sprite", l_gfx_builtin_sprite },
         { "sprite",         l_gfx_sprite },
         { "sprite_3d",      l_gfx_sprite_3d },
@@ -1300,9 +2101,21 @@ static void registerLuaApi(lua_State* L) {
         { "down",           l_in_down },
         { "jump",           l_in_jump },
         { "action",         l_in_action },
-        { "jump_pressed",   l_in_jump_pressed },
-        { "action_pressed", l_in_action_pressed },
-        { "touches",        l_in_touches },
+        { "jump_pressed",    l_in_jump_pressed },
+        { "action_pressed",  l_in_action_pressed },
+        { "drift",           l_in_drift },
+        { "drift_pressed",   l_in_drift_pressed },
+        { "drift_released",  l_in_drift_released },
+        { "brake",           l_in_brake },
+        { "item",            l_in_item },
+        { "item_pressed",    l_in_item_pressed },
+        { "source",          l_in_source },
+        { "steer_axis",      l_in_steer_axis },
+        { "has_gamepad",     l_in_has_gamepad },
+        { "back_pressed",    l_in_back_pressed },
+        { "confirm_pressed", l_in_confirm_pressed },
+        { "start_pressed",   l_in_start_pressed },
+        { "touches",         l_in_touches },
         { "key",            l_in_key },
         { nullptr, nullptr }
     };
@@ -1326,8 +2139,9 @@ static void registerLuaApi(lua_State* L) {
         { "save_score", l_game_save_score },
         { "load_kv",    l_game_load_kv },
         { "save_kv",    l_game_save_kv },
-        { "set_hud",    l_game_set_hud },
-        { "exit",       l_game_exit },
+        { "set_hud",     l_game_set_hud },
+        { "exit",        l_game_exit },
+        { "load_module", l_game_load_module },
         { nullptr, nullptr }
     };
     luaL_newlib(L, gameLib); lua_setglobal(L, "game");
@@ -1341,18 +2155,42 @@ static void registerLuaApi(lua_State* L) {
     luaL_newlib(L, imuLib); lua_setglobal(L, "imu");
 
     static const luaL_Reg r3dLib[] = {
-        { "clear",    l_r3d_clear },
-        { "add_quad", l_r3d_add_quad },
-        { "add_box",  l_r3d_add_box },
-        { "render",   l_r3d_render },
-        { "sprite",   l_r3d_sprite },
-        { "project",  l_r3d_project },
-        { "stats",    l_r3d_stats },
-        { "set_fog",  l_r3d_set_fog },
-        { "set_res",  l_r3d_set_res },
+        { "clear",          l_r3d_clear },
+        { "finalize",       l_r3d_finalize },
+        { "gen_tex",        l_r3d_gen_tex },
+        { "load_tex",       l_r3d_load_tex },
+        { "set_tex_scroll", l_r3d_set_tex_scroll },
+        { "add_tri",        l_r3d_add_tri },
+        { "add_quad",       l_r3d_add_quad },
+        { "add_quad_tex",    l_r3d_add_quad_tex },
+        { "add_quad_sprite", l_r3d_add_quad_sprite },
+        { "add_box",         l_r3d_add_box },
+        { "add_box_tex",    l_r3d_add_box_tex },
+        { "add_prop",       l_r3d_add_prop },
+        { "render",         l_r3d_render },
+        { "sprite",         l_r3d_sprite },
+        { "project",        l_r3d_project },
+        { "stats",          l_r3d_stats },
+        { "set_fog",        l_r3d_set_fog },
+        { "set_res",          l_r3d_set_res },
+        { "max_res",          l_r3d_max_res },
+        { "set_sky_pano",     l_r3d_set_sky_pano },
+        { "set_track_spline", l_r3d_set_track_spline },
+        { "eval_track",       l_r3d_eval_track },
         { nullptr, nullptr }
     };
     luaL_newlib(L, r3dLib); lua_setglobal(L, "r3d");
+
+    static const luaL_Reg netLib[] = {
+        { "open",        l_net_open },
+        { "close",       l_net_close },
+        { "send",        l_net_send },
+        { "recv",        l_net_recv },
+        { "local_ip",    l_net_local_ip },
+        { "device_name", l_net_device_name },
+        { nullptr, nullptr }
+    };
+    luaL_newlib(L, netLib); lua_setglobal(L, "net");
 
     lua_pushcfunction(L, l_lua_print);
     lua_setglobal(L, "print");
@@ -1367,23 +2205,36 @@ static inline bool hitPad(const PadRect& r, int tx, int ty) {
 }
 
 static void drawPad(const PadRect& r, const char* lbl, uint16_t col, bool active) {
-    const int bx = r.x >> 1;
-    const int by = (r.y - HUD_H) >> 1;
-    const int bw = r.w >> 1;
-    const int bh = r.h >> 1;
-    GameGfx::blendRect(s_buf, BUF_W, BUF_H, bx, by, bw, bh, col, active ? 225 : 140);
+    const int bx = sxMap(r.x >> 1);
+    const int by = syMap((r.y - HUD_H) >> 1);
+    const int bw = swMap(r.x >> 1, r.w >> 1);
+    const int bh = shMap((r.y - HUD_H) >> 1, r.h >> 1);
+    const uint8_t alpha = active ? 225 : 140;
     const uint16_t rim = active ? GameGfx::c565(255, 255, 255) : GameGfx::c565(203, 213, 225);
-    GameGfx::fillRect32(s_buf, BUF_W, BUF_H, bx, by, bw, 1, rim);
-    GameGfx::fillRect32(s_buf, BUF_W, BUF_H, bx, by + bh - 1, bw, 1, rim);
-    GameGfx::fillRect32(s_buf, BUF_W, BUF_H, bx, by, 1, bh, rim);
-    GameGfx::fillRect32(s_buf, BUF_W, BUF_H, bx + bw - 1, by, 1, bh, rim);
-    const int sc = (strlen(lbl) == 1) ? 2 : 1;
+    const int sc = (strlen(lbl) == 1) ? textPixScale(2) : textPixScale(1);
     const int tw = GameGfx::measureText(lbl, sc);
-    GameGfx::drawText(s_buf, BUF_W, BUF_H, bx + (bw - tw) / 2, by + (bh - 7 * sc) / 2, lbl, GameGfx::c565(255, 255, 255), sc);
+    const int tx = bx + (bw - tw) / 2;
+    const int ty = by + (bh - 7 * sc) / 2;
+    if (LuaRenderer3D::isUnifiedActive()) {
+        LuaRenderer3D::pushOverlayRectAlpha(bx, by, bw, bh, col, alpha);
+        LuaRenderer3D::pushOverlayRect(bx, by, bw, 1, rim);
+        LuaRenderer3D::pushOverlayRect(bx, by + bh - 1, bw, 1, rim);
+        LuaRenderer3D::pushOverlayRect(bx, by, 1, bh, rim);
+        LuaRenderer3D::pushOverlayRect(bx + bw - 1, by, 1, bh, rim);
+        LuaRenderer3D::pushOverlayText(tx, ty, lbl, GameGfx::c565(255, 255, 255), sc, false);
+    } else {
+        prepareCpuFbWrite();
+        GameGfx::blendRect(s_activeFb, s_fbW, s_fbH, bx, by, bw, bh, col, alpha);
+        GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, bx, by, bw, 1, rim);
+        GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, bx, by + bh - 1, bw, 1, rim);
+        GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, bx, by, 1, bh, rim);
+        GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, bx + bw - 1, by, 1, bh, rim);
+        GameGfx::drawText(s_activeFb, s_fbW, s_fbH, tx, ty, lbl, GameGfx::c565(255, 255, 255), sc);
+    }
 }
 
 static void drawVirtualControls() {
-    if (!s_buf) return;
+    if (!s_activeFb) return;
     if (s_ctrlScheme == CtrlScheme::Platformer) {
         drawPad(kPlatL, "<", GameGfx::c565(15, 23, 42),  s_inLeft);
         drawPad(kPlatR, ">", GameGfx::c565(15, 23, 42),  s_inRight);
@@ -1428,9 +2279,15 @@ static void collectInput() {
     s_inRight  = ((int32_t)(s_kbR - nowMs) > 0);
     s_inUp     = ((int32_t)(s_kbU - nowMs) > 0);
     s_inDown   = ((int32_t)(s_kbD - nowMs) > 0);
-    s_inJump   = s_inUp;
-    s_inAction = false;
+    const bool kbJump   = ((int32_t)(s_kbJump - nowMs) > 0);
+    const bool kbAction = ((int32_t)(s_kbAction - nowMs) > 0);
+    s_inJump   = s_inUp || kbJump;
+    s_inAction = kbAction;
+    s_inBrake  = s_inDown;
     s_touchCount = 0;
+
+    const bool kbActive = s_inLeft || s_inRight || s_inUp || s_inDown || kbJump || kbAction;
+    if (kbActive) s_inSource = (uint8_t)LelaInputSource::Keyboard;
 
     const int tc = M5.Touch.getCount();
     for (int i = 0; i < tc; i++) {
@@ -1441,16 +2298,28 @@ static void collectInput() {
         s_lvTouchLatched = false;
         applyTouchPoint(s_lvTouchX, s_lvTouchY);
     }
+    if (s_touchCount > 0) s_inSource = (uint8_t)LelaInputSource::Touch;
 
-    s_edgeJump   = (s_inJump && !s_prevJump) || s_kbJumpEdge;
-    s_edgeAction = (s_inAction && !s_prevAction) || s_kbActEdge;
-    s_prevJump   = s_inJump;
-    s_prevAction = s_inAction;
-    s_kbJumpEdge = false;
-    s_kbActEdge  = false;
+    s_inDrift      = s_inJump;
+    s_inItem       = s_inAction;
+    s_edgeJump     = (s_inJump && !s_prevJump) || s_kbJumpEdge;
+    s_edgeAction   = (s_inAction && !s_prevAction) || s_kbActEdge;
+    s_edgeDrift    = (s_inDrift && !s_prevDrift) || s_kbJumpEdge;
+    s_edgeDriftRel = (!s_inDrift && s_prevDrift);
+    s_edgeItem     = (s_inItem && !s_prevItem) || s_kbActEdge;
+    s_prevJump     = s_inJump;
+    s_prevAction   = s_inAction;
+    s_prevDrift    = s_inDrift;
+    s_prevItem     = s_inItem;
+    s_kbJumpEdge   = false;
+    s_kbActEdge    = false;
+    s_edgeStart    = s_startPulse;
+    s_startPulse   = false;
 }
 
 static void freeAssetsAndVm() {
+    LuaRenderer3D::cancelUnifiedFrame();
+    netCloseInternal();
     if (s_L) {
         lua_close(s_L);
         s_L = nullptr;
@@ -1473,8 +2342,12 @@ static void freeAssetsAndVm() {
 static bool loadAndBootLua() {
     waitPpaIdle();
     freeAssetsAndVm();
+    freeSramFb();
+    s_activeFb = nullptr;
     s_running = false;
     s_exitRequested = false;
+    s_startPulse = false;
+    s_edgeStart = false;
     s_lvTouchDown = s_lvTouchLatched = false;
     s_lvTouchX = s_lvTouchY = 0;
     s_hudStatus[0] = '\0';
@@ -1539,7 +2412,7 @@ static bool loadAndBootLua() {
     }
 
     s_startMs = millis();
-    s_lastTickMs = s_startMs;
+    s_lastTickUs = micros();
     s_waitClearFrames = 2;
     s_fpsWinStartMs = 0;
     s_fpsFrames = 0;
@@ -1622,7 +2495,7 @@ static void showErrorOverlay(const char* title, const char* msg) {
     }, LV_EVENT_CLICKED, nullptr);
 }
 
-static void recordPerf(uint32_t renderUs, uint32_t syncUs, uint32_t ppaUs, uint32_t totalUs) {
+static void recordPerf(uint32_t updUs, uint32_t renderUs, uint32_t syncUs, uint32_t ppaUs, uint32_t totalUs) {
     const uint32_t nowMs = millis();
     if (s_fpsWinStartMs == 0) {
         s_fpsWinStartMs = nowMs;
@@ -1630,10 +2503,21 @@ static void recordPerf(uint32_t renderUs, uint32_t syncUs, uint32_t ppaUs, uint3
     }
     s_fpsFrames++;
     s_perfFrames++;
+    s_sumUpdUs    += updUs;
     s_sumRenderUs += renderUs;
     s_sumSyncUs   += syncUs;
     s_sumPpaUs    += ppaUs;
     s_sumTotalUs  += totalUs;
+    LuaRenderer3D::PerfBreakdown pb = {};
+    LuaRenderer3D::getPerfBreakdown(pb);
+    s_sum3dUs    += pb.total3dUs;
+    s_sumP1Us    += pb.phase1Us;
+    s_sumRastUs  += pb.rasterUs;
+    s_sumOvUs    += pb.ovUs;
+    s_sumCopyUs  += pb.fbCopyUs;
+    s_sumWait0Us += pb.waitCore0Us;
+    s_sumSprUs   += pb.spriteUs;
+    s_sumSprCnt  += pb.spriteCalls;
 
     const uint32_t win = nowMs - s_fpsWinStartMs;
     if (win >= 1000) {
@@ -1644,13 +2528,30 @@ static void recordPerf(uint32_t renderUs, uint32_t syncUs, uint32_t ppaUs, uint3
     }
     if (nowMs - s_lastPerfLogMs >= 2000 && s_perfFrames > 0) {
         const float n = (float)s_perfFrames;
-        Serial.printf("[LuaPerf] fps=%.1f render=%.1fms sync=%.1fms ppa=%.1fms total=%.1fms\n",
-                      s_curFps,
-                      (float)s_sumRenderUs / (1000.0f * n),
-                      (float)s_sumSyncUs   / (1000.0f * n),
-                      (float)s_sumPpaUs    / (1000.0f * n),
-                      (float)s_sumTotalUs  / (1000.0f * n));
-        s_sumRenderUs = s_sumSyncUs = s_sumPpaUs = s_sumTotalUs = 0;
+        int q3d = 0, t3d = 0;
+        LuaRenderer3D::getStats(q3d, t3d);
+        const float rendMs = (float)s_sumRenderUs / (1000.0f * n);
+        const float m3dMs  = (float)s_sum3dUs     / (1000.0f * n);
+        const float sprMs  = (float)s_sumSprUs    / (1000.0f * n);
+        const float hudMs  = (float)s_sumBlendUs  / (1000.0f * n);
+        float luaMs = rendMs - m3dMs - sprMs - hudMs;
+        if (luaMs < 0.0f) luaMs = 0.0f;
+        if (Serial && Serial.availableForWrite() >= 160) {
+            Serial.printf("[LuaPerf] fps=%.1f res=%d fb=%c sram=%d dma=%d total=%.1fms (upd=%.1f p1=%.1f rast=%.1f ov=%.1f copy=%.1f w0=%.1f spr=%.1f/%lu sync=%.1f ppa=%.1f) tris=%d\n",
+                          s_curFps, pb.resMode, pb.fbInternal ? 'S' : 'P', pb.sramOk, pb.dmaOk,
+                          (float)s_sumTotalUs / (1000.0f * n),
+                          (float)s_sumUpdUs   / (1000.0f * n),
+                          (float)s_sumP1Us    / (1000.0f * n),
+                          (float)s_sumRastUs  / (1000.0f * n),
+                          (float)s_sumOvUs    / (1000.0f * n),
+                          (float)s_sumCopyUs  / (1000.0f * n),
+                          (float)s_sumWait0Us / (1000.0f * n),
+                          sprMs, (unsigned long)(s_sumSprCnt / s_perfFrames),
+                          (float)s_sumSyncUs  / (1000.0f * n),
+                          (float)s_sumPpaUs   / (1000.0f * n), t3d);
+        }
+        s_sumUpdUs = s_sumRenderUs = s_sumSyncUs = s_sumPpaUs = s_sumTotalUs = 0;
+        s_sumBlendUs = s_sum3dUs = s_sumP1Us = s_sumRastUs = s_sumOvUs = s_sumCopyUs = s_sumWait0Us = s_sumSprUs = s_sumSprCnt = 0;
         s_perfFrames = 0;
         s_lastPerfLogMs = nowMs;
     }
@@ -1674,21 +2575,25 @@ static void luaTimerCb(lv_timer_t*) {
         return;
     }
 
-    if (DiagRemote_IsShotActive()) return;
+    if (DiagRemote_IsShotActive()) {
+        waitPpaIdle();
+        return;
+    }
 
     LolaAudio::update(true, s_sfxEnabled);
 
     if (s_waitClearFrames > 0) {
         s_waitClearFrames--;
+        s_lastTickUs = 0;
         return;
     }
     setPlayReserved(true);
 
-    const uint32_t nowMs = millis();
-    float dt = (s_lastTickMs == 0) ? 0.016f : ((float)(nowMs - s_lastTickMs) / 1000.0f);
-    s_lastTickMs = nowMs;
-    if (dt > 0.06f) dt = 0.06f;
-    if (dt < 0.003f) dt = 0.003f;
+    const uint32_t nowUs = micros();
+    float dt = (s_lastTickUs == 0) ? 0.016f : ((float)(nowUs - s_lastTickUs) * 1e-6f);
+    s_lastTickUs = nowUs;
+    if (dt > 0.25f) dt = 0.25f;
+    if (dt < 0.001f) dt = 0.001f;
 
     const uint32_t t0 = micros();
     collectInput();
@@ -1698,21 +2603,53 @@ static void luaTimerCb(lv_timer_t*) {
     if (s_exitRequested) return;
 
     const uint32_t tUpd = micros();
-    if (!callLuaGlobal("on_draw", 0)) return;
+    if (s_resMode3d >= 6) {
+        applyResModeTab5(s_resMode3d);
+    } else {
+        s_activeFb  = s_buf;
+        s_fbW       = BUF_W;
+        s_fbH       = BUF_H;
+        s_ppaScaleX = 2.0f;
+        s_ppaScaleY = 2.0f;
+    }
+    if (!s_activeFb) return;
+    LuaRenderer3D::cancelUnifiedFrame();
+    if (!callLuaGlobal("on_draw", 0)) {
+        LuaRenderer3D::cancelUnifiedFrame();
+        return;
+    }
     drawVirtualControls();
+    bool allDma = false;
+    if (LuaRenderer3D::isUnifiedActive()) {
+        LuaRenderer3D::flushUnifiedFrame(allDma);
+    }
     const uint32_t tRend = micros();
 
-    esp_cache_msync(s_buf, s_bufAllocBytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
+    const size_t usedBytes = (((size_t)s_fbW * (size_t)s_fbH * sizeof(uint16_t)) + 63u) & ~63u;
+    if (esp_ptr_external_ram(s_activeFb)) {
+        const int curIdx = (s_activeFb == s_bufs[1]) ? 1 : 0;
+        if (allDma) {
+            s_fbCpuDirty[curIdx] = false;
+            s_fbDmaWritten[curIdx] = true;
+        } else {
+            esp_cache_msync(s_activeFb, usedBytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
+            s_fbCpuDirty[curIdx] = false;
+            s_fbDmaWritten[curIdx] = false;
+        }
+    }
     const uint32_t tSync = micros();
     waitPpaIdle();
     const int ppaY = SCREEN_H - HUD_H - PLAY_H; // 0
-    s_ppa->pushImageSRM(0, ppaY, 0, 0, 0, 2.0f, 2.0f, BUF_W, BUF_H, s_buf);
+    s_ppa->pushImageSRM(0, ppaY, 0, 0, 0, s_ppaScaleX, s_ppaScaleY, s_fbW, s_fbH, s_activeFb);
     const uint32_t tPpa = micros();
 
-    s_curBuf = (uint8_t)(1u - s_curBuf);
-    if (s_bufs[s_curBuf]) s_buf = s_bufs[s_curBuf];
+    if (s_activeFb == s_buf) {
+        s_curBuf = (uint8_t)(1u - s_curBuf);
+        if (s_bufs[s_curBuf]) s_buf = s_bufs[s_curBuf];
+        else waitPpaIdle();
+    }
 
-    recordPerf(tRend - tUpd, tSync - tRend, tPpa - tSync, tPpa - t0);
+    recordPerf(tUpd - t0, tRend - tUpd, tSync - tRend, tPpa - tSync, tPpa - t0);
 }
 
 static bool onHwLuaKey(uint8_t, uint8_t hidKey, const char* utf8) {
@@ -1727,10 +2664,11 @@ static bool onHwLuaKey(uint8_t, uint8_t hidKey, const char* utf8) {
         case 0x4F: case 0x07: s_kbR = hold; return true;
         case 0x52: case 0x1A: s_kbU = hold; s_kbJumpEdge = true; return true;
         case 0x51: case 0x16: s_kbD = hold; return true;
-        case 0x2C:            s_kbJumpEdge = true; snprintf(s_lastKeyName, sizeof(s_lastKeyName), "space"); s_lastKeyUntilMs = hold; return true;
-        case 0x10: case 0x28: s_kbActEdge = true; return true;
+        case 0x2C:            s_kbJump = hold; s_kbJumpEdge = true; snprintf(s_lastKeyName, sizeof(s_lastKeyName), "space"); s_lastKeyUntilMs = hold; return true;
+        case 0x10: case 0x28: s_kbAction = hold; s_kbActEdge = true; return true;
+        case 0x13:
         case 0x29:
-            s_exitRequested = true;
+            s_startPulse = true;
             return true;
         default: return false;
     }
@@ -1758,6 +2696,8 @@ void ViewLuaGame::onExit() {
         s_timer = nullptr;
     }
     freeAssetsAndVm();
+    freeSramFb();
+    s_activeFb = nullptr;
     if (s_ppa) {
         delete s_ppa;
         s_ppa = nullptr;
@@ -1777,6 +2717,9 @@ void ViewLuaGame::onExit() {
     s_lblTitle = s_lblStatus = s_lblFps = nullptr;
     s_btnMute = s_lblMute = nullptr;
     s_errCard = nullptr;
+    s_lastTickUs = 0;
+    s_startPulse = false;
+    s_edgeStart = false;
 }
 
 lv_obj_t* ViewLuaGame::build() {
@@ -1789,6 +2732,15 @@ lv_obj_t* ViewLuaGame::build() {
     }
     s_curBuf = 0;
     s_buf = s_bufs[0];
+    s_fbCpuDirty[0]   = false;
+    s_fbCpuDirty[1]   = false;
+    s_fbDmaWritten[0] = false;
+    s_fbDmaWritten[1] = false;
+    s_activeFb = s_buf;
+    s_fbW = BUF_W;
+    s_fbH = BUF_H;
+    s_ppaScaleX = 2.0f;
+    s_ppaScaleY = 2.0f;
     s_ppa = new lgfx::PPASrm(&M5.Display, true, false);
     if (s_ppa) s_ppa->setByteSwap(false);
 
@@ -1833,7 +2785,7 @@ lv_obj_t* ViewLuaGame::build() {
 
     s_lblStatus = lv_label_create(hud);
     lv_label_set_text(s_lblStatus, "");
-    lv_obj_set_width(s_lblStatus, 650);
+    lv_obj_set_width(s_lblStatus, 460);
     lv_label_set_long_mode(s_lblStatus, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_font(s_lblStatus, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(s_lblStatus, lv_color_hex(0xFACC15), 0);
@@ -1843,7 +2795,51 @@ lv_obj_t* ViewLuaGame::build() {
     lv_label_set_text(s_lblFps, "-- FPS");
     lv_obj_set_style_text_font(s_lblFps, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(s_lblFps, lv_color_hex(0x4ADE80), 0);
-    lv_obj_align(s_lblFps, LV_ALIGN_RIGHT_MID, -294, 0);
+    lv_obj_align(s_lblFps, LV_ALIGN_RIGHT_MID, M5.Imu.isEnabled() ? -472 : -388, 0);
+
+    {
+        lv_obj_t* bMenu = lv_btn_create(hud);
+        lv_obj_set_size(bMenu, 84, 44);
+        lv_obj_align(bMenu, LV_ALIGN_RIGHT_MID, M5.Imu.isEnabled() ? -376 : -292, 0);
+        lv_obj_set_style_radius(bMenu, 12, 0);
+        lv_obj_set_style_bg_color(bMenu, lv_color_hex(0x1E293B), 0);
+        lv_obj_set_style_border_color(bMenu, lv_color_hex(0xFACC15), 0);
+        lv_obj_set_style_border_width(bMenu, 1, 0);
+        lv_obj_set_style_shadow_width(bMenu, 0, 0);
+        lv_obj_set_ext_click_area(bMenu, 10);
+        lv_obj_t* lm = lv_label_create(bMenu);
+        lv_label_set_text(lm, "Menue");
+        lv_obj_set_style_text_font(lm, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(lm, lv_color_hex(0xFACC15), 0);
+        lv_obj_center(lm);
+        lv_obj_add_event_cb(bMenu, [](lv_event_t*) {
+            LolaAudio::play(LolaAudio::SfxId::Click, s_sfxEnabled);
+            s_startPulse = true;
+        }, LV_EVENT_CLICKED, nullptr);
+    }
+
+    if (M5.Imu.isEnabled()) {
+        lv_obj_t* bImu = lv_btn_create(hud);
+        lv_obj_set_size(bImu, 74, 44);
+        lv_obj_align(bImu, LV_ALIGN_RIGHT_MID, -292, 0);
+        lv_obj_set_style_radius(bImu, 12, 0);
+        lv_obj_set_style_bg_color(bImu, lv_color_hex(0x1E293B), 0);
+        lv_obj_set_style_border_color(bImu, lv_color_hex(0x38BDF8), 0);
+        lv_obj_set_style_border_width(bImu, 1, 0);
+        lv_obj_set_style_shadow_width(bImu, 0, 0);
+        lv_obj_set_ext_click_area(bImu, 10);
+        lv_obj_t* li = lv_label_create(bImu);
+        lv_label_set_text(li, "IMU 0");
+        lv_obj_set_style_text_font(li, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(li, lv_color_hex(0x38BDF8), 0);
+        lv_obj_center(li);
+        lv_obj_add_event_cb(bImu, [](lv_event_t*) {
+            LolaAudio::play(LolaAudio::SfxId::Click, s_sfxEnabled);
+            s_imu.recenterAtMs = millis() + 200u;
+            snprintf(s_hudStatus, sizeof(s_hudStatus), "IMU wird zentriert...");
+            s_hudDirty = true;
+        }, LV_EVENT_CLICKED, nullptr);
+    }
 
     s_btnMute = lv_btn_create(hud);
     lv_obj_set_size(s_btnMute, 56, 44);
@@ -1897,6 +2893,6 @@ lv_obj_t* ViewLuaGame::build() {
 
     Tab5Keyboard_SetRemoteCallback(onHwLuaKey);
     loadAndBootLua();
-    s_timer = lv_timer_create(luaTimerCb, 14, nullptr);
+    s_timer = lv_timer_create(luaTimerCb, 4, nullptr);
     return s_scr;
 }

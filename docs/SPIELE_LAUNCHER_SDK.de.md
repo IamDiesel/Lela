@@ -75,7 +75,7 @@ Alle Spiele laufen in einer gesandboxten Lua 5.4.7 VM im PSRAM (max. 4 MB RAM, 5
 - `gfx.line(x0, y0, x1, y1, col)`
 - `gfx.text(x, y, text, col [, scale])` (inkl. Umlaute & `ß`)
 - `gfx.text_width(text [, scale])`
-- `gfx.load_sprite("pfad.png")` → Sprite-ID (max. 112 Sprites inkl. umgefärbter Kopien, bis 512×256 PNG mit Alpha)
+- `gfx.load_sprite("pfad.png")` → Sprite-ID (max. `256` Sprites inkl. umgefärbter Kopien, bis 512×256 PNG mit Alpha)
 - `gfx.recolor_paint(srcId, r, g, b [, dstId])` → erstellt bzw. aktualisiert eine im PSRAM umgefärbte Sprite-Kopie (`dstId` zur leckfreien Wiederverwendung) auf Basis karmesinroter Lackflächen (`#E11D48`) unter Erhalt neutraler Teile (Reifen, Chrom, Pappe, Highlights)
 - `gfx.builtin_sprite(name)` → Built-in-Sprites (`"lola_sit"`, `"lola_sit_wink"`, `"lola_walk_0"`..`"lola_walk_5"`, `"lola_jump"`, `"lola_climb"`, `"lola_sleep"`, `"lola_snooty"`, `"baby_sleep"`, `"baby_chase_0"`, `"baby_chase_1"`, `"salmon"`, `"kibble"`, `"milk"`, `"cat_flap"`, `"basket"`, `"catmat"`)
 - `gfx.sprite(id, x, y [, flipX, scale])`
@@ -85,16 +85,23 @@ Alle Spiele laufen in einer gesandboxten Lua 5.4.7 VM im PSRAM (max. 4 MB RAM, 5
 - `gfx.bg_scroll(id, y0, scrollX [, targetH])` → Horizontales Parallax-Tiling eines Panoramas (z. B. `512×120` PNG) direkt in den Framebuffer
 
 ### 3D-Software-Renderer (`r3d.*`)
-Software-3D-Renderer (`LuaRenderer3D`, bis zu `MAX_QUADS = 3600` und `MAX_TRIS = 3600`, 16-Bit-`1/z`-Z-Buffer mit `Z_SCALE = 54000` und `Z_NEAR = 0.85`, 3D-Normalen-Backface-Culling vor der Vertex-Transformation, Frustum-Culling & Near-Plane-Clipping):
-- `r3d.clear()` → leert den 3D-Geometrie-Puffer für den aktuellen Frame
-- `r3d.add_quad(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, col [, maxDist, flags])` → fügt ein 3D-Quad mit optionalem Distanz-LOD (`maxDist`) und Render-Flags hinzu
-- `r3d.add_box(x0, y0, z0, x1, y1, z1, cTop, cSideX, cSideZ, cBot [, maxDist, faceMask, flags])` → fügt einen 3D-Quader hinzu (`faceMask` 6-Bit, Default `63`)
-- `r3d.set_fog(startDist, slope, minMul)` → konfigurierbares Tiefen-Cueing / Nebel-Fade für große Räume (Startabstand `startDist`, Abdunklungssteigung `slope`, Minimalmultiplikator `minMul`)
-- `r3d.set_res(mode)` → setzt die 3D-Renderauflösung (`1 = 320×166 Flott`, `2 = 480×249 Hoch`, `3 = 640×332 Scharf/Nativ`) bei konstantem internem Band-SRAM-Bedarf (`<= 53,8 KB`)
-- `r3d.render(camX, camY, camZ, yaw, pitch [, fov, bgCol])` → rendert die Szene in den `640×332`-Framebuffer
+Dual-Core Software-3D-Renderer (`LuaRenderer3D`, Core 0 + Core 1 parallel, `MAX_QUADS = 4200` / `MAX_TRIS = 4200`, `8×8` Spatial-Grid-Culling, Band-Binning, Front-to-Back Early-Z, Fixed-Point-Scanlines, `320×166` Half-Res Z-Buffer & `16 × 32×32` RGB565 SRAM-Texturen):
+- `r3d.clear()` → leert Geometrie, Gitter und Textur-Scrolls
+- `r3d.finalize()` → baut nach dem Streckenbau das statische `8×8`-Spatial-Grid auf
+- `r3d.gen_tex(slot, preset, colA [, colB])` → erzeugt prozedurale `32×32`-Kacheltextur im internen SRAM (`slot 1..16`, Presets: `"asphalt"`, `"lawn"`, `"sand"`, `"water"`, `"wood"`, `"facade"`, `"roof"`, `"concrete"`, `"hedge"`, `"parquet"`, `"rug"`, `"sofa"`, `"bookshelf"`, `"tiles"`, `"turbo"`, `"checker"`)
+- `r3d.load_tex(slot, pathOrSpriteId)` → lädt PNG/Sprite-ID in Textur-Slot `1..16` (`32×32`)
+- `r3d.set_tex_scroll(slot, duPerSec [, dvPerSec])` → animierter UV-Scroll (z. B. fließendes Wasser)
+- `r3d.add_tri(x0,y0,z0, x1,y1,z1, x2,y2,z2, col [, maxDist, flags, texId, u0,v0, u1,v1, u2,v2])` → fügt ein echtes 3D-Dreieck hinzu (z. B. für schräge Giebeldächer)
+- `r3d.add_quad(x0,y0,z0, x1,y1,z1, x2,y2,z2, x3,y3,z3, col [, maxDist, flags])` → fügt ein flaches 3D-Quad mit optionalem Distanz-LOD (`maxDist`) hinzu
+- `r3d.add_quad_tex(x0..z3, col, maxDist, flags, texId [, uScale, vScale])` → kachelbar texturiertes 3D-Quad
+- `r3d.add_box(x0, y0, z0, x1, y1, z1, cTop, cSideX, cSideZ, cBot [, maxDist, faceMask, flags])` → 3D-Quader (`faceMask` 6-Bit)
+- `r3d.add_box_tex(x0..z1, cTop, cSideX, cSideZ, cBot, maxDist, faceMask, flags, texTop, texSide [, uvScale])` → texturierter 3D-Quader
+- `r3d.set_fog(startDist, slope, minMul)` → Tiefen-Cueing / Nebel-Fade
+- `r3d.set_res(mode)` → 3D-Renderauflösung (`1 = 320×166`, `2 = 480×249`, `3 = 640×332`)
+- `r3d.render(camX, camY, camZ, yaw, pitch [, fov, bgCol])` → rendert die Szene parallel auf beiden Kernen in den `640×332`-Framebuffer
 - `r3d.sprite(id, wx, wy, wz, worldH [, shearPx, flipX])` → `vis, sx, sy, sc` (Z-gepuffertes 3D-Billboard-Sprite)
-- `r3d.project(wx, wy, wz)` → `vis, sx, sy, sc` (projiziert 3D-Weltkoordinaten in Bildschirmkoordinaten)
-- `r3d.stats()` → `quads, tris` (Anzahl eingereihter Quads und gerenderter Dreiecke)
+- `r3d.project(wx, wy, wz)` → `vis, sx, sy, sc`
+- `r3d.stats()` → `quads, tris`
 
 ### Eingabe (`input.*`)
 - `input.left()`, `input.right()`, `input.up()`, `input.down()`

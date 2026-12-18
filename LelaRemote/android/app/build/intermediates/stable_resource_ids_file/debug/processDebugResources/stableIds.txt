@@ -1,6 +1,0 @@
-de.lela.remote:xml/accessibility_service_config = 0x7f030000
-de.lela.remote:string/a11y_desc = 0x7f020000
-de.lela.remote:drawable/ic_launcher = 0x7f010001
-de.lela.remote:string/app_name = 0x7f020002
-de.lela.remote:string/a11y_label = 0x7f020001
-de.lela.remote:drawable/ic_banner = 0x7f010000

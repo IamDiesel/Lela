@@ -1,6 +1,0 @@
-int drawable ic_banner 0x0
-int drawable ic_launcher 0x0
-int string a11y_desc 0x0
-int string a11y_label 0x0
-int string app_name 0x0
-int xml accessibility_service_config 0x0

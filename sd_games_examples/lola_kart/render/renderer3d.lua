@@ -1,0 +1,419 @@
+return function(G)
+  local C, R3H, FX = G.C, G.R3H, G.FX
+  local clamp = G.clamp
+  local floor, sin, cos, atan, sqrt, abs, max, min, exp = math.floor, math.sin, math.cos, math.atan, math.sqrt, math.abs, math.max, math.min, math.exp
+  local R3D = {}
+  G.R3D = R3D
+
+  function R3D.drawWorld3D()
+    local pl = G.MP.localPlayer()
+    local segs = G.segs
+    local now = game.time()
+    local px, py, pz, tx, ty, tz, rx, rz, pSeg = G.evalTrack3D(pl.z, pl.x)
+    local seg = segs[pSeg]
+    local targetYaw = atan(tx, tz) + (pl.relYaw or 0) * 0.55
+    local flying = (G.gliderTimer > 0) and ((G.airAlt or 0) > 0.10 or (G.gliderOpen or 0) > 0.10)
+    local falling = (G.fallTimer or 0) > 0
+    local airAlt = G.airAlt or 0
+    local airPit = G.airPitch or 0
+    local tgtBack = falling and 11.2 or (flying and (12.4 - airPit * 0.8) or 9.8)
+    local tgtHeight = falling and 7.2 or (flying and (4.9 - airPit * 0.65) or 6.2)
+    local tgtFov = flying and (296.0 - airPit * 10.0) or ((pl.boostTimer > 0) and 280.0 or 268.0)
+    local lookAhead = 16.5
+    local tMeta = G.TRACKS[G.trackIdx] or {}
+    local limXMax = (G.trackIdx == 6) and 376.0 or ((G.trackIdx == 7) and 354.0 or 314.0)
+    local limZMax = (G.trackIdx == 6) and 416.0 or ((G.trackIdx == 7) and 394.0 or 354.0)
+    local limYMin = (G.trackIdx == 6) and -12.0 or 3.0
+    local limYMax = (G.trackIdx == 6) and 95.0 or ((G.trackIdx == 7) and 60.0 or 134.0)
+    if tMeta.camLim then
+      limXMax, limZMax = tMeta.camLim.xMax, tMeta.camLim.zMax
+      limYMin, limYMax = tMeta.camLim.yMin, tMeta.camLim.yMax
+    end
+    local pTun = seg and seg.tunnel or 0
+    local kdt = clamp(R3H.lastDt or 0.033, 0.004, 0.18)
+
+    if not G.cam3dReady then
+      G.cam3dReady = true
+      G.camFov3d = 268.0
+      G.camBack3d = 9.8
+      G.camH3d = 6.2
+      G.cam3dYaw = targetYaw
+      G.cam3dX = clamp(px - sin(G.cam3dYaw) * 9.8, 4.0, limXMax)
+      G.cam3dY = clamp(py + 6.2, limYMin, limYMax)
+      G.cam3dZ = clamp(pz - cos(G.cam3dYaw) * 9.8, 4.0, limZMax)
+      R3H.lookTy = ty or 0.0
+      G.cam3dPitch = -0.27
+    else
+      local dy = targetYaw - G.cam3dYaw
+      while dy > math.pi do dy = dy - 2 * math.pi end
+      while dy < -math.pi do dy = dy + 2 * math.pi end
+      local aYaw = 1.0 - exp(-7.5 * kdt)
+      local aPos = 1.0 - exp(-15.0 * kdt)
+      local aY   = 1.0 - exp(-10.5 * kdt)
+      local aLk  = 1.0 - exp(-6.5 * kdt)
+      local aPit = 1.0 - exp(-8.5 * kdt)
+      local aCam = 1.0 - exp(-4.8 * kdt)
+      G.camFov3d  = (G.camFov3d  or 268.0) + (tgtFov    - (G.camFov3d  or 268.0)) * aCam
+      G.camBack3d = (G.camBack3d or 9.8)   + (tgtBack   - (G.camBack3d or 9.8))   * aCam
+      G.camH3d    = (G.camH3d    or 6.2)   + (tgtHeight - (G.camH3d    or 6.2))   * aCam
+      G.cam3dYaw = G.cam3dYaw + dy * aYaw
+      local camBack = G.camBack3d
+      local camHeight = G.camH3d
+      local txCam = clamp(px - sin(G.cam3dYaw) * camBack, 4.0, limXMax)
+      local tzCam = clamp(pz - cos(G.cam3dYaw) * camBack, 4.0, limZMax)
+      local tyCam = clamp(py + airAlt * 0.62 + camHeight + G.hopZ * 0.010, limYMin, limYMax)
+      local maxCamY = limYMax
+      if G.trackIdx == 6 and pSeg >= 384 and pSeg <= 446 then
+        if pSeg <= 426 then
+          maxCamY = -3.6
+        else
+          local frac = (pSeg - 426) / 20.0
+          maxCamY = -3.6 + frac * frac * 42.0
+        end
+      elseif pTun == 1 or pTun == 2 then
+        maxCamY = 16.0
+      end
+      if seg and seg.camMaxY and seg.camMaxY < maxCamY then maxCamY = seg.camMaxY end
+      if tyCam > maxCamY then tyCam = maxCamY end
+      G.cam3dX = G.cam3dX + (txCam - G.cam3dX) * aPos
+      G.cam3dY = G.cam3dY + (tyCam - G.cam3dY) * aY
+      G.cam3dZ = G.cam3dZ + (tzCam - G.cam3dZ) * aPos
+      if G.cam3dY > maxCamY then G.cam3dY = maxCamY end
+      R3H.lookTy = R3H.lookTy + ((ty or 0.0) - R3H.lookTy) * aLk
+      local lookX = px + tx * lookAhead
+      local lookZ = pz + tz * lookAhead
+      local lookY = falling and (py + (G.fallDropY or 0) * 0.65 + 0.8) or (py + 1.5 + airAlt * 0.25 + R3H.lookTy * 6.5 - (flying and (1.1 + max(0, -airPit) * 0.8) or 0))
+      local distL = sqrt((lookX - G.cam3dX) * (lookX - G.cam3dX) + (lookZ - G.cam3dZ) * (lookZ - G.cam3dZ))
+      local tgtPitch = clamp(atan(lookY - G.cam3dY, max(1.0, distL)), falling and -1.05 or -0.62, 0.34)
+      G.cam3dPitch = G.cam3dPitch + (tgtPitch - G.cam3dPitch) * aPit
+    end
+
+    local shakeX, shakeY = 0, 0
+    if (G.camShake or 0) > 0 then
+      shakeX = sin(now * 58) * G.camShake * 0.45
+      shakeY = cos(now * 47) * G.camShake * 0.30
+    end
+
+    local skyClear = (G.trackIdx == 6 and pTun == 0) and gfx.rgb(122, 198, 250)
+                  or ((G.trackIdx == 7) and (C.smCeilTop or gfx.rgb(218, 228, 240)) or C.padDark)
+    if tMeta.skyClear then
+      tMeta._skyCol = tMeta._skyCol or gfx.rgb(tMeta.skyClear[1], tMeta.skyClear[2], tMeta.skyClear[3])
+      skyClear = tMeta._skyCol
+    end
+    r3d.render(G.cam3dX + shakeX, G.cam3dY + shakeY, G.cam3dZ, G.cam3dYaw, G.cam3dPitch, G.camFov3d or 268, skyClear)
+    if tMeta.drawDecorWorld then tMeta.drawDecorWorld(now) end
+
+    -- Landezonen-Zielmarker voraus waehrend Gleiterflug
+    if G.R3H.airJumpId and G.gliderTimer > 0 then
+      R3H.jumpLandSeg = R3H.jumpLandSeg or {}
+      local lSeg = R3H.jumpLandSeg[G.R3H.airJumpId]
+      if not lSeg then
+        for sOff = 1, 70 do
+          local sIdx = ((pSeg + sOff - 1) % G.NUM_SEGS) + 1
+          local sgT = segs[sIdx]
+          if sgT and (not sgT.gap) and (not sgT.glide) and (not sgT.launchBoost) then
+            lSeg = sIdx; break
+          end
+        end
+        R3H.jumpLandSeg[G.R3H.airJumpId] = lSeg or 0
+      end
+      if lSeg and lSeg > 0 then
+        local lx0, ly0, lz0 = G.evalTrack3D((lSeg + 0.5) * G.SEG_LEN, -0.55)
+        local lx1, ly1, lz1 = G.evalTrack3D((lSeg + 0.5) * G.SEG_LEN,  0.55)
+        local v0, sx0, sy0, sc0 = r3d.project(lx0, ly0 + 0.55, lz0, false)
+        local v1, sx1, sy1 = r3d.project(lx1, ly1 + 0.55, lz1, false)
+        if v0 and v1 and sc0 > 3 then
+          local pulseCol = (floor(now * 8) % 2 == 0) and C.padCyan or C.gold
+          gfx.line(floor(sx0), floor(sy0), floor(sx1), floor(sy1), pulseCol)
+          gfx.line(floor(sx0), floor(sy0) - 2, floor((sx0 + sx1) * 0.5), floor((sy0 + sy1) * 0.5) - 7, C.white)
+          gfx.line(floor(sx1), floor(sy1) - 2, floor((sx0 + sx1) * 0.5), floor((sy0 + sy1) * 0.5) - 7, C.white)
+        end
+      end
+    end
+
+    R3H.sprN = 0
+    local pushSpr = R3H.pushSpr
+    local sid = 0
+    local cFx, cFz = sin(G.cam3dYaw), cos(G.cam3dYaw)
+    for ri = 1, #G.racers do
+      local r = G.racers[ri]
+      local kx, ky, kz, rtx, _, rtz, _, _, rSegIdx = G.evalTrack3D(r.z, r.x)
+      local groundY = ky
+      local rSgPre = segs[rSegIdx]
+      if r.isPlayer then
+        ky = ky + (falling and (G.fallDropY or 0) or (airAlt + G.hopZ * 0.012))
+      elseif rSgPre and rSgPre.glide then
+        ky = ky + 2.2
+      end
+      sid = sid + 1
+      local dx, dy, dz = kx - G.cam3dX, ky - G.cam3dY, kz - G.cam3dZ
+      local relYaw3d = nil
+      if not r.isPlayer then
+        local rYaw = atan(rtx, rtz)
+        local viewYaw = atan(dx, dz)
+        local dyaw = rYaw - viewYaw
+        while dyaw >  math.pi do dyaw = dyaw - 2 * math.pi end
+        while dyaw < -math.pi do dyaw = dyaw + 2 * math.pi end
+        relYaw3d = dyaw
+      end
+      pushSpr(sid, "r", r, kx, ky, kz, dx*dx + dy*dy + dz*dz, groundY, rSegIdx, relYaw3d, false, false)
+    end
+    if G.sprRoboVac then
+      for _, v in ipairs(G.vacuums) do
+        local vx = math.sin(now * 1.45 + v.phase) * 0.72
+        local x, y, z = G.evalTrack3D(v.z, vx)
+        local dx, dy, dz = x - G.cam3dX, y - G.cam3dY, z - G.cam3dZ
+        local fwd = dx * cFx + dz * cFz
+        local d2 = dx*dx + dy*dy + dz*dz
+        if fwd > 0.8 and d2 < 14400 then
+          sid = sid + 1
+          pushSpr(sid, "v", v, x, y, z, d2, nil, nil, nil, (math.cos(now * 1.45 + v.phase) < 0), false)
+        end
+      end
+    end
+    if #G.dynObs > 0 then
+      for _, ob in ipairs(G.dynObs) do
+        local osg = segs[ob.seg]
+        local doEval = true
+        if osg then
+          local odx, odz = osg.wx - G.cam3dX, osg.wz - G.cam3dZ
+          if (odx * cFx + odz * cFz) < -3.0 or (odx*odx + odz*odz) > 16900 then doEval = false end
+        end
+        if doEval then
+          local ox, revBlink = G.evalDynObsX(ob, now)
+          local x, y, z = G.evalTrack3D(ob.z, ox)
+          local dx, dy, dz = x - G.cam3dX, y - G.cam3dY, z - G.cam3dZ
+          local fwd = dx * cFx + dz * cFz
+          local d2 = dx*dx + dy*dy + dz*dz
+          if fwd > 0.8 and d2 < 14400 then
+            sid = sid + 1
+            pushSpr(sid, "o", ob, x, y + 0.45, z, d2, nil, nil, nil, false, revBlink)
+          end
+        end
+      end
+    end
+    if #R3H.props > 0 then
+      for _, pr in ipairs(R3H.props) do
+        if pr.spr then
+          local dx, dy, dz = pr.wx - G.cam3dX, pr.wy - G.cam3dY, pr.wz - G.cam3dZ
+          local fwd = dx * cFx + dz * cFz
+          if fwd > 0.8 then
+            local d2 = dx*dx + dy*dy + dz*dz
+            if d2 < (pr.maxD2 or 14400) then
+              sid = sid + 1
+              pushSpr(sid, "p", pr, pr.wx, pr.wy, pr.wz, d2, nil, nil, nil, false, false)
+            end
+          end
+        end
+      end
+    end
+    if G.sprBox then
+      for _, bSeg in ipairs(G.boxSegs) do
+        local s = segs[bSeg]
+        if s then
+          local dx0, dy0, dz0 = s.wx - G.cam3dX, s.wy - G.cam3dY, s.wz - G.cam3dZ
+          local fwd0 = dx0 * cFx + dz0 * cFz
+          if fwd0 > -2.0 and (dx0*dx0 + dy0*dy0 + dz0*dz0 < 12100) then
+            local bz = (bSeg - 0.5) * G.SEG_LEN
+            for slot = 1, 3 do
+              if (G.boxRespawn[bSeg * 10 + slot] or 0) <= now then
+                local bx, by, bzv = G.evalTrack3D(bz, G.LANES[slot])
+                local bob = math.sin(now * 5.0 + bSeg + slot) * 0.22
+                local dx, dy, dz = bx - G.cam3dX, by - G.cam3dY, bzv - G.cam3dZ
+                if dx * cFx + dz * cFz > 0.8 then
+                  sid = sid + 1
+                  pushSpr(sid, "b", nil, bx, by + 0.48 + bob, bzv, dx*dx + dy*dy + dz*dz, nil, nil, nil, false, false)
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    local sprList = R3H.endSpr()
+    local lastPlX, lastPlY = G.W * 0.5, 250
+    for _, it in ipairs(sprList) do
+      if it.kind == "r" then
+        local r = it.obj
+        local angKey, flip, drvLeanExtra = G.selectKartAngle(r, now, it.relYaw3d)
+        local spB, spD, spL = G.getModularAngleSprites(r.kartSlot or 1, r.drv, angKey)
+        if spB then
+          local rSeg = it.segIdx or ((math.floor(r.z / G.SEG_LEN) % G.NUM_SEGS) + 1)
+          local rSg = segs[rSeg]
+          local tgtP = (rSg and rSg.ty or 0.0)
+          r.pitchVis = (r.pitchVis or 0.0) + (tgtP - (r.pitchVis or 0.0)) * (1.0 - exp(-10.0 * kdt))
+          local drvDy = -clamp((r.pitchVis or 0.0) * 0.72 + (r.isPlayer and (airPit * 0.18) or 0), -0.32, 0.32)
+          local isFly = (r.isPlayer and (not falling) and ((G.airAlt or 0) > 0.12 or G.hopZ > 2)) or ((not r.isPlayer) and rSg and rSg.glide)
+          if isFly then
+            local shY = (rSg and rSg.gap) and (rSg.shadowY or ((G.trackIdx == 6 and rSg.jumpId == 2) and -1.0 or (G.trackIdx == 6 and 0.25 or ((G.trackIdx == 7) and 0.35 or 28.0)))) or ((it.groundY or it.wy) + 0.50)
+            local svis, shx, shy, shsc = r3d.project(it.wx, shY, it.wz)
+            if svis and shsc > 4 then
+              local altH = r.isPlayer and (airAlt + G.hopZ * 0.012) or 2.2
+              local altSc = clamp(1.0 - altH * 0.11, 0.34, 1.0)
+              local sr = clamp(floor(0.95 * shsc * 0.58 * altSc), 4, 22)
+              local shAlp = clamp(floor(155 * altSc), 50, 155)
+              gfx.rect_alpha(floor(shx - sr), floor(shy - 3), sr * 2, 6, C.padDark, shAlp)
+            end
+          end
+          local sq = r.squashY or 0
+          local curbBump = (r.isPlayer and G.onCurb and not falling and r.speed > 160) and sin(now * 62) * 0.12 or 0
+          local curbTilt = (r.isPlayer and G.onCurb and not falling and r.speed > 160) and ((r.x < 0 and -2.2 or 2.2) * sin(now * 48)) or 0
+          local bounce = (r.speed > 40 and not falling and not (r.isPlayer and G.gliderTimer > 0)) and (sin(now * 26 + r.drv * 1.7) * 0.05 + curbBump) or 0
+          local vib = (r.isPlayer and G.drifting and not falling) and (sin(now * 46) * 1.4) or 0
+          local flyLean = (r.isPlayer and flying) and ((G.airRoll or 0) * 12.0) or 0
+          local fallLean = (r.isPlayer and falling) and ((G.fallSide or 1) * 18.0 * sin(now * 16.0)) or 0
+          local lean = r.isPlayer and (r.steerVis * 1.5 + G.driftDir * 3.8 * G.driftAnim + flyLean + fallLean + curbTilt + vib) or (r.steerVis * 1.3)
+          if r.isPlayer and G.trickTimer > 0 then
+            lean = lean + sin((G.trickTimer / 0.55) * math.pi * 2.0) * 15.0
+          end
+          local wyMod = it.wy + 0.42 + bounce - sq * 0.35
+          local kH = 2.95 * (1.0 - sq * 0.22)
+          local vis, sx, sy, sc = r3d.sprite(spB, it.wx, wyMod, it.wz, kH, lean, flip)
+          if vis then
+            if r.isPlayer then FX.drawDriftSkidMarks(sx, sy, 1.0, now) end
+            if spD then r3d.sprite(spD, it.wx, wyMod + drvDy, it.wz, kH, lean + drvLeanExtra, flip) end
+            if spL then r3d.sprite(spL, it.wx, wyMod, it.wz, kH, lean, flip) end
+            if r.isPlayer then
+              lastPlX, lastPlY = sx, sy
+              if falling and (G.fallTimer or 0) < 0.24 then
+                local fp = (0.24 - G.fallTimer) / 0.24
+                local fr = max(2, floor(6 * (1.0 - fp)))
+                gfx.circle(floor(sx - 14 - fp * 10), floor(sy - 4), fr, C.puff)
+                gfx.circle(floor(sx + 14 + fp * 10), floor(sy - 4), fr, C.puff)
+              elseif G.onCurb and not falling and r.speed > 160 then
+                local cxSp = sx + ((r.x < 0) and -14 or 14) + ((floor(now * 30) % 3) - 1) * 2
+                local cySp = sy - 2 - (floor(now * 24) % 4)
+                gfx.circle(floor(cxSp), floor(cySp), 2, (floor(now * 20) % 2 == 0) and C.amber or C.white)
+              end
+              if r.speed > 180 and not falling and G.gliderTimer <= 0 then
+                local pf = (now * 11) % 1.0
+                local pCol = (r.boostTimer > 0) and C.t3Pad or C.puff
+                local pr = (r.boostTimer > 0) and 4 or 3
+                gfx.circle(sx - 12 - pf * 3, sy - 6 - pf * 8, pr, pCol)
+                gfx.circle(sx + 12 + pf * 3, sy - 8 - ((pf + 0.5) % 1.0) * 8, pr, pCol)
+              end
+              FX.drawDriftSparksAndBar(sx, sy, 1.0, now)
+            end
+            if r.starTimer > 0 then
+              local pulse = floor(sin(now * 18) * 3)
+              local sr = clamp(floor(38 * sc), 8, 46) + pulse
+              FX.drawRing(floor(sx), floor(sy - floor(26 * sc)), sr, (floor(now * 12) % 2 == 0) and C.gold or C.padCyan, 2)
+            elseif r.boostTimer > 0 then
+              local br = clamp(floor(14 * sc), 4, 22)
+              FX.drawRing(floor(sx), floor(sy - floor(8 * sc)), br, C.padCyan, 1)
+            end
+            FX.drawKartExtras(r, sx, sy, max(0.35, sc * 0.65), now, G.H)
+            if (r.isPlayer and G.gliderTimer > 0) or ((not r.isPlayer) and rSg and rSg.glide) then
+              local openT = r.isPlayer and (G.gliderOpen or 1.0) or 1.0
+              local openSc = (openT < 0.7) and (openT / 0.7 * 1.16) or (1.16 - (openT - 0.7) / 0.3 * 0.16)
+              local gLean = lean * 1.15 + sin(now * 6.5 + r.drv) * 2.4
+              local gY = wyMod + 2.05 + (r.isPlayer and (airPit * 0.28) or 0)
+              if R3H.spr.glider then
+                r3d.sprite(R3H.spr.glider, it.wx, gY, it.wz, 2.35 * openSc, gLean, flip)
+                if r.isPlayer then
+                  -- Fluegelspitzen-Kondensstreifen & radiale Stroemungslinien
+                  local tipDx = 34 * openSc
+                  local tipDy = -46 * sc + (airPit * 6)
+                  for wi = 0, 1 do
+                    local pf = (now * 9.0 + wi * 0.5) % 1.0
+                    local pr = max(1, floor(4.5 * (1.0 - pf)))
+                    gfx.circle(floor(sx - tipDx - pf * 14 + lean * 0.6), floor(sy + tipDy + pf * 14), pr, C.white)
+                    gfx.circle(floor(sx + tipDx + pf * 14 + lean * 0.6), floor(sy + tipDy + pf * 14), pr, C.white)
+                  end
+                  local spdM = (airPit < -0.2) and 1.55 or 1.0
+                  local wp = (now * 16.0 * spdM) % 1.0
+                  for si = 0, 5 do
+                    local ang = -2.4 + si * 0.36
+                    if si >= 3 then ang = 0.7 + (si - 3) * 0.36 end
+                    local u = (wp + (si % 2) * 0.5) % 1.0
+                    local r1 = 80 + u * 210
+                    local r2 = r1 + 38 + (airPit < -0.2 and 22 or 0)
+                    local cx0, cy0 = G.W * 0.5, 118
+                    local sA, cA = sin(ang), cos(ang)
+                    gfx.line(floor(cx0 + cA * r1), floor(cy0 + sA * r1 * 0.65),
+                             floor(cx0 + cA * r2), floor(cy0 + sA * r2 * 0.65),
+                             (si % 2 == 0) and C.white or C.padCyan)
+                  end
+                end
+              else
+                FX.drawCatGlider(sx, sy, 0.95 * openSc, now, r.steerVis, r.isPlayer)
+              end
+            end
+            if r.isPlayer and G.gliderDustTimer > 0 then
+              local p = (1.0 - G.gliderDustTimer / 0.28)
+              local dr = math.max(2, math.floor(7 * (1.0 - p)))
+              gfx.circle(math.floor(sx - 18 - p * 18), math.floor(sy - 4 - p * 6), dr, C.puff)
+              gfx.circle(math.floor(sx + 18 + p * 18), math.floor(sy - 4 - p * 6), dr, C.puff)
+            end
+          end
+        end
+      elseif it.kind == "v" then
+        r3d.sprite(G.sprRoboVac, it.wx, it.wy + 0.48, it.wz, 1.65, 0, it.flip)
+      elseif it.kind == "o" then
+        local ob = it.obj
+        local k = ob.kind
+        local oSpr, oH, oLean = R3H.spr[k], 1.75, 0
+        local flip = (math.cos(now * (ob.spd or 1.0) + (ob.phase or 0)) < 0)
+        if k == "garageCar" then
+          oSpr = (R3H.dupCars and R3H.dupCars[2]) or R3H.spr.carRed
+          oH = 2.45; flip = false
+        elseif k == "sandball" then
+          oH = 1.95; oLean = math.sin(now * 6.0) * 6.0
+        elseif k == "beetle" then oH = 1.45
+        elseif k == "ducks" then oH = 1.65
+        elseif k == "smCart" then oH = 2.25; oLean = math.sin(now * 4.5) * 3.0
+        elseif k == "smCleaner" then oH = 1.85
+        end
+        if ob.h then oH = ob.h end -- Hindernis-Hoehe aus der Strecke
+        if oSpr then
+          local vis, osx, osy, osc = r3d.sprite(oSpr, it.wx, it.wy, it.wz, oH, oLean, flip)
+          if vis and k == "garageCar" and it.revBlink and (math.floor(now * 8) % 2 == 0) then
+            local rw = math.max(8, math.floor(0.75 * osc))
+            gfx.circle(math.floor(osx - rw * 0.42), math.floor(osy - rw * 0.35), math.max(2, math.floor(rw * 0.16)), C.white)
+            gfx.circle(math.floor(osx + rw * 0.42), math.floor(osy - rw * 0.35), math.max(2, math.floor(rw * 0.16)), C.white)
+          end
+        else
+          local vis, osx, osy, osc = r3d.project(it.wx, it.wy, it.wz, true)
+          if vis and osc > 5 then
+            FX.drawDynObstacle3D(ob, osx, osy, osc, now, it.revBlink)
+          end
+        end
+      elseif it.kind == "p" then
+        local pr = it.obj
+        r3d.sprite(pr.spr, it.wx, it.wy, it.wz, pr.h or 5.0, 0, pr.flip or false)
+      else
+        r3d.sprite(G.sprBox, it.wx, it.wy + 0.15, it.wz, 1.95, 0, false)
+      end
+    end
+
+    for _, tr in ipairs(G.traps) do
+      local tx3, ty3, tz3 = G.evalTrack3D(tr.z, tr.x)
+      local dx3, dz3 = tx3 - G.cam3dX, tz3 - G.cam3dZ
+      if dx3 * dx3 + dz3 * dz3 < 4900 and math.abs(ty3 - py) < 10.0 then
+        local vis, sx, sy, sc = r3d.project(tx3, ty3 + 0.45, tz3, true)
+        if vis and sc > 8 then
+          local rad = clamp(math.floor(0.24 * sc), 2, 12)
+          gfx.circle(math.floor(sx), math.floor(sy) - rad, rad, C.kibble)
+          gfx.circle(math.floor(sx), math.floor(sy) - rad, math.max(1, math.floor(rad * 0.5)), C.amber)
+        end
+      end
+    end
+    for _, y in ipairs(G.yarns) do
+      local yx3, yy3, yz3 = G.evalTrack3D(y.z, y.x)
+      local dx3, dz3 = yx3 - G.cam3dX, yz3 - G.cam3dZ
+      if dx3 * dx3 + dz3 * dz3 < 4900 and math.abs(yy3 - py) < 10.0 then
+        local vis, sx, sy, sc = r3d.project(yx3, yy3 + 0.50, yz3, true)
+        if vis and sc > 8 then
+          local rad = clamp(math.floor(0.30 * sc), 2, 14)
+          gfx.circle(math.floor(sx), math.floor(sy) - rad, rad, C.pink)
+          gfx.circle(math.floor(sx), math.floor(sy) - rad, math.max(1, math.floor(rad * 0.5)), C.white)
+        end
+      end
+    end
+    FX.drawHornWaves3D(py)
+
+    if tMeta.drawDecorScreen then tMeta.drawDecorScreen(now) end
+    G.UI.drawRaceHudOverlay(pl, now, lastPlX, lastPlY)
+  end
+end

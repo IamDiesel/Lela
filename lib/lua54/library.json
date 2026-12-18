@@ -9,7 +9,11 @@
     "srcDir": "src",
     "includeDir": "src",
     "flags": [
-      "-O2"
+      "-O3"
+    ],
+    "unflags": [
+      "-Og",
+      "-O0"
     ]
   }
 }

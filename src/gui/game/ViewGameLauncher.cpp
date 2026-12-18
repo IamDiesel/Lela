@@ -1,5 +1,6 @@
 #include "ViewGameLauncher.h"
 #include "ViewLuaGame.h"
+#include "GameImuCal.h"
 #include "GameStorage.h"
 #include "GameMediaDecode.h"
 #include "BootAssets.h"
@@ -27,8 +28,212 @@ static lv_obj_t*              s_lblSd       = nullptr;
 static lv_obj_t*              s_btnWeb      = nullptr;
 static lv_obj_t*              s_lblWeb      = nullptr;
 static lv_obj_t*              s_lblBanner   = nullptr;
+static lv_obj_t*              s_imuModal    = nullptr;
+static lv_timer_t*            s_imuTimer    = nullptr;
+static lv_obj_t*              s_imuKnob     = nullptr;
+static lv_obj_t*              s_imuReadLbl  = nullptr;
+static lv_obj_t*              s_imuStateLbl = nullptr;
+static float                  s_calG0[3]    = { -0.70710678f, 0.0f, -0.70710678f };
+static float                  s_calUBack[3] = {  0.70710678f, 0.0f, -0.70710678f };
+static bool                   s_calSaved    = false;
 static std::vector<GameEntry> s_games;
 static std::vector<IconCache> s_icons;
+
+static void closeImuModal() {
+    if (s_imuTimer) {
+        lv_timer_del(s_imuTimer);
+        s_imuTimer = nullptr;
+    }
+    if (s_imuModal && lv_obj_is_valid(s_imuModal)) {
+        lv_obj_del(s_imuModal);
+    }
+    s_imuModal = nullptr;
+    s_imuKnob = nullptr;
+    s_imuReadLbl = nullptr;
+    s_imuStateLbl = nullptr;
+}
+
+static void refreshImuModalStateLabel() {
+    if (!s_imuStateLbl || !lv_obj_is_valid(s_imuStateLbl)) return;
+    if (s_calSaved) {
+        char buf[96];
+        snprintf(buf, sizeof(buf), "Status: Eigene Spielhaltung aktiv (Y=%+.2f X=%.2f Z=%.2f)",
+                 s_calG0[1], s_calG0[0], s_calG0[2]);
+        lv_label_set_text(s_imuStateLbl, buf);
+        lv_obj_set_style_text_color(s_imuStateLbl, UiTheme::c().ok, 0);
+    } else {
+        lv_label_set_text(s_imuStateLbl, "Status: Standard Waagerecht (Y=0.00 · keine Schieflage)");
+        lv_obj_set_style_text_color(s_imuStateLbl, lv_color_hex(0x38BDF8), 0);
+    }
+}
+
+static void imuModalTimerCb(lv_timer_t*) {
+    if (!s_imuModal || !s_imuKnob || !s_imuReadLbl || !M5.Imu.isEnabled()) return;
+    float ax = 0, ay = 0, az = 0;
+    M5.Imu.update();
+    M5.Imu.getAccelData(&ax, &ay, &az);
+    float rawSteer = 0.0f, pitchBack = 0.0f;
+    GameImuCal::evalTilt(ax, ay, az, s_calG0, s_calUBack, rawSteer, pitchBack);
+    const float gameSteer = -rawSteer; // gleiche Vorzeichen-Konvention wie Lola-Kart (main.lua: -s)
+
+    const int barW = 580;
+    const int knobW = 22;
+    const int maxOff = (barW - knobW) / 2;
+    int px = (barW - knobW) / 2 + (int)lrintf(gameSteer * (float)maxOff);
+    if (px < 0) px = 0;
+    if (px > barW - knobW) px = barW - knobW;
+    lv_obj_set_pos(s_imuKnob, px, 4);
+
+    lv_color_t kc = (fabsf(gameSteer) < 0.08f) ? lv_color_hex(0x22C55E) : lv_color_hex(0xFACC15);
+    lv_obj_set_style_bg_color(s_imuKnob, kc, 0);
+
+    const char* tiltTxt = (pitchBack > 0.24f) ? "BREMSE" : ((pitchBack < -0.22f) ? "DRIFT" : "Neutral");
+    const int pct = (int)lrintf(gameSteer * 100.0f);
+    char buf[96];
+    snprintf(buf, sizeof(buf), "Lenkung: %+d%%   |   Vor/Zurueck: %s (%+.2f)", pct, tiltTxt, pitchBack);
+    lv_label_set_text(s_imuReadLbl, buf);
+}
+
+static void openImuModal() {
+    if (!s_scr || s_imuModal) return;
+    const UiColors& c = UiTheme::c();
+    GameImuCal::load(s_calG0, s_calSaved);
+    GameImuCal::buildBasis(s_calG0, s_calUBack);
+
+    s_imuModal = lv_obj_create(s_scr);
+    lv_obj_set_size(s_imuModal, 1280, 720);
+    lv_obj_set_pos(s_imuModal, 0, 0);
+    lv_obj_set_style_bg_color(s_imuModal, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_imuModal, LV_OPA_70, 0);
+    lv_obj_set_style_border_width(s_imuModal, 0, 0);
+    lv_obj_set_style_radius(s_imuModal, 0, 0);
+    lv_obj_clear_flag(s_imuModal, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* card = lv_obj_create(s_imuModal);
+    lv_obj_set_size(card, 720, 420);
+    lv_obj_center(card);
+    lv_obj_set_style_bg_color(card, c.side, 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card, 22, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(0x38BDF8), 0);
+    lv_obj_set_style_border_width(card, 2, 0);
+    lv_obj_set_style_pad_all(card, 24, 0);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* ttl = lv_label_create(card);
+    lv_label_set_text(ttl, "Spiele-IMU Kalibrierung (Lola-Kart 3D)");
+    lv_obj_set_style_text_font(ttl, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(ttl, c.text, 0);
+    lv_obj_set_pos(ttl, 0, 0);
+
+    lv_obj_t* sub = lv_label_create(card);
+    lv_label_set_text(sub, "Halte das Tab5 bequem gerade in Spielhaltung (ohne Druck auf die Kante)\n"
+                           "und tippe auf 'Haltung speichern'. Entkoppelt von AirMouse!");
+    lv_obj_set_style_text_font(sub, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(sub, c.muted, 0);
+    lv_obj_set_pos(sub, 0, 38);
+
+    s_imuStateLbl = lv_label_create(card);
+    lv_obj_set_style_text_font(s_imuStateLbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_pos(s_imuStateLbl, 0, 96);
+    refreshImuModalStateLabel();
+
+    lv_obj_t* lblDir = lv_label_create(card);
+    lv_label_set_text(lblDir, "LINKS");
+    lv_obj_set_style_text_font(lblDir, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(lblDir, c.muted, 0);
+    lv_obj_set_pos(lblDir, 44, 136);
+
+    lv_obj_t* lblDirR = lv_label_create(card);
+    lv_label_set_text(lblDirR, "RECHTS");
+    lv_obj_set_style_text_font(lblDirR, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(lblDirR, c.muted, 0);
+    lv_obj_set_pos(lblDirR, 566, 136);
+
+    lv_obj_t* bar = lv_obj_create(card);
+    lv_obj_set_size(bar, 580, 36);
+    lv_obj_set_pos(bar, 44, 162);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(0x0F172A), 0);
+    lv_obj_set_style_border_color(bar, lv_color_hex(0x475569), 0);
+    lv_obj_set_style_border_width(bar, 2, 0);
+    lv_obj_set_style_radius(bar, 12, 0);
+    lv_obj_set_style_pad_all(bar, 0, 0);
+    lv_obj_clear_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* midTick = lv_obj_create(bar);
+    lv_obj_set_size(midTick, 2, 32);
+    lv_obj_set_pos(midTick, 289, 0);
+    lv_obj_set_style_bg_color(midTick, lv_color_hex(0x64748B), 0);
+    lv_obj_set_style_border_width(midTick, 0, 0);
+
+    s_imuKnob = lv_obj_create(bar);
+    lv_obj_set_size(s_imuKnob, 22, 24);
+    lv_obj_set_pos(s_imuKnob, 279, 4);
+    lv_obj_set_style_bg_color(s_imuKnob, lv_color_hex(0x22C55E), 0);
+    lv_obj_set_style_radius(s_imuKnob, 8, 0);
+    lv_obj_set_style_border_width(s_imuKnob, 0, 0);
+
+    s_imuReadLbl = lv_label_create(card);
+    lv_label_set_text(s_imuReadLbl, M5.Imu.isEnabled() ? "Lese Sensor..." : "Kein IMU-Sensor aktiv");
+    lv_obj_set_style_text_font(s_imuReadLbl, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(s_imuReadLbl, lv_color_hex(0xFACC15), 0);
+    lv_obj_set_pos(s_imuReadLbl, 44, 214);
+
+    // Untere Button-Leiste
+    lv_obj_t* bSave = lv_btn_create(card);
+    lv_obj_set_size(bSave, 260, 54);
+    lv_obj_align(bSave, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_set_style_radius(bSave, 14, 0);
+    lv_obj_set_style_bg_color(bSave, c.primary, 0);
+    lv_obj_t* ls = lv_label_create(bSave);
+    lv_label_set_text(ls, LV_SYMBOL_OK "  Haltung speichern");
+    lv_obj_set_style_text_font(ls, &lv_font_montserrat_16, 0);
+    lv_obj_center(ls);
+    lv_obj_add_event_cb(bSave, [](lv_event_t*) {
+        float avg[3] = {};
+        if (GameImuCal::sampleAverageG(avg, 20, 4) && GameImuCal::save(avg)) {
+            s_calG0[0] = avg[0]; s_calG0[1] = avg[1]; s_calG0[2] = avg[2];
+            GameImuCal::buildBasis(s_calG0, s_calUBack);
+            s_calSaved = true;
+            refreshImuModalStateLabel();
+            if (s_imuStateLbl) lv_label_set_text(s_imuStateLbl, "Gespeichert! Tab5 faehrt jetzt in dieser Haltung geradeaus.");
+        }
+    }, LV_EVENT_CLICKED, nullptr);
+
+    lv_obj_t* bReset = lv_btn_create(card);
+    lv_obj_set_size(bReset, 210, 54);
+    lv_obj_align(bReset, LV_ALIGN_BOTTOM_LEFT, 276, 0);
+    lv_obj_set_style_radius(bReset, 14, 0);
+    lv_obj_set_style_bg_color(bReset, c.surface2, 0);
+    lv_obj_t* lrs = lv_label_create(bReset);
+    lv_label_set_text(lrs, LV_SYMBOL_REFRESH "  0° Reset");
+    lv_obj_set_style_text_font(lrs, &lv_font_montserrat_16, 0);
+    lv_obj_center(lrs);
+    lv_obj_add_event_cb(bReset, [](lv_event_t*) {
+        GameImuCal::reset();
+        GameImuCal::load(s_calG0, s_calSaved);
+        GameImuCal::buildBasis(s_calG0, s_calUBack);
+        refreshImuModalStateLabel();
+    }, LV_EVENT_CLICKED, nullptr);
+
+    lv_obj_t* bCls = lv_btn_create(card);
+    lv_obj_set_size(bCls, 166, 54);
+    lv_obj_align(bCls, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+    lv_obj_set_style_radius(bCls, 14, 0);
+    lv_obj_set_style_bg_color(bCls, lv_color_hex(0x334155), 0);
+    lv_obj_t* lc = lv_label_create(bCls);
+    lv_label_set_text(lc, "Schliessen");
+    lv_obj_set_style_text_font(lc, &lv_font_montserrat_16, 0);
+    lv_obj_center(lc);
+    lv_obj_add_event_cb(bCls, [](lv_event_t*) {
+        closeImuModal();
+    }, LV_EVENT_CLICKED, nullptr);
+
+    if (M5.Imu.isEnabled()) {
+        s_imuTimer = lv_timer_create(imuModalTimerCb, 50, nullptr);
+        imuModalTimerCb(nullptr);
+    }
+}
 
 static void clearIcons() {
     for (IconCache& ic : s_icons) {
@@ -294,6 +499,7 @@ static void populateCards() {
 } // namespace
 
 void ViewGameLauncher::onExit() {
+    closeImuModal();
     clearIcons();
     s_games.clear();
     s_scr = nullptr;
@@ -336,6 +542,24 @@ lv_obj_t* ViewGameLauncher::build() {
     s_lblSd = lv_label_create(top);
     lv_obj_set_style_text_font(s_lblSd, &lv_font_montserrat_16, 0);
     lv_obj_align(s_lblSd, LV_ALIGN_LEFT_MID, 230, 0);
+
+    lv_obj_t* bImu = lv_btn_create(top);
+    lv_obj_set_size(bImu, 96, 44);
+    lv_obj_align(bImu, LV_ALIGN_RIGHT_MID, -526, 0);
+    lv_obj_set_style_radius(bImu, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(bImu, c.surface2, 0);
+    lv_obj_set_style_border_color(bImu, lv_color_hex(0x38BDF8), 0);
+    lv_obj_set_style_border_width(bImu, 1, 0);
+    lv_obj_set_style_shadow_width(bImu, 0, 0);
+    lv_obj_set_ext_click_area(bImu, 10);
+    lv_obj_t* li = lv_label_create(bImu);
+    lv_label_set_text(li, LV_SYMBOL_SETTINGS " IMU");
+    lv_obj_set_style_text_font(li, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(li, lv_color_hex(0x38BDF8), 0);
+    lv_obj_center(li);
+    lv_obj_add_event_cb(bImu, [](lv_event_t*) {
+        openImuModal();
+    }, LV_EVENT_CLICKED, nullptr);
 
     lv_obj_t* bRef = lv_btn_create(top);
     lv_obj_set_size(bRef, 150, 44);

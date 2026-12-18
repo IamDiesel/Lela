@@ -1,2 +1,0 @@
-de.lela.remotewatch:string/app_name = 0x7f020000
-de.lela.remotewatch:drawable/ic_launcher = 0x7f010000

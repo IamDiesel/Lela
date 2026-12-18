@@ -1,0 +1,188 @@
+return function(G)
+  G.TRACKS = {
+    {
+      id = 1, name = "Pfoten-Ring", short = "Ring", gantry = "PFOTEN-RING",
+      boostTxt = "MILCH-TURBO!!", startTxt = "Pfoten ans Lenkrad!",
+      stallTxt = "Zurueck auf die Strecke!", puddleTxt = "Baaah! Nasse Pfoten!",
+      bgFile = "sprites/bg_track1.png",
+    },
+    {
+      id = 2, name = "Garten-Rallye", short = "Garten", gantry = "GARTEN-RALLYE",
+      boostTxt = "KATZENMINZE-TURBO!!", startTxt = "Achtung, nasses Gras!",
+      stallTxt = "Nasses Gras! Hochheben!", puddleTxt = "Baaah! Nasse Pfoten!",
+      bgFile = "sprites/bg_track2.png",
+    },
+    {
+      id = 3, name = "Wohnzimmer-Drift", short = "Wohnz.", gantry = "WOHNZIMMER-DRIFT",
+      boostTxt = "VINYL-BEAT & SCHNURR-TURBO!", startTxt = "Vorsicht, Saugroboter!",
+      stallTxt = "Im Teppich verheddert!", puddleTxt = "Huch! Verschuettete Milch!",
+      bgFile = "sprites/bg_track3.png",
+    },
+    {
+      id = 4, name = "Mondschein-Daecher", short = "Mond", gantry = "MONDSCHEIN-DAECHER",
+      boostTxt = "STERNENSTAUB-TURBO!!", startTxt = "Ab ueber die Daecher!",
+      stallTxt = "Vorsicht, Dachrinne!", puddleTxt = "Uii, kalter Nachttau!",
+      bgFile = "sprites/bg_track4.png",
+    },
+    {
+      id = 5, name = "Wohnzimmer-Zoomies", short = "Zoomies", gantry = "WOHNZIMMER-ZOOMIES",
+      boostTxt = "ZOOMIES-TURBO!!", startTxt = "Ab durchs ganze Wohnzimmer!",
+      stallTxt = "Unterm Moebel verheddert!", puddleTxt = "Huch! Umgekipptes Wasserglas!",
+      bgFile = "sprites/bg_track5.png",
+    },
+    {
+      id = 6, name = "Lolas grosser Ausflug", short = "Ausflug", gantry = "LOLAS GROSSER AUSFLUG",
+      boostTxt = "BALKON-TURBO!!", startTxt = "Ab ueber die Katzenleiter!",
+      stallTxt = "In der Hecke verheddert!", puddleTxt = "Platsch! Nass geworden!",
+      bgFile = "sprites/bg_track5.png",
+    },
+    {
+      id = 7, name = "Katzen-Supermarkt", short = "Markt", gantry = "LACHS-RAUBZUG",
+      boostTxt = "LACHS-EXPRESS-TURBO!!", startTxt = "Rein in die Lachs-Allee!",
+      stallTxt = "Zwischen den Regalen verheddert!", puddleTxt = "Platsch! Milch verschuettet!",
+      bgFile = "sprites/bg_track5.png",
+    },
+  }
+
+  G.SPEED_TIERS = {
+    { name = "1: Gemuetlich", short = "50cc",  maxSpd = 1650, accel = 980,  curvePush = 0.58, aiSkills = {0.74, 0.80, 0.85, 0.90, 0.95}, kmhScale = 0.036 },
+    { name = "2: Flott",      short = "100cc", maxSpd = 2350, accel = 1350, curvePush = 0.64, aiSkills = {0.82, 0.87, 0.92, 0.96, 1.00}, kmhScale = 0.038 },
+    { name = "3: Turbo",      short = "150cc", maxSpd = 3150, accel = 1780, curvePush = 0.70, aiSkills = {0.88, 0.93, 0.97, 1.01, 1.04}, kmhScale = 0.039 },
+  }
+
+  G.AI_DIFFS = {
+    { id = "easy",   name = "KI: Leicht", short = "Leicht", spdMul = 0.86, dodgeMul = 0.55, boostMul = 0.35, driftChance = 0.20, itemChance = 0.35 },
+    { id = "normal", name = "KI: Normal", short = "Normal", spdMul = 0.99, dodgeMul = 0.82, boostMul = 0.65, driftChance = 0.60, itemChance = 0.65 },
+    { id = "pro",    name = "KI: Profi",  short = "Profi",  spdMul = 1.06, dodgeMul = 0.96, boostMul = 0.92, driftChance = 0.90, itemChance = 0.90 },
+  }
+
+  G.KARTS = {
+    { id = "classic", name = "Klassik-Flitzer", tag = "Ausgewogener Allrounder",    stats = {3, 3, 3, 3} },
+    { id = "zoomie",  name = "Zoomie-GT",       tag = "Max-Tempo & Windschatten",   stats = {5, 3, 3, 2} },
+    { id = "karton",  name = "Karton-Racer",    tag = "Blitz-Start & Enge Kurven",  stats = {2, 5, 4, 2} },
+    { id = "buggy",   name = "Kratzbaum-Buggy", tag = "Stark im Sand & Offroad",    stats = {3, 2, 4, 5} },
+  }
+
+  G.KART_COLORS = {
+    { name = "Kirschrot",  rgb = {225, 29, 72}  },
+    { name = "Lola-Pink",  rgb = {236, 72, 153} },
+    { name = "Ozeanblau",  rgb = {24, 144, 245} },
+    { name = "Smaragd",    rgb = {28, 185, 84}  },
+    { name = "Sonnengelb", rgb = {245, 198, 22} },
+    { name = "Tuerkis",    rgb = {20, 196, 196} },
+    { name = "Lavendel",   rgb = {155, 89, 246} },
+    { name = "Perlweiss",  rgb = {232, 238, 246}},
+  }
+
+  G.Z5_NAMES = {
+    "TEPPICH-START", "UNTERM ESSTISCH", "KRATZBAUM-ECKE", "SOFA-UNTERWELT",
+    "HOLZBRETT-RAMPE", "ESSTISCH-SKYWAY", "KRATZBAUM-GIPFEL", "ROTES L-SOFA",
+  }
+  G.Z5_CALLOUTS = {
+    [2] = "AB UNTER DEN ESSTISCH!",
+    [3] = "SCHARF UM DEN KRATZBAUM!",
+    [4] = "TUNNEL UNTERM ROTEN SOFA!",
+    [5] = "HOCH AUF DEN ESSTISCH!",
+    [6] = "UEBER DEN ESSTISCH! VORSICHT, WASSERGLAS!",
+    [7] = "KATZENSPRUNG AUF DEN KRATZBAUM!",
+    [8] = "SOFA, FENSTER & KISSEN-RUTSCHE!",
+  }
+
+  G.Z6_NAMES = {
+    "BALKON", "KATZENLEITER", "WOHNANLAGE", "SPIELPLATZ",
+    "FLUSS-SPRUNG", "FLUSSBRUECKE", "DUPLEX-GARAGE", "BALKON-SPRUNG",
+  }
+  G.Z6_CALLOUTS = {
+    [2] = "KATZENLEITER! GLEITER AUF!",
+    [3] = "DURCHS GRUENSTUECK!",
+    [4] = "UM HOLZBURG & SANDKASTEN!",
+    [5] = "MEGA-SPRUNG UEBER DEN FLUSS!",
+    [6] = "UEBER DIE FLUSSBRUECKE!",
+    [7] = "AB IN DIE DUPLEX-TIEFGARAGE!",
+    [8] = "2. MEGA-SPRUNG AUF DEN BALKON!",
+  }
+
+  G.Z7_NAMES = {
+    "KASSEN-START", "SNACK-KURVEN", "LACHS-ALLEE", "MILCH-KUEHLZONE",
+    "KARTON-RAMPE", "HOCHLAGER-DECK", "FISCH-SPRUNG", "KASSEN-SCHIKANE",
+  }
+  G.Z7_CALLOUTS = {
+    [2] = "SLALOM UM DIE EINKAUFSWAGEN!",
+    [3] = "LACHS-ALLEE! BOOSTER JAGEN!",
+    [4] = "EISGLATTE MILCH-KUEHLZONE!",
+    [5] = "HOCH DIE KARTON-RAMPE!",
+    [6] = "UEBER DEN DOSEN-TURM IM HOCHLAGER!",
+    [7] = "MEGA-SPRUNG UEBER DIE FISCHTHEKE!",
+    [8] = "SCHIKANE AN DEN KASSENBAENDERN!",
+  }
+
+  function G.initColors()
+    local C = G.C
+    C.black    = gfx.rgb(12, 18, 30)
+    C.panel    = gfx.rgb(18, 28, 46)
+    C.card     = gfx.rgb(34, 48, 72)
+    C.cardSel  = gfx.rgb(66, 40, 18)
+    C.border   = gfx.rgb(112, 134, 168)
+    C.orange   = gfx.rgb(249, 115, 22)
+    C.amber    = gfx.rgb(250, 204, 21)
+    C.white    = gfx.rgb(255, 255, 255)
+    C.muted    = gfx.rgb(168, 182, 204)
+    C.green    = gfx.rgb(34, 197, 94)
+    C.greenDk  = gfx.rgb(22, 163, 74)
+    C.teal     = gfx.rgb(20, 184, 166)
+
+    C.t1GrassA = gfx.rgb(44, 182, 76);  C.t1GrassB = gfx.rgb(34, 158, 62)
+    C.t1CurbA  = gfx.rgb(239, 68, 68);  C.t1CurbB  = gfx.rgb(248, 250, 252)
+    C.t1RoadA  = gfx.rgb(68, 78, 96);   C.t1RoadB  = gfx.rgb(58, 67, 84)
+    C.t1Line   = gfx.rgb(226, 232, 240);C.t1Pad    = gfx.rgb(249, 115, 22)
+
+    C.t2GrassA = gfx.rgb(54, 188, 78);  C.t2GrassB = gfx.rgb(42, 164, 66)
+    C.t2CurbA  = gfx.rgb(217, 119, 6);  C.t2CurbB  = gfx.rgb(254, 243, 199)
+    C.t2RoadA  = gfx.rgb(162, 118, 76); C.t2RoadB  = gfx.rgb(144, 102, 64)
+    C.t2Line   = gfx.rgb(245, 214, 168);C.t2Pad    = gfx.rgb(250, 204, 21)
+    C.woodArch = gfx.rgb(146, 86, 40)
+
+    C.t3GrassA = gfx.rgb(176, 226, 204);C.t3GrassB = gfx.rgb(156, 210, 188)
+    C.t3CurbA  = gfx.rgb(20, 184, 166); C.t3CurbB  = gfx.rgb(254, 243, 199)
+    C.t3RoadA  = gfx.rgb(206, 148, 86); C.t3RoadB  = gfx.rgb(188, 132, 74)
+    C.t3Line   = gfx.rgb(255, 246, 226);C.t3Pad    = gfx.rgb(249, 115, 22)
+    C.t3Arch   = gfx.rgb(214, 112, 92)
+
+    C.t4GrassA = gfx.rgb(38, 34, 86);   C.t4GrassB = gfx.rgb(30, 26, 72)
+    C.t4CurbA  = gfx.rgb(245, 158, 11); C.t4CurbB  = gfx.rgb(74, 86, 138)
+    C.t4RoadA  = gfx.rgb(86, 98, 134);  C.t4RoadB  = gfx.rgb(72, 84, 118)
+    C.t4Line   = gfx.rgb(253, 230, 138);C.t4Pad    = gfx.rgb(250, 204, 21)
+    C.t4Arch   = gfx.rgb(55, 48, 120)
+
+    C.z5TunSofaBg  = gfx.rgb(138, 22, 26); C.z5TunSofaRim = gfx.rgb(248, 113, 113)
+    C.z5TunTvBg    = gfx.rgb(220, 228, 238); C.z5TunTvRim = gfx.rgb(34, 211, 238)
+    C.rampGold = gfx.rgb(251, 146, 60)
+    -- Klare optische Trennung: Pfuetze = sattes Tiefblau mit Schaum, Boost = leuchtendes Orange-Gold!
+    C.puddle   = gfx.rgb(24, 110, 224)
+    C.milkPud  = gfx.rgb(30, 126, 236)
+    C.boostOrg = gfx.rgb(249, 115, 22)
+    C.silver   = gfx.rgb(203, 213, 225)
+    C.silverDk = gfx.rgb(100, 116, 139)
+    C.bronze   = gfx.rgb(217, 119, 6)
+    C.bronzeDk = gfx.rgb(120, 53, 15)
+    C.red      = gfx.rgb(239, 68, 68)
+    C.blue     = gfx.rgb(56, 189, 248)
+    C.pink     = gfx.rgb(236, 72, 153)
+    C.gold     = gfx.rgb(250, 204, 21)
+    C.goldDk   = gfx.rgb(154, 96, 14)
+    C.padCyan  = gfx.rgb(34, 211, 238)
+    C.kibble   = gfx.rgb(146, 64, 14)
+    C.pole     = gfx.rgb(226, 232, 240)
+    C.padDark  = gfx.rgb(15, 23, 42)
+    C.shadow   = gfx.rgb(28, 34, 44)
+    C.purple   = gfx.rgb(126, 34, 206)
+    C.puff     = gfx.rgb(236, 242, 248)
+    C.skyTop6  = gfx.rgb(22, 118, 222)
+    C.lawnBot6 = gfx.rgb(74, 136, 56)
+    C.smCeilTop= gfx.rgb(248, 236, 206)
+    C.smFlrBot = gfx.rgb(198, 208, 222)
+
+    for _, d in ipairs(G.DRIVERS) do d.c565 = gfx.rgb(d.col[1], d.col[2], d.col[3]) end
+    for _, kc in ipairs(G.KART_COLORS) do kc.c565 = gfx.rgb(kc.rgb[1], kc.rgb[2], kc.rgb[3]) end
+  end
+end

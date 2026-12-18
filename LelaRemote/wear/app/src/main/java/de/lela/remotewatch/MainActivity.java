@@ -2,9 +2,11 @@ package de.lela.remotewatch;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -26,12 +28,14 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileWriter;
 import java.util.Locale;
+import org.json.JSONObject;
 
 /**
  * Hauptoberflaeche fuer LelaRemote auf Pixel Watch / Wear OS.
@@ -64,6 +68,10 @@ public final class MainActivity extends Activity implements SensorEventListener,
     private int lastStatusMode = -1;
     private long lastDiagSeq = 0;
     private float rotaryAcc = 0f;
+    private long lastActionUiMs = 0;
+    private volatile long calModeUntilMs = 0;
+    private long lastCalTelMs = 0;
+    private long lastCfgPushMs = 0;
 
     // 5-Sekunden Raw-IMU Aufnahme fuer Offline-Analyse
     private boolean imuRecActive = false;
@@ -80,25 +88,37 @@ public final class MainActivity extends Activity implements SensorEventListener,
     private TextView diagLabel;
     private Button leftBtn;
     private Button rightBtn;
+    private Button homeBtn;
     private Button optBtn;
 
-    // Einstellungs-Buttons
-    private Button setWristBtn;
-    private Button setPinchBtn;
-    private Button setStrBtn;
-    private Button setSensBtn;
-    private Button setClutchBtn;
-    private Button setArmBtn;
-    private Button setInvYBtn;
-    private Button setResetCalBtn;
-    private Button setRecImuBtn;
+    // Einstellungs-Seiten & Regler
+    private static final int PAGE_MAIN        = 0;
+    private static final int PAGE_OPT_HOME    = 1;
+    private static final int PAGE_CAT_POINTER = 2;
+    private static final int PAGE_CAT_CLUTCH  = 3;
+    private static final int PAGE_CAT_PALM_UP = 4;
+    private static final int PAGE_CAT_WATCH   = 5;
+    private static final int PAGE_PICK_ACTION = 6;
+    private static final int PAGE_PICK_CROWN  = 7;
+
+    private LinearLayout settingsCol;
+    private int currentPage = PAGE_MAIN;
+    private int pickerSlot = 0;
+    private int pickerReturnPage = PAGE_OPT_HOME;
+    private TextView setSpeedLabel;
+    private SeekBar setSpeedBar;
 
     private final Runnable discoverLoop = new Runnable() {
         @Override
         public void run() {
             if (!userPaused) {
-                if (client.getSelectedPeer() == null) client.discover();
-                else client.ping();
+                WatchRemoteClient.Peer p = client.getSelectedPeer();
+                if (p == null) {
+                    client.discover();
+                } else {
+                    client.ping();
+                    if (!p.live) client.discover();
+                }
             }
             uiHandler.postDelayed(this, 4000L);
         }
@@ -166,11 +186,31 @@ public final class MainActivity extends Activity implements SensorEventListener,
 
         engine = new WatchAirMouseEngine(this);
         client = new WatchRemoteClient(this, this);
+        applyLaunchIntent(getIntent());
 
         buildUi();
         setContentView(root);
         refreshTargetPill();
         refreshStatusUi(false);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        applyLaunchIntent(intent);
+        refreshTargetPill();
+        updateSensorSubscription();
+        refreshStatusUi(false);
+    }
+
+    private void applyLaunchIntent(Intent intent) {
+        if (intent == null) return;
+        String prefOs = intent.getStringExtra(WatchRemoteClient.EXTRA_PREFER_OS);
+        if (prefOs != null && !prefOs.isEmpty()) {
+            userPaused = false;
+            client.setPreferredOs(prefOs);
+        }
     }
 
     @Override
@@ -199,11 +239,81 @@ public final class MainActivity extends Activity implements SensorEventListener,
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK && currentPage != PAGE_MAIN) {
+            navigateSettingsBack();
+            return true;
+        }
         if (keyCode == KeyEvent.KEYCODE_STEM_1 || keyCode == KeyEvent.KEYCODE_STEM_2) {
             togglePause();
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (currentPage != PAGE_MAIN) {
+            navigateSettingsBack();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent ev) {
+        if (ev.getAction() == MotionEvent.ACTION_SCROLL &&
+            ev.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
+            if (settingsPane != null && settingsPane.getVisibility() == View.VISIBLE) {
+                return super.dispatchGenericMotionEvent(ev);
+            }
+            float delta = -ev.getAxisValue(MotionEvent.AXIS_SCROLL)
+                        * ViewConfiguration.get(this).getScaledVerticalScrollFactor();
+            rotaryAcc += (delta / dp(14));
+            int steps = (int) rotaryAcc;
+            if (steps != 0) {
+                rotaryAcc -= steps;
+                int cm = engine.getCrownMode();
+                if (cm == WatchAirMouseEngine.CROWN_OFF) return true;
+                engine.freezeCursorMs(70);
+                hapticTick(8, 80);
+                lastActionUiMs = System.currentTimeMillis();
+                String lbl = null;
+                int rep = Math.min(Math.abs(steps), 3);
+                switch (cm) {
+                    case WatchAirMouseEngine.CROWN_VOLUME:
+                        for (int i = 0; i < rep; i++) client.sendKey(steps < 0 ? "vol_up" : "vol_down");
+                        lbl = steps < 0 ? "Lautstärke + (Krone)" : "Lautstärke − (Krone)";
+                        break;
+                    case WatchAirMouseEngine.CROWN_DPAD_V:
+                        for (int i = 0; i < rep; i++) client.sendKey(steps < 0 ? "up" : "down");
+                        lbl = steps < 0 ? "D-Pad ↑ (Krone)" : "D-Pad ↓ (Krone)";
+                        break;
+                    case WatchAirMouseEngine.CROWN_DPAD_H:
+                        for (int i = 0; i < rep; i++) client.sendKey(steps < 0 ? "left" : "right");
+                        lbl = steps < 0 ? "D-Pad ← (Krone)" : "D-Pad → (Krone)";
+                        break;
+                    case WatchAirMouseEngine.CROWN_SCROLL_H:
+                        client.sendScroll(-steps, 0);
+                        lbl = steps > 0 ? "Scroll → (Krone)" : "Scroll ← (Krone)";
+                        break;
+                    case WatchAirMouseEngine.CROWN_SPEED: {
+                        int pct = engine.adjustSpeedPct(-steps * 5);
+                        updateSpeedCardUi();
+                        lbl = String.format(Locale.GERMAN, "Tempo: %d%% (Krone)", pct);
+                        break;
+                    }
+                    default: // CROWN_SCROLL_V
+                        client.sendScroll(0, -steps);
+                        lbl = steps > 0 ? "Scroll ↓ (Krone)" : "Scroll ↑ (Krone)";
+                        break;
+                }
+                diagLabel.setText(lbl);
+                diagLabel.setTextColor(Color.parseColor("#38BDF8"));
+                crosshairPad.flash(Color.parseColor("#38BDF8"), 150);
+            }
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(ev);
     }
 
     private int dp(int v) {
@@ -237,21 +347,6 @@ public final class MainActivity extends Activity implements SensorEventListener,
         root.setBackgroundColor(Color.BLACK);
         root.setFocusable(true);
         root.setFocusableInTouchMode(true);
-        root.setOnGenericMotionListener((v, ev) -> {
-            if (ev.getAction() == MotionEvent.ACTION_SCROLL &&
-                ev.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
-                float delta = -ev.getAxisValue(MotionEvent.AXIS_SCROLL)
-                            * ViewConfiguration.get(this).getScaledVerticalScrollFactor();
-                rotaryAcc += (delta / dp(18));
-                int steps = (int) rotaryAcc;
-                if (steps != 0) {
-                    rotaryAcc -= steps;
-                    client.sendScroll(0, -steps);
-                }
-                return true;
-            }
-            return false;
-        });
 
         // 1) Hauptansicht fuer runde Uhr
         mainPane = new LinearLayout(this);
@@ -301,7 +396,6 @@ public final class MainActivity extends Activity implements SensorEventListener,
         btnRow.setGravity(Gravity.CENTER);
 
         leftBtn = makePillButton("L-Klick", Color.parseColor("#0284C7"), Color.WHITE, 12);
-        leftBtn.setFocusable(true);
         leftBtn.setOnClickListener(v -> {
             engine.freezeCursorMs(140);
             hapticTick(18, 180);
@@ -328,99 +422,351 @@ public final class MainActivity extends Activity implements SensorEventListener,
         lpRow.bottomMargin = dp(4);
         mainPane.addView(btnRow, lpRow);
 
-        optBtn = makePillButton("Optionen", Color.parseColor("#1E293B"), Color.parseColor("#CBD5E1"), 11);
+        LinearLayout bottomRow = new LinearLayout(this);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        bottomRow.setGravity(Gravity.CENTER);
+
+        homeBtn = makePillButton("Home", Color.parseColor("#0F766E"), Color.WHITE, 11);
+        homeBtn.setOnClickListener(v -> {
+            engine.freezeCursorMs(140);
+            hapticTick(18, 180);
+            client.sendKey("home");
+            crosshairPad.flash(Color.parseColor("#22C55E"), 220);
+        });
+        LinearLayout.LayoutParams lpHome = new LinearLayout.LayoutParams(dp(64), dp(28));
+        lpHome.rightMargin = dp(6);
+        bottomRow.addView(homeBtn, lpHome);
+
+        optBtn = makePillButton("Opt", Color.parseColor("#1E293B"), Color.parseColor("#CBD5E1"), 11);
         optBtn.setOnClickListener(v -> showSettings(true));
-        LinearLayout.LayoutParams lpOpt = new LinearLayout.LayoutParams(dp(96), dp(28));
-        mainPane.addView(optBtn, lpOpt);
+        LinearLayout.LayoutParams lpOpt = new LinearLayout.LayoutParams(dp(64), dp(28));
+        bottomRow.addView(optBtn, lpOpt);
+
+        mainPane.addView(bottomRow, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         root.addView(mainPane, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 2) Einstellungen (scrollbar fuer runde Uhr)
+        // 2) Kategorisiertes Einstellungsmenue (scrollbar fuer runde Uhr)
         settingsPane = new ScrollView(this);
         settingsPane.setVisibility(View.GONE);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.setPadding(dp(28), dp(26), dp(28), dp(42));
+        settingsCol = new LinearLayout(this);
+        settingsCol.setOrientation(LinearLayout.VERTICAL);
+        settingsCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        settingsCol.setPadding(dp(28), dp(32), dp(28), dp(48));
 
-        Button backBtn = makePillButton("Zurück", Color.parseColor("#0284C7"), Color.WHITE, 12);
-        backBtn.setOnClickListener(v -> showSettings(false));
-        addSetItem(col, backBtn);
-
-        setWristBtn = makeSettingBtn(v -> { engine.setRightWrist(!engine.getRightWrist()); refreshSettingsButtons(); });
-        addSetItem(col, setWristBtn);
-
-        setPinchBtn = makeSettingBtn(v -> { engine.setPinchMode((engine.getPinchMode() + 1) % 3); refreshSettingsButtons(); });
-        addSetItem(col, setPinchBtn);
-
-        setStrBtn = makeSettingBtn(v -> { engine.setPinchStrength((engine.getPinchStrength() + 1) % 3); refreshSettingsButtons(); });
-        addSetItem(col, setStrBtn);
-
-        setSensBtn = makeSettingBtn(v -> { engine.setSensLevel((engine.getSensLevel() + 1) % 3); refreshSettingsButtons(); });
-        addSetItem(col, setSensBtn);
-
-        setClutchBtn = makeSettingBtn(v -> { engine.setAutoWristClutch(!engine.getAutoWristClutch()); refreshSettingsButtons(); });
-        addSetItem(col, setClutchBtn);
-
-        setArmBtn = makeSettingBtn(v -> { engine.setAutoPauseArm(!engine.getAutoPauseArm()); refreshSettingsButtons(); });
-        addSetItem(col, setArmBtn);
-
-        setInvYBtn = makeSettingBtn(v -> { engine.setInvertY(!engine.getInvertY()); refreshSettingsButtons(); });
-        addSetItem(col, setInvYBtn);
-
-        setResetCalBtn = makeSettingBtn(v -> {
-            engine.resetCalibration();
-            refreshSettingsButtons();
-            Toast.makeText(this, "Pinch-Kalibrierung zurückgesetzt", Toast.LENGTH_SHORT).show();
-        });
-        addSetItem(col, setResetCalBtn);
-
-        setRecImuBtn = makeSettingBtn(v -> startImuRecording());
-        addSetItem(col, setRecImuBtn);
-
-        settingsPane.addView(col, new FrameLayout.LayoutParams(
+        settingsPane.addView(settingsCol, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
         root.addView(settingsPane, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        refreshSettingsButtons();
     }
 
-    private Button makeSettingBtn(View.OnClickListener click) {
-        Button b = makePillButton("", Color.parseColor("#1E293B"), Color.WHITE, 12);
+    private void addSectionHeader(String title, int color) {
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextColor(color);
+        tv.setTextSize(12.5f);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(6);
+        settingsCol.addView(tv, lp);
+    }
+
+    private void addSetBtn(String text, int bgColor, int fgColor, float textSp, View.OnClickListener click) {
+        Button b = makePillButton(text, bgColor, fgColor, Math.round(textSp));
+        b.setSingleLine(true);
         b.setOnClickListener(click);
-        return b;
-    }
-
-    private void addSetItem(LinearLayout col, View v) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
         lp.bottomMargin = dp(6);
-        col.addView(v, lp);
+        settingsCol.addView(b, lp);
     }
 
-    private void showSettings(boolean show) {
-        settingsPane.setVisibility(show ? View.VISIBLE : View.GONE);
-        mainPane.setVisibility(show ? View.GONE : View.VISIBLE);
-        if (show) refreshSettingsButtons();
+    private void addSpeedCard() {
+        LinearLayout speedCard = new LinearLayout(this);
+        speedCard.setOrientation(LinearLayout.VERTICAL);
+        speedCard.setBackground(pillBg(Color.parseColor("#1E293B"), 14));
+        speedCard.setPadding(dp(10), dp(6), dp(10), dp(6));
+
+        LinearLayout speedTop = new LinearLayout(this);
+        speedTop.setOrientation(LinearLayout.HORIZONTAL);
+        speedTop.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button spdMinus = makePillButton("-", Color.parseColor("#334155"), Color.WHITE, 14);
+        spdMinus.setOnClickListener(v -> {
+            engine.adjustSpeedPct(-10);
+            hapticTick(12, 110);
+            updateSpeedCardUi();
+        });
+        speedTop.addView(spdMinus, new LinearLayout.LayoutParams(dp(34), dp(28)));
+
+        setSpeedLabel = new TextView(this);
+        setSpeedLabel.setTextColor(Color.parseColor("#38BDF8"));
+        setSpeedLabel.setTextSize(12f);
+        setSpeedLabel.setGravity(Gravity.CENTER);
+        speedTop.addView(setSpeedLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button spdPlus = makePillButton("+", Color.parseColor("#334155"), Color.WHITE, 14);
+        spdPlus.setOnClickListener(v -> {
+            engine.adjustSpeedPct(10);
+            hapticTick(12, 110);
+            updateSpeedCardUi();
+        });
+        speedTop.addView(spdPlus, new LinearLayout.LayoutParams(dp(34), dp(28)));
+        speedCard.addView(speedTop, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        setSpeedBar = new SeekBar(this);
+        setSpeedBar.setMax(45);
+        setSpeedBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                int pct = 25 + progress * 5;
+                engine.setSpeedPct(pct);
+                if (setSpeedLabel != null) setSpeedLabel.setText("Tempo: " + pct + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {
+                pushConfigToPeer();
+            }
+        });
+        LinearLayout.LayoutParams lpSb = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpSb.topMargin = dp(2);
+        speedCard.addView(setSpeedBar, lpSb);
+
+        LinearLayout.LayoutParams lpSpdCard = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpSpdCard.bottomMargin = dp(6);
+        settingsCol.addView(speedCard, lpSpdCard);
+        updateSpeedCardUi();
+    }
+
+    private void updateSpeedCardUi() {
+        int pct = engine.getSpeedPct();
+        if (setSpeedLabel != null) setSpeedLabel.setText("Tempo: " + pct + "%");
+        if (setSpeedBar != null) setSpeedBar.setProgress((pct - 25) / 5);
+    }
+
+    private void openPage(int page) {
+        currentPage = page;
+        if (page == PAGE_MAIN) {
+            settingsPane.setVisibility(View.GONE);
+            mainPane.setVisibility(View.VISIBLE);
+            root.requestFocus();
+        } else {
+            mainPane.setVisibility(View.GONE);
+            settingsPane.setVisibility(View.VISIBLE);
+            renderSettingsPage();
+            settingsPane.post(() -> settingsPane.scrollTo(0, 0));
+            settingsPane.requestFocus();
+        }
         updateSensorSubscription();
     }
 
+    private void openActionPicker(int slot, int returnPage) {
+        pickerSlot = slot;
+        pickerReturnPage = returnPage;
+        openPage(PAGE_PICK_ACTION);
+    }
+
+    private void navigateSettingsBack() {
+        if (currentPage == PAGE_PICK_ACTION) {
+            openPage(pickerReturnPage);
+        } else if (currentPage == PAGE_PICK_CROWN
+                || currentPage == PAGE_CAT_POINTER
+                || currentPage == PAGE_CAT_CLUTCH
+                || currentPage == PAGE_CAT_PALM_UP
+                || currentPage == PAGE_CAT_WATCH) {
+            openPage(PAGE_OPT_HOME);
+        } else {
+            openPage(PAGE_MAIN);
+        }
+    }
+
+    private void renderSettingsPage() {
+        if (settingsCol == null) return;
+        settingsCol.removeAllViews();
+        setSpeedLabel = null;
+        setSpeedBar = null;
+
+        int bgCard = Color.parseColor("#1E293B");
+        int bgNav  = Color.parseColor("#0284C7");
+        int bgCancel = Color.parseColor("#334155");
+
+        switch (currentPage) {
+            case PAGE_OPT_HOME: {
+                addSetBtn("Zurück", bgNav, Color.WHITE, 12, v -> openPage(PAGE_MAIN));
+                addSpeedCard();
+                addSetBtn("● Handfläche unten  ›", bgCard, Color.parseColor("#4ADE80"), 12,
+                    v -> openPage(PAGE_CAT_POINTER));
+                addSetBtn("● Handkante (Pause)  ›", bgCard, Color.parseColor("#FBBF24"), 12,
+                    v -> openPage(PAGE_CAT_CLUTCH));
+                addSetBtn("● Handfläche oben  ›", bgCard, Color.parseColor("#C084FC"), 12,
+                    v -> openPage(PAGE_CAT_PALM_UP));
+                addSetBtn("● Krone: " + WatchAirMouseEngine.getCrownModeLabel(engine.getCrownMode()) + "  ›",
+                    bgCard, Color.parseColor("#38BDF8"), 11, v -> openPage(PAGE_PICK_CROWN));
+                addSetBtn("Uhr & Kalibrierung  ›", bgCard, Color.parseColor("#CBD5E1"), 12,
+                    v -> openPage(PAGE_CAT_WATCH));
+                break;
+            }
+            case PAGE_CAT_POINTER: {
+                String[] pinchNames = { "Aus", "1x Pinch", "2x Pinch" };
+                String[] strNames   = { "Leicht", "Mittel", "Stark" };
+                addSectionHeader("Handfläche unten", Color.parseColor("#4ADE80"));
+                addSetBtn("‹ Optionen", bgNav, Color.WHITE, 12, v -> openPage(PAGE_OPT_HOME));
+                addSetBtn("Pinch: " + pinchNames[engine.getPinchMode()], bgCard, Color.WHITE, 12, v -> {
+                    engine.setPinchMode((engine.getPinchMode() + 1) % 3);
+                    hapticTick(10, 90);
+                    refreshSettingsButtons();
+                });
+                addSetBtn("Stärke: " + strNames[engine.getPinchStrength()], bgCard, Color.WHITE, 12, v -> {
+                    engine.setPinchStrength((engine.getPinchStrength() + 1) % 3);
+                    hapticTick(10, 90);
+                    refreshSettingsButtons();
+                });
+                addSetBtn("Y-Achse: " + (engine.getInvertY() ? "Umgekehrt" : "Normal"), bgCard, Color.WHITE, 12, v -> {
+                    engine.setInvertY(!engine.getInvertY());
+                    hapticTick(10, 90);
+                    refreshSettingsButtons();
+                });
+                addSetBtn("Arm runter Pause: " + (engine.getAutoPauseArm() ? "An" : "Aus"), bgCard, Color.WHITE, 11, v -> {
+                    engine.setAutoPauseArm(!engine.getAutoPauseArm());
+                    hapticTick(10, 90);
+                    refreshSettingsButtons();
+                });
+                break;
+            }
+            case PAGE_CAT_CLUTCH: {
+                addSectionHeader("Handkante (Pause)", Color.parseColor("#FBBF24"));
+                addSetBtn("‹ Optionen", bgNav, Color.WHITE, 12, v -> openPage(PAGE_OPT_HOME));
+                addSetBtn("Dreh-Clutch: " + (engine.getAutoWristClutch() ? "An" : "Aus"), bgCard, Color.WHITE, 12, v -> {
+                    engine.setAutoWristClutch(!engine.getAutoWristClutch());
+                    hapticTick(10, 90);
+                    refreshSettingsButtons();
+                });
+                String actLbl = WatchAirMouseEngine.getActionLabel(engine.getSlotAction(WatchAirMouseEngine.SLOT_CLUTCH_PINCH));
+                addSetBtn("Pinch: " + actLbl + "  ›", bgCard, Color.parseColor("#FBBF24"), 11,
+                    v -> openActionPicker(WatchAirMouseEngine.SLOT_CLUTCH_PINCH, PAGE_CAT_CLUTCH));
+                break;
+            }
+            case PAGE_CAT_PALM_UP: {
+                addSectionHeader("Handfläche oben", Color.parseColor("#C084FC"));
+                addSetBtn("‹ Optionen", bgNav, Color.WHITE, 12, v -> openPage(PAGE_OPT_HOME));
+                addSetBtn("Gesten-Modus: " + (engine.getPalmGesturesEnabled() ? "An" : "Aus"), bgCard, Color.WHITE, 12, v -> {
+                    engine.setPalmGesturesEnabled(!engine.getPalmGesturesEnabled());
+                    hapticTick(10, 90);
+                    refreshSettingsButtons();
+                });
+
+                String p1 = WatchAirMouseEngine.getActionLabel(engine.getSlotAction(WatchAirMouseEngine.SLOT_PALM_PINCH));
+                addSetBtn("1× Pinch: " + p1 + "  ›", bgCard, Color.parseColor("#E9D5FF"), 11,
+                    v -> openActionPicker(WatchAirMouseEngine.SLOT_PALM_PINCH, PAGE_CAT_PALM_UP));
+
+                String p2 = WatchAirMouseEngine.getActionLabel(engine.getSlotAction(WatchAirMouseEngine.SLOT_PALM_DOUBLE_PINCH));
+                addSetBtn("2× Pinch: " + p2 + "  ›", bgCard, Color.parseColor("#E9D5FF"), 11,
+                    v -> openActionPicker(WatchAirMouseEngine.SLOT_PALM_DOUBLE_PINCH, PAGE_CAT_PALM_UP));
+
+                addSetBtn("Hoch/Runter: " + WatchAirMouseEngine.getGestModeLabel(engine.getPalmPitchMode()),
+                    bgCard, Color.parseColor("#38BDF8"), 11, v -> {
+                        engine.setPalmPitchMode(1 - engine.getPalmPitchMode());
+                        hapticTick(10, 90);
+                        refreshSettingsButtons();
+                    });
+                String upLbl = WatchAirMouseEngine.getActionLabel(engine.getSlotAction(WatchAirMouseEngine.SLOT_PALM_UP));
+                addSetBtn("Arm hoch: " + upLbl + "  ›", bgCard, Color.parseColor("#E9D5FF"), 11,
+                    v -> openActionPicker(WatchAirMouseEngine.SLOT_PALM_UP, PAGE_CAT_PALM_UP));
+                String dnLbl = WatchAirMouseEngine.getActionLabel(engine.getSlotAction(WatchAirMouseEngine.SLOT_PALM_DOWN));
+                addSetBtn("Arm runter: " + dnLbl + "  ›", bgCard, Color.parseColor("#E9D5FF"), 11,
+                    v -> openActionPicker(WatchAirMouseEngine.SLOT_PALM_DOWN, PAGE_CAT_PALM_UP));
+
+                addSetBtn("Links/Rechts: " + WatchAirMouseEngine.getGestModeLabel(engine.getPalmYawMode()),
+                    bgCard, Color.parseColor("#38BDF8"), 11, v -> {
+                        engine.setPalmYawMode(1 - engine.getPalmYawMode());
+                        hapticTick(10, 90);
+                        refreshSettingsButtons();
+                    });
+                String ltLbl = WatchAirMouseEngine.getActionLabel(engine.getSlotAction(WatchAirMouseEngine.SLOT_PALM_LEFT));
+                addSetBtn("Arm links: " + ltLbl + "  ›", bgCard, Color.parseColor("#E9D5FF"), 11,
+                    v -> openActionPicker(WatchAirMouseEngine.SLOT_PALM_LEFT, PAGE_CAT_PALM_UP));
+                String rtLbl = WatchAirMouseEngine.getActionLabel(engine.getSlotAction(WatchAirMouseEngine.SLOT_PALM_RIGHT));
+                addSetBtn("Arm rechts: " + rtLbl + "  ›", bgCard, Color.parseColor("#E9D5FF"), 11,
+                    v -> openActionPicker(WatchAirMouseEngine.SLOT_PALM_RIGHT, PAGE_CAT_PALM_UP));
+                break;
+            }
+            case PAGE_CAT_WATCH: {
+                addSectionHeader("Uhr & Kalibrierung", Color.parseColor("#CBD5E1"));
+                addSetBtn("‹ Optionen", bgNav, Color.WHITE, 12, v -> openPage(PAGE_OPT_HOME));
+                addSetBtn("Hand: " + (engine.getRightWrist() ? "Rechts" : "Links"), bgCard, Color.WHITE, 12, v -> {
+                    engine.setRightWrist(!engine.getRightWrist());
+                    hapticTick(10, 90);
+                    refreshSettingsButtons();
+                });
+                String calTxt = engine.isTapCalibrated()
+                    ? String.format(Locale.GERMAN, "Kalibriert (%.2fg) · Reset", engine.getTapEffectiveThresh())
+                    : "Standard-Schwelle";
+                addSetBtn(calTxt, bgCard, Color.WHITE, 11, v -> {
+                    engine.resetCalibration();
+                    refreshSettingsButtons();
+                    Toast.makeText(this, "Pinch-Kalibrierung zurückgesetzt", Toast.LENGTH_SHORT).show();
+                });
+                addSetBtn(imuRecActive ? "Aufnahme läuft..." : "5s IMU-Rec (watch_imu.csv)", bgCard, Color.WHITE, 11,
+                    v -> startImuRecording());
+                break;
+            }
+            case PAGE_PICK_ACTION: {
+                addSectionHeader(WatchAirMouseEngine.getSlotShortName(pickerSlot) + " wählen", Color.parseColor("#C084FC"));
+                addSetBtn("‹ Abbrechen", bgCancel, Color.WHITE, 12, v -> openPage(pickerReturnPage));
+                int cur = engine.getSlotAction(pickerSlot);
+                for (int a = 0; a < WatchAirMouseEngine.ACT_COUNT; a++) {
+                    final int actId = a;
+                    boolean sel = (cur == actId);
+                    addSetBtn((sel ? "✓ " : "") + WatchAirMouseEngine.getActionLabel(actId),
+                        sel ? bgNav : bgCard, Color.WHITE, 12, v -> {
+                            engine.setSlotAction(pickerSlot, actId);
+                            hapticTick(12, 110);
+                            openPage(pickerReturnPage);
+                        });
+                }
+                break;
+            }
+            case PAGE_PICK_CROWN: {
+                addSectionHeader("Krone belegen", Color.parseColor("#38BDF8"));
+                addSetBtn("‹ Abbrechen", bgCancel, Color.WHITE, 12, v -> openPage(PAGE_OPT_HOME));
+                int cur = engine.getCrownMode();
+                for (int m = 0; m < WatchAirMouseEngine.CROWN_COUNT; m++) {
+                    final int modeId = m;
+                    boolean sel = (cur == modeId);
+                    addSetBtn((sel ? "✓ " : "") + WatchAirMouseEngine.getCrownModeLabel(modeId),
+                        sel ? bgNav : bgCard, Color.WHITE, 11, v -> {
+                            engine.setCrownMode(modeId);
+                            hapticTick(12, 110);
+                            openPage(PAGE_OPT_HOME);
+                        });
+                }
+                break;
+            }
+        }
+    }
+
+    private void showSettings(boolean show) {
+        openPage(show ? PAGE_OPT_HOME : PAGE_MAIN);
+    }
+
     private void refreshSettingsButtons() {
-        String[] pinchNames = { "Aus", "1x Pinch", "2x Pinch" };
-        String[] strNames   = { "Leicht", "Mittel", "Stark" };
-        String[] sensNames  = { "Langsam", "Mittel", "Schnell" };
-        setWristBtn.setText("Hand: " + (engine.getRightWrist() ? "Rechts" : "Links"));
-        setPinchBtn.setText("Pinch: " + pinchNames[engine.getPinchMode()]);
-        setStrBtn.setText("Stärke: " + strNames[engine.getPinchStrength()]);
-        setSensBtn.setText("Tempo: " + sensNames[engine.getSensLevel()]);
-        setClutchBtn.setText("Dreh-Clutch: " + (engine.getAutoWristClutch() ? "An" : "Aus"));
-        setArmBtn.setText("Arm runter Pause: " + (engine.getAutoPauseArm() ? "An" : "Aus"));
-        setInvYBtn.setText("Y-Achse: " + (engine.getInvertY() ? "Umgekehrt" : "Normal"));
-        setResetCalBtn.setText(engine.isTapCalibrated()
-            ? String.format(Locale.GERMAN, "Kalibriert (%.2fg) · Reset", engine.getTapEffectiveThresh())
-            : "Standard-Schwelle");
-        setRecImuBtn.setText(imuRecActive ? "Aufnahme läuft..." : "5s IMU-Rec (watch_imu.csv)");
+        if (currentPage == PAGE_MAIN) return;
+        int sy = (settingsPane != null) ? settingsPane.getScrollY() : 0;
+        renderSettingsPage();
+        if (settingsPane != null) settingsPane.post(() -> settingsPane.scrollTo(0, sy));
+        pushConfigToPeer();
+    }
+
+    private void pushConfigToPeer() {
+        if (client != null && engine != null) {
+            client.sendWatchConfig(engine.exportConfigJson());
+        }
     }
 
     private void togglePause() {
@@ -525,13 +871,31 @@ public final class MainActivity extends Activity implements SensorEventListener,
         if (d.seq != lastDiagSeq) {
             lastDiagSeq = d.seq;
             if (active) {
-                client.sendTapDiag(d, engine.getTapEffectiveThresh(), engine.isTapCalibrated());
+                float thUsed = (d.posture == WatchAirMouseEngine.POSTURE_POINTER)
+                    ? engine.getTapEffectiveThresh()
+                    : engine.getPalmTapEffectiveThresh();
+                boolean isCal = (d.posture == WatchAirMouseEngine.POSTURE_POINTER)
+                    ? engine.isTapCalibrated()
+                    : engine.isPalmTapCalibrated();
+                client.sendTapDiag(d, thUsed, isCal);
             }
             uiHandler.post(() -> {
-                diagLabel.setText(String.format(Locale.GERMAN, "%.2fg · %s", d.peakSh, d.reason));
-                diagLabel.setTextColor(d.passed ? Color.parseColor("#4ADE80") : Color.parseColor("#FBBF24"));
-                crosshairPad.flash(d.passed ? Color.parseColor("#4ADE80") : Color.parseColor("#FBBF24"), 260);
+                if ("clutch_ok".equals(d.reason) || "palm_ok".equals(d.reason)) {
+                    lastActionUiMs = System.currentTimeMillis();
+                } else {
+                    diagLabel.setText(String.format(Locale.GERMAN, "%.2fg · %s", d.peakSh, d.reason));
+                    diagLabel.setTextColor(d.passed ? Color.parseColor("#4ADE80") : Color.parseColor("#FBBF24"));
+                    crosshairPad.flash(d.passed ? Color.parseColor("#4ADE80") : Color.parseColor("#FBBF24"), 260);
+                }
             });
+        }
+
+        if (active && System.currentTimeMillis() < calModeUntilMs) {
+            long ms = System.currentTimeMillis();
+            if (ms - lastCalTelMs >= 65L) {
+                lastCalTelMs = ms;
+                client.sendCalTel(out, engine.getTapEffectiveThresh(), engine.getPalmTapEffectiveThresh());
+            }
         }
 
         if (active) {
@@ -547,6 +911,21 @@ public final class MainActivity extends Activity implements SensorEventListener,
                 }
                 hapticTick(18, 190);
                 client.sendClick(0, 0);
+            }
+
+            if (out.pinchArmedTick) {
+                hapticTick(6, 70);
+            }
+
+            if (out.gestureAction != WatchAirMouseEngine.ACT_NONE) {
+                int flashCol = out.gestureFromPinch
+                    ? Color.parseColor("#A78BFA")
+                    : Color.parseColor("#C084FC");
+                executeAction(
+                    out.gestureAction,
+                    WatchAirMouseEngine.getSlotShortName(out.gestureSource),
+                    out.gestureFromPinch,
+                    flashCol);
             }
 
             long nowMs = System.currentTimeMillis();
@@ -565,21 +944,65 @@ public final class MainActivity extends Activity implements SensorEventListener,
         if (nowNs - lastUiDrawNs >= 33_000_000L) {
             lastUiDrawNs = nowNs;
             int ringCol = userPaused ? Color.parseColor("#64748B")
-                        : ((out.armDropped || out.wristClutched) ? Color.parseColor("#F59E0B") : Color.parseColor("#16A34A"));
+                        : (out.armDropped ? Color.parseColor("#F59E0B")
+                        : (out.posture == WatchAirMouseEngine.POSTURE_PALM_UP ? Color.parseColor("#A855F7")
+                        : (out.posture == WatchAirMouseEngine.POSTURE_CLUTCH ? Color.parseColor("#F59E0B")
+                        : Color.parseColor("#16A34A"))));
             crosshairPad.setState(out.normX, out.normY, ringCol);
-            if (out.wristClutched) {
-                diagLabel.setText(String.format(Locale.GERMAN, "Roll %+.0f° · Arm umsetzen", out.rollDeg));
-                diagLabel.setTextColor(Color.parseColor("#FBBF24"));
+            if ((System.currentTimeMillis() - lastActionUiMs) >= 850L) {
+                if (out.posture == WatchAirMouseEngine.POSTURE_PALM_UP) {
+                    diagLabel.setText("Hand oben · Arm neigen / Pinch");
+                    diagLabel.setTextColor(Color.parseColor("#C084FC"));
+                } else if (out.posture == WatchAirMouseEngine.POSTURE_CLUTCH) {
+                    diagLabel.setText(String.format(Locale.GERMAN, "Roll %+.0f° · Arm umsetzen", out.rollDeg));
+                    diagLabel.setTextColor(Color.parseColor("#FBBF24"));
+                }
             }
         }
-        int statusMode = userPaused ? 0 : (out.armDropped ? 1 : (out.wristClutched ? 2 : 3));
+        int statusMode = userPaused ? 0
+                       : (out.armDropped ? 1
+                       : (out.posture == WatchAirMouseEngine.POSTURE_CLUTCH ? 2
+                       : (out.posture == WatchAirMouseEngine.POSTURE_PALM_UP ? 3 : 4)));
         if (statusMode != lastStatusMode) {
-            if ((lastStatusMode == 3 && statusMode == 2) || (lastStatusMode == 2 && statusMode == 3)) {
+            if (statusMode == 3 && (lastStatusMode == 2 || lastStatusMode == 4)) {
+                hapticDoubleTick();
+            } else if ((lastStatusMode == 4 && statusMode == 2)
+                    || (lastStatusMode == 2 && statusMode == 4)
+                    || (lastStatusMode == 3 && (statusMode == 2 || statusMode == 4))) {
                 hapticTick(12, 120);
             }
             lastStatusMode = statusMode;
-            refreshStatusUi(out.armDropped, out.wristClutched);
+            refreshStatusUi(out.armDropped, out.posture);
         }
+    }
+
+    private void executeAction(int act, String sourceTag, boolean strongHaptic, int flashColor) {
+        switch (act) {
+            case WatchAirMouseEngine.ACT_SCROLL_DN:  client.sendScroll(0, -1); break;
+            case WatchAirMouseEngine.ACT_SCROLL_UP:  client.sendScroll(0, 1); break;
+            case WatchAirMouseEngine.ACT_VOL_UP:     client.sendKey("vol_up"); break;
+            case WatchAirMouseEngine.ACT_VOL_DN:     client.sendKey("vol_down"); break;
+            case WatchAirMouseEngine.ACT_BACK:       client.sendKey("back"); break;
+            case WatchAirMouseEngine.ACT_HOME:       client.sendKey("home"); break;
+            case WatchAirMouseEngine.ACT_LEFT:       client.sendKey("left"); break;
+            case WatchAirMouseEngine.ACT_RIGHT:      client.sendKey("right"); break;
+            case WatchAirMouseEngine.ACT_UP:         client.sendKey("up"); break;
+            case WatchAirMouseEngine.ACT_DOWN:       client.sendKey("down"); break;
+            case WatchAirMouseEngine.ACT_PLAY_PAUSE: client.sendKey("play_pause"); break;
+            case WatchAirMouseEngine.ACT_MUTE:       client.sendKey("mute"); break;
+            case WatchAirMouseEngine.ACT_OK:         client.sendKey("ok"); break;
+            case WatchAirMouseEngine.ACT_RCLICK:     client.sendClick(1, 0); break;
+            default: return;
+        }
+        if (strongHaptic) hapticDoubleTick();
+        else hapticTick(10, 120);
+        lastActionUiMs = System.currentTimeMillis();
+        String txt = WatchAirMouseEngine.getActionLabel(act) + " (" + sourceTag + ")";
+        uiHandler.post(() -> {
+            diagLabel.setText(txt);
+            diagLabel.setTextColor(flashColor);
+            crosshairPad.flash(flashColor, strongHaptic ? 320 : 220);
+        });
     }
 
     @Override
@@ -590,27 +1013,35 @@ public final class MainActivity extends Activity implements SensorEventListener,
         if (p == null) {
             targetPill.setText(client.isWifiReady() ? "Suche PC / TV..." : "Starte WLAN...");
             targetPill.setTextColor(Color.parseColor("#FBBF24"));
+            rightBtn.setText("R-Klick");
         } else {
             int cnt = client.getPeerCount();
-            targetPill.setText("● " + p.name + (cnt > 1 ? " (" + cnt + ")" : ""));
-            targetPill.setTextColor(Color.parseColor("#4ADE80"));
+            targetPill.setText((p.live ? "● " : "○ ") + p.name + (cnt > 1 ? " (" + cnt + ")" : ""));
+            targetPill.setTextColor(Color.parseColor(p.live ? "#4ADE80" : "#38BDF8"));
+            rightBtn.setText("atv".equals(p.os) ? "Zurück" : "R-Klick");
         }
     }
 
     private void refreshStatusUi(boolean armDropped) {
-        refreshStatusUi(armDropped, false);
+        refreshStatusUi(armDropped, WatchAirMouseEngine.POSTURE_POINTER);
     }
 
-    private void refreshStatusUi(boolean armDropped, boolean wristClutched) {
-        lastStatusMode = userPaused ? 0 : (armDropped ? 1 : (wristClutched ? 2 : 3));
+    private void refreshStatusUi(boolean armDropped, int posture) {
+        lastStatusMode = userPaused ? 0
+                       : (armDropped ? 1
+                       : (posture == WatchAirMouseEngine.POSTURE_CLUTCH ? 2
+                       : (posture == WatchAirMouseEngine.POSTURE_PALM_UP ? 3 : 4)));
         if (userPaused) {
-            statusLabel.setText("PAUSIERT (Tippen)");
+            statusLabel.setText("PAUSIERT · Tippen = Start");
             statusLabel.setTextColor(Color.parseColor("#94A3B8"));
         } else if (armDropped) {
             statusLabel.setText("ARM UNTEN (Auto-Pause)");
             statusLabel.setTextColor(Color.parseColor("#FBBF24"));
-        } else if (wristClutched) {
-            statusLabel.setText("AUSGEKUPPELT (Dreh-Clutch)");
+        } else if (posture == WatchAirMouseEngine.POSTURE_PALM_UP) {
+            statusLabel.setText("GESTEN · Handfläche oben");
+            statusLabel.setTextColor(Color.parseColor("#C084FC"));
+        } else if (posture == WatchAirMouseEngine.POSTURE_CLUTCH) {
+            statusLabel.setText("PAUSE · Handkante");
             statusLabel.setTextColor(Color.parseColor("#FBBF24"));
         } else {
             statusLabel.setText("AKTIV · Zeigen & Pinchen");
@@ -623,20 +1054,55 @@ public final class MainActivity extends Activity implements SensorEventListener,
         vibrator.vibrate(VibrationEffect.createOneShot(ms, amp));
     }
 
-    @Override
-    public void onPeersChanged() {
-        uiHandler.post(this::refreshTargetPill);
+    private void hapticDoubleTick() {
+        if (vibrator == null || !vibrator.hasVibrator()) return;
+        vibrator.vibrate(VibrationEffect.createWaveform(
+            new long[] { 0, 18, 55, 22 }, new int[] { 0, 180, 0, 210 }, -1));
     }
 
     @Override
-    public void onCalReceived(boolean reset, float med, float th, float ax, float ay, float az) {
-        if (reset) engine.resetCalibration();
-        else engine.applyCalibration(med, th, ax, ay, az);
+    public void onPeersChanged() {
+        uiHandler.post(() -> {
+            refreshTargetPill();
+            WatchRemoteClient.Peer p = client.getSelectedPeer();
+            long now = System.currentTimeMillis();
+            if (p != null && p.live && (now - lastCfgPushMs) >= 3000L) {
+                lastCfgPushMs = now;
+                pushConfigToPeer();
+            }
+        });
+    }
+
+    @Override
+    public void onCalExtendedReceived(JSONObject cal) {
+        boolean reset = engine.applyExtendedCalibration(cal);
         uiHandler.post(() -> {
             hapticTick(25, 200);
             refreshSettingsButtons();
+            pushConfigToPeer();
             Toast.makeText(this, reset ? "Kalibrierung zurückgesetzt" : "Kalibrierung übernommen!", Toast.LENGTH_SHORT).show();
         });
+    }
+
+    @Override
+    public void onRemoteConfigReceived(JSONObject cfg) {
+        engine.applyConfigJson(cfg);
+        uiHandler.post(() -> {
+            hapticTick(18, 160);
+            refreshSettingsButtons();
+            pushConfigToPeer();
+            Toast.makeText(this, "Einstellungen übernommen!", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    @Override
+    public void onConfigRequested() {
+        pushConfigToPeer();
+    }
+
+    @Override
+    public void onCalModeChanged(boolean on) {
+        calModeUntilMs = on ? (System.currentTimeMillis() + 12_000L) : 0L;
     }
 
     @Override

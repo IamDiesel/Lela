@@ -8,6 +8,8 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.util.Log;
 import org.json.JSONObject;
 import java.net.DatagramPacket;
@@ -29,6 +31,7 @@ import java.util.Locale;
 public final class WatchRemoteClient {
     public static final int DEFAULT_PORT = 8765;
     public static final int DISCOVERY_PORT = 8766;
+    public static final String EXTRA_PREFER_OS = "prefer_os";
 
     private static final String TAG = "LelaWatchNet";
     private static final String PREFS = "lela_watch_net";
@@ -39,11 +42,15 @@ public final class WatchRemoteClient {
         public int port;
         public String os;
         public long lastSeenMs;
+        public boolean live;
     }
 
     public interface Listener {
         void onPeersChanged();
-        void onCalReceived(boolean reset, float med, float th, float ax, float ay, float az);
+        void onCalExtendedReceived(JSONObject cal);
+        void onRemoteConfigReceived(JSONObject cfg);
+        void onConfigRequested();
+        void onCalModeChanged(boolean on);
         void onWifiState(boolean ready);
     }
 
@@ -56,6 +63,7 @@ public final class WatchRemoteClient {
     private final List<Peer> peers = new ArrayList<>();
     private int selectedIdx = -1;
     private volatile String preferredIp = "";
+    private volatile String preferredOs = "";
 
     private volatile boolean rxRunning = false;
     private DatagramSocket rxSock;
@@ -76,6 +84,7 @@ public final class WatchRemoteClient {
             });
             listener.onWifiState(true);
             discover();
+            ping();
         }
 
         @Override
@@ -91,14 +100,45 @@ public final class WatchRemoteClient {
         this.listener = listener;
         this.cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
         this.preferredIp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lastIp", "");
+        restoreSavedPeers();
         this.sendThread = new HandlerThread("LelaWatchTx");
         this.sendThread.start();
         this.sendHandler = new Handler(sendThread.getLooper());
     }
 
+    private synchronized void restoreSavedPeers() {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        addSavedPeerIfValid(sp.getString("lastIp", ""), sp.getString("lastName", ""),
+                sp.getString("lastOs", "win"), sp.getInt("lastPort", DEFAULT_PORT));
+        addSavedPeerIfValid(sp.getString("lastTvIp", ""), sp.getString("lastTvName", ""),
+                "atv", sp.getInt("lastTvPort", DEFAULT_PORT));
+        addSavedPeerIfValid(sp.getString("lastPcIp", ""), sp.getString("lastPcName", ""),
+                "win", sp.getInt("lastPcPort", DEFAULT_PORT));
+        if (!peers.isEmpty() && selectedIdx < 0) {
+            selectedIdx = 0;
+            preferredIp = peers.get(0).ip;
+        }
+    }
+
+    private void addSavedPeerIfValid(String ip, String name, String os, int port) {
+        if (ip == null || ip.isEmpty()) return;
+        for (Peer p : peers) {
+            if (ip.equals(p.ip)) return;
+        }
+        Peer p = new Peer();
+        p.ip = ip;
+        p.name = (name != null && !name.isEmpty()) ? name : ip;
+        p.os = (os != null && !os.isEmpty()) ? os : "win";
+        p.port = (port > 0 && port <= 65535) ? port : DEFAULT_PORT;
+        p.lastSeenMs = 0L;
+        p.live = false;
+        peers.add(p);
+    }
+
     public void start() {
         requestWifi();
         startRx();
+        ping();
         discover();
     }
 
@@ -117,7 +157,7 @@ public final class WatchRemoteClient {
             Peer p = peers.get(selectedIdx);
             Peer copy = new Peer();
             copy.name = p.name; copy.ip = p.ip; copy.port = p.port;
-            copy.os = p.os; copy.lastSeenMs = p.lastSeenMs;
+            copy.os = p.os; copy.lastSeenMs = p.lastSeenMs; copy.live = p.live;
             return copy;
         }
         return null;
@@ -133,10 +173,144 @@ public final class WatchRemoteClient {
             return;
         }
         selectedIdx = (selectedIdx + 1) % peers.size();
-        preferredIp = peers.get(selectedIdx).ip;
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("lastIp", preferredIp).apply();
+        Peer sel = peers.get(selectedIdx);
+        preferredOs = "";
+        preferredIp = sel.ip;
+        persistSelectedPeer(sel);
         ping();
         listener.onPeersChanged();
+    }
+
+    public synchronized void setPreferredOs(String os) {
+        if (os == null || os.isEmpty()) return;
+        preferredOs = os;
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String savedIp = "atv".equals(os) ? sp.getString("lastTvIp", "") : sp.getString("lastPcIp", "");
+        String savedName = "atv".equals(os) ? sp.getString("lastTvName", "") : sp.getString("lastPcName", "");
+        int savedPort = "atv".equals(os) ? sp.getInt("lastTvPort", DEFAULT_PORT) : sp.getInt("lastPcPort", DEFAULT_PORT);
+        if (!savedIp.isEmpty()) {
+            preferredIp = savedIp;
+            addSavedPeerIfValid(savedIp, savedName, os, savedPort);
+        }
+        for (int i = 0; i < peers.size(); i++) {
+            Peer p = peers.get(i);
+            if (os.equals(p.os)) {
+                selectedIdx = i;
+                preferredIp = p.ip;
+                persistSelectedPeer(p);
+                ping();
+                listener.onPeersChanged();
+                return;
+            }
+        }
+        discover();
+    }
+
+    private void persistSelectedPeer(Peer p) {
+        if (p == null || p.ip == null || p.ip.isEmpty()) return;
+        SharedPreferences.Editor ed = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("lastIp", p.ip)
+            .putString("lastName", p.name != null ? p.name : p.ip)
+            .putString("lastOs", p.os != null ? p.os : "win")
+            .putInt("lastPort", p.port > 0 ? p.port : DEFAULT_PORT);
+        if ("atv".equals(p.os)) {
+            ed.putString("lastTvIp", p.ip)
+              .putString("lastTvName", p.name != null ? p.name : p.ip)
+              .putInt("lastTvPort", p.port > 0 ? p.port : DEFAULT_PORT);
+        } else if ("win".equals(p.os)) {
+            ed.putString("lastPcIp", p.ip)
+              .putString("lastPcName", p.name != null ? p.name : p.ip)
+              .putInt("lastPcPort", p.port > 0 ? p.port : DEFAULT_PORT);
+        }
+        ed.apply();
+        LelaComplicationService.requestUpdate(ctx);
+        LelaRemoteTileService.requestUpdate(ctx);
+    }
+
+    public static String getLastTargetShort(Context ctx) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String os = sp.getString("lastOs", "");
+        if ("atv".equals(os)) return "TV";
+        if ("win".equals(os)) return "PC";
+        return "Remote";
+    }
+
+    public static String getLastTargetDisplay(Context ctx) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String ip = sp.getString("lastIp", "");
+        if (ip.isEmpty()) return "Air-Mouse bereit";
+        String os = sp.getString("lastOs", "");
+        String prefix = "atv".equals(os) ? "TV" : ("win".equals(os) ? "PC" : "");
+        String name = sp.getString("lastName", ip);
+        String full = prefix.isEmpty() ? name : (prefix + " · " + name);
+        return (full.length() > 16) ? full.substring(0, 15) + "…" : full;
+    }
+
+    public static void sendQuickKey(Context ctx, String keyName) {
+        sendQuickKey(ctx, keyName, false);
+    }
+
+    public static void sendQuickKey(Context ctx, String keyName, boolean preferTv) {
+        if (ctx == null || keyName == null || keyName.isEmpty()) return;
+        final Context appCtx = ctx.getApplicationContext();
+        SharedPreferences sp = appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String ip = "";
+        int port = DEFAULT_PORT;
+        if (preferTv) {
+            ip = sp.getString("lastTvIp", "");
+            port = sp.getInt("lastTvPort", DEFAULT_PORT);
+        }
+        if (ip.isEmpty()) {
+            ip = sp.getString("lastIp", "");
+            port = sp.getInt("lastPort", DEFAULT_PORT);
+        }
+        if (ip.isEmpty()) {
+            ip = sp.getString("lastTvIp", "");
+            port = sp.getInt("lastTvPort", DEFAULT_PORT);
+        }
+        if (ip.isEmpty()) {
+            ip = sp.getString("lastPcIp", "");
+            port = sp.getInt("lastPcPort", DEFAULT_PORT);
+        }
+        if (ip.isEmpty()) return;
+
+        try {
+            Vibrator vib = (Vibrator) appCtx.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib != null && vib.hasVibrator()) {
+                vib.vibrate(VibrationEffect.createOneShot(15, 160));
+            }
+        } catch (Throwable ignored) {}
+
+        final String targetIp = ip;
+        final int targetPort = (port > 0 && port <= 65535) ? port : DEFAULT_PORT;
+        final String payload = "{\"c\":\"key\",\"n\":\"" + keyName + "\"}";
+        Thread t = new Thread(() -> {
+            DatagramSocket sock = null;
+            try {
+                sock = new DatagramSocket();
+                ConnectivityManager cm = (ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    for (Network net : cm.getAllNetworks()) {
+                        NetworkCapabilities nc = cm.getNetworkCapabilities(net);
+                        if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                            try { net.bindSocket(sock); } catch (Exception ignored) {}
+                            break;
+                        }
+                    }
+                }
+                byte[] data = payload.getBytes(StandardCharsets.UTF_8);
+                InetAddress addr = InetAddress.getByName(targetIp);
+                sock.send(new DatagramPacket(data, data.length, addr, targetPort));
+            } catch (Exception e) {
+                Log.w(TAG, "sendQuickKey err: " + e.getMessage());
+            } finally {
+                if (sock != null) {
+                    try { sock.close(); } catch (Exception ignored) {}
+                }
+            }
+        }, "LelaWatchQuickKey");
+        t.setDaemon(true);
+        t.start();
     }
 
     public boolean isWifiReady() {
@@ -185,15 +359,34 @@ public final class WatchRemoteClient {
         sendJson("{\"c\":\"scroll\",\"dx\":" + dx + ",\"dy\":" + dy + "}");
     }
 
+    public void sendKey(String name) {
+        if (name == null || name.isEmpty()) return;
+        sendJson("{\"c\":\"key\",\"n\":\"" + name + "\"}");
+    }
+
     public void sendTapDiag(WatchAirMouseEngine.PinchDiag d, float effThresh, boolean calibrated) {
         String msg = String.format(Locale.US,
             "{\"c\":\"tapdiag\",\"sh\":%.3f,\"pw\":%.1f,\"pow\":%.1f,\"ma\":%.3f," +
             "\"gd\":%.4f,\"ax\":%.2f,\"ok\":%d,\"rsn\":\"%s\",\"th\":%.3f," +
-            "\"cal\":%d,\"hx\":%.3f,\"hy\":%.3f,\"hz\":%.3f}",
+            "\"cal\":%d,\"pos\":%d,\"hx\":%.3f,\"hy\":%.3f,\"hz\":%.3f}",
             d.peakSh, d.preWMed, d.postWMax, d.minPreA, d.gdCross, d.axisDot,
-            d.passed ? 1 : 0, d.reason, effThresh, calibrated ? 1 : 0,
+            d.passed ? 1 : 0, d.reason, effThresh, calibrated ? 1 : 0, d.posture,
             d.hpN[0], d.hpN[1], d.hpN[2]);
         sendJson(msg);
+    }
+
+    public void sendCalTel(WatchAirMouseEngine.Out out, float thP, float thU) {
+        String msg = String.format(Locale.US,
+            "{\"c\":\"caltel\",\"pos\":%d,\"roll\":%.1f,\"dp\":%.1f,\"dy\":%.1f," +
+            "\"dir\":%d,\"auto\":%d,\"thP\":%.3f,\"thU\":%.3f}",
+            out.posture, out.rollDeg, out.dPitchDeg, out.dYawDeg,
+            out.palmDir, out.palmAuto ? 1 : 0, thP, thU);
+        sendJson(msg);
+    }
+
+    public void sendWatchConfig(String wcfgJson) {
+        if (wcfgJson == null || wcfgJson.isEmpty()) return;
+        sendJson(wcfgJson);
     }
 
     private void sendJson(String msg) {
@@ -269,17 +462,27 @@ public final class WatchRemoteClient {
             JSONObject o = new JSONObject(raw);
             String c = o.optString("c", "");
             if ("settapcal".equals(c)) {
-                boolean rst = o.optInt("reset", 0) != 0;
-                float med = (float) o.optDouble("med", 0.28);
-                float th  = (float) o.optDouble("th", 0.18);
-                float ax  = (float) o.optDouble("ax", 1.0);
-                float ay  = (float) o.optDouble("ay", 0.0);
-                float az  = (float) o.optDouble("az", 0.0);
-                listener.onCalReceived(rst, med, th, ax, ay, az);
+                listener.onCalExtendedReceived(o);
                 byte[] ack = "{\"c\":\"tapcal_ack\",\"ok\":1}".getBytes(StandardCharsets.UTF_8);
                 if (rxSock != null && !rxSock.isClosed()) {
                     rxSock.send(new DatagramPacket(ack, ack.length, fromAddr, fromPort));
                 }
+                return;
+            }
+            if ("setcfg".equals(c)) {
+                listener.onRemoteConfigReceived(o);
+                byte[] ack = "{\"c\":\"setcfg_ack\",\"ok\":1}".getBytes(StandardCharsets.UTF_8);
+                if (rxSock != null && !rxSock.isClosed()) {
+                    rxSock.send(new DatagramPacket(ack, ack.length, fromAddr, fromPort));
+                }
+                return;
+            }
+            if ("getcfg".equals(c)) {
+                listener.onConfigRequested();
+                return;
+            }
+            if ("calmode".equals(c)) {
+                listener.onCalModeChanged(o.optInt("on", 0) != 0);
                 return;
             }
             if (!"beacon".equals(c) && !"pong".equals(c)) return;
@@ -292,6 +495,7 @@ public final class WatchRemoteClient {
             long now = System.currentTimeMillis();
 
             boolean changed = false;
+            Peer selNow = null;
             synchronized (this) {
                 Peer match = null;
                 int matchIdx = -1;
@@ -309,21 +513,30 @@ public final class WatchRemoteClient {
                     match.os = os;
                     match.port = port;
                     match.lastSeenMs = now;
+                    match.live = true;
                     peers.add(match);
                     matchIdx = peers.size() - 1;
                     changed = true;
                 } else {
-                    if (!name.equals(match.name) || match.port != port) changed = true;
+                    if (!name.equals(match.name) || match.port != port || !os.equals(match.os) || !match.live) changed = true;
                     match.name = name;
                     match.os = os;
                     match.port = port;
                     match.lastSeenMs = now;
+                    match.live = true;
                 }
-                if (selectedIdx < 0 || (!preferredIp.isEmpty() && ip.equals(preferredIp) && selectedIdx != matchIdx)) {
+                boolean curMatchesPrefOs = selectedIdx >= 0 && selectedIdx < peers.size()
+                    && !preferredOs.isEmpty() && preferredOs.equals(peers.get(selectedIdx).os);
+                if (selectedIdx < 0
+                    || (!preferredOs.isEmpty() && os.equals(preferredOs) && !curMatchesPrefOs)
+                    || (!preferredIp.isEmpty() && ip.equals(preferredIp) && selectedIdx != matchIdx)) {
                     selectedIdx = matchIdx;
+                    preferredIp = match.ip;
+                    selNow = match;
                     changed = true;
                 }
             }
+            if (selNow != null) persistSelectedPeer(selNow);
             if (changed) listener.onPeersChanged();
         } catch (Exception ignored) {
         }

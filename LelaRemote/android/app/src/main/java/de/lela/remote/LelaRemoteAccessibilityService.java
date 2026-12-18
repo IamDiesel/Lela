@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -20,6 +21,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.List;
 
 public class LelaRemoteAccessibilityService extends AccessibilityService {
     private static volatile LelaRemoteAccessibilityService sInstance;
@@ -38,13 +40,41 @@ public class LelaRemoteAccessibilityService extends AccessibilityService {
     private float cursorX = 960f;
     private float cursorY = 540f;
     private boolean cursorVisible = false;
+    private int pendingScrollDx = 0;
+    private int pendingScrollDy = 0;
+    private boolean scrollFlushScheduled = false;
+
+    private int activeEdge = 0; // 0=none, 1=UP, 2=DOWN, 3=LEFT, 4=RIGHT
+    private long edgeEnteredMs = 0L;
+    private float edgeOvershootPx = 0f;
+    private boolean edgeFiredOnce = false;
+
+    private volatile String lastWindowPkg = "";
+    private volatile boolean cachedCanvasDpad = false;
+    private long lastCanvasCheckMs = 0L;
+    private float canvasAccX = 0f;
+    private float canvasAccY = 0f;
+    private long lastCanvasMoveMs = 0L;
+    private long lastCanvasStepMs = 0L;
+    private long lastHoverFocusMs = 0L;
+
+    public static String getActiveAppDebug() {
+        LelaRemoteAccessibilityService s = sInstance;
+        if (s == null) return "Dienst aus";
+        String pkg = s.lastWindowPkg;
+        if (pkg == null || pkg.isEmpty()) return "unbekannt";
+        return pkg + (s.cachedCanvasDpad ? " (D-Pad-Canvas)" : " (Maus + Fokus)");
+    }
 
     private final Runnable hideCursorTask = () -> setCursorVisible(false);
+    private final Runnable flushScrollTask = this::flushScroll;
+    private final Runnable edgeTickTask = this::onEdgeTick;
 
     private static final class CursorView extends View {
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path arrow = new Path();
+        private boolean edgeActive = false;
 
         CursorView(Context ctx) {
             super(ctx);
@@ -61,6 +91,14 @@ public class LelaRemoteAccessibilityService extends AccessibilityService {
             arrow.lineTo(18f, 24f);
             arrow.lineTo(31f, 23f);
             arrow.close();
+        }
+
+        void setEdgeActive(boolean active) {
+            if (this.edgeActive == active) return;
+            this.edgeActive = active;
+            strokePaint.setColor(Color.parseColor(active ? "#C084FC" : "#0EA5E9"));
+            strokePaint.setStrokeWidth(active ? 5.0f : 3.5f);
+            invalidate();
         }
 
         @Override
@@ -83,6 +121,7 @@ public class LelaRemoteAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        stopEdge();
         removeCursorOverlay();
         sInstance = null;
         super.onDestroy();
@@ -90,6 +129,12 @@ public class LelaRemoteAccessibilityService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event != null && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            lastCanvasCheckMs = 0L;
+            if (event.getPackageName() != null) {
+                lastWindowPkg = event.getPackageName().toString();
+            }
+        }
     }
 
     @Override
@@ -141,6 +186,7 @@ public class LelaRemoteAccessibilityService extends AccessibilityService {
 
     private void setCursorVisible(boolean vis) {
         if (!vis) {
+            stopEdge();
             if (cursorView != null) cursorView.setVisibility(View.GONE);
             cursorVisible = false;
             return;
@@ -150,6 +196,14 @@ public class LelaRemoteAccessibilityService extends AccessibilityService {
             cursorView.setVisibility(View.VISIBLE);
             cursorVisible = true;
         }
+    }
+
+    private void stopEdge() {
+        if (mainHandler != null) mainHandler.removeCallbacks(edgeTickTask);
+        activeEdge = 0;
+        edgeOvershootPx = 0f;
+        edgeFiredOnce = false;
+        if (cursorView != null) cursorView.setEdgeActive(false);
     }
 
     private void scheduleHide() {
@@ -162,8 +216,38 @@ public class LelaRemoteAccessibilityService extends AccessibilityService {
         if (mainHandler == null) return;
         mainHandler.post(() -> {
             updateScreenMetrics();
-            cursorX = Math.max(4f, Math.min(screenW - 12f, cursorX + dx * 1.4f));
-            cursorY = Math.max(4f, Math.min(screenH - 12f, cursorY + dy * 1.4f));
+            android.content.SharedPreferences sp = getSharedPreferences(LelaRemoteService.PREFS_NAME, MODE_PRIVATE);
+            boolean canvasDpadOn = sp.getInt(LelaRemoteService.KEY_CANVAS_DPAD, 1) != 0;
+            boolean hoverFocusOn = sp.getInt(LelaRemoteService.KEY_HOVER_FOCUS, 1) != 0;
+            long now = System.currentTimeMillis();
+
+            if (canvasDpadOn && isCanvasDpadApp()) {
+                setCursorVisible(false);
+                if (now - lastCanvasMoveMs > 360L) {
+                    canvasAccX = 0f;
+                    canvasAccY = 0f;
+                }
+                lastCanvasMoveMs = now;
+                canvasAccX += dx * 1.4f;
+                canvasAccY += dy * 1.4f;
+                if (now - lastCanvasStepMs >= 165L && (Math.abs(canvasAccX) >= 85f || Math.abs(canvasAccY) >= 85f)) {
+                    String dirKey = (Math.abs(canvasAccX) >= Math.abs(canvasAccY))
+                        ? (canvasAccX > 0f ? "right" : "left")
+                        : (canvasAccY > 0f ? "down" : "up");
+                    canvasAccX = 0f;
+                    canvasAccY = 0f;
+                    lastCanvasStepMs = now;
+                    dispatchDirectionKey(dirKey);
+                }
+                return;
+            }
+
+            canvasAccX = 0f;
+            canvasAccY = 0f;
+            float nextX = cursorX + dx * 1.4f;
+            float nextY = cursorY + dy * 1.4f;
+            cursorX = Math.max(4f, Math.min(screenW - 12f, nextX));
+            cursorY = Math.max(4f, Math.min(screenH - 12f, nextY));
             setCursorVisible(true);
             if (cursorView != null && cursorParams != null && wm != null) {
                 cursorParams.x = Math.round(cursorX);
@@ -173,20 +257,211 @@ public class LelaRemoteAccessibilityService extends AccessibilityService {
                 } catch (Throwable ignored) {
                 }
             }
+            updateEdgeState(nextX, nextY);
+            if (hoverFocusOn && (now - lastHoverFocusMs) >= 120L) {
+                lastHoverFocusMs = now;
+                tryHoverFocusAtCursor();
+            }
             scheduleHide();
         });
+    }
+
+    private void dispatchDirectionKey(String dirKey) {
+        LelaRemoteService svc = LelaRemoteService.getInstance();
+        if (svc != null) svc.dispatchTvKey(dirKey);
+        else sendNamedKey(dirKey);
+    }
+
+    private boolean isCanvasDpadApp() {
+        long now = System.currentTimeMillis();
+        if (now - lastCanvasCheckMs < 1000L) return cachedCanvasDpad;
+        lastCanvasCheckMs = now;
+
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return cachedCanvasDpad;
+        String pkg = (root.getPackageName() != null) ? root.getPackageName().toString() : "";
+        lastWindowPkg = pkg;
+
+        if ("de.lela.remote".equals(pkg)) {
+            root.recycle();
+            cachedCanvasDpad = false;
+            return false;
+        }
+        if ("com.netflix.ninja".equals(pkg)
+                || "com.google.android.youtube.tv".equals(pkg)
+                || "com.liskovsoft.smarttubetv".equals(pkg)
+                || "com.teamsmart.videomanager.tv".equals(pkg)) {
+            root.recycle();
+            cachedCanvasDpad = true;
+            return true;
+        }
+
+        long maxItemArea = (long) (screenW * screenH * 0.65f);
+        int[] budget = new int[] { 48 };
+        boolean hasItem = hasSmallInteractiveNode(root, maxItemArea, budget);
+        root.recycle();
+        cachedCanvasDpad = !hasItem;
+        return cachedCanvasDpad;
+    }
+
+    private boolean hasSmallInteractiveNode(AccessibilityNodeInfo node, long maxArea, int[] budget) {
+        if (node == null || budget[0] <= 0) return false;
+        budget[0]--;
+        if (node.isVisibleToUser()) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            long area = (long) Math.max(0, r.width()) * (long) Math.max(0, r.height());
+            if (area > 0 && area <= maxArea) {
+                if (node.isClickable() || node.isFocusable()
+                        || hasAction(node, AccessibilityNodeInfo.ACTION_CLICK)
+                        || hasAction(node, AccessibilityNodeInfo.ACTION_FOCUS)) {
+                    return true;
+                }
+            }
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count && budget[0] > 0; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            boolean found = hasSmallInteractiveNode(child, maxArea, budget);
+            child.recycle();
+            if (found) return true;
+        }
+        return false;
+    }
+
+    private void updateEdgeState(float nextX, float nextY) {
+        android.content.SharedPreferences sp = getSharedPreferences(LelaRemoteService.PREFS_NAME, MODE_PRIVATE);
+        int edgeMode = sp.getInt(LelaRemoteService.KEY_EDGE_MODE, 1);
+        int edgeAxes = sp.getInt(LelaRemoteService.KEY_EDGE_AXES, 0);
+        if (edgeMode == 0) {
+            stopEdge();
+            return;
+        }
+
+        // Release-Hysterese (44px) fuer bereits aktiven Rand
+        if (activeEdge != 0) {
+            boolean stillIn = false;
+            float over = 0f;
+            if (activeEdge == 2 && cursorY >= screenH - 44f) {
+                stillIn = true;
+                over = Math.max(0f, nextY - (screenH - 12f));
+            } else if (activeEdge == 1 && cursorY <= 44f) {
+                stillIn = true;
+                over = Math.max(0f, 4f - nextY);
+            } else if (edgeAxes == 0 && activeEdge == 4 && cursorX >= screenW - 44f) {
+                stillIn = true;
+                over = Math.max(0f, nextX - (screenW - 12f));
+            } else if (edgeAxes == 0 && activeEdge == 3 && cursorX <= 44f) {
+                stillIn = true;
+                over = Math.max(0f, 4f - nextX);
+            }
+            if (stillIn) {
+                edgeOvershootPx = Math.min(300f, edgeOvershootPx + over);
+                return;
+            }
+            stopEdge();
+        }
+
+        int newEdge = 0;
+        float overshoot = 0f;
+        if (cursorY >= screenH - 24f) {
+            newEdge = 2;
+            overshoot = Math.max(0f, nextY - (screenH - 12f));
+        } else if (cursorY <= 20f) {
+            newEdge = 1;
+            overshoot = Math.max(0f, 4f - nextY);
+        } else if (edgeAxes == 0 && cursorX >= screenW - 24f) {
+            newEdge = 4;
+            overshoot = Math.max(0f, nextX - (screenW - 12f));
+        } else if (edgeAxes == 0 && cursorX <= 20f) {
+            newEdge = 3;
+            overshoot = Math.max(0f, 4f - nextX);
+        }
+
+        if (newEdge != 0) {
+            activeEdge = newEdge;
+            edgeEnteredMs = System.currentTimeMillis();
+            edgeOvershootPx = Math.min(300f, overshoot);
+            edgeFiredOnce = false;
+            if (cursorView != null) cursorView.setEdgeActive(true);
+            mainHandler.removeCallbacks(edgeTickTask);
+            mainHandler.postDelayed(edgeTickTask, 80L);
+        }
+    }
+
+    private void onEdgeTick() {
+        if (!cursorVisible || activeEdge == 0 || mainHandler == null) {
+            stopEdge();
+            return;
+        }
+        int edgeMode = getSharedPreferences(LelaRemoteService.PREFS_NAME, MODE_PRIVATE)
+            .getInt(LelaRemoteService.KEY_EDGE_MODE, 1);
+        if (edgeMode == 0) {
+            stopEdge();
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        if (!edgeFiredOnce) {
+            long reqDwell = (edgeOvershootPx >= 40f) ? 260L : 520L;
+            if (now - edgeEnteredMs >= reqDwell) {
+                fireEdgeAction(activeEdge, edgeMode);
+                edgeFiredOnce = true;
+                edgeOvershootPx = 0f;
+                scheduleHide();
+                mainHandler.postDelayed(edgeTickTask, 420L);
+            } else {
+                mainHandler.postDelayed(edgeTickTask, 70L);
+            }
+        } else {
+            fireEdgeAction(activeEdge, edgeMode);
+            edgeOvershootPx *= 0.35f;
+            scheduleHide();
+            long delay = (edgeOvershootPx >= 30f) ? 260L : 420L;
+            mainHandler.postDelayed(edgeTickTask, delay);
+        }
+    }
+
+    private void fireEdgeAction(int edge, int edgeMode) {
+        if (edgeMode == 1) {
+            String k = (edge == 1) ? "up" : (edge == 2 ? "down" : (edge == 3 ? "left" : "right"));
+            LelaRemoteService svc = LelaRemoteService.getInstance();
+            if (svc != null) svc.dispatchTvKey(k);
+            else sendNamedKey(k);
+        } else if (edgeMode == 2) {
+            if (edge == 1) scrollAtCursor(0, 2);
+            else if (edge == 2) scrollAtCursor(0, -2);
+            else if (edge == 3) scrollAtCursor(2, 0);
+            else if (edge == 4) scrollAtCursor(-2, 0);
+        }
     }
 
     public void clickCursor(int btn, int act) {
         if (mainHandler == null) return;
         mainHandler.post(() -> {
             if (act == 2) return; // up only unused
+            stopEdge();
             if (btn == 1) {
-                performGlobalAction(GLOBAL_ACTION_BACK);
+                LelaRemoteService svc = LelaRemoteService.getInstance();
+                if (svc != null) svc.dispatchTvKey("back");
+                else performGlobalAction(GLOBAL_ACTION_BACK);
+                return;
+            }
+            canvasAccX = 0f;
+            canvasAccY = 0f;
+            if (isCanvasDpadApp()) {
+                LelaRemoteService svc = LelaRemoteService.getInstance();
+                if (svc != null) svc.dispatchTvKey("ok");
+                else sendNamedKey("ok");
                 return;
             }
             setCursorVisible(true);
             scheduleHide();
+            boolean focusOkOn = getSharedPreferences(LelaRemoteService.PREFS_NAME, MODE_PRIVATE)
+                .getInt(LelaRemoteService.KEY_FOCUS_OK, 1) != 0;
+            if (focusOkOn && tryFocusAndConfirmAtCursor()) return;
+            if (tryAccessibleClickAtCursor()) return;
             Path path = new Path();
             path.moveTo(cursorX, cursorY);
             GestureDescription.Builder gb = new GestureDescription.Builder();
@@ -195,21 +470,216 @@ public class LelaRemoteAccessibilityService extends AccessibilityService {
         });
     }
 
+    private void tryHoverFocusAtCursor() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return;
+        long maxArea = (long) (screenW * screenH * 0.65f);
+        AccessibilityNodeInfo best = findTargetNodeAt(root, Math.round(cursorX), Math.round(cursorY), true, maxArea);
+        root.recycle();
+        if (best == null) return;
+        if (!best.isFocused()) {
+            best.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        }
+        best.recycle();
+    }
+
+    private boolean tryFocusAndConfirmAtCursor() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        long maxArea = (long) (screenW * screenH * 0.65f);
+        AccessibilityNodeInfo best = findTargetNodeAt(root, Math.round(cursorX), Math.round(cursorY), true, maxArea);
+        root.recycle();
+        if (best == null) return false;
+        boolean focused = best.isFocused() || best.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        best.recycle();
+        if (!focused) return false;
+        mainHandler.postDelayed(() -> {
+            LelaRemoteService svc = LelaRemoteService.getInstance();
+            if (svc != null) svc.dispatchTvKey("ok");
+            else sendNamedKey("ok");
+        }, 55L);
+        return true;
+    }
+
+    private boolean tryAccessibleClickAtCursor() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        long maxArea = (long) (screenW * screenH * 0.65f);
+        AccessibilityNodeInfo best = findTargetNodeAt(root, Math.round(cursorX), Math.round(cursorY), false, maxArea);
+        root.recycle();
+        if (best == null) return false;
+        boolean ok = best.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        best.recycle();
+        return ok;
+    }
+
+    private AccessibilityNodeInfo findTargetNodeAt(
+            AccessibilityNodeInfo node, int x, int y, boolean wantFocus, long maxArea) {
+        if (node == null || !node.isVisibleToUser()) return null;
+        Rect r = new Rect();
+        node.getBoundsInScreen(r);
+        if (!r.contains(x, y)) return null;
+
+        long area = (long) Math.max(0, r.width()) * (long) Math.max(0, r.height());
+        AccessibilityNodeInfo best = null;
+        if (area > 0 && area <= maxArea) {
+            boolean match = wantFocus
+                ? (node.isFocusable() || hasAction(node, AccessibilityNodeInfo.ACTION_FOCUS))
+                : (node.isClickable() || hasAction(node, AccessibilityNodeInfo.ACTION_CLICK));
+            if (match) {
+                best = AccessibilityNodeInfo.obtain(node);
+            }
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            AccessibilityNodeInfo sub = findTargetNodeAt(child, x, y, wantFocus, maxArea);
+            child.recycle();
+            if (sub != null) {
+                if (best != null) best.recycle();
+                best = sub;
+            }
+        }
+        return best;
+    }
+
     public void scrollAtCursor(int dx, int dy) {
-        if (mainHandler == null) return;
+        if (mainHandler == null || (dx == 0 && dy == 0)) return;
         mainHandler.post(() -> {
-            updateScreenMetrics();
-            float sx = cursorVisible ? cursorX : screenW / 2f;
-            float sy = cursorVisible ? cursorY : screenH / 2f;
-            float ex = Math.max(20f, Math.min(screenW - 20f, sx + dx * 45f));
-            float ey = Math.max(20f, Math.min(screenH - 20f, sy + dy * 45f));
-            Path path = new Path();
-            path.moveTo(sx, sy);
-            path.lineTo(ex, ey);
-            GestureDescription.Builder gb = new GestureDescription.Builder();
-            gb.addStroke(new GestureDescription.StrokeDescription(path, 0, 180));
-            dispatchGesture(gb.build(), null, null);
+            pendingScrollDx += dx;
+            pendingScrollDy += dy;
+            if (!scrollFlushScheduled) {
+                scrollFlushScheduled = true;
+                mainHandler.postDelayed(flushScrollTask, 80L);
+            }
         });
+    }
+
+    private void flushScroll() {
+        int dx = pendingScrollDx;
+        int dy = pendingScrollDy;
+        pendingScrollDx = 0;
+        pendingScrollDy = 0;
+        scrollFlushScheduled = false;
+        if (dx == 0 && dy == 0) return;
+
+        updateScreenMetrics();
+        if (isCanvasDpadApp()) {
+            String dirKey = (Math.abs(dy) >= Math.abs(dx))
+                ? (dy < 0 ? "down" : "up")
+                : (dx < 0 ? "right" : "left");
+            dispatchDirectionKey(dirKey);
+            return;
+        }
+        if (tryAccessibleScroll(dx, dy)) return;
+
+        float sx = cursorVisible ? cursorX : screenW * 0.5f;
+        float sy = cursorVisible ? cursorY : screenH * 0.5f;
+        sx = Math.max(100f, Math.min(screenW - 100f, sx));
+        sy = Math.max(100f, Math.min(screenH - 100f, sy));
+
+        float ex = sx;
+        float ey = sy;
+        if (Math.abs(dy) >= Math.abs(dx)) {
+            float dist = Math.max(220f, Math.min(screenH * 0.52f, Math.abs(dy) * 140f));
+            float dir = (dy < 0) ? -1f : 1f;
+            float half = dist * 0.5f;
+            sy = Math.max(100f, Math.min(screenH - 100f, sy - dir * half));
+            ey = Math.max(100f, Math.min(screenH - 100f, sy + dir * dist));
+        } else {
+            float dist = Math.max(260f, Math.min(screenW * 0.45f, Math.abs(dx) * 160f));
+            float dir = (dx < 0) ? -1f : 1f;
+            float half = dist * 0.5f;
+            sx = Math.max(100f, Math.min(screenW - 100f, sx - dir * half));
+            ex = Math.max(100f, Math.min(screenW - 100f, sx + dir * dist));
+        }
+
+        if (Math.abs(ex - sx) < 8f && Math.abs(ey - sy) < 8f) return;
+        Path path = new Path();
+        path.moveTo(sx, sy);
+        path.lineTo(ex, ey);
+        GestureDescription.Builder gb = new GestureDescription.Builder();
+        gb.addStroke(new GestureDescription.StrokeDescription(path, 0, 170));
+        dispatchGesture(gb.build(), null, null);
+    }
+
+    private boolean tryAccessibleScroll(int dx, int dy) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+
+        int actionId;
+        if (Math.abs(dy) >= Math.abs(dx)) {
+            actionId = (dy < 0)
+                ? AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.getId()
+                : AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.getId();
+        } else {
+            actionId = (dx < 0)
+                ? AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.getId()
+                : AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.getId();
+        }
+
+        AccessibilityNodeInfo bestCursorMatch = findScrollableNode(root, actionId, true, new int[] { -1 });
+        AccessibilityNodeInfo bestAny = (bestCursorMatch == null)
+            ? findScrollableNode(root, actionId, false, new int[] { -1 })
+            : null;
+        root.recycle();
+
+        AccessibilityNodeInfo target = (bestCursorMatch != null) ? bestCursorMatch : bestAny;
+        if (target == null) return false;
+
+        boolean ok = target.performAction(actionId);
+        target.recycle();
+        return ok;
+    }
+
+    private AccessibilityNodeInfo findScrollableNode(
+            AccessibilityNodeInfo node, int actionId, boolean requireCursorHit, int[] bestAreaOut) {
+        if (node == null) return null;
+        AccessibilityNodeInfo best = null;
+        int bestDepthArea = bestAreaOut[0];
+
+        if (node.isVisibleToUser()) {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            boolean hit = !requireCursorHit || (cursorVisible && r.contains(Math.round(cursorX), Math.round(cursorY)));
+            if (hit && hasAction(node, actionId)) {
+                int area = Math.max(1, r.width() * r.height());
+                if (requireCursorHit) {
+                    // Deepest node containing cursor wins; children checked below override parent.
+                    best = AccessibilityNodeInfo.obtain(node);
+                    bestDepthArea = area;
+                } else if (area > bestDepthArea) {
+                    best = AccessibilityNodeInfo.obtain(node);
+                    bestDepthArea = area;
+                }
+            }
+        }
+
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            int[] childMetric = new int[] { requireCursorHit ? -1 : bestDepthArea };
+            AccessibilityNodeInfo sub = findScrollableNode(child, actionId, requireCursorHit, childMetric);
+            child.recycle();
+            if (sub != null) {
+                if (best != null) best.recycle();
+                best = sub;
+                bestDepthArea = childMetric[0];
+            }
+        }
+        bestAreaOut[0] = bestDepthArea;
+        return best;
+    }
+
+    private static boolean hasAction(AccessibilityNodeInfo node, int actionId) {
+        List<AccessibilityNodeInfo.AccessibilityAction> actions = node.getActionList();
+        if (actions == null) return false;
+        for (AccessibilityNodeInfo.AccessibilityAction a : actions) {
+            if (a.getId() == actionId) return true;
+        }
+        return false;
     }
 
     public void sendNamedKey(String name) {

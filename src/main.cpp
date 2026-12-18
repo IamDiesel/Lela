@@ -417,7 +417,7 @@ void loop() {
     } else if (DiagRemote_IsImuCapturing() || gui.getCurrentScreen() == SCREEN_LOLA_GAME) {
         delay(1);
     } else if (gui.getCurrentScreen() == SCREEN_LUA_GAME) {
-        delay(3);
+        delay(1);
     } else if (M5.Display.getBrightness() == 0) {
         delay(100); 
     } else {

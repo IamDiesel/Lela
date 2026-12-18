@@ -3,17 +3,33 @@
 // GameMediaDecode - Gemeinsamer PNG- & WAV-Dekoder fuer Launcher & Lua-Engine
 // ==============================================================================
 
-#include <esp_heap_caps.h>
-#include <lgfx/utility/lgfx_pngle.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#include <lgfx/utility/lgfx_pngle.h>
+static inline void* gameMediaAllocPsram(size_t sz) {
+    void* p = heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(sz);
+}
+#else
+#include "lgfx_pngle.h"
+static inline void* gameMediaAllocPsram(size_t sz) {
+    return malloc(sz);
+}
+#endif
+
 struct DecodedPng {
-    uint16_t w     = 0;
-    uint16_t h     = 0;
-    uint16_t* rgb  = nullptr; // RGB565 (LV_COLOR_16_SWAP = 0)
-    uint8_t*  alpha = nullptr;
+    uint16_t  w      = 0;
+    uint16_t  h      = 0;
+    uint16_t* rgb    = nullptr; // RGB565 (LV_COLOR_16_SWAP = 0)
+    uint8_t*  alpha  = nullptr;
+    uint16_t  cropY0 = 0;
+    uint16_t  cropY1 = 0;       // exclusive
+    uint16_t* rowX0  = nullptr; // per-row first x with alpha > 16 (w if empty), owns 2*h buffer
+    uint16_t* rowX1  = nullptr; // per-row last+1 x with alpha > 16 (0 if empty)
 };
 
 struct DecodedWav {
@@ -70,9 +86,51 @@ static inline uint32_t rd32(const uint8_t* p) {
 static inline void GameMedia_FreePng(DecodedPng& p) {
     if (p.rgb)   free(p.rgb);
     if (p.alpha) free(p.alpha);
+    if (p.rowX0) free(p.rowX0);
     p.rgb = nullptr;
     p.alpha = nullptr;
+    p.rowX0 = nullptr;
+    p.rowX1 = nullptr;
     p.w = p.h = 0;
+    p.cropY0 = p.cropY1 = 0;
+}
+
+static inline bool GameMedia_DecodeRaw565(const uint8_t* data, size_t len, DecodedPng& out,
+                                          uint16_t maxW = 512, uint16_t maxH = 512) {
+    GameMedia_FreePng(out);
+    if (!data || len < 12 || memcmp(data, "R565", 4) != 0) return false;
+    const uint16_t w      = GameMediaDetail::rd16(data + 4);
+    const uint16_t h      = GameMediaDetail::rd16(data + 6);
+    const uint16_t cropY0 = GameMediaDetail::rd16(data + 8);
+    const uint16_t cropY1 = GameMediaDetail::rd16(data + 10);
+    if (w == 0 || h == 0 || w > maxW || h > maxH) return false;
+    const size_t pxCount = (size_t)w * (size_t)h;
+    const size_t spansBytes = (size_t)h * 2u * sizeof(uint16_t);
+    const size_t expected = 12u + spansBytes + pxCount * sizeof(uint16_t) + pxCount;
+    if (len != expected) return false;
+
+    out.rgb   = (uint16_t*)gameMediaAllocPsram(pxCount * sizeof(uint16_t));
+    out.alpha = (uint8_t*)gameMediaAllocPsram(pxCount);
+    uint16_t* spans = (uint16_t*)gameMediaAllocPsram(spansBytes);
+    if (!out.rgb || !out.alpha || !spans) {
+        if (spans) free(spans);
+        GameMedia_FreePng(out);
+        return false;
+    }
+    const uint8_t* ptr = data + 12u;
+    memcpy(spans, ptr, spansBytes);
+    ptr += spansBytes;
+    memcpy(out.rgb, ptr, pxCount * sizeof(uint16_t));
+    ptr += pxCount * sizeof(uint16_t);
+    memcpy(out.alpha, ptr, pxCount);
+
+    out.w      = w;
+    out.h      = h;
+    out.cropY0 = (cropY0 <= h) ? cropY0 : 0;
+    out.cropY1 = (cropY1 <= h) ? cropY1 : h;
+    out.rowX0  = spans;
+    out.rowX1  = spans + h;
+    return true;
 }
 
 static inline bool GameMedia_DecodePng(const uint8_t* data, size_t len, DecodedPng& out,
@@ -99,8 +157,8 @@ static inline bool GameMedia_DecodePng(const uint8_t* data, size_t len, DecodedP
     const size_t pxCount = (size_t)w * h;
     out.w = (uint16_t)w;
     out.h = (uint16_t)h;
-    out.rgb   = (uint16_t*)heap_caps_malloc(pxCount * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    out.alpha = (uint8_t*) heap_caps_malloc(pxCount, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    out.rgb   = (uint16_t*)gameMediaAllocPsram(pxCount * sizeof(uint16_t));
+    out.alpha = (uint8_t*) gameMediaAllocPsram(pxCount);
     if (!out.rgb || !out.alpha) {
         GameMedia_FreePng(out);
         lgfx_pngle_destroy(png);
@@ -114,6 +172,41 @@ static inline bool GameMedia_DecodePng(const uint8_t* data, size_t len, DecodedP
     if (rc < 0) {
         GameMedia_FreePng(out);
         return false;
+    }
+
+    uint16_t* spans = (uint16_t*)gameMediaAllocPsram((size_t)h * 2 * sizeof(uint16_t));
+    if (spans) {
+        out.rowX0 = spans;
+        out.rowX1 = spans + h;
+        uint16_t cy0 = (uint16_t)h;
+        uint16_t cy1 = 0;
+        for (uint32_t y = 0; y < h; y++) {
+            const uint8_t* aRow = out.alpha + (size_t)y * w;
+            uint32_t minX = w;
+            uint32_t maxX = 0;
+            for (uint32_t x = 0; x < w; x++) {
+                if (aRow[x] > 16) {
+                    if (x < minX) minX = x;
+                    maxX = x + 1;
+                }
+            }
+            if (minX < maxX) {
+                out.rowX0[y] = (uint16_t)minX;
+                out.rowX1[y] = (uint16_t)maxX;
+                if ((uint16_t)y < cy0) cy0 = (uint16_t)y;
+                cy1 = (uint16_t)(y + 1);
+            } else {
+                out.rowX0[y] = (uint16_t)w;
+                out.rowX1[y] = 0;
+            }
+        }
+        out.cropY0 = cy0;
+        out.cropY1 = cy1;
+    } else {
+        out.cropY0 = 0;
+        out.cropY1 = (uint16_t)h;
+        out.rowX0 = nullptr;
+        out.rowX1 = nullptr;
     }
     return true;
 }
@@ -158,8 +251,7 @@ static inline bool GameMedia_DecodeWav(const uint8_t* data, size_t len, DecodedW
     const size_t frames = pcmBytes / bytesPerFrame;
     if (frames == 0 || frames > 2u * 1024u * 1024u) return false;
 
-    int16_t* mono = (int16_t*)heap_caps_malloc(frames * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!mono) mono = (int16_t*)malloc(frames * sizeof(int16_t));
+    int16_t* mono = (int16_t*)gameMediaAllocPsram(frames * sizeof(int16_t));
     if (!mono) return false;
 
     if (bps == 16 && ch == 1) {

@@ -26,3 +26,13 @@ Claude outputs/boot_jingle_vorschau.wav
 
 # Python-Zwischendateien (tools/diag, tools/tests)
 __pycache__/
+
+# Android / Gradle / NDK / CMake Build-Artefakte & Sync-Kopien
+**/.gradle/
+**/build/
+**/.cxx/
+**/.idea/
+**/local.properties
+*.iml
+LelaKartAndroid/app/src/main/assets/
+LelaKartLinux/dist/

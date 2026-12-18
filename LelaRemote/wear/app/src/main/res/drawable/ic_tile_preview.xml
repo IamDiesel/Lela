@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="192dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M96,4a92,92 0 1,0 0,184a92,92 0 1,0 0,-184z" />
+    <!-- Air-Mouse main pill -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M42,50 h108 a18,18 0 0 1 18,18 v0 a18,18 0 0 1 -18,18 h-108 a18,18 0 0 1 -18,-18 v0 a18,18 0 0 1 18,-18 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M88,58 L88,78 L93,73 L97,80 L100,78.5 L96,71.5 L103,71.5 Z" />
+    <!-- TV & PC pills -->
+    <path
+        android:fillColor="#1E293B"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2"
+        android:pathData="M42,96 h46 a12,12 0 0 1 12,12 v0 a12,12 0 0 1 -12,12 h-46 a12,12 0 0 1 -12,-12 v0 a12,12 0 0 1 12,-12 z" />
+    <path
+        android:fillColor="#1E293B"
+        android:strokeColor="#22C55E"
+        android:strokeWidth="2"
+        android:pathData="M104,96 h46 a12,12 0 0 1 12,12 v0 a12,12 0 0 1 -12,12 h-46 a12,12 0 0 1 -12,-12 v0 a12,12 0 0 1 12,-12 z" />
+    <!-- Quick media pills -->
+    <path
+        android:fillColor="#1E293B"
+        android:strokeColor="#475569"
+        android:strokeWidth="1.5"
+        android:pathData="M42,130 h24 a10,10 0 0 1 10,10 v0 a10,10 0 0 1 -10,10 h-24 a10,10 0 0 1 -10,-10 v0 a10,10 0 0 1 10,-10 z" />
+    <path
+        android:fillColor="#1E293B"
+        android:strokeColor="#475569"
+        android:strokeWidth="1.5"
+        android:pathData="M84,130 h24 a10,10 0 0 1 10,10 v0 a10,10 0 0 1 -10,10 h-24 a10,10 0 0 1 -10,-10 v0 a10,10 0 0 1 10,-10 z" />
+    <path
+        android:fillColor="#1E293B"
+        android:strokeColor="#475569"
+        android:strokeWidth="1.5"
+        android:pathData="M126,130 h24 a10,10 0 0 1 10,10 v0 a10,10 0 0 1 -10,10 h-24 a10,10 0 0 1 -10,-10 v0 a10,10 0 0 1 10,-10 z" />
+</vector>

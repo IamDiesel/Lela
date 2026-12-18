@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LelaRemote</string>
+    <string name="complication_label">LelaRemote Air-Mouse</string>
+    <string name="complication_desc">Startet LelaRemote direkt vom Zifferblatt</string>
+    <string name="tile_label">LelaRemote</string>
+    <string name="tile_desc">Direktstart für TV &amp; PC sowie Medien-Tasten</string>
 </resources>

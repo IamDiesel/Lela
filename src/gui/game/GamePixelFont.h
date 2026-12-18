@@ -39,22 +39,87 @@ static inline void fillRect32(uint16_t* buf, int bufW, int bufH, int x0, int y0,
         int rem = w;
         if (((uintptr_t)dst & 3u) && rem > 0) { *dst++ = col; rem--; }
         uint32_t* dst32 = (uint32_t*)dst;
-        while (rem >= 4) { dst32[0] = pair; dst32[1] = pair; dst32 += 2; rem -= 4; }
+        while (rem >= 8) { dst32[0] = pair; dst32[1] = pair; dst32[2] = pair; dst32[3] = pair; dst32 += 4; rem -= 8; }
         while (rem >= 2) { *dst32++ = pair; rem -= 2; }
         if (rem > 0) *((uint16_t*)dst32) = col;
     }
 }
 
+template <int STEP>
+static inline void blendRowPairs(uint32_t* dst32, int pairs, uint32_t fgC) {
+    auto mix = [fgC](uint32_t bg) -> uint32_t {
+        if constexpr (STEP == 1)      return fgC + ((bg & 0xF7DEF7DEu) >> 1) + ((bg & 0xE79CE79Cu) >> 2) + ((bg & 0xC718C718u) >> 3);
+        else if constexpr (STEP == 2) return fgC + ((bg & 0xF7DEF7DEu) >> 1) + ((bg & 0xE79CE79Cu) >> 2);
+        else if constexpr (STEP == 3) return fgC + ((bg & 0xF7DEF7DEu) >> 1) + ((bg & 0xC718C718u) >> 3);
+        else if constexpr (STEP == 4) return fgC + ((bg & 0xF7DEF7DEu) >> 1);
+        else if constexpr (STEP == 5) return fgC + ((bg & 0xE79CE79Cu) >> 2) + ((bg & 0xC718C718u) >> 3);
+        else if constexpr (STEP == 6) return fgC + ((bg & 0xE79CE79Cu) >> 2);
+        else                          return fgC + ((bg & 0xC718C718u) >> 3);
+    };
+    int i = 0;
+    for (; i + 3 < pairs; i += 4) {
+        const uint32_t b0 = dst32[i], b1 = dst32[i + 1], b2 = dst32[i + 2], b3 = dst32[i + 3];
+        dst32[i]     = mix(b0);
+        dst32[i + 1] = mix(b1);
+        dst32[i + 2] = mix(b2);
+        dst32[i + 3] = mix(b3);
+    }
+    for (; i < pairs; i++) dst32[i] = mix(dst32[i]);
+}
+
 static inline void blendRect(uint16_t* buf, int bufW, int bufH, int x0, int y0, int w, int h, uint16_t col, uint8_t alpha) {
-    if (!buf) return;
+    if (!buf || alpha <= 8) return;
     if (x0 < 0) { w += x0; x0 = 0; }
     if (y0 < 0) { h += y0; y0 = 0; }
     if (x0 + w > bufW) w = bufW - x0;
     if (y0 + h > bufH) h = bufH - y0;
     if (w <= 0 || h <= 0) return;
+
+    if (alpha >= 248) {
+        fillRect32(buf, bufW, bufH, x0, y0, w, h, col);
+        return;
+    }
+
+    // 8-stufiger Branchless-Shift-Mixer (8 Pixel je Schleife, 0 Multiplikationen im Hotspot)
+    int step = (alpha + 16) >> 5; // 1..7 (je 1/8)
+    if (step < 1) step = 1;
+    if (step > 7) step = 7;
+
+    const uint32_t fgPair = (uint32_t)col | ((uint32_t)col << 16);
+    const uint32_t fg50 = (fgPair & 0xF7DEF7DEu) >> 1;
+    const uint32_t fg25 = (fgPair & 0xE79CE79Cu) >> 2;
+    const uint32_t fg12 = (fgPair & 0xC718C718u) >> 3;
+    const uint32_t fgC  = (step == 1) ? fg12 :
+                          (step == 2) ? fg25 :
+                          (step == 3) ? (fg25 + fg12) :
+                          (step == 4) ? fg50 :
+                          (step == 5) ? (fg50 + fg12) :
+                          (step == 6) ? (fg50 + fg25) :
+                                        (fg50 + fg25 + fg12);
+
     for (int r = 0; r < h; r++) {
         uint16_t* dst = buf + (y0 + r) * bufW + x0;
-        for (int i = 0; i < w; i++) dst[i] = blend565(dst[i], col, alpha);
+        int rem = w;
+        if (((uintptr_t)dst & 3u) && rem > 0) {
+            *dst = blend565(*dst, col, alpha);
+            dst++;
+            rem--;
+        }
+        uint32_t* dst32 = (uint32_t*)dst;
+        const int pairs = rem >> 1;
+        switch (step) {
+            case 1:  blendRowPairs<1>(dst32, pairs, fgC); break;
+            case 2:  blendRowPairs<2>(dst32, pairs, fgC); break;
+            case 3:  blendRowPairs<3>(dst32, pairs, fgC); break;
+            case 4:  blendRowPairs<4>(dst32, pairs, fgC); break;
+            case 5:  blendRowPairs<5>(dst32, pairs, fgC); break;
+            case 6:  blendRowPairs<6>(dst32, pairs, fgC); break;
+            default: blendRowPairs<7>(dst32, pairs, fgC); break;
+        }
+        if (rem & 1) {
+            uint16_t* tail = (uint16_t*)(dst32 + pairs);
+            *tail = blend565(*tail, col, alpha);
+        }
     }
 }
 
@@ -132,6 +197,69 @@ static inline void drawText(uint16_t* buf, int bufW, int bufH, int bx, int by,
             }
         }
         cx += 6 * scale;
+    }
+}
+
+static inline void getGlyph3x5(uint16_t cp, uint8_t cols[3]) {
+    static const uint8_t F_DIG[10][3] = {
+        {0x1F,0x11,0x1F}, {0x12,0x1F,0x10}, {0x1D,0x15,0x17}, {0x15,0x15,0x1F}, {0x07,0x04,0x1F},
+        {0x17,0x15,0x1D}, {0x1F,0x15,0x1D}, {0x01,0x01,0x1F}, {0x1F,0x15,0x1F}, {0x17,0x15,0x1F},
+    };
+    static const uint8_t F_ALP[26][3] = {
+        {0x1E,0x05,0x1E}, {0x1F,0x15,0x0A}, {0x1F,0x11,0x11}, {0x1F,0x11,0x0E}, {0x1F,0x15,0x11},
+        {0x1F,0x05,0x01}, {0x1F,0x11,0x1D}, {0x1F,0x04,0x1F}, {0x11,0x1F,0x11}, {0x18,0x10,0x0F},
+        {0x1F,0x04,0x1B}, {0x1F,0x10,0x10}, {0x1F,0x02,0x1F}, {0x1F,0x06,0x1D}, {0x0E,0x11,0x0E},
+        {0x1F,0x05,0x07}, {0x0E,0x19,0x1E}, {0x1F,0x05,0x1A}, {0x12,0x15,0x09}, {0x01,0x1F,0x01},
+        {0x1F,0x10,0x1F}, {0x0F,0x10,0x0F}, {0x1F,0x08,0x1F}, {0x1B,0x04,0x1B}, {0x03,0x1C,0x03},
+        {0x19,0x15,0x13},
+    };
+    if (cp >= '0' && cp <= '9') { memcpy(cols, F_DIG[cp - '0'], 3); return; }
+    if (cp >= 'a' && cp <= 'z') cp = (uint16_t)(cp - 'a' + 'A');
+    if (cp >= 'A' && cp <= 'Z') { memcpy(cols, F_ALP[cp - 'A'], 3); return; }
+    switch (cp) {
+        case ' ':  cols[0]=0x00; cols[1]=0x00; cols[2]=0x00; return;
+        case '.':  cols[0]=0x00; cols[1]=0x10; cols[2]=0x00; return;
+        case ':':  cols[0]=0x00; cols[1]=0x0A; cols[2]=0x00; return;
+        case '-':  cols[0]=0x04; cols[1]=0x04; cols[2]=0x04; return;
+        case '/':  cols[0]=0x18; cols[1]=0x04; cols[2]=0x03; return;
+        case '!':  cols[0]=0x00; cols[1]=0x17; cols[2]=0x00; return;
+        case '?':  cols[0]=0x01; cols[1]=0x15; cols[2]=0x03; return;
+        case '<':  cols[0]=0x04; cols[1]=0x0A; cols[2]=0x11; return;
+        case '>':  cols[0]=0x11; cols[1]=0x0A; cols[2]=0x04; return;
+        case '%':  cols[0]=0x19; cols[1]=0x04; cols[2]=0x13; return;
+        case '\'': cols[0]=0x00; cols[1]=0x03; cols[2]=0x00; return;
+        case '(':  cols[0]=0x0E; cols[1]=0x11; cols[2]=0x00; return;
+        case ')':  cols[0]=0x00; cols[1]=0x11; cols[2]=0x0E; return;
+        case '+':  cols[0]=0x04; cols[1]=0x0E; cols[2]=0x04; return;
+        case 0xB7: cols[0]=0x00; cols[1]=0x04; cols[2]=0x00; return;
+        case 0xE4: case 0xC4: memcpy(cols, F_ALP['A' - 'A'], 3); return;
+        case 0xF6: case 0xD6: memcpy(cols, F_ALP['O' - 'A'], 3); return;
+        case 0xFC: case 0xDC: memcpy(cols, F_ALP['U' - 'A'], 3); return;
+        case 0xDF: memcpy(cols, F_ALP['S' - 'A'], 3); return;
+        default:   cols[0]=0x01; cols[1]=0x15; cols[2]=0x03; return;
+    }
+}
+
+static inline void drawTextMicro(uint16_t* buf, int bufW, int bufH, int bx, int by,
+                                 const char* s, uint16_t col) {
+    if (!buf || !s) return;
+    int cx = bx;
+    while (*s) {
+        const uint16_t cp = nextUtf8(s);
+        uint8_t glyph[3];
+        getGlyph3x5(cp, glyph);
+        for (int i = 0; i < 3; i++) {
+            const int px = cx + i;
+            if ((unsigned)px >= (unsigned)bufW) continue;
+            const uint8_t bits = glyph[i];
+            for (int r = 0; r < 5; r++) {
+                if (bits & (1u << r)) {
+                    const int py = by + r;
+                    if ((unsigned)py < (unsigned)bufH) buf[py * bufW + px] = col;
+                }
+            }
+        }
+        cx += 4;
     }
 }
 
