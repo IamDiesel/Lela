@@ -116,3 +116,37 @@ Nicht mehr genutzt: `sprites/prop_plant.*`, `sprites/prop_floorlamp.*`, `sprites
 
 Offen: Das Fensterbild (`add_quad_sprite`) lässt sich nur auf dem Tab5 prüfen, im Host-Build wird es weiß
 gezeichnet.
+
+## Dritte Runde (18.12.2026, Rückmeldung vom Tab5)
+
+- **Gleitschirm bei allen drei Sprüngen:** Die Sprünge bleiben Rampensprünge (`seg.ballistic`),
+  aber ~0,4 s nach dem Verlassen der Kante (`G.BAL_GLIDE_DELAY`) öffnet der Gleitschirm.
+  Die Flugbahn hat dafür zwei Phasen: Wurfparabel bis `deploy` (6 Welteinheiten), danach eine
+  flachere Gleitphase (`glide = 0,35`, Krümmung relativ zur Wurfphase). Beide Phasen gehen mit
+  gleicher Höhe und Steigung ineinander über; die Landehöhe bleibt exakt.
+  Physik: `G.balGlide` hält den Schirm offen, die Höhe kommt weiter aus der Bahn (kein Auftrieb),
+  Hoch/Runter ist abgeschaltet (Knopf zeigt BREMSE), Tricks gehen. Landung schließt den Schirm.
+- **Wegweiser auf den Flugstrecken:**
+  - Luftballon-Spur links und rechts der Bahn (jedes vierte Segment, rot/blau/gelb, wippend).
+  - Ballon-Ringe mit Turbo (`seg.airRing`): Sprung 1 bei 36 % und 70 %, Sprung 2 bei 28 %,
+    Sprung 3 bei 50 %. Durchflug in der Spur gibt Turbo, einmal je Runde; der Ring verschwindet
+    bis zur nächsten Runde.
+  - Item-Ring auf Sprung 2 (62 %): drei Item-Boxen schräg zur Ideallinie (links → Mitte → rechts
+    über je zwei Segmente), neues Segmentfeld `seg.boxSlots`.
+  - Gezeichnet über den Track-Hook `drawDecorWorld` (nur vor der Kamera, < 150 Einheiten).
+- **Mini-Kicker (Kratzbrett) sprang zu spät:** Die Welle steigt in den 3 Einheiten vor dem Kamm an,
+  ausgelöst wurde erst am Kamm und nur in der Mitte (±0,38). Jetzt ein Segment früher und über die
+  ganze Breite (`seg.rampHalf = 1,05`); die Welle selbst hängt am neuen Feld `seg.rampWave`.
+- **Durchsichtige Auffahrten:** Ursache war die Belagwahl je Segment: Die geneigte Spanne zwischen
+  Tisch und Bücher-Kicker (und zwischen Teppich und Bügelbrett) zählte zur Hälfte als flache, nur
+  abgeklebte Möbelfläche – dort fehlte die Rampe ganz. Jetzt gehört eine geneigte Spanne zur
+  Rampe (`RAMP_SURF`). Zusätzlich: Kicker-Seiten in kräftigen Buchfarben mit Stirnseite an der
+  Kante; Seiten und Unterseiten von Brett, Bügelbrett, Kissen-Rutsche und Plattenhüllen sind so
+  weit sichtbar wie die Fahrbahn (vorher verschwanden sie ab 140 Einheiten).
+- Neue Grafiken: `prop_z5_balloon_r/b/y`, `prop_z5_ring_turbo`, `prop_z5_ring_item`
+  (`tools/build_track5_living_assets.py`).
+- Gemeinsame Dateien direkt geändert (nicht über das Integrationsskript): `core/physics.lua`,
+  `core/state.lua`, `render/renderer3d.lua`, `render/ui.lua`.
+- Geprüft: Host-Trace aller drei Sprünge (Schirm öffnet 0,4 s nach der Kante, Landung schließt ihn),
+  Kratzbrett-Trace (Absprung vor dem Kamm), alle 8 Strecken ohne Fehler, eine volle Runde Strecke 5;
+  am Tab5 Foto mit offenem Schirm und Ballon-Spur über der TV-Bank.

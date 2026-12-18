@@ -43,6 +43,12 @@ static constexpr int   MAX_BIN_NODES = 98304;
 static constexpr int   MAX_WORKERS   = 4;
 #endif
 static constexpr int   GRID_N        = 8;
+// Ab dieser Zahl sichtbarer Quads projiziert Phase 1 auf beiden Kernen. Die Reihenfolge der
+// Dreiecke haengt dann vom Wettlauf der Kerne ab; Host-Tests setzen den Wert hoch, um
+// bitgenau vergleichbare Bilder zu erhalten.
+#ifndef R3D_P1_MIN_PARALLEL_QUADS
+#define R3D_P1_MIN_PARALLEL_QUADS 80
+#endif
 static constexpr int   GRID_CELLS    = GRID_N * GRID_N;
 static constexpr int   MAX_GLOBAL    = 320;
 static constexpr int   MAX_GRID_REFS = 14000;
@@ -118,7 +124,8 @@ static int       s_globalCnt = 0;
 
 // Band-Binning & Front-to-Back Sortierpuffer (PSRAM)
 static uint16_t* s_sortOrder = nullptr;
-static int32_t   s_bandHead[MAX_BANDS];
+static int32_t   s_bandHeadSet0[MAX_BANDS];
+static int32_t*  s_bandHead  = s_bandHeadSet0;   // zeigt auf den Aufnahme-Puffersatz (siehe FrameSet)
 static int16_t*  s_binTri    = nullptr;
 static int32_t*  s_binNext   = nullptr;
 static int       s_binCnt    = 0;
@@ -200,7 +207,8 @@ static int               s_uniPrevRw               = 0;
 static int               s_uniPrevOutW             = 0;
 static int               s_uniPrevExpand           = -1;
 
-static PreparedSprite3D  s_prepProps[MAX_VIS_PROPS];
+static PreparedSprite3D  s_prepPropsSet0[MAX_VIS_PROPS];
+static PreparedSprite3D* s_prepProps               = s_prepPropsSet0;
 static int               s_prepPropCnt             = 0;
 static OverlayCmd*       s_ovCmds                  = nullptr;
 static int               s_ovCnt                   = 0;
@@ -208,7 +216,8 @@ static PreparedSprite3D* s_ovSpr3D                 = nullptr;
 static int               s_ovSpr3DCnt              = 0;
 static char*             s_ovText                  = nullptr;
 static int               s_ovTextUsed              = 0;
-static int16_t           s_ovBinHead[MAX_BANDS]    = {};
+static int16_t           s_ovBinHeadSet0[MAX_BANDS] = {};
+static int16_t*          s_ovBinHead               = s_ovBinHeadSet0;
 static int16_t*          s_ovBinCmd                = nullptr;
 static int16_t*          s_ovBinNext               = nullptr;
 static int               s_ovBinUsed               = 0;
@@ -224,6 +233,73 @@ static float             s_trackLen                = 1.0f;
 static bool              s_unifiedActive           = false;
 static bool              s_unifiedLastFrame        = false;
 static uint32_t          s_uniPhase1StartUs        = 0;
+
+// ------------------------------------------------------------------------------
+// Pipelining: zwei Puffersaetze je Bild
+// ------------------------------------------------------------------------------
+// Alles, was ein Bild zwischen Projektion (Phase 1) und Rasterung (Phase 3) traegt,
+// liegt in einem FrameSet. Aufgenommen wird immer in den Satz, auf den die globalen
+// Zeiger (s_tris, s_bandHead, s_ovCmds, ...) gerade zeigen. Beim Abschicken eines Bildes
+// haelt ExecFrame eine Momentaufnahme (Zeiger + Skalare) fest; nur sie liest die Rasterung.
+// Im Pipeline-Betrieb rastert Kern 0 Bild N aus Satz A, waehrend Kern 1 schon Bild N+1
+// in Satz B aufnimmt (Lua, Projektion, Sprites, HUD).
+struct FrameSet {
+    Tri2D*            tris      = nullptr;
+    uint16_t*         sortOrder = nullptr;
+    int16_t*          binTri    = nullptr;
+    int32_t*          binNext   = nullptr;
+    int32_t*          bandHead  = nullptr;
+    OverlayCmd*       ovCmds    = nullptr;
+    PreparedSprite3D* ovSpr3D   = nullptr;
+    char*             ovText    = nullptr;
+    int16_t*          ovBinHead = nullptr;
+    int16_t*          ovBinCmd  = nullptr;
+    int16_t*          ovBinNext = nullptr;
+    PreparedSprite3D* prepProps = nullptr;
+};
+
+struct ExecFrame {
+    // Puffer des abgeschickten Bildes
+    Tri2D*                  tris      = nullptr;
+    const int16_t*          binTri    = nullptr;
+    const int32_t*          binNext   = nullptr;
+    const int32_t*          bandHead  = nullptr;
+    const OverlayCmd*       ovCmds    = nullptr;
+    const PreparedSprite3D* ovSpr3D   = nullptr;
+    const char*             ovText    = nullptr;
+    const int16_t*          ovBinHead = nullptr;
+    const int16_t*          ovBinCmd  = nullptr;
+    const int16_t*          ovBinNext = nullptr;
+    const PreparedSprite3D* prepProps = nullptr;
+    int      prepPropCnt  = 0;
+    int      ovCnt        = 0;
+    bool     ovBinsActive = false;
+    int16_t  ovMinY = 0, ovMaxY = 0;
+    // Geometrie des Bildes
+    int      rw = 0, rh = 0, bandH = 1, bands = 0;
+    int      outW = 0, outH = 0;
+    uint16_t* fb = nullptr;
+    int      expandMode = 0;
+    uint16_t bgCol = 0;
+    // Himmel
+    bool               usePano = false;
+    const DecodedPng*  pano = nullptr;
+    uint16_t           skyTopCol = 0, skyGroundCol = 0;
+    int                panoTopY = 0, panoBotY = 0, panoH = 64;
+    int32_t            uStart16 = 0, uDu16 = 0;
+};
+
+static FrameSet  s_sets[2];
+static int       s_recSet       = 0;      // Satz, in den gerade aufgenommen wird
+static bool      s_set1Ready    = false;  // zweiter Satz angelegt (erst bei eingeschaltetem Pipelining)
+static ExecFrame s_exec;                  // das Bild, das gerade gerastert wird bzw. zuletzt wurde
+static bool      s_pipeEnabled  = false;  // Pipelining gewuenscht (Lua: r3d.set_pipeline)
+static bool      s_pipeInFlight = false;  // Kern 0 rastert gerade ein abgeschicktes Bild
+static bool      s_pipeSyncDone = false;  // Bild wurde ohne Worker sofort fertig gerastert
+static bool      s_pipeUnclaimed = false; // fertig gerastert (auch durch implizites Warten), aber noch nicht abgeholt
+static bool      s_pipeUnclaimedDma = false;
+
+static void waitPipelineIdle();
 
 #ifdef ESP_PLATFORM
 static async_memcpy_handle_t s_dmaHdl[MAX_WORKERS] = {};
@@ -634,21 +710,80 @@ static inline uint16_t fastShadeTex565(uint16_t c, uint8_t lvl) {
     return (uint16_t)(h1 + h2 + h3);        // 87.5%
 }
 
+//! Legt die Bildpuffer eines Satzes an (PSRAM). Satz 0 nutzt fuer die kleinen
+//! Kopflisten die statischen Felder im internen RAM, Satz 1 alles im PSRAM.
+static bool allocFrameSet(int idx) {
+    FrameSet& fs = s_sets[idx];
+    if (!fs.tris)      fs.tris      = (Tri2D*)r3dAllocPsram((size_t)MAX_TRIS * sizeof(Tri2D));
+    if (!fs.sortOrder) fs.sortOrder = (uint16_t*)r3dAllocPsram((size_t)MAX_TRIS * sizeof(uint16_t));
+    if (!fs.binTri)    fs.binTri    = (int16_t*)r3dAllocPsram((size_t)MAX_BIN_NODES * sizeof(int16_t));
+    if (!fs.binNext)   fs.binNext   = (int32_t*)r3dAllocPsram((size_t)MAX_BIN_NODES * sizeof(int32_t));
+    if (!fs.ovCmds)    fs.ovCmds    = (OverlayCmd*)r3dAllocPsram((size_t)MAX_OV_CMDS * sizeof(OverlayCmd));
+    if (!fs.ovSpr3D)   fs.ovSpr3D   = (PreparedSprite3D*)r3dAllocPsram((size_t)MAX_OV_SPR3D * sizeof(PreparedSprite3D));
+    if (!fs.ovText)    fs.ovText    = (char*)r3dAllocPsram((size_t)OV_TEXT_CAP);
+    if (!fs.ovBinCmd)  fs.ovBinCmd  = (int16_t*)r3dAllocPsram((size_t)MAX_OV_BIN_NODES * sizeof(int16_t));
+    if (!fs.ovBinNext) fs.ovBinNext = (int16_t*)r3dAllocPsram((size_t)MAX_OV_BIN_NODES * sizeof(int16_t));
+    if (idx == 0) {
+        fs.bandHead  = s_bandHeadSet0;
+        fs.ovBinHead = s_ovBinHeadSet0;
+        fs.prepProps = s_prepPropsSet0;
+    } else {
+        if (!fs.bandHead)  fs.bandHead  = (int32_t*)r3dAllocPsram((size_t)MAX_BANDS * sizeof(int32_t));
+        if (!fs.ovBinHead) fs.ovBinHead = (int16_t*)r3dAllocPsram((size_t)MAX_BANDS * sizeof(int16_t));
+        if (!fs.prepProps) fs.prepProps = (PreparedSprite3D*)r3dAllocPsram((size_t)MAX_VIS_PROPS * sizeof(PreparedSprite3D));
+    }
+    return fs.tris && fs.sortOrder && fs.binTri && fs.binNext && fs.ovCmds && fs.ovSpr3D && fs.ovText &&
+           fs.ovBinCmd && fs.ovBinNext && fs.bandHead && fs.ovBinHead && fs.prepProps;
+}
+
+static void freeFrameSet(int idx) {
+    FrameSet& fs = s_sets[idx];
+    if (fs.tris)      r3dFree(fs.tris);
+    if (fs.sortOrder) r3dFree(fs.sortOrder);
+    if (fs.binTri)    r3dFree(fs.binTri);
+    if (fs.binNext)   r3dFree(fs.binNext);
+    if (fs.ovCmds)    r3dFree(fs.ovCmds);
+    if (fs.ovSpr3D)   r3dFree(fs.ovSpr3D);
+    if (fs.ovText)    r3dFree(fs.ovText);
+    if (fs.ovBinCmd)  r3dFree(fs.ovBinCmd);
+    if (fs.ovBinNext) r3dFree(fs.ovBinNext);
+    if (idx != 0) {
+        if (fs.bandHead)  r3dFree(fs.bandHead);
+        if (fs.ovBinHead) r3dFree(fs.ovBinHead);
+        if (fs.prepProps) r3dFree(fs.prepProps);
+    }
+    fs = FrameSet();
+    if (idx == 1) s_set1Ready = false;
+}
+
+//! Richtet die globalen Aufnahme-Zeiger auf Satz `idx` aus.
+static void selectRecordingSet(int idx) {
+    const FrameSet& fs = s_sets[idx];
+    s_recSet     = idx;
+    s_tris       = fs.tris;
+    s_sortOrder  = fs.sortOrder;
+    s_binTri     = fs.binTri;
+    s_binNext    = fs.binNext;
+    s_bandHead   = fs.bandHead ? fs.bandHead : s_bandHeadSet0;
+    s_ovCmds     = fs.ovCmds;
+    s_ovSpr3D    = fs.ovSpr3D;
+    s_ovText     = fs.ovText;
+    s_ovBinHead  = fs.ovBinHead ? fs.ovBinHead : s_ovBinHeadSet0;
+    s_ovBinCmd   = fs.ovBinCmd;
+    s_ovBinNext  = fs.ovBinNext;
+    s_prepProps  = fs.prepProps ? fs.prepProps : s_prepPropsSet0;
+}
+
 static void ensureQuads() {
     if (!s_quads)     s_quads     = (Quad3D*)r3dAllocPsram((size_t)MAX_QUADS * sizeof(Quad3D));
-    if (!s_tris)      s_tris      = (Tri2D*)r3dAllocPsram((size_t)MAX_TRIS * sizeof(Tri2D));
-    if (!s_sortOrder) s_sortOrder = (uint16_t*)r3dAllocPsram((size_t)MAX_TRIS * sizeof(uint16_t));
-    if (!s_binTri)    s_binTri    = (int16_t*)r3dAllocPsram((size_t)MAX_BIN_NODES * sizeof(int16_t));
-    if (!s_binNext)   s_binNext   = (int32_t*)r3dAllocPsram((size_t)MAX_BIN_NODES * sizeof(int32_t));
+    if (!s_sets[0].tris) {
+        allocFrameSet(0);
+        selectRecordingSet(0);
+    }
     if (!s_gridRefs)  s_gridRefs  = (uint16_t*)r3dAllocPsram((size_t)MAX_GRID_REFS * sizeof(uint16_t));
     if (!s_globalIdx) s_globalIdx = (uint16_t*)r3dAllocPsram((size_t)MAX_GLOBAL * sizeof(uint16_t));
     if (!s_visQuads)  s_visQuads  = (uint16_t*)r3dAllocPsram((size_t)MAX_QUADS * sizeof(uint16_t));
     if (!s_props)     s_props     = (StaticProp*)r3dAllocPsram((size_t)MAX_PROPS * sizeof(StaticProp));
-    if (!s_ovCmds)    s_ovCmds    = (OverlayCmd*)r3dAllocPsram((size_t)MAX_OV_CMDS * sizeof(OverlayCmd));
-    if (!s_ovSpr3D)   s_ovSpr3D   = (PreparedSprite3D*)r3dAllocPsram((size_t)MAX_OV_SPR3D * sizeof(PreparedSprite3D));
-    if (!s_ovText)    s_ovText    = (char*)r3dAllocPsram((size_t)OV_TEXT_CAP);
-    if (!s_ovBinCmd)  s_ovBinCmd  = (int16_t*)r3dAllocPsram((size_t)MAX_OV_BIN_NODES * sizeof(int16_t));
-    if (!s_ovBinNext) s_ovBinNext = (int16_t*)r3dAllocPsram((size_t)MAX_OV_BIN_NODES * sizeof(int16_t));
     ensurePieVerified();
 }
 
@@ -802,6 +937,8 @@ static bool ensureUnifiedBuffers(int rw, int rh, int outW, int outH, int expandM
         }
     }
 
+    // Bandpuffer werden neu angelegt: ein laufendes Pipeline-Bild muss vorher fertig sein
+    waitPipelineIdle();
     s_prevRw = 0; s_prevBandH = 0; s_prevNeedC = -1;
 
     int tryH[2] = { 4, 2 };
@@ -1761,7 +1898,7 @@ IRAM_ATTR static inline void drawSprite2DToBand(
 IRAM_ATTR static inline void drawTextToBand(
     const OverlayCmd& cmd, uint16_t* outBand, int outW, int outY0, int outBh)
 {
-    const char* s = (s_ovText && cmd.extra < (uint32_t)OV_TEXT_CAP) ? (s_ovText + cmd.extra) : nullptr;
+    const char* s = (s_exec.ovText && cmd.extra < (uint32_t)OV_TEXT_CAP) ? (s_exec.ovText + cmd.extra) : nullptr;
     if (!s) return;
     int cx = cmd.x;
     const int by = cmd.y;
@@ -1827,14 +1964,18 @@ IRAM_ATTR static inline void drawLineToBand(
 }
 
 IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
-    const int rw = s_rw, rh = s_rh, bandH = s_bandH;
-    const int outW = s_jobW, outH = s_jobH;
+    // Liest ausschliesslich die Momentaufnahme des abgeschickten Bildes (s_exec): im
+    // Pipeline-Betrieb nimmt Kern 1 parallel schon das naechste Bild in den anderen Satz auf.
+    const ExecFrame& X = s_exec;
+    const int rw = X.rw, rh = X.rh, bandH = X.bandH;
+    const int outW = X.outW, outH = X.outH;
+    const int expandMode = X.expandMode;
     const int by0 = bandIdx * bandH;
     const int bh  = (by0 + bandH <= rh) ? bandH : (rh - by0);
     if (bh <= 0) return;
     const int by1 = by0 + bh - 1;
-    const int outY0 = (s_jobExpandMode == 1) ? (by0 << 1) : by0;
-    int outBh = (s_jobExpandMode == 1) ? (bh << 1) : bh;
+    const int outY0 = (expandMode == 1) ? (by0 << 1) : by0;
+    int outBh = (expandMode == 1) ? (bh << 1) : bh;
     if (outY0 + outBh > outH) outBh = outH - outY0;
     if (outBh <= 0) return;
     const int outY1 = outY0 + outBh;
@@ -1847,12 +1988,12 @@ IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
 #endif
 
     uint16_t* outBand = s_outBand[workerId][ping];
-    uint16_t* bandC   = (s_jobExpandMode == 0) ? outBand : s_bandC[workerId];
+    uint16_t* bandC   = (expandMode == 0) ? outBand : s_bandC[workerId];
     uint16_t* bandZ   = s_bandZ[workerId];
     uint16_t* rowMinZ = s_rowMinZ[workerId];
     uint16_t* rowMaxZ = s_rowMaxZ[workerId];
     const int nBlk = (rw + 31) >> 5;
-    const bool cbStagger = (s_jobExpandMode == 2);
+    const bool cbStagger = (expandMode == 2);
 
     const uint32_t tR0 = (workerId == 0) ? micros() : 0;
     p4_zero128(bandZ, (size_t)rw * (size_t)bh * sizeof(uint16_t));
@@ -1860,20 +2001,20 @@ IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
     memset(rowMaxZ, 0, (size_t)bh * (size_t)nBlk * sizeof(uint16_t));
 
     // Step B: 3D-Dreiecke in L2-SRAM rasterisieren
-    int32_t node = s_bandHead[bandIdx];
+    int32_t node = X.bandHead[bandIdx];
     while (node >= 0) {
-        rasterTriBand(s_tris[s_binTri[node]], bandC, bandZ, rowMinZ, rowMaxZ, nBlk, rw, by0, by1, cbStagger);
-        node = s_binNext[node];
+        rasterTriBand(X.tris[X.binTri[node]], bandC, bandZ, rowMinZ, rowMaxZ, nBlk, rw, by0, by1, cbStagger);
+        node = X.binNext[node];
     }
 
     // Step C: Deferred Sky Pass in L2-SRAM
-    const bool usePano = (s_skyUsePano && s_skyPano && s_skyPano->rgb && s_skyPano->w > 0 && s_skyPano->h > 0);
-    const uint16_t* pRgb = usePano ? s_skyPano->rgb : nullptr;
-    const int pw = usePano ? (int)s_skyPano->w : 0;
-    const int ph = usePano ? (int)s_skyPano->h : 0;
+    const bool usePano = (X.usePano && X.pano && X.pano->rgb && X.pano->w > 0 && X.pano->h > 0);
+    const uint16_t* pRgb = usePano ? X.pano->rgb : nullptr;
+    const int pw = usePano ? (int)X.pano->w : 0;
+    const int ph = usePano ? (int)X.pano->h : 0;
     const bool pow2W = usePano && ((pw & (pw - 1)) == 0);
     const int pwMask = pw - 1;
-    const int32_t du16 = s_skyUDu16;
+    const int32_t du16 = X.uDu16;
 
     for (int ly = 0; ly < bh; ly++) {
         const int y = by0 + ly;
@@ -1883,17 +2024,17 @@ IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
         const uint16_t* hiMax = rowMaxZ + ly * nBlk;
 
         const uint16_t* srcRow = nullptr;
-        uint16_t solidCol = s_jobBgCol;
+        uint16_t solidCol = X.bgCol;
         if (usePano) {
-            if (y < s_skyPanoTopY) solidCol = s_skyTopCol;
-            else if (y >= s_skyPanoBotY) solidCol = s_skyGroundCol;
+            if (y < X.panoTopY) solidCol = X.skyTopCol;
+            else if (y >= X.panoBotY) solidCol = X.skyGroundCol;
             else {
-                int sy = ((y - s_skyPanoTopY) * ph) / s_skyPanoH;
+                int sy = ((y - X.panoTopY) * ph) / X.panoH;
                 if (sy < 0) sy = 0; else if (sy >= ph) sy = ph - 1;
                 srcRow = pRgb + sy * pw;
             }
         }
-        const int32_t uRowStart = s_skyUStart16 + ((cbStagger && (y & 1)) ? (du16 >> 1) : 0);
+        const int32_t uRowStart = X.uStart16 + ((cbStagger && (y & 1)) ? (du16 >> 1) : 0);
 
         for (int blk = 0; blk < nBlk; blk++) {
             if (hiMin[blk] > 0) continue;
@@ -1951,7 +2092,7 @@ IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
     }
 
     // Step D: Hybrid / CB Expansion komplett innerhalb L2-SRAM -> outBand
-    if (s_jobExpandMode == 1) {
+    if (expandMode == 1) {
         const size_t outRowBytes = (size_t)outW * sizeof(uint16_t);
         for (int ly = 0; ly < bh; ly++) {
             const uint16_t* src = bandC + ly * rw;
@@ -1961,7 +2102,7 @@ IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
                 p4_copy128(dstRow0 + outW, dstRow0, outRowBytes);
             }
         }
-    } else if (s_jobExpandMode == 2) {
+    } else if (expandMode == 2) {
         for (int ly = 0; ly < bh; ly++) {
             const int y = by0 + ly;
             const uint16_t* src = bandC + ly * rw;
@@ -1984,10 +2125,10 @@ IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
     const uint32_t tR1 = (workerId == 0) ? micros() : 0;
 
     // Step E: Statische Props direkt in outBand mit 1:1 SRAM bandZ zeichnen
-    for (int pi = 0; pi < s_prepPropCnt; pi++) {
-        const PreparedSprite3D& sp = s_prepProps[pi];
+    for (int pi = 0; pi < X.prepPropCnt; pi++) {
+        const PreparedSprite3D& sp = X.prepProps[pi];
         if (sp.y1 <= outY0 || sp.y0 >= outY1) continue;
-        drawPreparedSprite3DToBand(sp, outBand, bandZ, rw, outW, outY0, outY1, s_jobExpandMode);
+        drawPreparedSprite3DToBand(sp, outBand, bandZ, rw, outW, outY0, outY1, expandMode);
     }
 
     // Step F: Geordnete Display-List (Karts, Schatten, Items, HUD, Touch-Buttons) komplett in SRAM
@@ -2022,22 +2163,22 @@ IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
                 drawSprite2DToBand(cmd, outBand, outW, outY0, outY1);
                 break;
             case OvKind::Sprite3D:
-                if (s_ovSpr3D && cmd.extra < (uint32_t)MAX_OV_SPR3D) {
-                    drawPreparedSprite3DToBand(s_ovSpr3D[cmd.extra], outBand, bandZ, rw, outW, outY0, outY1, s_jobExpandMode);
+                if (X.ovSpr3D && cmd.extra < (uint32_t)MAX_OV_SPR3D) {
+                    drawPreparedSprite3DToBand(X.ovSpr3D[cmd.extra], outBand, bandZ, rw, outW, outY0, outY1, expandMode);
                 }
                 break;
         }
     };
-    if (s_ovBinsActive) {
-        int16_t node = s_ovBinHead[bandIdx];
+    if (X.ovBinsActive) {
+        int16_t node = X.ovBinHead[bandIdx];
         while (node >= 0) {
-            const OverlayCmd& cmd = s_ovCmds[s_ovBinCmd[node]];
+            const OverlayCmd& cmd = X.ovCmds[X.ovBinCmd[node]];
             if (cmd.y1 > outY0 && cmd.y0 < outY1) execOv(cmd);
-            node = s_ovBinNext[node];
+            node = X.ovBinNext[node];
         }
-    } else if (outY1 > s_ovMinY && outY0 < s_ovMaxY) {
-        for (int ci = 0; ci < s_ovCnt; ci++) {
-            const OverlayCmd& cmd = s_ovCmds[ci];
+    } else if (outY1 > X.ovMinY && outY0 < X.ovMaxY) {
+        for (int ci = 0; ci < X.ovCnt; ci++) {
+            const OverlayCmd& cmd = X.ovCmds[ci];
             if (cmd.y1 <= outY0 || cmd.y0 >= outY1) continue;
             execOv(cmd);
         }
@@ -2045,7 +2186,7 @@ IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
     const uint32_t tR2 = (workerId == 0) ? micros() : 0;
 
     // Step G: Ping-Pong AXI-GDMA Transfer in den PSRAM-Framebuffer
-    uint16_t* dstFb = s_jobFb + (size_t)outY0 * (size_t)outW;
+    uint16_t* dstFb = X.fb + (size_t)outY0 * (size_t)outW;
     const size_t bandBytes = (size_t)outBh * (size_t)outW * sizeof(uint16_t);
 #ifdef ESP_PLATFORM
     if (s_dmaHdl[workerId] && s_outBandInternal &&
@@ -2114,9 +2255,10 @@ static void r3dWorkerTask(void*) {
             processVisQuadsWorker(1);
         } else if (s_jobPhase == 3) {
             int ping = 0;
+            const int nb = s_exec.bands; // Bandzahl des abgeschickten Bildes, nicht der Aufnahme
             while (true) {
                 const int b = s_nextBand.fetch_add(1, std::memory_order_acq_rel);
-                if (b >= s_jobBands) break;
+                if (b >= nb) break;
                 processBandUnified(b, 1, ping);
             }
             drainWorkerDma(1);
@@ -2158,9 +2300,10 @@ static void hostWorkerLoop(int workerId) {
             processVisQuadsWorker(workerId);
         } else if (s_jobPhase == 3) {
             int ping = 0;
+            const int nb = s_exec.bands; // Bandzahl des abgeschickten Bildes, nicht der Aufnahme
             while (true) {
                 const int b = s_nextBand.fetch_add(1, std::memory_order_acq_rel);
-                if (b >= s_jobBands) break;
+                if (b >= nb) break;
                 processBandUnified(b, workerId, ping);
             }
             drainWorkerDma(workerId);
@@ -2194,6 +2337,7 @@ static void ensureWorker() {
 #endif
 
 void clear() {
+    waitPipelineIdle(); // laufendes Pipeline-Bild darf nicht auf geaenderte Daten treffen
     ensureQuads();
     ensureTexAtlas();
     s_quadCnt    = 0;
@@ -2219,6 +2363,7 @@ void clear() {
 }
 
 void setSkyPanorama(const DecodedPng* png, uint16_t skyTopCol, uint16_t groundCol, float horizonBias) {
+    waitPipelineIdle(); // laufendes Pipeline-Bild darf nicht auf geaenderte Daten treffen
     s_skyPano        = (png && png->rgb && png->w > 0 && png->h > 0) ? png : nullptr;
     s_skyTopCol      = skyTopCol;
     s_skyGroundCol   = groundCol;
@@ -2226,6 +2371,7 @@ void setSkyPanorama(const DecodedPng* png, uint16_t skyTopCol, uint16_t groundCo
 }
 
 void setResolutionMode(int mode) {
+    if (mode != s_resMode) waitPipelineIdle(); // Moduswechsel: laufendes Bild erst fertigstellen
     if (mode < 1) mode = 1;
     if (mode > 9) mode = 9;
     s_resMode = mode;
@@ -2240,6 +2386,7 @@ void setFog(float startDist, float slope, int minMul) {
 }
 
 void release() {
+    waitPipelineIdle(); // laufendes Pipeline-Bild darf nicht auf geaenderte Daten treffen
 #ifdef ESP_PLATFORM
     if (s_workerTask) {
         s_workerStop = true;
@@ -2276,18 +2423,14 @@ void release() {
     freeOutBands();
     if (s_quads)     { r3dFree(s_quads);     s_quads = nullptr; }
     if (s_props)     { r3dFree(s_props);     s_props = nullptr; }
-    if (s_tris)      { r3dFree(s_tris);      s_tris = nullptr; }
-    if (s_sortOrder) { r3dFree(s_sortOrder); s_sortOrder = nullptr; }
-    if (s_binTri)    { r3dFree(s_binTri);    s_binTri = nullptr; }
-    if (s_binNext)   { r3dFree(s_binNext);   s_binNext = nullptr; }
+    freeFrameSet(0);
+    freeFrameSet(1);
+    selectRecordingSet(0);
+    s_pipeEnabled = false; // jedes Spiel schaltet Pipelining bei Bedarf selbst wieder ein
+    s_pipeUnclaimed = false;
     if (s_gridRefs)  { r3dFree(s_gridRefs);  s_gridRefs = nullptr; }
     if (s_globalIdx) { r3dFree(s_globalIdx); s_globalIdx = nullptr; }
     if (s_visQuads)  { r3dFree(s_visQuads);  s_visQuads = nullptr; }
-    if (s_ovCmds)    { r3dFree(s_ovCmds);    s_ovCmds = nullptr; }
-    if (s_ovSpr3D)   { r3dFree(s_ovSpr3D);   s_ovSpr3D = nullptr; }
-    if (s_ovText)    { r3dFree(s_ovText);    s_ovText = nullptr; }
-    if (s_ovBinCmd)  { r3dFree(s_ovBinCmd);  s_ovBinCmd = nullptr; }
-    if (s_ovBinNext) { r3dFree(s_ovBinNext); s_ovBinNext = nullptr; }
     clearTrackSpline();
     if (s_trackSegs) { r3dFree(s_trackSegs); s_trackSegs = nullptr; }
     s_ovCnt = s_ovSpr3DCnt = s_ovTextUsed = s_prepPropCnt = 0;
@@ -2396,6 +2539,7 @@ static void buildPalettedTex(int slot, TexBuildWork* w) {
 }
 
 void genTex(int slot, const char* preset, uint16_t colA, uint16_t colB) {
+    waitPipelineIdle(); // laufendes Pipeline-Bild darf nicht auf geaenderte Daten treffen
     if (slot < 1 || slot > MAX_TEX) return;
     ensureTexAtlas();
     if (!s_texIdx || !s_texPal) return;
@@ -2512,6 +2656,7 @@ void genTex(int slot, const char* preset, uint16_t colA, uint16_t colB) {
 }
 
 bool setTexFromPng(int slot, const DecodedPng& png) {
+    waitPipelineIdle(); // laufendes Pipeline-Bild darf nicht auf geaenderte Daten treffen
     if (slot < 1 || slot > MAX_TEX || !png.rgb || png.w <= 0 || png.h <= 0) return false;
     ensureTexAtlas();
     if (!s_texIdx || !s_texPal) return false;
@@ -3284,7 +3429,9 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
             }
         }
 
-        if (s_visQuadCnt >= 80) {
+        // Laeuft im Pipeline-Betrieb noch die Rasterung des Vorbilds auf Kern 0, ist der
+        // Worker belegt: dann projiziert Kern 1 allein (der Worker hilft dort nicht mit).
+        if (s_visQuadCnt >= R3D_P1_MIN_PARALLEL_QUADS && !s_pipeInFlight) {
             s_jobCamX = camX; s_jobCamY = camY; s_jobCamZ = camZ;
             s_jobHalfWR = halfWR; s_jobHalfHR = halfHR;
             s_jobFovRX = fovRX; s_jobFovRY = fovRY;
@@ -3431,6 +3578,7 @@ static void renderStaticProps(uint16_t* outFb, int outW, int outH) {
 void render(uint16_t* fb, int w, int h,
             float camX, float camY, float camZ,
             float yaw, float pitch, float fov, uint16_t bgCol) {
+    waitPipelineIdle();
     renderInternal(fb, w, h, w, h, camX, camY, camZ, yaw, pitch, fov, bgCol, true, true);
 }
 
@@ -3643,74 +3791,233 @@ void pushOverlayRgb565A(const uint8_t* data, int srcW, int srcH,
     c.ptr0 = data; c.ptr1 = nullptr;
 }
 
-bool flushUnifiedFrame(bool& outAllDma) {
-    outAllDma = false;
-    if (!s_unifiedActive) return false;
-    const uint32_t tFlush0 = micros();
-    s_unifiedActive = false;
-
+//! Verteilt die Overlay-Befehle des Aufnahme-Satzes auf die Baender.
+static void buildOverlayBins() {
     s_ovBinsActive = false;
     s_ovMinY = (int16_t)s_jobH;
     s_ovMaxY = 0;
-    if (s_ovCnt > 0 && s_ovCmds) {
-        const int outBandH = (s_jobExpandMode == 1) ? (s_bandH << 1) : s_bandH;
-        const bool canBin = (s_ovBinCmd && s_ovBinNext && s_jobBands > 0 && s_jobBands <= MAX_BANDS && outBandH > 0);
-        if (canBin) {
-            for (int b = 0; b < s_jobBands; b++) s_ovBinHead[b] = -1;
-            s_ovBinUsed = 0;
-            bool okBin = true;
-            for (int ci = s_ovCnt - 1; ci >= 0; ci--) {
-                const OverlayCmd& c = s_ovCmds[ci];
-                if (c.y0 < s_ovMinY) s_ovMinY = c.y0;
-                if (c.y1 > s_ovMaxY) s_ovMaxY = c.y1;
-                int b0 = c.y0 / outBandH;
-                int b1 = (c.y1 - 1) / outBandH;
-                if (b0 < 0) b0 = 0;
-                if (b1 >= s_jobBands) b1 = s_jobBands - 1;
-                for (int b = b0; b <= b1; b++) {
-                    if (s_ovBinUsed >= MAX_OV_BIN_NODES) { okBin = false; break; }
-                    const int node = s_ovBinUsed++;
-                    s_ovBinCmd[node]  = (int16_t)ci;
-                    s_ovBinNext[node] = s_ovBinHead[b];
-                    s_ovBinHead[b]    = (int16_t)node;
-                }
-                if (!okBin) break;
+    if (s_ovCnt <= 0 || !s_ovCmds) return;
+    const int outBandH = (s_jobExpandMode == 1) ? (s_bandH << 1) : s_bandH;
+    const bool canBin = (s_ovBinCmd && s_ovBinNext && s_jobBands > 0 && s_jobBands <= MAX_BANDS && outBandH > 0);
+    if (canBin) {
+        for (int b = 0; b < s_jobBands; b++) s_ovBinHead[b] = -1;
+        s_ovBinUsed = 0;
+        bool okBin = true;
+        for (int ci = s_ovCnt - 1; ci >= 0; ci--) {
+            const OverlayCmd& c = s_ovCmds[ci];
+            if (c.y0 < s_ovMinY) s_ovMinY = c.y0;
+            if (c.y1 > s_ovMaxY) s_ovMaxY = c.y1;
+            int b0 = c.y0 / outBandH;
+            int b1 = (c.y1 - 1) / outBandH;
+            if (b0 < 0) b0 = 0;
+            if (b1 >= s_jobBands) b1 = s_jobBands - 1;
+            for (int b = b0; b <= b1; b++) {
+                if (s_ovBinUsed >= MAX_OV_BIN_NODES) { okBin = false; break; }
+                const int node = s_ovBinUsed++;
+                s_ovBinCmd[node]  = (int16_t)ci;
+                s_ovBinNext[node] = s_ovBinHead[b];
+                s_ovBinHead[b]    = (int16_t)node;
             }
-            s_ovBinsActive = okBin;
+            if (!okBin) break;
         }
-        if (!s_ovBinsActive) {
-            for (int ci = 0; ci < s_ovCnt; ci++) {
-                const OverlayCmd& c = s_ovCmds[ci];
-                if (c.y0 < s_ovMinY) s_ovMinY = c.y0;
-                if (c.y1 > s_ovMaxY) s_ovMaxY = c.y1;
-            }
+        s_ovBinsActive = okBin;
+    }
+    if (!s_ovBinsActive) {
+        for (int ci = 0; ci < s_ovCnt; ci++) {
+            const OverlayCmd& c = s_ovCmds[ci];
+            if (c.y0 < s_ovMinY) s_ovMinY = c.y0;
+            if (c.y1 > s_ovMaxY) s_ovMaxY = c.y1;
         }
     }
+}
+
+//! Haelt das aufgenommene Bild fuer die Rasterung fest (Zeiger auf den Aufnahme-Satz + Skalare).
+static void snapshotExec() {
+    ExecFrame& X = s_exec;
+    X.tris      = s_tris;
+    X.binTri    = s_binTri;
+    X.binNext   = s_binNext;
+    X.bandHead  = s_bandHead;
+    X.ovCmds    = s_ovCmds;
+    X.ovSpr3D   = s_ovSpr3D;
+    X.ovText    = s_ovText;
+    X.ovBinHead = s_ovBinHead;
+    X.ovBinCmd  = s_ovBinCmd;
+    X.ovBinNext = s_ovBinNext;
+    X.prepProps = s_prepProps;
+    X.prepPropCnt  = s_prepPropCnt;
+    X.ovCnt        = s_ovCnt;
+    X.ovBinsActive = s_ovBinsActive;
+    X.ovMinY = s_ovMinY;
+    X.ovMaxY = s_ovMaxY;
+    X.rw = s_rw; X.rh = s_rh; X.bandH = s_bandH; X.bands = s_jobBands;
+    X.outW = s_jobW; X.outH = s_jobH;
+    X.fb = s_jobFb;
+    X.expandMode = s_jobExpandMode;
+    X.bgCol = s_jobBgCol;
+    X.usePano = s_skyUsePano;
+    X.pano = s_skyPano;
+    X.skyTopCol = s_skyTopCol; X.skyGroundCol = s_skyGroundCol;
+    X.panoTopY = s_skyPanoTopY; X.panoBotY = s_skyPanoBotY; X.panoH = s_skyPanoH;
+    X.uStart16 = s_skyUStart16; X.uDu16 = s_skyUDu16;
+}
+
+//! Baender des abgeschickten Bildes, die noch niemand genommen hat, auf diesem Kern rastern.
+static void rasterRemainingBands(int workerId) {
+    int ping = 0;
+    while (true) {
+        const int b = s_nextBand.fetch_add(1, std::memory_order_acq_rel);
+        if (b >= s_exec.bands) break;
+        processBandUnified(b, workerId, ping);
+    }
+    drainWorkerDma(workerId);
+}
+
+static void resetRecordingLists() {
+    s_ovCnt = s_ovSpr3DCnt = s_ovTextUsed = 0;
+    s_ovBinsActive = false;
+}
 
 #ifdef ESP_PLATFORM
-    const bool hasAnyDma = (s_dmaHdl[0] != nullptr) && s_outBandInternal;
-    s_frameAllDma.store(hasAnyDma, std::memory_order_relaxed);
+static inline bool frameDmaPossible() { return (s_dmaHdl[0] != nullptr) && s_outBandInternal; }
 #else
-    s_frameAllDma.store(false, std::memory_order_relaxed);
+static inline bool frameDmaPossible() { return false; }
 #endif
-    s_nextBand.store(0, std::memory_order_release);
 
-    runDualPhase(3, []() {
-        int ping = 0;
-        while (true) {
-            const int b = s_nextBand.fetch_add(1, std::memory_order_acq_rel);
-            if (b >= s_jobBands) break;
-            processBandUnified(b, 0, ping);
+//! Startet die Rasterung von s_exec auf Kern 0, ohne zu warten (Pipeline-Betrieb).
+static bool kickExecAsync() {
+    s_frameAllDma.store(frameDmaPossible(), std::memory_order_relaxed);
+    s_nextBand.store(0, std::memory_order_release);
+    s_jobPhase = 3;
+#ifdef ESP_PLATFORM
+    if (!s_workerTask || !s_doneSem) return false;
+    xSemaphoreTake(s_doneSem, 0);
+    xTaskNotifyGive(s_workerTask);
+#else
+    if (s_workerCount <= 0) return false;
+    {
+        std::lock_guard<std::mutex> lk(s_workMtx);
+        s_workersDone = 0;
+        s_workGen++;
+    }
+    s_workCv.notify_all();
+#endif
+    s_pipeInFlight = true;
+    return true;
+}
+
+//! Stellt das laufende Bild fertig: Kern 1 rastert die restlichen Baender mit und wartet auf Kern 0.
+static bool joinInFlight(bool& outAllDma) {
+    outAllDma = false;
+    if (!s_pipeInFlight) return false;
+    if (!s_pipeSyncDone) {
+        rasterRemainingBands(0);
+        const uint32_t tW0 = micros();
+#ifdef ESP_PLATFORM
+        xSemaphoreTake(s_doneSem, pdMS_TO_TICKS(200));
+#else
+        {
+            std::unique_lock<std::mutex> lk(s_workMtx);
+            s_doneCv.wait(lk, []() { return s_workersDone >= s_workerCount; });
         }
-        drainWorkerDma(0);
-    }, true);
+#endif
+        s_perfWaitC0Us += (micros() - tW0);
+        s_jobPhase = 0;
+    }
+    s_pipeSyncDone = false;
+    s_pipeInFlight = false;
+    outAllDma = s_frameAllDma.load(std::memory_order_acquire);
+    s_lastDmaOk = outAllDma ? 1 : 0;
+    // Bis finishPipeline() das Bild abholt, gilt es als fertig, aber noch nicht angezeigt
+    s_pipeUnclaimed = true;
+    s_pipeUnclaimedDma = outAllDma;
+    return true;
+}
+
+//! Wartet ein laufendes Pipeline-Bild ab, bevor gemeinsam genutzte Daten geaendert werden
+//! (Szene, Texturen, Himmel, Bandpuffer, Freigabe von Sprites).
+static void waitPipelineIdle() {
+    bool dummy = false;
+    joinInFlight(dummy);
+}
+
+bool flushUnifiedFrame(bool& outAllDma) {
+    outAllDma = false;
+    if (!s_unifiedActive) return false;
+    s_unifiedActive = false;
+    waitPipelineIdle();
+    buildOverlayBins();
+    snapshotExec();
+
+    s_frameAllDma.store(frameDmaPossible(), std::memory_order_relaxed);
+    s_nextBand.store(0, std::memory_order_release);
+    runDualPhase(3, []() { rasterRemainingBands(0); }, true);
 
     outAllDma = s_frameAllDma.load(std::memory_order_acquire);
     s_lastDmaOk = outAllDma ? 1 : 0;
-    s_lastRenderUs = (micros() - s_uniPhase1StartUs) - ((tFlush0 > s_uniPhase1StartUs) ? 0u : 0u);
-    s_ovCnt = s_ovSpr3DCnt = s_ovTextUsed = 0;
-    s_ovBinsActive = false;
+    s_lastRenderUs = micros() - s_uniPhase1StartUs;
+    resetRecordingLists();
     return true;
+}
+
+bool kickUnifiedFrame() {
+    if (!s_unifiedActive || !s_pipeEnabled || !s_set1Ready) return false;
+    s_unifiedActive = false;
+    waitPipelineIdle(); // Aufrufer stellt das Vorbild normalerweise schon vorher fertig
+    buildOverlayBins();
+    snapshotExec();
+    s_lastRenderUs = micros() - s_uniPhase1StartUs;
+    if (!kickExecAsync()) {
+        // Kein Worker verfuegbar: sofort synchron rastern, finishPipeline liefert das Bild dann ohne Warten
+        s_frameAllDma.store(frameDmaPossible(), std::memory_order_relaxed);
+        s_nextBand.store(0, std::memory_order_release);
+        runDualPhase(3, []() { rasterRemainingBands(0); }, true);
+        s_pipeSyncDone = true;
+        s_pipeInFlight = true;
+    }
+    // Das naechste Bild wird in den anderen Satz aufgenommen
+    selectRecordingSet(1 - s_recSet);
+    resetRecordingLists();
+    return true;
+}
+
+bool finishPipeline(bool& outAllDma) {
+    // Ein durch waitIdle() o. ae. schon fertiggestelltes Bild wird hier ebenfalls gemeldet,
+    // damit der Aufrufer es noch anzeigen kann.
+    joinInFlight(outAllDma);
+    outAllDma = s_pipeUnclaimedDma;
+    const bool ready = s_pipeUnclaimed;
+    s_pipeUnclaimed = false;
+    return ready;
+}
+
+bool pipelineInFlight() {
+    return s_pipeInFlight;
+}
+
+void waitIdle() {
+    waitPipelineIdle();
+}
+
+bool setPipelineEnabled(bool on) {
+    if (on && !s_set1Ready) {
+        ensureQuads();
+        s_set1Ready = allocFrameSet(1);
+        if (!s_set1Ready) {
+            freeFrameSet(1);
+            on = false;
+        }
+    }
+    if (!on) {
+        waitPipelineIdle();
+        if (s_recSet != 0) selectRecordingSet(0);
+    }
+    s_pipeEnabled = on;
+    return s_pipeEnabled;
+}
+
+bool pipelineEnabled() {
+    return s_pipeEnabled;
 }
 
 void setTrackSpline(const TrackSeg3D* segs, int count, float segLen) {

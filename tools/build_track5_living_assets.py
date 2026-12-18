@@ -7,6 +7,7 @@ Prozedural (Pillow + numpy), angelehnt an das echte Wohnzimmer:
   Billboard-Props (prop_z5_*.png, + .r565):
     Gitarre, geometrische Stehlampe, Bogenhanf im roten Topf, Gummibaum, Kletterpflanze,
     Spielzeugkorb, Motorikschleife, Kratzbrett-Welle, Pinguin-Kuscheltier
+  Flug-Wegweiser (Sprungstrecken): Luftballons rot/blau/gelb, Ballon-Ring (Turbo), Ballon-Ring (Items)
 
 Das Balkonfenster (prop_window_living.png) bleibt unveraendert.
 
@@ -277,6 +278,54 @@ def spr_plush():
     return c.result()
 
 
+# ---------------------------------------------------------------------------
+# Flug-Wegweiser: Luftballons und Ballon-Ringe ueber den langen Rampenspruengen
+# ---------------------------------------------------------------------------
+def _balloon(c, cx, cy, r, col, knot=True):
+    """Ein Luftballon (leicht oval) mit Glanzpunkt und Knoten."""
+    c.ellipse(cx, cy, r, r * 1.18, col, OUT, 1.2)
+    c.ellipse(cx - r * 0.38, cy - r * 0.45, r * 0.26, r * 0.36, (255, 255, 255, 210), None)
+    if knot:
+        c.poly([(cx - r * 0.18, cy + r * 1.30), (cx + r * 0.18, cy + r * 1.30), (cx, cy + r * 1.12)], col, OUT, 0.8)
+
+
+def spr_balloon(col):
+    """Einzelner Luftballon an einer Schnur (Spur entlang der Flugbahn)."""
+    def make():
+        c = Canvas(28, 52)
+        c.line([(14, 33), (12, 40), (16, 46), (14, 51)], (90, 90, 100, 255), 0.9)
+        _balloon(c, 14, 15, 11, col)
+        return c.result()
+    return make
+
+
+def spr_ring(cols, center_col, sign):
+    """Ring aus 14 Luftballons; in der Mitte ein Zeichen (Turbo-Pfeile bzw. Item-Fragezeichen).
+    Die Mitte bleibt sonst frei, damit man den Durchflug sieht."""
+    def make():
+        c = Canvas(112, 112)
+        n = 14
+        for k in range(n):
+            a = k / n * 2 * math.pi - math.pi / 2
+            x, y = 56 + math.cos(a) * 44, 56 + math.sin(a) * 44
+            _balloon(c, x, y, 9.5, cols[k % len(cols)], knot=False)
+        if sign == "turbo":
+            for dy in (-9, 3):
+                c.poly([(44, 50 + dy), (56, 38 + dy), (68, 50 + dy), (68, 56 + dy), (56, 44 + dy), (44, 56 + dy)],
+                       center_col, OUT, 1.0)
+        else:
+            c.text(56, 57, "?", 30, center_col, stroke=1.6)
+        return c.result()
+    return make
+
+
+BALLOON_RED = (232, 52, 72, 255)
+BALLOON_BLUE = (60, 132, 236, 255)
+BALLOON_YEL = (250, 204, 50, 255)
+BALLOON_PINK = (240, 96, 190, 255)
+BALLOON_CYAN = (60, 210, 230, 255)
+
+
 # Fensterbild: das bisherige Bild, unten an der gemalten Fensterbank beschnitten. Die 3D-Fensterbank
 # liegt genau an der neuen Unterkante (Lua: WIN_BOT = 142 - 96 * 143 / 160 = 56.2), so stehen Katzenbett,
 # Pflanze und Lampe aus jeder Blickrichtung auf der echten Fensterbank.
@@ -300,6 +349,11 @@ SPRITES = {
     "prop_z5_beadmaze.png": spr_beadmaze,
     "prop_z5_scratcher.png": spr_scratcher,
     "prop_z5_plush.png": spr_plush,
+    "prop_z5_balloon_r.png": spr_balloon(BALLOON_RED),
+    "prop_z5_balloon_b.png": spr_balloon(BALLOON_BLUE),
+    "prop_z5_balloon_y.png": spr_balloon(BALLOON_YEL),
+    "prop_z5_ring_turbo.png": spr_ring([BALLOON_YEL, (255, 140, 40, 255)], (255, 236, 90, 255), "turbo"),
+    "prop_z5_ring_item.png": spr_ring([BALLOON_PINK, BALLOON_CYAN], (255, 255, 255, 255), "item"),
 }
 
 TEXTURES = {

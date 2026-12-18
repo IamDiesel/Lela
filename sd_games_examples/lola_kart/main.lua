@@ -41,6 +41,11 @@ function on_init()
   G.drsTimer   = 0
   G.drsHighTime = 0
   if r3d and r3d.set_res then r3d.set_res(G.res3dMode) end
+  -- Pipelining (Tab5): Kern 0 zeichnet Bild N, waehrend Lua schon Bild N+1 rechnet.
+  -- Nur verfuegbar, wenn die Engine r3d.set_pipeline anbietet (nicht in der Android-Version).
+  G.pipeAvail  = (r3d and r3d.set_pipeline) ~= nil
+  G.pipeOn     = G.pipeAvail and (game.load_kv("pipe", G.PIPE_DEFAULT) ~= 0) or false
+  if G.pipeAvail then G.pipeOn = r3d.set_pipeline(G.pipeOn) end
 
   for tr = 1, #G.TRACKS do
     G.bestTenths[tr] = G.bestTenths[tr] or { 0, 0, 0 }

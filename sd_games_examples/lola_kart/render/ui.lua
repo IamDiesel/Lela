@@ -316,7 +316,9 @@ return function(G)
       G._hudSpdStr = string.format("Runde %d/%d  ·  %d km/h", cLap, G.TOTAL_LAPS, kmh)
     end
     gfx.text(16, 34, G._hudSpdStr, C.white, 1)
-    if G.gliderTimer > 0 then
+    if G.balGlide then
+      gfx.text(16, 46, "GLEITSCHIRM OFFEN!", C.padCyan, 1)
+    elseif G.gliderTimer > 0 then
       local gTxt = ((G.airPitch or 0) < -0.25) and "GLEITER: STURZFLUG +SPEED!"
                 or (((G.airPitch or 0) > 0.25) and "GLEITER: HOCHZIEHEN" or "GLEITER AKTIV!")
       local gCol = ((G.airPitch or 0) < -0.25) and C.gold or C.padCyan
@@ -414,8 +416,10 @@ return function(G)
     else
       FX.drawGlassButton(G.PAD_L, "<", C.border, C.blue, G.inLeft, 68, true)
       FX.drawGlassButton(G.PAD_R, ">", C.border, C.blue, G.inRight, 68, true)
-      local bLbl = (G.gliderTimer > 0) and "HOCH" or "BREMSE"
-      local bCol = (G.gliderTimer > 0) and C.padCyan or C.red
+      -- Beim Rampensprung-Schirm gibt es kein Hoch/Runter (Bahn liegt fest)
+      local glideCtl = (G.gliderTimer > 0) and not G.balGlide
+      local bLbl = glideCtl and "HOCH" or "BREMSE"
+      local bCol = glideCtl and C.padCyan or C.red
       FX.drawGlassButton(G.PAD_BRAKE, bLbl, bCol, bCol, G.inBrake or ((G.gliderTimer <= 0) and G.imuBraking) or (G.gliderTimer > 0 and G.inDown), 120, false)
       local dCol = (G.gliderTimer > 0) and C.gold or (G.drifting and ((G.driftCharge >= 1.60) and C.gold or ((G.driftCharge >= 0.70) and C.orange or C.padCyan)) or C.blue)
       local dLbl = (G.gliderTimer > 0) and ((G.trickCooldown <= 0) and "TRICK!" or "STURZ") or (G.drifting and ((G.driftCharge >= 1.60) and "SUPER!" or ((G.driftCharge >= 0.70) and "TURBO!" or "DRIFT!")) or ((G.driftHopArmed > 0) and "RICHTUNG!" or "DRIFT"))
@@ -721,10 +725,10 @@ return function(G)
 
     local items = MP.getPauseItems()
     MP.pauseFocus = clamp(MP.pauseFocus, 1, #items)
-    local bx, bw, bh, by0 = 180, 280, 22, 92
+    local bx, bw, bh, by0, step = MP.pauseLayout(#items)
     for i = 1, #items do
       local it = items[i]
-      local by = by0 + (i - 1) * 26
+      local by = by0 + (i - 1) * step
       local sel = (i == MP.pauseFocus)
       local fill = sel and C.blue or C.black
       local rim  = sel and C.padCyan or C.border
@@ -743,15 +747,15 @@ return function(G)
 
     local items = MP.getMenuOptionsItems()
     MP.pauseFocus = clamp(MP.pauseFocus, 1, #items)
-    local bx, bw, bh, by0 = 160, 320, 24, 82
+    local bx, bw, bh, by0, step = MP.optionsLayout(#items)
     for i = 1, #items do
       local it = items[i]
-      local by = by0 + (i - 1) * 28
+      local by = by0 + (i - 1) * step
       local sel = (i == MP.pauseFocus)
       local fill = (it.id == "exit") and (sel and C.red or C.card) or (sel and C.blue or C.black)
       local rim  = (it.id == "exit") and (sel and C.amber or C.red) or (sel and C.padCyan or C.border)
       gfx.rect_outline(bx, by, bw, bh, fill, rim)
-      gfx.text(bx + math.floor((bw - gfx.text_width(it.label, 1)) / 2), by + 8, it.label, C.white, 1)
+      gfx.text(bx + math.floor((bw - gfx.text_width(it.label, 1)) / 2), by + math.floor((bh - 8) / 2), it.label, C.white, 1)
     end
   end
 end

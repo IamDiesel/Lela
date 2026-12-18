@@ -96,6 +96,22 @@ bool isUnifiedActive();
 void cancelUnifiedFrame();
 bool flushUnifiedFrame(bool& outAllDma);
 
+// Pipelining (umschaltbar): Kern 0 rastert Bild N, waehrend Kern 1 Bild N+1 aufnimmt.
+// Ablauf je Takt im Pipeline-Betrieb:
+//   beginUnifiedFrame ... push*/queue* ...      (Aufnahme Bild N+1 in den freien Puffersatz)
+//   finishPipeline(allDma)                      (Bild N fertigstellen, Kern 1 hilft mit)
+//   <Anzeige von Bild N darf jetzt starten, Ziel-Framebuffer von N+1 muss frei sein>
+//   kickUnifiedFrame()                          (Bild N+1 an Kern 0 uebergeben, kehrt sofort zurueck)
+// setPipelineEnabled legt beim ersten Einschalten den zweiten Puffersatz (~1,2 MB PSRAM) an
+// und liefert false, wenn dafuer kein Speicher frei ist.
+bool setPipelineEnabled(bool on);
+bool pipelineEnabled();
+bool pipelineInFlight();
+bool kickUnifiedFrame();
+bool finishPipeline(bool& outAllDma);
+// Wartet ein laufendes Pipeline-Bild ab (vor Freigabe von Bildern/Assets, Flash-Zugriffen usw.).
+void waitIdle();
+
 bool queueSpritePng(const DecodedPng& png,
                     float wx, float wy, float wz, float worldH,
                     float shearPx, bool flipX,

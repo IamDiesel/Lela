@@ -235,25 +235,38 @@ return function(G)
       if i <= 3 then rdCol = (i % 2 == 0) and C.white or C.padDark end
 
       if not s0.gap then
+        local zTex = TEX.TILES
+        if s0.zone == 4 then zTex = TEX.ICE
+        elseif s0.zone == 5 then zTex = TEX.WOOD
+        elseif s0.zone == 6 then zTex = TEX.CONCRETE end
+
+        -- Streifen der Fahrbahn zwischen den Querpositionen a..b (-1 = links, 1 = rechts).
+        -- uScale: Texturwiederholung quer; fuer Belagstreifen anteilig zur Breite, damit
+        -- die Fliesen gleich gross bleiben wie auf der vollen Fahrbahn.
+        local function roadStrip(a, b, col, tex, uScale)
+          local a0x, a0z = s0.wx + s0.rx * (a * hw0), s0.wz + s0.rz * (a * hw0)
+          local b0x, b0z = s0.wx + s0.rx * (b * hw0), s0.wz + s0.rz * (b * hw0)
+          local a1x, a1z = s1.wx + s1.rx * (a * hw1), s1.wz + s1.rz * (a * hw1)
+          local b1x, b1z = s1.wx + s1.rx * (b * hw1), s1.wz + s1.rz * (b * hw1)
+          R3H.addQuadTex(a1x,y1,a1z, b1x,y1,b1z, b0x,y0,b0z, a0x,y0,a0z, col, 185, 1, tex, uScale, 1.0)
+        end
+
         if i <= 3 then
           r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, rdCol, 185, 1)
+        elseif s0.conveyorSpd then
+          -- Laufband liegt als eigener Streifen in der Fahrbahn statt als zweite Flaeche darueber
+          local ln = s0.conveyorLane or 0.44
+          local pL, pR = math.max(-1, ln - 0.34), math.min(1, ln + 0.34)
+          local colC = (s0.conveyorSpd > 0) and gfx.rgb(160, 240, 180) or gfx.rgb(255, 160, 160)
+          if pL > -1 then roadStrip(-1, pL, rdCol, zTex, (pL + 1) * 0.5) end
+          roadStrip(pL, pR, colC, TEX.CONVEYOR, 1.0)
+          if pR < 1 then roadStrip(pR, 1, rdCol, zTex, (1 - pR) * 0.5) end
         else
-          local zTex = TEX.TILES
-          if s0.zone == 4 then zTex = TEX.ICE
-          elseif s0.zone == 5 then zTex = TEX.WOOD
-          elseif s0.zone == 6 then zTex = TEX.CONCRETE end
           R3H.addQuadTex(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, rdCol, 185, 1, zTex, 1.0, 1.0)
         end
 
         if s0.conveyorSpd then
-          local ln = s0.conveyorLane or 0.44
-          local pL, pR = ln - 0.34, ln + 0.34
-          local c0lx, c0lz = s0.wx + s0.rx * (pL * hw0), s0.wz + s0.rz * (pL * hw0)
-          local c0rx, c0rz = s0.wx + s0.rx * (pR * hw0), s0.wz + s0.rz * (pR * hw0)
-          local c1lx, c1lz = s1.wx + s1.rx * (pL * hw1), s1.wz + s1.rz * (pL * hw1)
-          local c1rx, c1rz = s1.wx + s1.rx * (pR * hw1), s1.wz + s1.rz * (pR * hw1)
-          local colC = (s0.conveyorSpd > 0) and gfx.rgb(160, 240, 180) or gfx.rgb(255, 160, 160)
-          R3H.addQuadTex(c1lx,y1+0.08,c1lz, c1rx,y1+0.08,c1rz, c0rx,y0+0.08,c0rz, c0lx,y0+0.08,c0lz, colC, 160, 1, TEX.CONVEYOR, 1.0, 1.0)
+          -- Laufband ist Teil der Fahrbahn (siehe oben)
         elseif i % 2 == 0 and i > 4 then
           local dw = 0.24
           r3d.add_quad(s1.wx-s1.rx*dw,y1+0.13,s1.wz-s1.rz*dw, s1.wx+s1.rx*dw,y1+0.13,s1.wz+s1.rz*dw, s0.wx+s0.rx*dw,y0+0.13,s0.wz+s0.rz*dw, s0.wx-s0.rx*dw,y0+0.13,s0.wz-s0.rz*dw, zp.ln, 95, 1)

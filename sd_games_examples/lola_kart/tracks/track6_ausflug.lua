@@ -254,6 +254,10 @@ return function(G)
       local roadCol = odd and zp.rA or zp.rB
       if i <= 3 then roadCol = (i % 2 == 0) and C.white or C.padDark end
       if s0.glide then roadCol = odd and gfx.rgb(56, 189, 248) or gfx.rgb(14, 165, 233) end
+      -- Holzsteg (Zone 2): jede zweite Bohle dunkel. Frueher lag dafuer ein zweites Viereck
+      -- ueber 85 % der Fahrbahn (doppelte Flaeche); jetzt traegt der Belag selbst die Farbe.
+      local plank = (s0.zone == 2) and (i % 2 == 0) and i > 3 and not s0.glide
+      if plank then roadCol = woodDk end
       if not s0.gap then
         if i <= 3 then
           r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, roadCol, 175, 1)
@@ -264,12 +268,8 @@ return function(G)
           R3H.addQuadTex(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, roadCol, 175, 1, rTex, 1.0, 1.0)
         end
 
-        if s0.zone == 2 and (i % 2 == 0) then
-          local rl0x, rl0z = s0.wx - s0.rx * (hw0 * 0.85), s0.wz - s0.rz * (hw0 * 0.85)
-          local rr0x, rr0z = s0.wx + s0.rx * (hw0 * 0.85), s0.wz + s0.rz * (hw0 * 0.85)
-          local rl1x, rl1z = s1.wx - s1.rx * (hw1 * 0.85), s1.wz - s1.rz * (hw1 * 0.85)
-          local rr1x, rr1z = s1.wx + s1.rx * (hw1 * 0.85), s1.wz + s1.rz * (hw1 * 0.85)
-          r3d.add_quad(rl1x,y1+0.09,rl1z, rr1x,y1+0.09,rr1z, rr0x,y0+0.09,rr0z, rl0x,y0+0.09,rl0z, woodDk, 120, 1)
+        if s0.zone == 2 then
+          -- Bohlen sind schon im Belag eingefaerbt (siehe `plank`), keine Mittellinie auf dem Steg
         elseif i % 2 == 0 and i > 4 then
           local dw = 0.28
           r3d.add_quad(s1.wx-s1.rx*dw,y1+0.06,s1.wz-s1.rz*dw, s1.wx+s1.rx*dw,y1+0.06,s1.wz+s1.rz*dw, s0.wx+s0.rx*dw,y0+0.06,s0.wz+s0.rz*dw, s0.wx-s0.rx*dw,y0+0.06,s0.wz-s0.rz*dw, zp.ln, 100, 1)

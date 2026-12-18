@@ -215,7 +215,7 @@ return function(G)
           local fwd0 = dx0 * cFx + dz0 * cFz
           if fwd0 > -2.0 and (dx0*dx0 + dy0*dy0 + dz0*dz0 < 12100) then
             local bz = (bSeg - 0.5) * G.SEG_LEN
-            for slot = 1, 3 do
+            for _, slot in ipairs(s.boxSlots or G.ALL_BOX_SLOTS) do
               if (G.boxRespawn[bSeg * 10 + slot] or 0) <= now then
                 local bx, by, bzv = G.evalTrack3D(bz, G.LANES[slot])
                 local bob = math.sin(now * 5.0 + bSeg + slot) * 0.22

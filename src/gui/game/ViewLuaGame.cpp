@@ -75,6 +75,19 @@ static lv_obj_t*     s_errCard        = nullptr;
 
 static uint16_t*     s_bufs[2]        = { nullptr, nullptr };
 static uint8_t       s_curBuf         = 0;
+
+// Pipelining: Bild, das Kern 0 gerade rastert und das im naechsten Takt angezeigt wird.
+// Die Anzeige-Parameter werden beim Abschicken festgehalten, weil Lua bis dahin
+// Aufloesung und Skalierung schon fuer das Folgebild umgestellt haben kann.
+struct PendingPresent {
+    bool      valid  = false;
+    uint16_t* fb     = nullptr;
+    int       w      = 0;
+    int       h      = 0;
+    float     scaleX = 1.0f;
+    float     scaleY = 1.0f;
+};
+static PendingPresent s_pend;
 static bool          s_fbCpuDirty[2]  = { false, false };
 static bool          s_fbDmaWritten[2] = { false, false };
 static uint16_t*     s_buf            = nullptr;
@@ -190,8 +203,13 @@ static uint32_t s_sumRastUs = 0, s_sumOvUs = 0, s_sumCopyUs = 0, s_sumWait0Us = 
 static uint16_t s_perfFrames    = 0;
 static uint32_t s_lastPerfLogMs = 0;
 
+static void waitPpaIdle();
+
 static inline void prepareCpuFbWrite() {
     if (!s_activeFb || s_activeFb == s_sramFb) return;
+    // Im Pipeline-Takt zeigt die PPA das Vorbild aus genau dem Puffer an, in den Lua jetzt
+    // direkt zeichnen will (gilt nur fuer Zeichnen ausserhalb des Unified-Pfads).
+    if (s_pend.valid || LuaRenderer3D::pipelineEnabled()) waitPpaIdle();
     const int idx = (s_activeFb == s_bufs[1]) ? 1 : 0;
     if (s_fbDmaWritten[idx]) {
         esp_cache_msync(s_activeFb, s_bufAllocBytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
@@ -209,6 +227,20 @@ static void waitPpaIdle() {
         delayMicroseconds(100);
     }
     M5.Display.waitDisplay();
+}
+
+//! Wartet Rasterung (Pipeline-Bild auf Kern 0) und PPA-Ausgabe ab. Vor Flash-Zugriffen,
+//! dem Freigeben von Bildern/Assets und Pufferwechseln aufrufen.
+static void waitRenderIdle() {
+    LuaRenderer3D::waitIdle();
+    waitPpaIdle();
+}
+
+//! Verwirft ein noch nicht angezeigtes Pipeline-Bild (z. B. bei Pufferwechsel oder Spielende).
+static void dropPendingPresent() {
+    bool dummy = false;
+    LuaRenderer3D::finishPipeline(dummy);
+    s_pend = PendingPresent();
 }
 
 static void setPlayReserved(bool on) {
@@ -660,6 +692,7 @@ static int l_gfx_load_sprite(lua_State* L) {
 
 static int l_gfx_free_sprite(lua_State* L) {
     LuaRenderer3D::cancelUnifiedFrame();
+    LuaRenderer3D::waitIdle(); // das Pipeline-Bild kann den Sprite noch als Overlay zeichnen
     const int id = (int)luaL_optinteger(L, 1, 0) - 1;
     if (id >= 0 && id < MAX_LUA_SPRITES && s_sprites[id].used) {
         if (s_sprites[id].kind == BuiltinKind::None) {
@@ -1355,7 +1388,8 @@ static int l_r3d_add_prop(lua_State* L) {
 static void ensurePsramFbCap(int w, int h) {
     const size_t need = (size_t)w * (size_t)h * sizeof(uint16_t);
     if (s_bufs[0] && s_bufAllocBytes >= need) return;
-    waitPpaIdle();
+    waitRenderIdle();
+    dropPendingPresent();
     for (int i = 0; i < 2; i++) {
         if (s_bufs[i]) {
             heap_caps_free(s_bufs[i]);
@@ -1516,6 +1550,21 @@ static int l_r3d_set_res(lua_State* L) {
     if (mode != 1) freeSramFb();
     LuaRenderer3D::setResolutionMode(mode);
     return 0;
+}
+
+//! r3d.set_pipeline(on) -> bool: schaltet das Pipelining um (Kern 0 rastert Bild N, waehrend
+//! Lua Bild N+1 berechnet). Liefert den tatsaechlichen Zustand (false ohne Speicher/Doppelpuffer).
+static int l_r3d_set_pipeline(lua_State* L) {
+    const bool want = lua_toboolean(L, 1) != 0;
+    if (!want) dropPendingPresent();
+    const bool on = LuaRenderer3D::setPipelineEnabled(want && s_bufs[1] != nullptr);
+    lua_pushboolean(L, on ? 1 : 0);
+    return 1;
+}
+
+static int l_r3d_get_pipeline(lua_State* L) {
+    lua_pushboolean(L, LuaRenderer3D::pipelineEnabled() ? 1 : 0);
+    return 1;
 }
 
 static int l_r3d_set_track_spline(lua_State* L) {
@@ -1701,7 +1750,7 @@ static int l_game_fps(lua_State* L)        { lua_pushnumber(L, (double)s_curFps)
 static int l_game_high_score(lua_State* L) { lua_pushinteger(L, s_highScore); return 1; }
 
 static int l_game_save_score(lua_State* L) {
-    waitPpaIdle();
+    waitRenderIdle();
     const int sc = (int)luaL_checkinteger(L, 1);
     if (sc > s_highScore) {
         s_highScore = sc;
@@ -1724,7 +1773,7 @@ static int l_game_exit(lua_State*) {
 }
 
 static int l_game_load_module(lua_State* L) {
-    waitPpaIdle();
+    waitRenderIdle();
     const char* raw = luaL_checkstring(L, 1);
     if (!raw || !*raw) return luaL_error(L, "load_module: leeres Modul");
     char clean[192];
@@ -1796,7 +1845,7 @@ static void makeLuaKvKey(const char* gameId, const char* key, char out[16]) {
 }
 
 static int l_game_load_kv(lua_State* L) {
-    waitPpaIdle();
+    waitRenderIdle();
     const char* key = luaL_checkstring(L, 1);
     const int defVal = (int)luaL_optinteger(L, 2, 0);
     char nvsKey[16];
@@ -1812,7 +1861,7 @@ static int l_game_load_kv(lua_State* L) {
 }
 
 static int l_game_save_kv(lua_State* L) {
-    waitPpaIdle();
+    waitRenderIdle();
     const char* key = luaL_checkstring(L, 1);
     const int val = (int)luaL_checkinteger(L, 2);
     char nvsKey[16];
@@ -2177,6 +2226,8 @@ static void registerLuaApi(lua_State* L) {
         { "set_sky_pano",     l_r3d_set_sky_pano },
         { "set_track_spline", l_r3d_set_track_spline },
         { "eval_track",       l_r3d_eval_track },
+        { "set_pipeline",     l_r3d_set_pipeline },
+        { "get_pipeline",     l_r3d_get_pipeline },
         { nullptr, nullptr }
     };
     luaL_newlib(L, r3dLib); lua_setglobal(L, "r3d");
@@ -2319,6 +2370,7 @@ static void collectInput() {
 
 static void freeAssetsAndVm() {
     LuaRenderer3D::cancelUnifiedFrame();
+    LuaRenderer3D::waitIdle(); // laufendes Pipeline-Bild liest noch Sprites/Texturen
     netCloseInternal();
     if (s_L) {
         lua_close(s_L);
@@ -2340,7 +2392,8 @@ static void freeAssetsAndVm() {
 }
 
 static bool loadAndBootLua() {
-    waitPpaIdle();
+    waitRenderIdle();
+    dropPendingPresent();
     freeAssetsAndVm();
     freeSramFb();
     s_activeFb = nullptr;
@@ -2434,7 +2487,7 @@ static void closeErrorOverlay() {
 }
 
 static void showErrorOverlay(const char* title, const char* msg) {
-    waitPpaIdle();
+    waitRenderIdle();
     setPlayReserved(false);
     closeErrorOverlay();
     if (!s_scr) return;
@@ -2537,8 +2590,8 @@ static void recordPerf(uint32_t updUs, uint32_t renderUs, uint32_t syncUs, uint3
         float luaMs = rendMs - m3dMs - sprMs - hudMs;
         if (luaMs < 0.0f) luaMs = 0.0f;
         if (Serial && Serial.availableForWrite() >= 160) {
-            Serial.printf("[LuaPerf] fps=%.1f res=%d fb=%c sram=%d dma=%d total=%.1fms (upd=%.1f p1=%.1f rast=%.1f ov=%.1f copy=%.1f w0=%.1f spr=%.1f/%lu sync=%.1f ppa=%.1f) tris=%d\n",
-                          s_curFps, pb.resMode, pb.fbInternal ? 'S' : 'P', pb.sramOk, pb.dmaOk,
+            Serial.printf("[LuaPerf] fps=%.1f res=%d pipe=%d fb=%c sram=%d dma=%d total=%.1fms (upd=%.1f p1=%.1f rast=%.1f ov=%.1f copy=%.1f w0=%.1f spr=%.1f/%lu sync=%.1f ppa=%.1f) tris=%d\n",
+                          s_curFps, pb.resMode, LuaRenderer3D::pipelineEnabled() ? 1 : 0, pb.fbInternal ? 'S' : 'P', pb.sramOk, pb.dmaOk,
                           (float)s_sumTotalUs / (1000.0f * n),
                           (float)s_sumUpdUs   / (1000.0f * n),
                           (float)s_sumP1Us    / (1000.0f * n),
@@ -2555,6 +2608,59 @@ static void recordPerf(uint32_t updUs, uint32_t renderUs, uint32_t syncUs, uint3
         s_perfFrames = 0;
         s_lastPerfLogMs = nowMs;
     }
+}
+
+//! Haelt fest, wie ein fertiger Framebuffer beschrieben wurde: per DMA (Cache ist dann
+//! veraltet) oder per CPU (Cache muss vor der PPA-Ausgabe zurueckgeschrieben werden).
+static void markFbWritten(int idx, uint16_t* fb, size_t usedBytes, bool allDma) {
+    if (allDma) {
+        s_fbCpuDirty[idx] = false;
+        s_fbDmaWritten[idx] = true;
+    } else {
+        esp_cache_msync(fb, usedBytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
+        s_fbCpuDirty[idx] = false;
+        s_fbDmaWritten[idx] = false;
+    }
+}
+
+//! Pipeline-Takt (Bild N+1 ist aufgenommen):
+//!  1. Bild N fertigstellen (Kern 1 rastert die restlichen Baender mit),
+//!  2. warten, bis die PPA den Puffer von Bild N+1 nicht mehr liest,
+//!  3. Bild N+1 an Kern 0 uebergeben (kehrt sofort zurueck),
+//!  4. Bild N ausgeben und Puffer tauschen.
+//! Lua und Phase 1 des naechsten Takts laufen dann parallel zur Rasterung von N+1.
+static void presentPipelined(uint32_t t0, uint32_t tUpd) {
+    bool prevDma = false;
+    const bool prevReady = LuaRenderer3D::finishPipeline(prevDma) && s_pend.valid;
+    const uint32_t tRend = micros();
+    if (prevReady) {
+        const int prevIdx = (s_pend.fb == s_bufs[1]) ? 1 : 0;
+        const size_t usedBytes = (((size_t)s_pend.w * (size_t)s_pend.h * sizeof(uint16_t)) + 63u) & ~63u;
+        markFbWritten(prevIdx, s_pend.fb, usedBytes, prevDma);
+    }
+    const uint32_t tSync = micros();
+
+    waitPpaIdle();
+    PendingPresent cur;
+    cur.valid  = LuaRenderer3D::kickUnifiedFrame();
+    cur.fb     = s_activeFb;
+    cur.w      = s_fbW;
+    cur.h      = s_fbH;
+    cur.scaleX = s_ppaScaleX;
+    cur.scaleY = s_ppaScaleY;
+
+    if (prevReady) {
+        const int ppaY = SCREEN_H - HUD_H - PLAY_H; // 0
+        s_ppa->pushImageSRM(0, ppaY, 0, 0, 0, s_pend.scaleX, s_pend.scaleY, s_pend.w, s_pend.h, s_pend.fb);
+    }
+    s_pend = cur;
+    const uint32_t tPpa = micros();
+
+    s_curBuf = (uint8_t)(1u - s_curBuf);
+    s_buf = s_bufs[s_curBuf];
+
+    // Ohne fertiges Vorbild (erster Takt) zaehlt der Takt nicht als angezeigtes Bild
+    if (prevReady) recordPerf(tUpd - t0, tRend - tUpd, tSync - tRend, tPpa - tSync, tPpa - t0);
 }
 
 static void luaTimerCb(lv_timer_t*) {
@@ -2619,8 +2725,22 @@ static void luaTimerCb(lv_timer_t*) {
         return;
     }
     drawVirtualControls();
+
+    // Pipeline-Takt: nur fuer Unified-Bilder im PSRAM-Doppelpuffer
+    const bool unified = LuaRenderer3D::isUnifiedActive();
+    if (unified && LuaRenderer3D::pipelineEnabled() && s_bufs[1] && s_activeFb == s_buf &&
+        esp_ptr_external_ram(s_activeFb)) {
+        presentPipelined(t0, tUpd);
+        return;
+    }
+    if (s_pend.valid || LuaRenderer3D::pipelineInFlight()) {
+        // Wechsel auf den synchronen Pfad: ein noch offenes Pipeline-Bild wird verworfen
+        LuaRenderer3D::waitIdle();
+        dropPendingPresent();
+    }
+
     bool allDma = false;
-    if (LuaRenderer3D::isUnifiedActive()) {
+    if (unified) {
         LuaRenderer3D::flushUnifiedFrame(allDma);
     }
     const uint32_t tRend = micros();
@@ -2628,14 +2748,7 @@ static void luaTimerCb(lv_timer_t*) {
     const size_t usedBytes = (((size_t)s_fbW * (size_t)s_fbH * sizeof(uint16_t)) + 63u) & ~63u;
     if (esp_ptr_external_ram(s_activeFb)) {
         const int curIdx = (s_activeFb == s_bufs[1]) ? 1 : 0;
-        if (allDma) {
-            s_fbCpuDirty[curIdx] = false;
-            s_fbDmaWritten[curIdx] = true;
-        } else {
-            esp_cache_msync(s_activeFb, usedBytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
-            s_fbCpuDirty[curIdx] = false;
-            s_fbDmaWritten[curIdx] = false;
-        }
+        markFbWritten(curIdx, s_activeFb, usedBytes, allDma);
     }
     const uint32_t tSync = micros();
     waitPpaIdle();
@@ -2682,12 +2795,13 @@ void ViewLuaGame::setTarget(const GameEntry& entry) {
 }
 
 void ViewLuaGame::waitIdle() {
-    waitPpaIdle();
+    waitRenderIdle();
 }
 
 void ViewLuaGame::onExit() {
     Tab5Keyboard_SetRemoteCallback(nullptr);
-    waitPpaIdle();
+    waitRenderIdle();
+    dropPendingPresent();
     setPlayReserved(false);
     LolaAudio::stopAll();
     s_running = false;

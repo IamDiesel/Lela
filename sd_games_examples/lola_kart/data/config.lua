@@ -1,4 +1,8 @@
 return function(G)
+  -- Voreinstellung Pipelining auf dem Tab5 (1 = an), festgelegt nach Messung am Geraet.
+  -- Im Menue umschaltbar; die Wahl wird unter "pipe" gespeichert.
+  G.PIPE_DEFAULT = 1
+
   G.TRACKS = {
     {
       id = 1, name = "Pfoten-Ring", short = "Ring", gantry = "PFOTEN-RING",

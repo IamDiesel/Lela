@@ -498,8 +498,9 @@ return function(G)
     local rLbl = "AUFLOESUNG: " .. (MP.RES_NAMES[G.res3dMode] or "640p (HD)")
     local dLbl = "AUTO-FPS (DRS): " .. (G.drsOn and "AN" or "AUS")
     local fLbl = "TV-FILTER: " .. (G.sharpFilter and "SCHARF" or "WEICH")
+    local items
     if MP.active then
-      return {
+      items = {
         { id = "resume", label = "WEITERFAHREN" },
         { id = "res",    label = rLbl },
         { id = "drs",    label = dLbl },
@@ -507,16 +508,37 @@ return function(G)
         { id = "menu",   label = "ZURUECK ZUM HAUPTMENUE" },
         { id = "exit",   label = "APP BEENDEN" },
       }
+    else
+      items = {
+        { id = "resume",  label = "WEITERFAHREN" },
+        { id = "restart", label = "RENNEN NEUSTARTEN" },
+        { id = "res",     label = rLbl },
+        { id = "drs",     label = dLbl },
+        { id = "flt",     label = fLbl },
+        { id = "menu",    label = "ZURUECK ZUM HAUPTMENUE" },
+        { id = "exit",    label = "APP BEENDEN" },
+      }
     end
-    return {
-      { id = "resume",  label = "WEITERFAHREN" },
-      { id = "restart", label = "RENNEN NEUSTARTEN" },
-      { id = "res",     label = rLbl },
-      { id = "drs",     label = dLbl },
-      { id = "flt",     label = fLbl },
-      { id = "menu",    label = "ZURUECK ZUM HAUPTMENUE" },
-      { id = "exit",    label = "APP BEENDEN" },
-    }
+    MP.insertPipeItem(items, "flt")
+    return items
+  end
+
+  -- Menuepunkt fuer das Pipelining hinter dem Eintrag `afterId` einfuegen (nur wenn verfuegbar)
+  function MP.insertPipeItem(items, afterId)
+    if not G.pipeAvail then return end
+    for i = 1, #items do
+      if items[i].id == afterId then
+        table.insert(items, i + 1, { id = "pipe", label = "PIPELINE (2 KERNE): " .. (G.pipeOn and "AN" or "AUS") })
+        return
+      end
+    end
+  end
+
+  function MP.togglePipeline()
+    if not G.pipeAvail then return end
+    G.pipeOn = r3d.set_pipeline(not G.pipeOn)
+    game.save_kv("pipe", G.pipeOn and 1 or 0)
+    sfx.play("click")
   end
 
   function MP.execPauseAction(act)
@@ -530,6 +552,7 @@ return function(G)
       if r3d and r3d.set_res then r3d.set_res(G.res3dMode) end
       return "drs"
     elseif act == "flt" then MP.toggleSharpFilter(); return "flt"
+    elseif act == "pipe" then MP.togglePipeline(); return "pipe"
     elseif act == "menu" then MP.returnToMainMenu(); return "menu"
     elseif act == "exit" then MP.paused = false; sfx.bgm(false); sfx.stop(); game.exit(); return "exit" end
     return nil
@@ -542,9 +565,9 @@ return function(G)
     if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
       G.menuTouchDown = true; G.touchCooldown = 0.16
       local tx, ty = touches[1].x, touches[1].y
-      local bx, bw, bh, by0 = 180, 280, 22, 92
+      local bx, bw, bh, by0, step = MP.pauseLayout(#items)
       for i = 1, #items do
-        local by = by0 + (i - 1) * 26
+        local by = by0 + (i - 1) * step
         if tx >= bx and tx <= bx + bw and ty >= by and ty <= by + bh then
           MP.pauseFocus = i; return MP.execPauseAction(items[i].id)
         end
@@ -563,6 +586,8 @@ return function(G)
         MP.pauseNavCd = 0.22; return MP.execPauseAction("drs")
       elseif items[MP.pauseFocus].id == "flt" and (mvL or mvR) then
         MP.pauseNavCd = 0.22; MP.toggleSharpFilter(); return "flt"
+      elseif items[MP.pauseFocus].id == "pipe" and (mvL or mvR) then
+        MP.pauseNavCd = 0.22; MP.togglePipeline(); return "pipe"
       end
     end
     if confEdge then return MP.execPauseAction(items[MP.pauseFocus].id)
@@ -576,7 +601,7 @@ return function(G)
     local fLbl = "TV-FILTER: " .. (G.sharpFilter and "SCHARF (PIXEL)" or "WEICH")
     local iLbl = G.hasImu and ("IMU-NEIGUNG: " .. (G.imuOn and "AN" or "AUS")) or "IMU: KEIN SENSOR"
     local aLbl = "LENKHILFE: " .. (G.assistOn and "AN" or "AUS")
-    return {
+    local items = {
       { id = "close",  label = "WEITER" },
       { id = "res",    label = rLbl },
       { id = "drs",    label = dLbl },
@@ -585,6 +610,20 @@ return function(G)
       { id = "assist", label = aLbl },
       { id = "exit",   label = "APP BEENDEN" },
     }
+    MP.insertPipeItem(items, "drs")
+    return items
+  end
+
+  -- Gemeinsame Geometrie fuer Zeichnen und Antippen der beiden Menues. Bei mehr Eintraegen
+  -- (Pipeline-Punkt) ruecken die Zeilen enger zusammen, damit alles im Rahmen bleibt.
+  function MP.pauseLayout(count)
+    if count > 7 then return 180, 280, 22, 88, 24 end
+    return 180, 280, 22, 92, 26
+  end
+
+  function MP.optionsLayout(count)
+    if count > 7 then return 160, 320, 22, 80, 25 end
+    return 160, 320, 24, 82, 28
   end
 
   local function execMenuOption(id, dir)
@@ -599,6 +638,8 @@ return function(G)
       sfx.play("click")
     elseif id == "filter" then
       MP.toggleSharpFilter()
+    elseif id == "pipe" then
+      MP.togglePipeline()
     elseif id == "imu" then
       if G.hasImu then G.imuOn = not G.imuOn; game.save_kv("imu", G.imuOn and 1 or 0) end
       sfx.play("click")
@@ -617,10 +658,10 @@ return function(G)
     if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
       G.menuTouchDown = true; G.touchCooldown = 0.16
       local tx, ty = touches[1].x, touches[1].y
-      local bx, bw, bh, by0 = 160, 320, 24, 82
+      local bx, bw, bh, by0, step = MP.optionsLayout(count)
       local hit = false
       for i = 1, count do
-        local by = by0 + (i - 1) * 28
+        local by = by0 + (i - 1) * step
         if tx >= bx and tx <= bx + bw and ty >= by and ty <= by + bh then
           MP.pauseFocus = i; execMenuOption(items[i].id, 1); hit = true; break
         end

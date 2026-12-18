@@ -87,13 +87,23 @@ return function(G)
   }
   local NCP = #CPS
 
-  -- Rampenspruenge: Absprung-/Landemarke, Zusatzsteigung (Abstoss), Mindesttempo, Texte
+  -- Rampenspruenge: Absprung-/Landemarke, Zusatzsteigung (Abstoss), Mindesttempo, Texte.
+  -- Flug: erst Wurfparabel, nach `deploy` Welteinheiten (~0,4 s) oeffnet der Gleitschirm und die
+  -- Bahn wird flacher (`glide` = Kruemmung der Gleitphase relativ zur Wurfphase).
+  -- Wegweiser: Luftballon-Spur links/rechts der Bahn, Ballon-Ringe an Bahnanteil `at`
+  -- ("turbo" = Durchflug gibt Turbo; "item" = Ring um drei schraeg zur Ideallinie gestellte Item-Boxen).
   Z5.JUMPS = {
     { lip = "lip1", land = "land1", extraSlope = 0.20, minSpd = 0.50, landHalfX = 1.30, respawn = "table",
+      deploy = 6.0, glide = 0.35,
+      rings = { { at = 0.36, kind = "turbo", lane = 0.0 }, { at = 0.70, kind = "turbo", lane = 0.0 } },
       launchTxt = "BUECHER-KICKER! AB AUF DEN KRATZBAUM!", missTxt = "Zu kurz gesprungen! Zurueck auf den Tisch!" },
     { lip = "lip2", land = "land2", extraSlope = 0.25, minSpd = 0.0, landHalfX = 1.30, respawn = "lip2",
+      deploy = 6.0, glide = 0.35,
+      rings = { { at = 0.28, kind = "turbo", lane = 0.0 }, { at = 0.62, kind = "item", lane = 0.0 } },
       launchTxt = "KRATZBAUM-ABSPRUNG AUFS SOFA!", missTxt = "Daneben! Nochmal vom Kratzbaum!" },
     { lip = "lip3", land = "land3", extraSlope = 0.10, minSpd = 0.0, landHalfX = 2.60, respawn = "lip3",
+      deploy = 6.0, glide = 0.35,
+      rings = { { at = 0.50, kind = "turbo", lane = 0.0 } },
       launchTxt = "VERBOTENER TV-BANK-ABSPRUNG!", missTxt = "Huch! Nochmal von der TV-Bank!" },
   }
 
@@ -142,6 +152,11 @@ return function(G)
     z5ToyBasket  = "sprites/prop_z5_toybasket.png",
     z5BeadMaze   = "sprites/prop_z5_beadmaze.png",
     z5Plush      = "sprites/prop_z5_plush.png",
+    z5BalloonR   = "sprites/prop_z5_balloon_r.png",     -- Flug-Wegweiser
+    z5BalloonB   = "sprites/prop_z5_balloon_b.png",
+    z5BalloonY   = "sprites/prop_z5_balloon_y.png",
+    z5RingTurbo  = "sprites/prop_z5_ring_turbo.png",
+    z5RingItem   = "sprites/prop_z5_ring_item.png",
   }
 
   function Z5.loadAssets()
@@ -291,13 +306,18 @@ return function(G)
 
   -- Belaege, auf denen die Hoehe linear zwischen den Kontrollpunkten verlaeuft (gerade Bretter/Keile)
   local LINEAR = { ramp = true, board = true, kick = true, vinyl = true }
+  -- Rampen, die ihre eigene Fahrbahnflaeche zeichnen (Holzbrett, Buegelbrett, Buecher-Kicker)
+  local RAMP_SURF = { ramp = true, board = true, kick = true }
   -- Belaege, die auf konstanter Moebelhoehe liegen (keine Spline-Wellen)
   local LEVEL = { table = true, sofa = true, tree = true, bench = true, vinyl = true }
   local FLAT = { floor = true, rug = true, tunnel = true }
 
-  --- Wurfparabel zwischen Absprung- und Landesegment: y(d) = y0 + s*d - k*d^2 entlang der
-  --- horizontalen Bogenlaenge d. s ist die Steigung der Absprungkante; k folgt aus der Landehoehe.
-  local function ballisticArc(segs, iA, iB, slope)
+  --- Flugbahn zwischen Absprung- und Landesegment entlang der horizontalen Bogenlaenge d:
+  ---   Wurfphase  (d <= dDep): y = y0 + s*d - k*d^2           (s = Steigung der Absprungkante)
+  ---   Gleitphase (d >  dDep): y = yDep + vDep*e - g*k*e^2    (e = d - dDep, Schirm offen, g < 1)
+  --- Beide Phasen gehen mit gleicher Hoehe und Steigung ineinander ueber; k folgt aus der Landehoehe:
+  ---   y1 = y0 + s*D - k*(dDep^2 + 2*dDep*L + g*L^2),  L = D - dDep.
+  local function ballisticArc(segs, iA, iB, slope, dDep, glideK)
     local dist, d = {}, 0.0
     local i = iA
     while i ~= iB do
@@ -308,11 +328,20 @@ return function(G)
       i = n
     end
     local y0, y1, D = segs[iA].wy, segs[iB].wy, d
-    local k = (y0 + slope * D - y1) / (D * D)
+    dDep = clamp(dDep or D, 0, D)
+    glideK = glideK or 1.0
+    local L = D - dDep
+    local k = (y0 + slope * D - y1) / (dDep * dDep + 2 * dDep * L + glideK * L * L)
+    local yDep, vDep = y0 + slope * dDep - k * dDep * dDep, slope - 2 * k * dDep
     i = (iA % NUM_SEGS) + 1
     while i ~= iB do
       local di = dist[i]
-      segs[i].wy = y0 + slope * di - k * di * di
+      if di <= dDep then
+        segs[i].wy = y0 + slope * di - k * di * di
+      else
+        local e = di - dDep
+        segs[i].wy = yDep + vDep * e - glideK * k * e * e
+      end
       i = (i % NUM_SEGS) + 1
     end
   end
@@ -337,6 +366,12 @@ return function(G)
       wy = catmull(p0, p1, p2, p3, t, 2)
     end
     local surf = (t < 0.5) and s1 or s2
+    -- Geneigte Spanne zwischen Moebel/Boden und einer Rampe gehoert ganz zur Rampe. Sonst wird ihre
+    -- erste Haelfte als flache (nur abgeklebte) Moebelflaeche gezeichnet und die Auffahrt hat ein Loch.
+    if (RAMP_SURF[s1] or RAMP_SURF[s2]) and not (RAMP_SURF[s1] and RAMP_SURF[s2])
+       and abs(p2[2] - p1[2]) > 1.0 then
+      surf = RAMP_SURF[s1] and s1 or s2
+    end
     if s1 == "air" or s2 == "air" then surf = "air" end
     return catmull(p0, p1, p2, p3, t, 1), max(0.0, wy), catmull(p0, p1, p2, p3, t, 3),
            catmull(p0, p1, p2, p3, t, 4), surf, p1[5]
@@ -389,7 +424,7 @@ return function(G)
       local iPre = ((iA - 3) % NUM_SEGS) + 1
       local dx, dz = segs[iA].wx - segs[iPre].wx, segs[iA].wz - segs[iPre].wz
       local slope = (segs[iA].wy - segs[iPre].wy) / max(0.001, sqrt(dx * dx + dz * dz)) + (j.extraSlope or 0)
-      ballisticArc(segs, iA, iB, slope)
+      ballisticArc(segs, iA, iB, slope, j.deploy, j.glide)
     end
     for i = 1, NUM_SEGS do
       local cur, nxt = segs[i], segs[(i % NUM_SEGS) + 1]
@@ -453,9 +488,13 @@ return function(G)
       R3H.jumps[id] = { respawnSeg = respawnSeg, minSpd = j.minSpd, landHalfX = j.landHalfX, missTxt = j.missTxt }
     end
 
-    -- Kratzbrett-Hopser unter dem Esstisch
-    local hop = segs[segAtTag("underTable", 0.5)]
-    hop.jumpRamp = true; hop.rampLane = 0.0; hop.rampTxt = "KRATZBRETT-HOPSER!"
+    -- Kratzbrett-Hopser unter dem Esstisch. Die Welle steigt in den letzten 3 Einheiten vor dem
+    -- Kamm (= Anfang von `hop`) an; ausgeloest wird schon ein Segment vorher und ueber die ganze
+    -- Breite, sonst fuhr das Kart erst durch die Welle und sprang danach.
+    local hopI = segAtTag("underTable", 0.5)
+    segs[hopI].rampWave = true
+    local pre = segs[((hopI - 2) % NUM_SEGS) + 1]
+    pre.jumpRamp = true; pre.rampLane = 0.0; pre.rampHalf = 1.05; pre.rampTxt = "KRATZBRETT-HOPSER!"
 
     -- Item-Boxen, Boosts (Vinyl-Turbo auf dem Plattenspieler), Pfuetzen (Wasserglas, Wassernapf)
     G.boxSegs = {}
@@ -464,6 +503,39 @@ return function(G)
       local si = segAtTag(b[1], b[2])
       G.boxSegs[#G.boxSegs + 1] = si
       segs[si].hasBoxes = true
+    end
+
+    -- Flug-Wegweiser: Ballon-Ringe auf den Flugbahnen. Ein "item"-Ring rahmt drei Item-Boxen, die
+    -- schraeg zur Ideallinie stehen (links -> Mitte -> rechts ueber je zwei Segmente).
+    Z5.rings, Z5.balloons = {}, {}
+    for _, j in ipairs(Z5.JUMPS) do
+      local iA, iB = segAtTag(j.lip), segAtTag(j.land)
+      local n = (iB - iA) % NUM_SEGS
+      for _, rg in ipairs(j.rings or {}) do
+        local si = ((iA + floor(n * rg.at + 0.5) - 1) % NUM_SEGS) + 1
+        Z5.rings[#Z5.rings + 1] = { seg = si, lane = rg.lane, kind = rg.kind }
+        if rg.kind == "turbo" then
+          segs[si].airRing = { kind = "turbo", lane = rg.lane, half = 0.42, txt = "BALLON-TURBO!" }
+        else
+          for k, slot in ipairs({ 1, 2, 3 }) do
+            local bi = ((si + (k - 2) * 2 - 1) % NUM_SEGS) + 1
+            segs[bi].hasBoxes = true
+            segs[bi].boxSlots = { slot }
+            G.boxSegs[#G.boxSegs + 1] = bi
+          end
+        end
+      end
+      -- Luftballon-Spur: links und rechts der Bahn, jedes vierte Segment
+      local k = 0
+      local i = (iA % NUM_SEGS) + 1
+      while i ~= iB do
+        if k % 4 == 2 then
+          Z5.balloons[#Z5.balloons + 1] = { seg = i, side = -1, col = (k // 4) % 3 + 1 }
+          Z5.balloons[#Z5.balloons + 1] = { seg = i, side = 1, col = (k // 4 + 1) % 3 + 1 }
+        end
+        k = k + 1
+        i = (i % NUM_SEGS) + 1
+      end
     end
     for _, b in ipairs({ { "vinyl", 0.3, 0.0 }, { "underTable", -1.2, -0.25 }, { "tunnel", 1.2, 0.0 },
                          { "tunnel", 5.2, 0.0 }, { "plank", 0.2, 0.0 }, { "table", 0.6, 0.2 },
@@ -510,28 +582,35 @@ return function(G)
           -- Holzbrett: Maserung, orange Leitkanten, Brettdicke (lehnt am Tisch)
           R3H.addQuadTex(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, col.plank, 200, 1, TX.PLANK, 1.0, 1.0)
           local rc = odd and C.orange or C.amber
-          r3d.add_quad(l1x,y1+0.7,l1z, l1x,y1,l1z, l0x,y0,l0z, l0x,y0+0.7,l0z, rc, 140, 1)
-          r3d.add_quad(r1x,y1,r1z, r1x,y1+0.7,r1z, r0x,y0+0.7,r0z, r0x,y0,r0z, rc, 140, 1)
-          r3d.add_quad(l1x,y1-1.4,l1z, r1x,y1-1.4,r1z, r0x,y0-1.4,r0z, l0x,y0-1.4,l0z, col.plankSd, 140, 1)
+          r3d.add_quad(l1x,y1+0.7,l1z, l1x,y1,l1z, l0x,y0,l0z, l0x,y0+0.7,l0z, rc, 200, 1)
+          r3d.add_quad(r1x,y1,r1z, r1x,y1+0.7,r1z, r0x,y0+0.7,r0z, r0x,y0,r0z, rc, 200, 1)
+          r3d.add_quad(l1x,y1-1.4,l1z, r1x,y1-1.4,r1z, r0x,y0-1.4,r0z, l0x,y0-1.4,l0z, col.plankSd, 200, 1)
         elseif surf == "board" then
           -- Buegelbrett: gestreifter Bezug, silberne Kante, Unterseite
           r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, odd and col.cover or col.coverB, 200, 1)
-          r3d.add_quad(l1x,y1+0.5,l1z, l1x,y1-1.2,l1z, l0x,y0-1.2,l0z, l0x,y0+0.5,l0z, C.silver, 140, 1)
-          r3d.add_quad(r1x,y1-1.2,r1z, r1x,y1+0.5,r1z, r0x,y0+0.5,r0z, r0x,y0-1.2,r0z, C.silver, 140, 1)
-          r3d.add_quad(l1x,y1-1.2,l1z, r1x,y1-1.2,r1z, r0x,y0-1.2,r0z, l0x,y0-1.2,l0z, col.whiteDk, 140, 1)
+          r3d.add_quad(l1x,y1+0.5,l1z, l1x,y1-1.2,l1z, l0x,y0-1.2,l0z, l0x,y0+0.5,l0z, C.silver, 200, 1)
+          r3d.add_quad(r1x,y1-1.2,r1z, r1x,y1+0.5,r1z, r0x,y0+0.5,r0z, r0x,y0-1.2,r0z, C.silver, 200, 1)
+          r3d.add_quad(l1x,y1-1.2,l1z, r1x,y1-1.2,r1z, r0x,y0-1.2,r0z, l0x,y0-1.2,l0z, col.whiteDk, 200, 1)
         elseif surf == "kick" then
-          -- Buecher-Kicker: bunte Buchruecken als Keil bis auf die Moebeloberflaeche
+          -- Buecher-Kicker: bunte Buchruecken als Keil bis auf die Moebeloberflaeche. Seiten in
+          -- kraeftigen Buchfarben und so weit sichtbar wie die Fahrbahn, damit der Keil nicht als
+          -- schwebendes Band wirkt; an der Absprungkante schliesst eine Stirnseite den Keil.
           local base = s0.wy - 9.0
+          local base1 = s1.wy - 9.0
           local c = bookCols[(floor(i / 2) % 4) + 1]
           r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, c, 200, 1)
-          r3d.add_quad(l1x,y1,l1z, l0x,y0,l0z, l0x,base,l0z, l1x,base,l1z, col.white, 160, 1)
-          r3d.add_quad(r0x,y0,r0z, r1x,y1,r1z, r1x,base,r1z, r0x,base,r0z, col.white, 160, 1)
+          local cs = bookCols[((floor(i / 2) + 2) % 4) + 1]
+          r3d.add_quad(l1x,y1,l1z, l0x,y0,l0z, l0x,base,l0z, l1x,base1,l1z, cs, 200, 1)
+          r3d.add_quad(r0x,y0,r0z, r1x,y1,r1z, r1x,base1,r1z, r0x,base,r0z, cs, 200, 1)
+          if s1.surf == "air" then
+            r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r1x,base1,r1z, l1x,base1,l1z, col.whiteDk, 200, 1)
+          end
         elseif surf == "slide" then
           -- Kissen-Rutsche: schraeg liegendes Sofakissen (darunter faehrt man durch)
           R3H.addQuadTex(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, col.red, 200, 1, TX.SOFA, 1.0, 1.0)
-          r3d.add_quad(l1x,y1,l1z, l0x,y0,l0z, l0x,y0-3,l0z, l1x,y1-3,l1z, col.redSd, 150, 1)
-          r3d.add_quad(r0x,y0,r0z, r1x,y1,r1z, r1x,y1-3,r1z, r0x,y0-3,r0z, col.redSd, 150, 1)
-          r3d.add_quad(l1x,y1-3,l1z, r1x,y1-3,r1z, r0x,y0-3,r0z, l0x,y0-3,l0z, col.redDk, 150, 1)
+          r3d.add_quad(l1x,y1,l1z, l0x,y0,l0z, l0x,y0-3,l0z, l1x,y1-3,l1z, col.redSd, 200, 1)
+          r3d.add_quad(r0x,y0,r0z, r1x,y1,r1z, r1x,y1-3,r1z, r0x,y0-3,r0z, col.redSd, 200, 1)
+          r3d.add_quad(l1x,y1-3,l1z, r1x,y1-3,r1z, r0x,y0-3,r0z, l0x,y0-3,l0z, col.redDk, 200, 1)
         elseif surf == "sofa" then
           -- Kuscheldecke als Laeufer: hell auf dem roten Polster, mit dunkler Naht
           r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, odd and col.blanket or col.blanketB, 200, 1)
@@ -562,7 +641,7 @@ return function(G)
         end
 
         -- Boost (Turbo-Chevrons) / Pfuetze (verschuettetes Wasser)
-        if s0.boost or s0.launchBoost or s0.puddle or s0.jumpRamp then
+        if s0.boost or s0.launchBoost or s0.puddle or s0.rampWave then
           local ln = s0.boost and s0.boostLane or (s0.puddle and s0.puddleLane or 0.0)
           local half = s0.launchBoost and 0.72 or 0.36
           local pL, pR = ln - half, ln + half
@@ -572,7 +651,7 @@ return function(G)
           local m1rx, m1rz = s1.wx + s1.rx * (pR * hw1), s1.wz + s1.rz * (pR * hw1)
           if s0.puddle then
             r3d.add_quad(m1lx,y1+0.16,m1lz, m1rx,y1+0.16,m1rz, m0rx,y0+0.16,m0rz, m0lx,y0+0.16,m0lz, gfx.rgb(140, 200, 240), 160, 1)
-          elseif s0.jumpRamp then
+          elseif s0.rampWave then
             -- Kratzbrett-Welle quer ueber die Fahrbahn: Anstieg, Kamm, Abfall
             local h, e = 1.6, 1.1
             local bx, bz = s0.tx * 3, s0.tz * 3
@@ -833,8 +912,8 @@ return function(G)
     local function sleeve(zLow, zHigh, c)
       local yL, yH = Y_BENCH + 0.2, Y_VINYL + 0.05
       r3d.add_quad(290, yH, zHigh, 304, yH, zHigh, 304, yL, zLow, 290, yL, zLow, c, 200, 1)
-      r3d.add_tri(290, yL, zLow, 290, yH, zHigh, 290, yL, zHigh, col.white, 140, 1)
-      r3d.add_tri(304, yL, zLow, 304, yH, zHigh, 304, yL, zHigh, col.white, 140, 1)
+      r3d.add_tri(290, yL, zLow, 290, yH, zHigh, 290, yL, zHigh, col.white, 200, 1)
+      r3d.add_tri(304, yL, zLow, 304, yH, zHigh, 304, yL, zHigh, col.white, 200, 1)
     end
     sleeve(145.3, 152.8, gfx.rgb(236, 72, 153))    -- Huelle 1 (Auffahrt)
     sleeve(173.7, 166.2, gfx.rgb(56, 189, 248))    -- Huelle 2 (Abfahrt)
@@ -894,6 +973,44 @@ return function(G)
     R3H.addProp(spr.z5ToyBasket, 128, 0.2, 92, 11, 170, false)
     R3H.addProp(spr.z5Plush, 214, 0.2, 128, 6, 150, false)
     R3H.addProp(spr.z5Plush, 112, 0.2, 160, 5, 150, true)
+  end
+
+  --- Flug-Wegweiser zeichnen: Luftballon-Spur und Ballon-Ringe ueber den Rampenspruengen.
+  --- Nur was vor der Kamera und naeher als BALLOON_DIST liegt (spart Sprite-Aufrufe).
+  local BALLOON_DIST2 = 150 * 150
+  local RING_SIZE = 7.0          -- Ringdurchmesser in Welteinheiten (Kart ~2 hoch)
+  local KART_MID = 1.2           -- Hoehe der Kartmitte ueber der Bahn
+  function Z5.drawDecorWorld(now)
+    if not (Z5.balloons and G.segs) then return end
+    local spr = R3H.spr
+    local segs = G.segs
+    local camX, camY, camZ = G.cam3dX, G.cam3dY, G.cam3dZ
+    local fx, fz = sin(G.cam3dYaw or 0), cos(G.cam3dYaw or 0)
+    local function visible(x, y, z)
+      local dx, dy, dz = x - camX, y - camY, z - camZ
+      return (dx * fx + dz * fz) > 1.0 and (dx * dx + dy * dy + dz * dz) < BALLOON_DIST2
+    end
+    local cols = { spr.z5BalloonR, spr.z5BalloonB, spr.z5BalloonY }
+    local pl = G.MP.localPlayer()
+    for _, b in ipairs(Z5.balloons) do
+      local sg = segs[b.seg]
+      local off = sg.hw + 1.6
+      local x, z = sg.wx + sg.rx * off * b.side, sg.wz + sg.rz * off * b.side
+      local y = sg.wy + 1.0 + sin(now * 2.2 + b.seg * 0.7 + b.side) * 0.35
+      local img = cols[b.col]
+      if img and visible(x, y, z) then r3d.sprite(img, x, y, z, 3.4, 0, false) end
+    end
+    for _, rg in ipairs(Z5.rings) do
+      local sg = segs[rg.seg]
+      local x, z = sg.wx + sg.rx * sg.hw * rg.lane, sg.wz + sg.rz * sg.hw * rg.lane
+      local y = sg.wy + KART_MID - RING_SIZE * 0.5
+      local img = (rg.kind == "turbo") and spr.z5RingTurbo or spr.z5RingItem
+      -- Abgeholte Turbo-Ringe verschwinden bis zur naechsten Runde
+      local done = rg.kind == "turbo" and pl and pl._ringLap and pl._ringLap[rg.seg] == pl.lap
+      if img and not done and visible(x, y, z) then
+        r3d.sprite(img, x, y, z, RING_SIZE * (1.0 + sin(now * 4.0 + rg.seg) * 0.04), 0, false)
+      end
+    end
   end
 
   --- Minimap-Hintergrund: Sofa, Tisch, Kratzbaum, TV-Wand.
@@ -959,6 +1076,7 @@ return function(G)
   tm.loadAssets = Z5.loadAssets
   tm.unloadAssets = Z5.unloadAssets
   tm.drawMinimapDecor = Z5.drawMinimapDecor
+  tm.drawDecorWorld = Z5.drawDecorWorld
   tm.zoneNames = {
     "TV-BANK & VINYL", "UNTERM ESSTISCH", "KRATZBAUM-ECKE", "SOFA-UNTERWELT",
     "HOLZBRETT-RAMPE", "ESSTISCH-SKYWAY", "KRATZBAUM-GIPFEL", "ROTES L-SOFA",

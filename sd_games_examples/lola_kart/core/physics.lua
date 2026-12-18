@@ -242,6 +242,7 @@ return function(G)
     G.driftAnim, G.driftPopTimer, G.driftPopCol = 0, 0, 0
     G.gliderTimer, G.gliderDustTimer = 0, 0
     G.airAlt, G.airVy, G.airPitch, G.airRoll, G.gliderOpen = 0, 0, 0, 0, 0
+    G.balGlide, G.balFlight = false, nil
     G.fallTimer, G.fallSide, G.fallDropY, G.fallVy, G.fallZ = 0, 0, 0, 0, 0
     G.onCurb, G.curbClickCd = false, 0
     G.camFov3d, G.camBack3d, G.camH3d = 268, 9.8, 6.2
@@ -521,6 +522,21 @@ return function(G)
     local plSgNow = pl and G.segs[(math.floor(pl.z / G.SEG_LEN) % G.NUM_SEGS) + 1] or nil
     local overGap = G.use3d and plSgNow and (plSgNow.glide or plSgNow.gap or plSgNow.launchBoost)
 
+    -- Rampensprung (seg.ballistic): kurz nach dem Verlassen der Kante oeffnet der Gleitschirm
+    if G.balFlight then
+      if not (plSgNow and plSgNow.ballistic and (plSgNow.gap or plSgNow.launchBoost)) then
+        G.balFlight = nil
+      else
+        G.balFlight = G.balFlight + dt
+        if G.balFlight >= G.BAL_GLIDE_DELAY and not G.balGlide then
+          G.balGlide = true
+          G.gliderTimer = math.max(G.gliderTimer, 60.0)   -- haelt bis zur Landung (siehe unten)
+          G.gliderOpen = math.max(G.gliderOpen, 0.04)
+          sfx.play("glider")
+        end
+      end
+    end
+
     if G.gliderTimer > 0 or (G.use3d and G.gliderOpen > 0 and G.airAlt > 0) then
       local diveIn = G.inUp or ((G.inSource == "touch") and G.inDrift)
       local flareIn = G.inDown or G.inBrake
@@ -532,7 +548,11 @@ return function(G)
       G.gliderOpen = math.min(1.0, G.gliderOpen + dt * 4.0)
       G.gliderTimer = math.max(0, G.gliderTimer - dt)
 
-      if overGap and G.gliderTimer > 0 then
+      if G.balGlide then
+        -- Rampensprung mit Gleitschirm: die Flugbahn liegt in der Strecke (Wurfparabel mit
+        -- flacher Gleitphase), der Schirm ist Optik. Hoehe ueber der Bahn bleibt 0.
+        G.airVy, G.airAlt = 0, 0
+      elseif overGap and G.gliderTimer > 0 then
         local lift = 5.4 + G.airPitch * 2.6 - (G.airAlt - 2.8) * 1.35
         G.airVy = G.clamp(G.airVy + (lift - 4.8) * dt, -5.5, 8.5)
         G.airVy = G.airVy * math.exp(-1.4 * dt)
@@ -548,6 +568,7 @@ return function(G)
       if (not overGap) and G.airAlt <= 0 then
         G.airAlt = 0; G.airVy = 0; G.hopZ = 0
         G.gliderTimer = 0; G.gliderOpen = 0
+        G.balGlide, G.balFlight = false, nil
         G.gliderDustTimer = 0.34
         G.camShake = math.max(G.camShake or 0, 0.20)
         if pl then pl.squashY = 0.25 end
@@ -945,6 +966,21 @@ return function(G)
         r.squashY = -0.14
       end
 
+      -- Ballon-Ring auf einer Flugstrecke: Durchflug in seiner Spur gibt Turbo (einmal je Runde)
+      local ring = sg.airRing
+      if ring and ring.kind == "turbo" and not plFalling and math.abs(r.x - ring.lane) < (ring.half or 0.42) then
+        r._ringLap = r._ringLap or {}
+        if r._ringLap[segIdx] ~= r.lap then
+          r._ringLap[segIdx] = r.lap
+          r.boostTimer = math.max(r.boostTimer, 1.4)
+          if r.isPlayer then
+            sfx.play("boost")
+            G.spawnEmote(r, "star", 0.9)
+            G.showBubble(ring.txt or "BALLON-TURBO!", 1.2, G.C.gold)
+          end
+        end
+      end
+
       local curSgAfter = G.segs[(math.floor(r.z / G.SEG_LEN) % G.NUM_SEGS) + 1] or sg
       if curSgAfter.launchBoost then
         if (not r.isPlayer) or math.abs(r.x) <= 0.85 then
@@ -994,9 +1030,12 @@ return function(G)
             r.z = (jz.respawnSeg - 1) * G.SEG_LEN; r.x = 0.0; r.relYaw = 0.0
             r.speed = maxSpd * 0.48; r.blinkTimer = 1.1; r.stallTimer = 0
             G.gliderTimer = 0; G.hopZ, G.hopVz = 0, 0; G.airAlt, G.airVy, G.airPitch, G.airRoll, G.gliderOpen = 0, 0, 0, 0, 0; G.R3H.airJumpId = nil; G.cam3dReady = false
+            G.balGlide, G.balFlight = false, nil
             G.releaseDrift(false); sfx.play("spin"); G.showBubble(jz.missTxt, 1.8, G.C.orange)
           elseif not curSgAfter.ballistic then
             G.gliderTimer = math.max(G.gliderTimer, 0.45)
+          elseif curSgAfter.gap and G.balFlight == nil and not G.balGlide then
+            G.balFlight = 0.0   -- Kante verlassen: Uhr fuer das Oeffnen des Schirms
           end
         end
       elseif r.isPlayer and G.R3H.airJumpId then
@@ -1005,6 +1044,7 @@ return function(G)
           r.z = (jz.respawnSeg - 1) * G.SEG_LEN; r.x = 0.0; r.relYaw = 0.0
           r.speed = maxSpd * 0.48; r.blinkTimer = 1.1; r.stallTimer = 0
           G.gliderTimer = 0; G.hopZ, G.hopVz = 0, 0; G.airAlt, G.airVy, G.airPitch, G.airRoll, G.gliderOpen = 0, 0, 0, 0, 0; G.R3H.airJumpId = nil; G.cam3dReady = false
+            G.balGlide, G.balFlight = false, nil
           G.releaseDrift(false); sfx.play("spin"); G.showBubble(jz.missTxt, 1.8, G.C.orange)
         else
           r.x = G.clamp(r.x, -1.02, 1.02)
@@ -1014,7 +1054,7 @@ return function(G)
       end
       if not curSgAfter.launchBoost and r.isPlayer then r._lastLaunchSeg = nil end
 
-      if not plFalling and sg.jumpRamp and math.abs(r.x - sg.rampLane) < 0.38 and not spinning then
+      if not plFalling and sg.jumpRamp and math.abs(r.x - sg.rampLane) < (sg.rampHalf or 0.38) and not spinning then
         if r.isPlayer and G.hopZ < 8 and G.airAlt < 0.25 then
           local mega = (sg.megaRamp == true)
           G.hopVz = mega and 375 or ((G.trackIdx == 4) and 340 or 295)
@@ -1036,7 +1076,7 @@ return function(G)
       end
 
       if sg.hasBoxes then
-        for slot = 1, 3 do
+        for _, slot in ipairs(sg.boxSlots or G.ALL_BOX_SLOTS) do
           local key = segIdx * 10 + slot
           if (G.boxRespawn[key] or 0) <= now and math.abs(r.x - G.LANES[slot]) < 0.28 then
             G.boxRespawn[key] = now + 4.5

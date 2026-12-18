@@ -59,6 +59,10 @@ local G = {
   vacuums = {},
   dynObs = {},
   gliderTimer = 0,
+  balGlide = false,            -- Gleitschirm bei einem Rampensprung (seg.ballistic) offen
+  balFlight = nil,             -- Sekunden seit Verlassen der Rampenkante (nil = kein Rampenflug)
+  BAL_GLIDE_DELAY = 0.40,      -- so lange nach dem Absprung oeffnet der Schirm
+  ALL_BOX_SLOTS = { 1, 2, 3 }, -- Standard-Spuren der Item-Boxen (seg.boxSlots schraenkt ein)
   gliderDustTimer = 0,
   airAlt = 0, airVy = 0, airPitch = 0, airRoll = 0, gliderOpen = 0,
   fallTimer = 0, fallSide = 0, fallDropY = 0, fallVy = 0, fallZ = 0,

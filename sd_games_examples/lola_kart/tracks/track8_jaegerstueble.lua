@@ -616,18 +616,13 @@ return function(G)
           r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, cc, 200, 1)
         elseif s0.ramp then
           R3H.addQuadTex(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, col.wood, 200, 1, TX.WOOD, 1.0, 1.0)
+        elseif s0.slippery then
+          -- Glatteis liegt direkt als Belag (frueher: Fahrbahn + Eis-Viereck ueber 92 % der Breite)
+          R3H.addQuadTex(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, col.ice, 200, 1, TX.ICE, 1.0, 1.0)
         elseif s0.isRoad or s0.zone == 4 then
           R3H.addQuadTex(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, col.asphalt, 200, 1, TX.ROAD, 1.0, 1.0)
         else
           R3H.addQuadTex(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, col.snowMid, 200, 1, TX.PATH, 1.0, 1.0)
-        end
-
-        -- Glatteis-Overlay
-        if s0.slippery then
-          local e = 0.92
-          R3H.addQuadTex(s1.wx - s1.rx*hw1*e, y1+0.12, s1.wz - s1.rz*hw1*e, s1.wx + s1.rx*hw1*e, y1+0.12, s1.wz + s1.rz*hw1*e,
-                         s0.wx + s0.rx*hw0*e, y0+0.12, s0.wz + s0.rz*hw0*e, s0.wx - s0.rx*hw0*e, y0+0.12, s0.wz - s0.rz*hw0*e,
-                         col.ice, 160, 1, TX.ICE, 1.0, 1.0)
         end
 
         -- Raender: Schneewaelle (gestreift fuer Lesbarkeit), Schanze rot/weiss
