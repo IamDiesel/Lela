@@ -21,15 +21,20 @@ import android.media.AudioTrack;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.TextUtils;
+import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.RoundedCorner;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -53,6 +58,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
     private native boolean nativeSwitchGame(String gameId);
     private native String[] nativeListGames();
     private native void nativeSetImu(boolean available, float steer, float pitchBack, boolean tapEdge);
+    private native void nativeRecenterImu();
     private native void nativeSetInput(boolean left, boolean right, boolean up, boolean down,
                                        boolean jump, boolean action, boolean drift, boolean brake, boolean item,
                                        boolean confirm, boolean back, boolean start,
@@ -104,9 +110,12 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
     private int mTouchCount = 0;
     private final RectF mDestRect = new RectF();
 
-    // Mobile IMU smoothing state
+    // Mobile IMU smoothing & tap-to-item state
     private float mImuSteerLp = 0.0f;
     private float mImuPitchLp = 0.0f;
+    private float mPrevGx = 0.0f, mPrevGy = 0.0f, mPrevGz = 0.0f;
+    private boolean mHavePrevG = false;
+    private long mLastTapMs = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -129,44 +138,90 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         topBar.setBackgroundColor(Color.parseColor("#0F172A"));
         topBar.setPadding(12, 2, 12, 2);
 
+        final DisplayMetrics dm = getResources().getDisplayMetrics();
+        final float aspect = (float) Math.max(dm.widthPixels, dm.heightPixels) / Math.max(1f, Math.min(dm.widthPixels, dm.heightPixels));
+        final boolean isWidePhone = (aspect > 1.75f);
+        final int btnPadV   = isWidePhone ? Math.round(8f * dm.density) : 4;
+        final int btnPadH   = isWidePhone ? Math.round(11f * dm.density) : 10;
+        final int btnMinH   = isWidePhone ? Math.round(34f * dm.density) : 0;
+        final int btnMargin = isWidePhone ? Math.round(6f * dm.density) : 4;
+        final float btnTxt  = isWidePhone ? 12f : 10f;
+        final int barPadV   = isWidePhone ? Math.round(4f * dm.density) : 2;
+        final int minEdgePad = isWidePhone ? Math.round(30f * dm.density) : 12;
+
         mTvHud = new TextView(this);
         mTvHud.setTextColor(Color.parseColor("#FACC15"));
-        mTvHud.setTextSize(12f);
+        mTvHud.setTextSize(isWidePhone ? 13f : 12f);
         mTvHud.setSingleLine(true);
+        mTvHud.setEllipsize(TextUtils.TruncateAt.END);
         mTvHud.setText("Lola-Kart 3D wird geladen...");
         LinearLayout.LayoutParams lpHud = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
         topBar.addView(mTvHud, lpHud);
 
         mTvNet = new TextView(this);
         mTvNet.setTextColor(Color.parseColor("#38BDF8"));
-        mTvNet.setTextSize(11f);
-        mTvNet.setPadding(8, 0, 8, 0);
+        mTvNet.setTextSize(isWidePhone ? 11.5f : 11f);
+        mTvNet.setPadding(6, 0, isWidePhone ? 8 : 6, 0);
         mTvNet.setSingleLine(true);
         topBar.addView(mTvNet);
 
+        mSensorMgr = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        if (mSensorMgr != null) {
+            mGravitySensor = mSensorMgr.getDefaultSensor(Sensor.TYPE_GRAVITY);
+            if (mGravitySensor == null) {
+                mGravitySensor = mSensorMgr.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            }
+        }
+
+        if (mGravitySensor != null) {
+            Button btnImu0 = new Button(this);
+            btnImu0.setText("IMU 0");
+            btnImu0.setTextSize(btnTxt);
+            btnImu0.setMinimumHeight(btnMinH);
+            btnImu0.setMinHeight(btnMinH);
+            btnImu0.setMinimumWidth(0);
+            btnImu0.setMinWidth(0);
+            btnImu0.setTextColor(Color.parseColor("#38BDF8"));
+            btnImu0.setBackgroundColor(Color.parseColor("#1E293B"));
+            btnImu0.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
+            btnImu0.setFocusable(false);
+            btnImu0.setOnClickListener(v -> {
+                nativeRecenterImu();
+                mTvHud.setText("IMU zentriert!");
+            });
+            LinearLayout.LayoutParams lpImu = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lpImu.rightMargin = btnMargin;
+            topBar.addView(btnImu0, lpImu);
+        }
+
         Button btnGames = new Button(this);
         btnGames.setText("Spiele");
-        btnGames.setTextSize(10f);
-        btnGames.setMinimumHeight(0);
-        btnGames.setMinHeight(0);
+        btnGames.setTextSize(btnTxt);
+        btnGames.setMinimumHeight(btnMinH);
+        btnGames.setMinHeight(btnMinH);
+        btnGames.setMinimumWidth(0);
+        btnGames.setMinWidth(0);
         btnGames.setTextColor(Color.parseColor("#4ADE80"));
         btnGames.setBackgroundColor(Color.parseColor("#1E293B"));
-        btnGames.setPadding(14, 4, 14, 4);
+        btnGames.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
         btnGames.setFocusable(false);
         btnGames.setOnClickListener(v -> showGameSwitcherDialog());
         LinearLayout.LayoutParams lpGames = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lpGames.rightMargin = 6;
+        lpGames.rightMargin = btnMargin;
         topBar.addView(btnGames, lpGames);
 
         Button btnMenu = new Button(this);
         btnMenu.setText("Menue");
-        btnMenu.setTextSize(10f);
-        btnMenu.setMinimumHeight(0);
-        btnMenu.setMinHeight(0);
+        btnMenu.setTextSize(btnTxt);
+        btnMenu.setMinimumHeight(btnMinH);
+        btnMenu.setMinHeight(btnMinH);
+        btnMenu.setMinimumWidth(0);
+        btnMenu.setMinWidth(0);
         btnMenu.setTextColor(Color.parseColor("#FACC15"));
         btnMenu.setBackgroundColor(Color.parseColor("#1E293B"));
-        btnMenu.setPadding(14, 4, 14, 4);
+        btnMenu.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
         btnMenu.setFocusable(false);
         btnMenu.setOnClickListener(v -> {
             synchronized (mInLock) {
@@ -175,20 +230,47 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         });
         LinearLayout.LayoutParams lpMenu = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lpMenu.rightMargin = 6;
+        lpMenu.rightMargin = btnMargin;
         topBar.addView(btnMenu, lpMenu);
 
         Button btnReload = new Button(this);
         btnReload.setText("Reload");
-        btnReload.setTextSize(10f);
-        btnReload.setMinimumHeight(0);
-        btnReload.setMinHeight(0);
+        btnReload.setTextSize(btnTxt);
+        btnReload.setMinimumHeight(btnMinH);
+        btnReload.setMinHeight(btnMinH);
+        btnReload.setMinimumWidth(0);
+        btnReload.setMinWidth(0);
         btnReload.setTextColor(Color.WHITE);
         btnReload.setBackgroundColor(Color.parseColor("#1E293B"));
-        btnReload.setPadding(14, 4, 14, 4);
+        btnReload.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
         btnReload.setFocusable(false);
         btnReload.setOnClickListener(v -> new Thread(this::nativeReload).start());
         topBar.addView(btnReload);
+
+        topBar.setPadding(minEdgePad, barPadV, minEdgePad, barPadV);
+        if (Build.VERSION.SDK_INT >= 28) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                int cutMax = 0;
+                int padT = barPadV;
+                DisplayCutout dc = insets.getDisplayCutout();
+                if (dc != null) {
+                    cutMax = Math.max(dc.getSafeInsetLeft(), dc.getSafeInsetRight());
+                    padT = Math.max(padT, dc.getSafeInsetTop());
+                }
+                int rcPad = 0;
+                if (Build.VERSION.SDK_INT >= 31) {
+                    RoundedCorner rcTL = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT);
+                    RoundedCorner rcTR = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT);
+                    int rL = (rcTL != null) ? rcTL.getRadius() : 0;
+                    int rR = (rcTR != null) ? rcTR.getRadius() : 0;
+                    rcPad = Math.max(rL, rR);
+                }
+                // Symmetrisches Padding verhindert Abschneiden an runden Pixel-Ecken rechts!
+                int padH = Math.max(minEdgePad, Math.max(cutMax + 8, rcPad));
+                topBar.setPadding(padH, padT, padH, barPadV);
+                return insets;
+            });
+        }
 
         root.addView(topBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -223,13 +305,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         if (dev.isEmpty()) dev = "RG353V";
 
         mInputMgr = (InputManager) getSystemService(Context.INPUT_SERVICE);
-        mSensorMgr = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
-        if (mSensorMgr != null) {
-            mGravitySensor = mSensorMgr.getDefaultSensor(Sensor.TYPE_GRAVITY);
-            if (mGravitySensor == null) {
-                mGravitySensor = mSensorMgr.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-            }
-        }
 
         detectGamepads();
         startLoops(gamesRoot.getAbsolutePath(), dev);
@@ -305,12 +380,25 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
             if (disp != null) rot = disp.getRotation();
         } catch (Exception ignored) {}
         float steerRaw = (rot == Surface.ROTATION_270) ? gy : -gy;
-        float pitchFwd = (float) Math.atan2((rot == Surface.ROTATION_270) ? -gx : gx, Math.max(0.15f, gz));
-        // Neutral held tilt ~35 deg forward; tilting further forward gives negative pitchBack (drift), backward positive (brake)
-        float pitchBack = -(pitchFwd - 0.62f);
-        mImuSteerLp += 0.25f * (Math.max(-1f, Math.min(1f, steerRaw * 1.45f)) - mImuSteerLp);
-        mImuPitchLp += 0.22f * (Math.max(-1f, Math.min(1f, pitchBack * 1.35f)) - mImuPitchLp);
-        nativeSetImu(true, mImuSteerLp, mImuPitchLp, false);
+        float pitchRad = (float) Math.atan2((rot == Surface.ROTATION_270) ? -gx : gx, Math.max(0.15f, gz));
+        // Nach vorne kippen (vom Nutzer weg) verkleinert gx -> pitchRad sinkt -> negatives pitchBack = DRIFT!
+        // Nach hinten kippen (zum Nutzer hin) vergroessert gx -> positives pitchBack = BREMSE!
+        float pitchRaw = pitchRad - 0.62f;
+        mImuSteerLp += 0.28f * (steerRaw - mImuSteerLp);
+        mImuPitchLp += 0.25f * (pitchRaw - mImuPitchLp);
+
+        boolean tapEdge = false;
+        if (mHavePrevG) {
+            float dx = gx - mPrevGx, dy = gy - mPrevGy, dz = gz - mPrevGz;
+            float jerk = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            long nowMs = System.currentTimeMillis();
+            if (jerk > 1.05f && jerk < 3.0f && (nowMs - mLastTapMs) > 340L) {
+                mLastTapMs = nowMs;
+                tapEdge = true;
+            }
+        }
+        mPrevGx = gx; mPrevGy = gy; mPrevGz = gz; mHavePrevG = true;
+        nativeSetImu(true, mImuSteerLp, mImuPitchLp, tapEdge);
     }
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
@@ -452,7 +540,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
 
         mAudioThread = new Thread(() -> {
             final int rate = 22050;
-            final int chunk = 512;
+            final int chunk = 256;
             int minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
             int bufBytes = Math.max(minBuf, chunk * 4);
             AudioTrack track = new AudioTrack.Builder()
@@ -465,6 +553,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                             .setSampleRate(rate)
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build())
+                    .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setBufferSizeInBytes(bufBytes)
                     .build();

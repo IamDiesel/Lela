@@ -2,7 +2,7 @@ return function(G)
   local AI = {}
   G.AI = AI
 
-  function AI.updateKart(r, idx, dt, now, maxSpd, rAccel, cap, sg, segIdx)
+  function AI.updateKart(r, idx, dt, now, maxSpd, rAccel, cap, sg, segIdx, baseCap)
     local drvDef = G.DRIVERS[r.drv] or G.DRIVERS[1]
     local prof = drvDef.ai or { pace = 0.96, corner = 0.85, dodge = 0.80, boostHunt = 0.70, itemFreq = 0.70, jitter = 0.08, driftBias = 0.65 }
     local diff = G.AI_DIFFS[G.aiDiff or 2] or G.AI_DIFFS[2]
@@ -10,6 +10,7 @@ return function(G)
     local boostActive = (r.boostTimer > 0)
     local starActive  = (r.starTimer > 0)
     local spinning    = (r.spinTimer > 0)
+    local refBaseCap  = baseCap or (maxSpd * ((G.getKartPerf and G.getKartPerf(r.kartIdx).spdMul) or 1.0))
 
     -- Natuerlicher Fahr-Rhythmus + Kurven-Verlangsamung abhaengig vom Fahrer-Kurvenkoennen
     local cornerSkill = G.clamp(prof.corner * (0.88 + 0.14 * diff.spdMul), 0.55, 1.05)
@@ -17,18 +18,36 @@ return function(G)
     local curvePenalty = math.abs(sg.curve or 0) * (0.052 - 0.026 * cornerSkill)
     local curveEase = 1.0 - G.clamp(curvePenalty, 0.0, 0.19)
 
-    local aiBaseCap = boostActive and (cap * 1.24) or (starActive and (cap * 1.20) or cap)
-    local aiCap = aiBaseCap * r.skill * prof.pace * diff.spdMul * rhythm * curveEase
+    local slopeNow = (sg and sg.ty) or 0
+    local onJumpZone = sg and (sg.launchBoost or sg.jumpRamp or sg.gap or sg.glide)
+    local effCap = cap
+    if (not starActive) and (not boostActive) and (not onJumpZone) and slopeNow < -0.04 then
+      effCap = cap * math.min(1.08, 1.0 + (-slopeNow - 0.04) * 0.55)
+    end
+
+    local aiCap
+    if boostActive or starActive then
+      aiCap = effCap * math.min(1.0, r.skill * diff.spdMul)
+    else
+      aiCap = math.min(effCap, effCap * r.skill * prof.pace * diff.spdMul * rhythm * curveEase)
+    end
 
     if spinning then
-      r.speed = math.max(maxSpd * 0.14, r.speed - maxSpd * 0.85 * dt)
+      r.speed = math.max(0, r.speed - maxSpd * 1.05 * dt)
+    elseif boostActive then
+      local bsfc = G.clamp((r.speed - refBaseCap) / math.max(cap - refBaseCap, 1), 0.0, 1.0)
+      local boostMul = 1.45 - 0.55 * bsfc
+      r.speed = math.min(aiCap, r.speed + rAccel * boostMul * dt)
     elseif r.speed < aiCap then
-      r.speed = math.min(aiCap, r.speed + rAccel * (0.86 + 0.12 * prof.pace) * dt)
+      local sfc = G.clamp(r.speed / math.max(aiCap, 1), 0.0, 1.30)
+      local gearTorque = math.max(0.82, 1.12 - 0.30 * math.min(1.0, sfc))
+      local dragMul = math.max(0.32, 1.0 - 0.68 * (sfc * sfc))
+      r.speed = math.min(aiCap, r.speed + rAccel * gearTorque * dragMul * dt)
     else
       r.speed = math.max(aiCap, r.speed - maxSpd * 0.65 * dt)
     end
-    if not r.finished and not spinning and r.speed < 80 then
-      r.speed = 260
+    if (not spinning) and (not starActive) and (not boostActive) and (not onJumpZone) and slopeNow > 0.06 then
+      r.speed = math.max(maxSpd * 0.35, r.speed - (slopeNow - 0.06) * maxSpd * 0.28 * dt)
     end
 
     -- Vorausschauen ueber die naechsten Segmente (Ausweichen & Booster jagen)

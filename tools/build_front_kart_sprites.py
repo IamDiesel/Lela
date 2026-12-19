@@ -21,6 +21,7 @@ from build_modular_kart_sprites import (
     KART_COLORS,
     SCRATCH_DIR,
     SPR_DIR,
+    draw_steering_wheel,
     fit_place,
     recolor_paint_exact,
     split_grid,
@@ -57,14 +58,23 @@ def build_all():
         ("buggy",   kgrid[1][1], 88, 66),
     ]
     karts_out = {}
+    front_wheel_specs = {
+        "classic": dict(cx=56.0, cy=49.5, rx=11.5, ry=6.5, tilt_deg=0.0, rim_w=2.3, mode="front", col_dx=0.0, col_dy=7.0),
+        "zoomie":  dict(cx=56.0, cy=49.5, rx=11.5, ry=6.5, tilt_deg=0.0, rim_w=2.3, mode="front", col_dx=0.0, col_dy=7.0),
+        "karton":  dict(cx=56.0, cy=49.0, rx=11.5, ry=6.5, tilt_deg=0.0, rim_w=2.3, mode="front", col_dx=0.0, col_dy=7.5),
+        "buggy":   dict(cx=56.0, cy=49.5, rx=12.0, ry=6.8, tilt_deg=0.0, rim_w=2.5, mode="front", col_dx=0.0, col_dy=8.0),
+    }
     for kid, cut_im, mw, mh in karts_raw:
         body = fit_place(cut_im, mw, mh, anchor_cx=56, anchor_by=90, contact_shadow=True)
         mask = build_front_lip_mask(kid)
         arr_b = np.array(body, dtype=np.uint8)
         lip = Image.fromarray(np.where(mask[:, :, None], arr_b, 0).astype(np.uint8), "RGBA")
+        wheel = draw_steering_wheel(**front_wheel_specs[kid])
+        combined_lip = wheel
+        combined_lip.alpha_composite(lip)
         body.save(SPR_DIR / f"body_{kid}_front.png", "PNG")
-        lip.save(SPR_DIR / f"body_{kid}_front_lip.png", "PNG")
-        karts_out[kid] = (body, lip)
+        combined_lip.save(SPR_DIR / f"body_{kid}_front_lip.png", "PNG")
+        karts_out[kid] = (body, combined_lip)
 
     # 2) 9 front drivers across 2 sheets (A = 2x2 magenta, B = 2x3 green)
     ga = split_grid(DRV_A_FRONT_SHEET, 2, 2, "magenta", inner_thresh=130)

@@ -2,23 +2,23 @@ return function(G)
   -- Fahrer inkl. individueller KI-Persoenlichkeit (ehrliches Fahren ohne Rubberbanding!)
   G.DRIVERS = {
     { id = "lola",     name = "Lola",          drvFile = "sprites/drv_lola.png",     podiumFile = "sprites/podium_lola.png",     col = {236, 72, 153}, defKart = 2, defCol = 2,
-      ai = { pace = 1.015, corner = 0.92, dodge = 0.90, boostHunt = 0.85, itemFreq = 0.80, jitter = 0.05, driftBias = 0.85 } },
+      ai = { pace = 0.995, corner = 0.92, dodge = 0.90, boostHunt = 0.85, itemFreq = 0.80, jitter = 0.05, driftBias = 0.85 } },
     { id = "snuggles", name = "Mr. Snuggles",  drvFile = "sprites/drv_snuggles.png", podiumFile = "sprites/podium_snuggles.png", col = {59, 130, 246}, defKart = 1, defCol = 3,
-      ai = { pace = 1.025, corner = 0.96, dodge = 0.88, boostHunt = 0.78, itemFreq = 0.75, jitter = 0.04, driftBias = 0.95 } },
+      ai = { pace = 1.000, corner = 0.96, dodge = 0.88, boostHunt = 0.78, itemFreq = 0.75, jitter = 0.04, driftBias = 0.95 } },
     { id = "fox",      name = "Fuchs",         drvFile = "sprites/drv_fox.png",      podiumFile = "sprites/podium_fox.png",      col = {22, 163, 74},  defKart = 4, defCol = 4,
-      ai = { pace = 1.005, corner = 0.88, dodge = 0.85, boostHunt = 0.96, itemFreq = 0.92, jitter = 0.07, driftBias = 0.80 } },
+      ai = { pace = 0.990, corner = 0.88, dodge = 0.85, boostHunt = 0.96, itemFreq = 0.92, jitter = 0.07, driftBias = 0.80 } },
     { id = "duck",     name = "Entenkueken",   drvFile = "sprites/drv_duck.png",     podiumFile = "sprites/podium_duck.png",     col = {234, 179, 8},  defKart = 3, defCol = 5,
-      ai = { pace = 0.955, corner = 0.78, dodge = 0.68, boostHunt = 0.82, itemFreq = 0.70, jitter = 0.11, driftBias = 0.45 } },
+      ai = { pace = 0.960, corner = 0.78, dodge = 0.68, boostHunt = 0.82, itemFreq = 0.70, jitter = 0.11, driftBias = 0.45 } },
     { id = "orange",   name = "Oranger Kater", drvFile = "sprites/drv_orange.png",   podiumFile = "sprites/podium_orange.png",   col = {249, 115, 22}, defKart = 3, defCol = 1,
-      ai = { pace = 0.990, corner = 0.74, dodge = 0.62, boostHunt = 0.90, itemFreq = 0.98, jitter = 0.14, driftBias = 0.70 } },
+      ai = { pace = 0.985, corner = 0.74, dodge = 0.62, boostHunt = 0.90, itemFreq = 0.98, jitter = 0.14, driftBias = 0.70 } },
     { id = "baby",     name = "Baby",          drvFile = "sprites/drv_baby.png",     podiumFile = "sprites/podium_baby.png",     col = {139, 92, 246}, defKart = 1, defCol = 7,
-      ai = { pace = 0.905, corner = 0.70, dodge = 0.52, boostHunt = 0.48, itemFreq = 0.55, jitter = 0.18, driftBias = 0.25 } },
+      ai = { pace = 0.945, corner = 0.70, dodge = 0.52, boostHunt = 0.48, itemFreq = 0.55, jitter = 0.18, driftBias = 0.25 } },
     { id = "dobby",    name = "Dobby",         drvFile = "sprites/drv_dobby.png",    podiumFile = "sprites/podium_dobby.png",    col = {226, 232, 240},defKart = 2, defCol = 6,
-      ai = { pace = 0.968, corner = 0.90, dodge = 0.92, boostHunt = 0.72, itemFreq = 0.60, jitter = 0.04, driftBias = 0.55 } },
+      ai = { pace = 0.972, corner = 0.90, dodge = 0.92, boostHunt = 0.72, itemFreq = 0.60, jitter = 0.04, driftBias = 0.55 } },
     { id = "peng_m",   name = "Herr Pinguin",  drvFile = "sprites/drv_peng_m.png",   podiumFile = "sprites/podium_peng_m.png",   col = {14, 165, 233}, defKart = 4, defCol = 3,
-      ai = { pace = 0.985, corner = 0.95, dodge = 0.84, boostHunt = 0.74, itemFreq = 0.70, jitter = 0.05, driftBias = 0.92 } },
+      ai = { pace = 0.982, corner = 0.95, dodge = 0.84, boostHunt = 0.74, itemFreq = 0.70, jitter = 0.05, driftBias = 0.92 } },
     { id = "peng_f",   name = "Frau Pinguin",  drvFile = "sprites/drv_peng_f.png",   podiumFile = "sprites/podium_peng_f.png",   col = {20, 184, 166}, defKart = 2, defCol = 8,
-      ai = { pace = 0.975, corner = 0.93, dodge = 0.86, boostHunt = 0.80, itemFreq = 0.72, jitter = 0.06, driftBias = 0.88 } },
+      ai = { pace = 0.978, corner = 0.93, dodge = 0.86, boostHunt = 0.80, itemFreq = 0.72, jitter = 0.06, driftBias = 0.88 } },
   }
 
   local CHAR_QUIPS = {

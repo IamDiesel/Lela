@@ -3,6 +3,7 @@ local G = game.load_module("core/state.lua")
 game.load_module("data/config.lua")(G)
 game.load_module("data/drivers.lua")(G)
 game.load_module("data/track8_jaegerstueble_data.lua")(G)
+game.load_module("data/track9_catgp_data.lua")(G)
 game.load_module("core/input.lua")(G)
 game.load_module("core/ai.lua")(G)
 game.load_module("core/physics.lua")(G)
@@ -12,6 +13,7 @@ game.load_module("tracks/track5_zoomies.lua")(G)
 game.load_module("tracks/track6_ausflug.lua")(G)
 game.load_module("tracks/track7_supermarkt.lua")(G)
 game.load_module("tracks/track8_jaegerstueble.lua")(G)
+game.load_module("tracks/track9_catgp.lua")(G)
 game.load_module("render/renderer2d.lua")(G)
 game.load_module("render/renderer3d.lua")(G)
 game.load_module("render/ui.lua")(G)
@@ -33,6 +35,11 @@ function on_init()
   G.assistOn   = (game.load_kv("assist3", 0) ~= 0)
   G.imuOn      = G.hasImu and (game.load_kv("imu", 0) ~= 0) or false
   G.sharpFilter = (game.load_kv("filter_smooth", 0) == 0)
+  G.engVolIdx   = G.clamp(game.load_kv("eng_vol", 3), 1, 4)
+  G.bgmVolIdx   = G.clamp(game.load_kv("bgm_vol", 3), 1, 4)
+  G.sfxVolIdx   = G.clamp(game.load_kv("sfx_vol", 3), 1, 4)
+  G.f1GearMode  = G.clamp(game.load_kv("f1_gear", 3), 1, 3)
+  MP.applyAudioLevels()
   if gfx.set_filter then gfx.set_filter(not G.sharpFilter) end
   MP.maxResMode = (r3d and r3d.max_res and r3d.max_res()) or 6
   G.res3dMode  = G.clamp(game.load_kv("res3d", (MP.maxResMode >= 5) and 3 or 2), 1, MP.maxResMode)
@@ -59,23 +66,29 @@ function on_init()
   end
 
   for i, d in ipairs(G.DRIVERS) do
-    G.sprDrv[i]      = gfx.load_sprite("sprites/drv_" .. d.id .. ".png")
-    G.sprDrvSoft[i]  = gfx.load_sprite("sprites/drv_" .. d.id .. "_soft.png")
-    G.sprDrvTurn[i]  = gfx.load_sprite("sprites/drv_" .. d.id .. "_turn.png")
-    G.sprDrvDrift[i] = gfx.load_sprite("sprites/drv_" .. d.id .. "_drift.png")
-    G.sprDrvFront[i] = gfx.load_sprite("sprites/drv_" .. d.id .. "_front.png")
+    G.sprDrv[i]          = gfx.load_sprite("sprites/drv_" .. d.id .. ".png")
+    G.sprDrvSoft[i]      = gfx.load_sprite("sprites/drv_" .. d.id .. "_soft.png")
+    G.sprDrvTurn[i]      = gfx.load_sprite("sprites/drv_" .. d.id .. "_turn.png")
+    G.sprDrvDrift[i]     = gfx.load_sprite("sprites/drv_" .. d.id .. "_drift.png")
+    G.sprDrvSide[i]      = gfx.load_sprite("sprites/drv_" .. d.id .. "_side.png")
+    G.sprDrvFrontTurn[i] = gfx.load_sprite("sprites/drv_" .. d.id .. "_front_turn.png")
+    G.sprDrvFront[i]     = gfx.load_sprite("sprites/drv_" .. d.id .. "_front.png")
   end
   for k, kr in ipairs(G.KARTS) do
-    G.sprBody[k]         = gfx.load_sprite("sprites/body_" .. kr.id .. ".png")
-    G.sprBodySoft[k]     = gfx.load_sprite("sprites/body_" .. kr.id .. "_soft.png")
-    G.sprBodyTurn[k]     = gfx.load_sprite("sprites/body_" .. kr.id .. "_turn.png")
-    G.sprBodyDrift[k]    = gfx.load_sprite("sprites/body_" .. kr.id .. "_drift.png")
-    G.sprBodyFront[k]    = gfx.load_sprite("sprites/body_" .. kr.id .. "_front.png")
-    G.sprBodyLip[k]      = gfx.load_sprite("sprites/body_" .. kr.id .. "_lip.png")
-    G.sprBodySoftLip[k]  = gfx.load_sprite("sprites/body_" .. kr.id .. "_soft_lip.png")
-    G.sprBodyTurnLip[k]  = gfx.load_sprite("sprites/body_" .. kr.id .. "_turn_lip.png")
-    G.sprBodyDriftLip[k] = gfx.load_sprite("sprites/body_" .. kr.id .. "_drift_lip.png")
-    G.sprBodyFrontLip[k] = gfx.load_sprite("sprites/body_" .. kr.id .. "_front_lip.png")
+    G.sprBody[k]             = gfx.load_sprite("sprites/body_" .. kr.id .. ".png")
+    G.sprBodySoft[k]         = gfx.load_sprite("sprites/body_" .. kr.id .. "_soft.png")
+    G.sprBodyTurn[k]         = gfx.load_sprite("sprites/body_" .. kr.id .. "_turn.png")
+    G.sprBodyDrift[k]        = gfx.load_sprite("sprites/body_" .. kr.id .. "_drift.png")
+    G.sprBodySide[k]         = gfx.load_sprite("sprites/body_" .. kr.id .. "_side.png")
+    G.sprBodyFrontTurn[k]    = gfx.load_sprite("sprites/body_" .. kr.id .. "_front_turn.png")
+    G.sprBodyFront[k]        = gfx.load_sprite("sprites/body_" .. kr.id .. "_front.png")
+    G.sprBodyLip[k]          = gfx.load_sprite("sprites/body_" .. kr.id .. "_lip.png")
+    G.sprBodySoftLip[k]      = gfx.load_sprite("sprites/body_" .. kr.id .. "_soft_lip.png")
+    G.sprBodyTurnLip[k]      = gfx.load_sprite("sprites/body_" .. kr.id .. "_turn_lip.png")
+    G.sprBodyDriftLip[k]     = gfx.load_sprite("sprites/body_" .. kr.id .. "_drift_lip.png")
+    G.sprBodySideLip[k]      = gfx.load_sprite("sprites/body_" .. kr.id .. "_side_lip.png")
+    G.sprBodyFrontTurnLip[k] = gfx.load_sprite("sprites/body_" .. kr.id .. "_front_turn_lip.png")
+    G.sprBodyFrontLip[k]     = gfx.load_sprite("sprites/body_" .. kr.id .. "_front_lip.png")
   end
   G.refreshKartSlot(1, G.selKart, G.selKartCol)
 
@@ -121,15 +134,26 @@ function on_update(dt)
   MP.pollNet(dt)
 
   if G.state == "mp_lobby" then
-    if startEdge then sfx.play("click"); MP.returnToMainMenu(); return end
+    if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
+    if startEdge then
+      MP.menuQuitConfirm = not MP.menuQuitConfirm
+      MP.pauseFocus = 1; MP.resetMenuNav(0.12)
+      G.menuTouchDown = true; G.touchCooldown = 0.2
+      sfx.play("click"); return
+    end
+    if MP.menuQuitConfirm then
+      MP.updateMenuSystemOverlay(dt, touches, confEdge, backEdge)
+      return
+    end
     MP.updateLobby(dt, touches, confEdge, backEdge)
     return
   end
 
   if G.state == "menu" then
+    if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
     if startEdge then
       MP.menuQuitConfirm = not MP.menuQuitConfirm
-      MP.pauseFocus = 1; MP.pauseNavCd = 0.18
+      MP.pauseFocus = 1; MP.resetMenuNav(0.12)
       G.menuTouchDown = true; G.touchCooldown = 0.2
       sfx.play("click"); return
     end
@@ -158,29 +182,39 @@ function on_update(dt)
   end
 
   if G.state == "finish" or G.state == "gp_standings" or G.state == "podium" then
+    if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
     if startEdge then sfx.play("click"); MP.returnToMainMenu(); return end
     for _, cf in ipairs(G.confetti) do
-      cf.y = cf.y + cf.vy * dt; cf.x = cf.x + cf.vx * dt
+      cf.y = cf.y + cf.vy * dt
+      cf.x = cf.x + (cf.vx + math.sin(game.time() * 3.5 + (cf.ph or 0)) * 18) * dt
       if cf.y > G.H then cf.y = -6; cf.x = math.random(40, G.W - 40) end
     end
+    local mvL, mvR = MP.pollMenuNav(dt)
+    if mvL and MP.endFocus ~= 1 then MP.endFocus = 1; sfx.play("click")
+    elseif mvR and MP.endFocus ~= 2 then MP.endFocus = 2; sfx.play("click") end
     if (#touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0) or confEdge or backEdge then
       local tx, ty = -1, -1
       if #touches > 0 then
         G.menuTouchDown = true; G.touchCooldown = 0.2; tx, ty = touches[1].x, touches[1].y
       elseif confEdge then
-        tx, ty = (G.state == "podium") and 220 or 200, (G.state == "finish") and 235 or ((G.state == "gp_standings") and 280 or 310)
+        local pick = (MP.endFocus == 2) and 2 or 1
+        if G.state == "finish" then tx, ty = (pick == 1) and 230 or 410, 308
+        elseif G.state == "gp_standings" then tx, ty = (pick == 1) and 240 or 440, 280
+        else tx, ty = (pick == 1) and 240 or 400, 308 end
       elseif backEdge then
-        tx, ty = 420, (G.state == "finish") and 235 or ((G.state == "gp_standings") and 280 or 310)
+        if G.state == "finish" then tx, ty = 410, 308
+        elseif G.state == "gp_standings" then tx, ty = 440, 280
+        else tx, ty = 400, 308 end
       end
 
       if G.state == "finish" then
-        if tx >= 156 and tx <= 306 and ty >= 218 and ty <= 262 then
+        if tx >= 164 and tx <= 312 and ty >= 294 and ty <= 326 then
           sfx.play("click")
           if MP.active then if MP.role == "host" then MP.hostStartRace(false) end else PHYS.startRace() end
           return
-        elseif tx >= 334 and tx <= 484 and ty >= 218 and ty <= 262 then
+        elseif tx >= 328 and tx <= 476 and ty >= 294 and ty <= 326 then
           sfx.play("click"); MP.resetToSingle(); G.refreshKartSlot(1, G.selKart, G.selKartCol)
-          G.state = "menu"; game.set_hud("Cup oder Strecke & Fahrer waehlen"); return
+          G.state = "menu"; MP.setMenuStep(G.menuStep or 1); game.set_hud("Cup oder Strecke & Fahrer waehlen"); return
         end
       elseif G.state == "gp_standings" then
         if tx >= 130 and tx <= 370 and ty >= 260 and ty <= 302 then
@@ -200,15 +234,15 @@ function on_update(dt)
           end
           return
         elseif tx >= 386 and tx <= 510 and ty >= 260 and ty <= 302 then
-          sfx.play("click"); G.gpActive = false; MP.resetToSingle(); G.state = "menu"; game.set_hud("Cup oder Strecke & Fahrer waehlen"); return
+          sfx.play("click"); G.gpActive = false; MP.resetToSingle(); G.state = "menu"; MP.setMenuStep(1); game.set_hud("Cup oder Strecke & Fahrer waehlen"); return
         end
       else
-        if tx >= 172 and tx <= 312 and ty >= 296 and ty <= 324 then
+        if tx >= 164 and tx <= 312 and ty >= 294 and ty <= 326 then
           sfx.play("click")
           if MP.active then if MP.role == "host" then MP.hostStartRace(true) end else PHYS.startGrandPrix() end
           return
-        elseif tx >= 328 and tx <= 468 and ty >= 296 and ty <= 324 then
-          sfx.play("click"); G.gpActive = false; MP.resetToSingle(); G.state = "menu"; game.set_hud("Cup oder Strecke & Fahrer waehlen"); return
+        elseif tx >= 328 and tx <= 476 and ty >= 294 and ty <= 326 then
+          sfx.play("click"); G.gpActive = false; MP.resetToSingle(); G.state = "menu"; MP.setMenuStep(1); game.set_hud("Cup oder Strecke & Fahrer waehlen"); return
         end
       end
     elseif #touches == 0 then G.menuTouchDown = false end
@@ -216,7 +250,8 @@ function on_update(dt)
   end
 
   if (G.state == "race" or G.state == "countdown") and startEdge then
-    MP.paused = not MP.paused; MP.pauseFocus = 1; MP.pauseNavCd = 0.18
+    MP.paused = not MP.paused; MP.pauseFocus = 1; MP.resetMenuNav(0.12)
+    if MP.paused and sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
     G.menuTouchDown = true; G.touchCooldown = 0.2; sfx.play("click")
   end
 
@@ -293,6 +328,7 @@ function on_draw()
     if MP.menuQuitConfirm then G.UI.drawMenuSystemOverlay() end
   elseif G.state == "mp_lobby" then
     G.UI.drawLobby()
+    if MP.menuQuitConfirm then G.UI.drawMenuSystemOverlay() end
   elseif G.state == "garage" then
     G.UI.drawGarage()
   elseif G.state == "finish" then

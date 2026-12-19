@@ -65,6 +65,11 @@ Java_de_lela_kart_MainActivity_nativeSetImu(JNIEnv*, jobject,
 }
 
 JNIEXPORT void JNICALL
+Java_de_lela_kart_MainActivity_nativeRecenterImu(JNIEnv*, jobject) {
+    LelaHostEngine::recenterImu();
+}
+
+JNIEXPORT void JNICALL
 Java_de_lela_kart_MainActivity_nativeSetInput(JNIEnv* env, jobject,
                                               jboolean left, jboolean right,
                                               jboolean up, jboolean down,

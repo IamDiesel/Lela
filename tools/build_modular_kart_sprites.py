@@ -15,6 +15,7 @@ Generates:
 import argparse
 from collections import deque
 import http.client
+import math
 import os
 from pathlib import Path
 import urllib.parse
@@ -240,6 +241,146 @@ def build_lip_mask(kid: str, angle: str) -> np.ndarray:
         t = np.clip((xx - 22.0) / 56.0, 0.0, 1.0)
         line_y = y0_left + (y1_right - y0_left) * t
         return (yy >= line_y) & (xx >= 14) & (xx <= 88)
+
+
+def draw_steering_wheel(
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    tilt_deg: float = 0.0,
+    rim_w: float = 2.2,
+    mode: str = "front",
+    col_dx: float = 0.0,
+    col_dy: float = 7.0,
+) -> Image.Image:
+    """Renders a 4x-supersampled hollow cartoon steering wheel on a 112x96 RGBA canvas.
+
+    Uses strictly neutral ink/charcoal/brushed-silver colors so firmware recolor_paint
+    never tints the steering wheel. Interior cutouts stay 100% transparent.
+    """
+    ss = 4
+    w, h = CANVAS_W * ss, CANVAS_H * ss
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+
+    rad = math.radians(tilt_deg)
+    cos_a = math.cos(rad)
+    sin_a = math.sin(rad)
+
+    def xform(u: float, v: float) -> tuple[float, float]:
+        x = cx + u * cos_a - v * sin_a
+        y = cy + u * sin_a + v * cos_a
+        return x * ss, y * ss
+
+    def poly_pts(pts_uv: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        return [xform(u, v) for u, v in pts_uv]
+
+    # Neutral ink & metallic palette (immune to red-paint detector)
+    ink = (20, 24, 34, 255)
+    col_dark = (36, 42, 54, 255)
+    col_hi = (88, 98, 118, 255)
+    rim_shadow = (28, 33, 43, 255)
+    rim_base = (48, 55, 68, 255)
+    rim_hi = (84, 94, 112, 255)
+    rim_spec = (126, 138, 158, 255)
+    spoke_dark = (78, 88, 104, 255)
+    spoke_mid = (144, 156, 174, 255)
+    spoke_hi = (196, 206, 222, 255)
+
+    # 1) Steering column shaft from hub toward front cowl (tucks behind kart lip)
+    sx0, sy0 = cx * ss, cy * ss
+    sx1, sy1 = (cx + col_dx) * ss, (cy + col_dy) * ss
+    d.line([(sx0, sy0), (sx1, sy1)], fill=ink, width=int(round(3.6 * ss)))
+    d.line([(sx0, sy0), (sx1, sy1)], fill=col_dark, width=int(round(2.2 * ss)))
+    d.line([(sx0 - 0.3 * ss, sy0 - 0.3 * ss), (sx1 - 0.3 * ss, sy1 - 0.3 * ss)], fill=col_hi, width=int(round(0.8 * ss)))
+
+    # Helper to draw a spoke bar cleanly behind the rim outline
+    def draw_spoke(u0: float, v0: float, u1: float, v1: float, half_t: float):
+        dx = u1 - u0
+        dy = v1 - v0
+        ln = max(1e-4, math.hypot(dx, dy))
+        nx, ny = -dy / ln, dx / ln
+        pad = 0.75
+        out_pts = poly_pts([
+            (u0 + nx * (half_t + pad), v0 + ny * (half_t + pad)),
+            (u1 + nx * (half_t + pad), v1 + ny * (half_t + pad)),
+            (u1 - nx * (half_t + pad), v1 - ny * (half_t + pad)),
+            (u0 - nx * (half_t + pad), v0 - ny * (half_t + pad)),
+        ])
+        d.polygon(out_pts, fill=ink)
+        in_pts = poly_pts([
+            (u0 + nx * half_t, v0 + ny * half_t),
+            (u1 + nx * half_t, v1 + ny * half_t),
+            (u1 - nx * half_t, v1 - ny * half_t),
+            (u0 - nx * half_t, v0 - ny * half_t),
+        ])
+        d.polygon(in_pts, fill=spoke_mid)
+        hi_pts = poly_pts([
+            (u0 - nx * 0.25, v0 - ny * 0.25),
+            (u1 - nx * 0.25, v1 - ny * 0.25),
+            (u1 - nx * half_t, v1 - ny * half_t),
+            (u0 - nx * half_t, v0 - ny * half_t),
+        ])
+        d.polygon(hi_pts, fill=spoke_hi)
+
+    # 2) Spokes & center hub
+    if mode == "side":
+        # Slim side profile: central metal strut from near-side rim to far-side + hub boss
+        draw_spoke(0.0, 0.0, -rx * 0.65, 0.5, half_t=0.85)
+        draw_spoke(0.0, 0.0, 0.0, ry * 0.85, half_t=0.75)
+    else:
+        # 3-spoke sport racing wheel
+        draw_spoke(0.0, 0.3, -rx * 0.88, 0.4, half_t=0.95)
+        draw_spoke(0.0, 0.3, rx * 0.88, 0.4, half_t=0.95)
+        draw_spoke(0.0, 0.3, 0.0, ry * 0.88, half_t=0.95)
+
+    # Center hub cap (drawn at local origin)
+    hrx = 2.0 if mode == "side" else 2.9
+    hry = 2.5 if mode == "side" else 2.3
+    hub_steps = 28
+    def draw_local_ellipse(erx: float, ery: float, col: tuple[int, int, int, int], dy_off: float = 0.0):
+        pts = [
+            xform(erx * math.cos(2.0 * math.pi * k / hub_steps),
+                  dy_off + ery * math.sin(2.0 * math.pi * k / hub_steps))
+            for k in range(hub_steps)
+        ]
+        d.polygon(pts, fill=col)
+
+    draw_local_ellipse(hrx + 0.8, hry + 0.8, ink)
+    draw_local_ellipse(hrx, hry, spoke_mid)
+    draw_local_ellipse(hrx * 0.58, hry * 0.55, col_dark)
+    draw_local_ellipse(hrx * 0.32, hry * 0.28, col_hi, dy_off=-0.35)
+
+    # 3) Hollow outer rim (thick ring via dense quad strips along ellipse -> hole stays 100% alpha=0)
+    steps = 72
+    rim_half = rim_w * 0.5
+    ink_pad = 0.75
+
+    def ring_band(r_in: float, r_out: float, t_start: int, t_end: int, fill_col: tuple[int, int, int, int]):
+        for k in range(t_start, t_end):
+            a0 = 2.0 * math.pi * k / steps
+            a1 = 2.0 * math.pi * (k + 1) / steps
+            c0, s0 = math.cos(a0), math.sin(a0)
+            c1, s1 = math.cos(a1), math.sin(a1)
+            p00 = xform((rx + r_out) * c0, (ry + r_out) * s0)
+            p01 = xform((rx + r_out) * c1, (ry + r_out) * s1)
+            p11 = xform((rx + r_in) * c1, (ry + r_in) * s1)
+            p10 = xform((rx + r_in) * c0, (ry + r_in) * s0)
+            d.polygon([p00, p01, p11, p10], fill=fill_col)
+
+    # Outer & inner ink rim envelope
+    ring_band(-(rim_half + ink_pad), +(rim_half + ink_pad), 0, steps, ink)
+    # Main charcoal rim
+    ring_band(-rim_half, +rim_half, 0, steps, rim_base)
+    # Lower rim shadow (theta in [0..pi], positive sin -> bottom half)
+    ring_band(-rim_half, +rim_half * 0.75, 0, steps // 2, rim_shadow)
+    # Upper rim lighter grip (theta in [pi..2*pi], negative sin -> top half)
+    ring_band(-rim_half * 0.85, +rim_half * 0.85, steps // 2, steps, rim_hi)
+    # Top specular center highlight
+    ring_band(-rim_half * 0.25, +rim_half * 0.50, int(steps * 0.58), int(steps * 0.92), rim_spec)
+
+    return im.resize((CANVAS_W, CANVAS_H), Image.Resampling.LANCZOS)
 
 
 def recolor_paint_exact(im: Image.Image, rgb: tuple[int, int, int]) -> Image.Image:

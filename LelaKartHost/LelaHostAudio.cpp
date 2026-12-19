@@ -1,4 +1,5 @@
 #include "LelaHostAudio.h"
+#include <chrono>
 #include <math.h>
 #include <mutex>
 #include <stdlib.h>
@@ -13,7 +14,9 @@ static constexpr uint32_t kRate = 22050;
 enum class SfxId : uint8_t {
     Click = 0, Jump, Meow, Salmon, KibbleSnooty, Milk, Splash, Purr,
     Hurt, LevelClear, Victory, Hiss, DuckQuack, DryOff, Stomp, WormCatch,
-    RopeGrab, Snuggles, Countdown, Go, Hop, Boost, SpinOut, Lap, Glider, Count
+    RopeGrab, Snuggles, Countdown, Go, Hop, Boost, SpinOut, Lap, Glider,
+    EngineBlow, CdRed, CdYellow, Cheer, Boo, Applause,
+    Backfire, ShiftPop, Bov, NosHit, Count
 };
 
 struct Clip {
@@ -44,6 +47,44 @@ static bool           s_wavLoop = false;
 static float  s_toneFreq = 0.0f;
 static size_t s_toneRem  = 0;
 static float  s_tonePh   = 0.0f;
+
+// Continuous 4-Band Multi-RPM sample-based combustion engine synth (4 karts x 4 RPM bands)
+struct EngineBand {
+    const int16_t* pcm     = nullptr;
+    size_t         len     = 0;
+    uint32_t       rate    = 22050;
+    float          baseRpm = 0.5f;
+};
+static constexpr size_t kTunBufLen = 768; // ~35 ms slapback echo @ 22050 Hz
+static EngineBand s_engBank[4][4];
+static float      s_engBandPos[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
+static bool       s_engActive      = false;
+static int        s_engKart        = 1;
+static float      s_engCurRpm      = 0.14f;
+static float      s_engTargetRpm   = 0.14f;
+static float      s_engPredRpm     = 0.14f;
+static float      s_engRpmRate     = 0.0f; // RPM units per audio sample
+static std::chrono::steady_clock::time_point s_engLastTp = {};
+static bool       s_engHasTp       = false;
+static float      s_engCurLoad     = 0.25f;
+static float      s_engTargetLoad  = 0.25f;
+static float      s_engCurBoost    = 0.0f;
+static float      s_engTargetBoost = 0.0f;
+static float      s_engCurShift    = 0.0f;
+static float      s_engTargetShift = 0.0f;
+static float      s_engCurTun      = 0.0f;
+static float      s_engTargetTun   = 0.0f;
+static float      s_engCurLim      = 0.0f;
+static float      s_engTargetLim   = 0.0f;
+static float      s_engFbPh        = 0.0f;
+static float      s_engTurboPh     = 0.0f;
+static float      s_engLimPh       = 0.0f;
+static float      s_engLp1         = 0.0f;
+static float      s_tunBuf[kTunBufLen] = {};
+static size_t     s_tunIdx         = 0;
+static float      s_bgmLevel       = 0.70f;
+static float      s_engLevel       = 0.70f;
+static float      s_sfxLevel       = 0.70f;
 
 static inline int16_t clamp16(float v) {
     if (v >  0.98f) v =  0.98f;
@@ -257,6 +298,242 @@ static void buildGlider() {
     s_sfx[(size_t)SfxId::Glider] = { buf, n };
 }
 
+static void buildEngineBlow() {
+    static constexpr float durS = 0.50f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    uint32_t rng = 0xB10BEEF1u;
+    float lp = 0.0f, ph = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float u = (float)i / (float)n;
+        rng = rng * 1664525u + 1013904223u;
+        const float white = ((float)((int32_t)(rng >> 16) - 32768)) / 32768.0f;
+        lp = lp * 0.72f + white * 0.28f;
+        ph += (190.0f - 145.0f * sqrtf(u)) / (float)kRate;
+        if (ph >= 1.0f) ph -= floorf(ph);
+        const float boomEnv = fminf(1.0f, u / 0.03f) * expf(-u * 6.5f);
+        const float puffEnv = fminf(1.0f, u / 0.05f) * powf(1.0f - u, 1.05f);
+        const float sputter = (u > 0.22f) ? (0.65f + 0.35f * sinf(6.2831853f * 24.0f * u * durS)) : 1.0f;
+        buf[i] = clamp16((0.68f * boomEnv * sinf(6.2831853f * ph) + 0.52f * puffEnv * lp) * sputter);
+    }
+    edgeFade(buf, n, 4.0f);
+    s_sfx[(size_t)SfxId::EngineBlow] = { buf, n };
+}
+
+static void buildCheer() {
+    static constexpr float durS = 0.68f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    uint32_t rng = 0xC4EE2026u;
+    float lp = 0.0f, ph1 = 0.0f, ph2 = 0.0f, ph3 = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        const float u = t / durS;
+        rng = rng * 1664525u + 1013904223u;
+        const float white = ((float)((int32_t)(rng >> 16) - 32768)) / 32768.0f;
+        lp = lp * 0.80f + white * 0.20f;
+        const float env = fminf(1.0f, u / 0.08f) * powf(1.0f - u, 0.72f);
+        ph1 += (523.25f + 261.0f * u * 0.35f) / (float)kRate;
+        ph2 += (659.25f + 180.0f * sinf(6.2831853f * 4.5f * t) * 0.06f) / (float)kRate;
+        ph3 += (783.99f + 260.0f * u * 0.25f) / (float)kRate;
+        if (ph1 >= 1.0f) ph1 -= floorf(ph1);
+        if (ph2 >= 1.0f) ph2 -= floorf(ph2);
+        if (ph3 >= 1.0f) ph3 -= floorf(ph3);
+        const float chime = 0.28f * sinf(6.2831853f * ph1) + 0.24f * sinf(6.2831853f * ph2) + 0.20f * sinf(6.2831853f * ph3);
+        const float clap = 0.24f * lp * (0.55f + 0.45f * sinf(6.2831853f * 13.0f * t));
+        buf[i] = clamp16(env * (chime + clap));
+    }
+    edgeFade(buf, n, 6.0f);
+    s_sfx[(size_t)SfxId::Cheer] = { buf, n };
+}
+
+static void buildBoo() {
+    static constexpr float durS = 0.76f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    float ph1 = 0.0f, ph2 = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        const float u = t / durS;
+        const float vib = sinf(6.2831853f * 5.2f * t) * 7.0f;
+        ph1 += (235.0f - 95.0f * u + vib) / (float)kRate;
+        ph2 += (342.0f - 155.0f * u - vib * 0.7f) / (float)kRate;
+        if (ph1 >= 1.0f) ph1 -= floorf(ph1);
+        if (ph2 >= 1.0f) ph2 -= floorf(ph2);
+        const float env = fminf(1.0f, u / 0.10f) * powf(1.0f - u, 0.55f);
+        const float w1 = 6.2831853f * ph1;
+        const float w2 = 6.2831853f * ph2;
+        buf[i] = clamp16(0.42f * env * (sinf(w1) + 0.35f * sinf(2.0f * w1) + 0.15f * sinf(3.0f * w1) + 0.65f * (sinf(w2) + 0.30f * sinf(2.0f * w2))));
+    }
+    edgeFade(buf, n, 8.0f);
+    s_sfx[(size_t)SfxId::Boo] = { buf, n };
+}
+
+static void buildApplause() {
+    static constexpr float durS = 0.68f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    uint32_t rng = 0xA991A05Eu;
+    float prev = 0.0f, lp = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        const float u = t / durS;
+        rng = rng * 1664525u + 1013904223u;
+        const float white = ((float)((int32_t)(rng >> 16) - 32768)) / 32768.0f;
+        const float bp = white - 0.55f * prev;
+        prev = white;
+        lp = lp * 0.62f + bp * 0.38f;
+        const float c1 = powf(fmaxf(0.0f, sinf(6.2831853f * 6.5f * t)), 6.0f);
+        const float c2 = powf(fmaxf(0.0f, sinf(6.2831853f * 8.2f * t + 1.1f)), 6.0f);
+        const float c3 = powf(fmaxf(0.0f, sinf(6.2831853f * 10.7f * t + 2.4f)), 6.0f);
+        const float env = fminf(1.0f, u / 0.06f) * powf(1.0f - u, 0.55f) * (0.28f + 0.72f * fminf(1.0f, c1 + c2 + c3));
+        buf[i] = clamp16(0.75f * env * lp);
+    }
+    edgeFade(buf, n, 6.0f);
+    s_sfx[(size_t)SfxId::Applause] = { buf, n };
+}
+
+static void exhaustCombProcess(const float* exc, float* out, size_t n, int delay, float fb, float fbLpA, float hpA) {
+    float cb[96] = {};
+    if (delay > 96) delay = 96;
+    int ci = 0;
+    float lp = 0.0f, hpInPrev = 0.0f, hpOutPrev = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float d = cb[ci];
+        lp += fbLpA * (d - lp);
+        const float y = exc[i] + fb * lp;
+        cb[ci] = (y > 1.5f) ? 1.5f : ((y < -1.5f) ? -1.5f : y);
+        if (++ci >= delay) ci = 0;
+        const float hp = hpA * (hpOutPrev + y - hpInPrev);
+        hpInPrev = y;
+        hpOutPrev = hp;
+        out[i] = hp;
+    }
+}
+
+static void buildBackfire() {
+    static constexpr float durS = 0.42f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    float* exc = (float*)calloc(n, sizeof(float));
+    float* res = (float*)calloc(n, sizeof(float));
+    if (!buf || !exc || !res) { free(buf); free(exc); free(res); return; }
+    uint32_t rng = 0xE74A5791u;
+    const float t0[5]  = { 0.000f, 0.048f, 0.122f, 0.218f, 0.302f };
+    const float amp[5] = { 0.58f,  1.00f,  0.44f,  0.86f,  0.38f };
+    const float dur[5] = { 0.015f, 0.024f, 0.013f, 0.021f, 0.014f };
+    float noiseLp = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        rng = rng * 1664525u + 1013904223u;
+        const float white = ((float)((int32_t)(rng >> 16) - 32768)) / 32768.0f;
+        noiseLp += 0.34f * (white - noiseLp);
+        const float grit = noiseLp + 0.28f * ((white > 0.0f) ? white : (white * 0.25f));
+        float s = 0.0f;
+        for (int h = 0; h < 5; h++) {
+            const float dt = t - t0[h];
+            if (dt >= 0.0f && dt < dur[h] * 4.5f) {
+                const float rise = fminf(1.0f, dt / 0.0020f);
+                s += amp[h] * rise * expf(-dt / (dur[h] * 0.62f)) * grit;
+            }
+        }
+        exc[i] = s;
+    }
+    exhaustCombProcess(exc, res, n, 68, 0.38f, 0.30f, 0.980f);
+    float lp = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float sc = tanhf(res[i] * 1.45f) * 0.76f;
+        lp += 0.56f * (sc - lp);
+        buf[i] = clamp16(lp);
+    }
+    free(exc); free(res);
+    edgeFade(buf, n, 6.0f);
+    s_sfx[(size_t)SfxId::Backfire] = { buf, n };
+}
+
+static void buildShiftPop() {
+    static constexpr float durS = 0.095f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    float* exc = (float*)calloc(n, sizeof(float));
+    float* res = (float*)calloc(n, sizeof(float));
+    if (!buf || !exc || !res) { free(buf); free(exc); free(res); return; }
+    uint32_t rng = 0x51F7C2A1u;
+    float noiseLp = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        rng = rng * 1664525u + 1013904223u;
+        const float white = ((float)((int32_t)(rng >> 16) - 32768)) / 32768.0f;
+        noiseLp += 0.32f * (white - noiseLp);
+        const float grit = noiseLp + 0.25f * ((white > 0.0f) ? white : (white * 0.25f));
+        const float rise = fminf(1.0f, t / 0.0018f);
+        exc[i] = grit * rise * expf(-t / 0.013f) * 1.05f;
+    }
+    exhaustCombProcess(exc, res, n, 68, 0.36f, 0.30f, 0.980f);
+    float lp = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float sc = tanhf(res[i] * 1.35f) * 0.56f;
+        lp += 0.54f * (sc - lp);
+        buf[i] = clamp16(lp);
+    }
+    free(exc); free(res);
+    edgeFade(buf, n, 5.0f);
+    s_sfx[(size_t)SfxId::ShiftPop] = { buf, n };
+}
+
+static void buildBov() {
+    static constexpr float durS = 0.16f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    uint32_t rng = 0xB07F1088u;
+    float bp1 = 0.0f, bp2 = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        const float u = t / durS;
+        rng = rng * 1664525u + 1013904223u;
+        const float white = ((float)((int32_t)(rng >> 16) - 32768)) / 32768.0f;
+        bp1 += 0.45f * (white - bp1);
+        bp2 += 0.26f * (bp1 - bp2);
+        const float air = bp1 - bp2;
+        const float flutter = 0.35f + 0.65f * (0.5f + 0.5f * cosf(6.2831853f * 28.0f * t));
+        const float env = fminf(1.0f, u / 0.05f) * expf(-u * 4.4f) * flutter;
+        buf[i] = clamp16(air * env * 0.62f);
+    }
+    edgeFade(buf, n, 4.0f);
+    s_sfx[(size_t)SfxId::Bov] = { buf, n };
+}
+
+static void buildNosHit() {
+    static constexpr float durS = 0.28f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    uint32_t rng = 0x0517F00Du;
+    float lp = 0.0f, bp1 = 0.0f, bp2 = 0.0f, phSub = 0.0f, phTur = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        const float u = t / durS;
+        rng = rng * 1664525u + 1013904223u;
+        const float white = ((float)((int32_t)(rng >> 16) - 32768)) / 32768.0f;
+        lp += 0.14f * (white - lp);
+        bp1 += 0.24f * (white - bp1);
+        bp2 += 0.10f * (bp1 - bp2);
+        phSub += (135.0f * expf(-t * 14.0f) + 46.0f) / (float)kRate;
+        const float sub = sinf(6.2831853f * phSub) * expf(-t * 10.5f);
+        phTur += (240.0f + 340.0f * powf(u, 0.7f)) / (float)kRate;
+        const float tur = sinf(6.2831853f * phTur) * sinf(u * 3.1415926f) * 0.14f;
+        const float whoosh = (bp1 - bp2) * expf(-t * 8.5f);
+        buf[i] = clamp16(tanhf((0.76f * sub + tur + 0.34f * whoosh + 0.26f * lp * expf(-t * 7.5f)) * 1.2f) * 0.72f);
+    }
+    edgeFade(buf, n, 3.0f);
+    s_sfx[(size_t)SfxId::NosHit] = { buf, n };
+}
+
 void init() {
     std::lock_guard<std::mutex> lk(s_mtx);
     if (s_inited) return;
@@ -297,11 +574,25 @@ void init() {
     static constexpr float kLapN[]    = { 587.33f, 739.99f, 880.00f, 1174.66f };
     buildNotes(SfxId::Lap, kLapN, 4, 0.080f, 7.5f, 0.64f);
     buildGlider();
+    buildEngineBlow();
+    buildSweep(SfxId::CdRed,    370.0f, 365.0f, 0.16f, 0.0f, 0.65f);
+    buildSweep(SfxId::CdYellow, 554.37f, 550.0f, 0.16f, 0.0f, 0.65f);
+    buildCheer();
+    buildBoo();
+    buildApplause();
+    buildBackfire();
+    buildShiftPop();
+    buildBov();
+    buildNosHit();
 }
 
 void shutdown() {
     std::lock_guard<std::mutex> lk(s_mtx);
     s_bgmOn = false;
+    s_engActive = false;
+    s_engPredRpm = s_engCurRpm;
+    s_engRpmRate = 0.0f;
+    s_engHasTp = false;
     s_sfxPtr = nullptr;
     s_wavPtr = nullptr;
     s_toneRem = 0;
@@ -325,7 +616,104 @@ void setEnabled(bool enabled) {
         s_sfxPtr = nullptr;
         s_wavPtr = nullptr;
         s_toneRem = 0;
+        s_engActive = false;
+        s_engPredRpm = s_engCurRpm;
+        s_engRpmRate = 0.0f;
+        s_engHasTp = false;
     }
+}
+
+void setLevels(float bgmGain, float engGain, float sfxGain) {
+    std::lock_guard<std::mutex> lk(s_mtx);
+    s_bgmLevel = (bgmGain < 0.0f) ? 0.0f : ((bgmGain > 1.0f) ? 1.0f : bgmGain);
+    s_engLevel = (engGain < 0.0f) ? 0.0f : ((engGain > 1.0f) ? 1.0f : engGain);
+    s_sfxLevel = (sfxGain < 0.0f) ? 0.0f : ((sfxGain > 1.0f) ? 1.0f : sfxGain);
+    if (s_engLevel <= 0.01f) {
+        s_engActive = false;
+        s_engPredRpm = s_engCurRpm;
+        s_engRpmRate = 0.0f;
+        s_engHasTp = false;
+    }
+    if (s_sfxLevel <= 0.01f) {
+        s_sfxPtr = nullptr;
+        s_wavPtr = nullptr;
+        s_toneRem = 0;
+    }
+}
+
+void setEngineSample(int kartIdx, int bandIdx, const int16_t* pcm, size_t samples, uint32_t rate, float baseRpm01) {
+    if (kartIdx < 1 || kartIdx > 4 || bandIdx < 1 || bandIdx > 4) return;
+    std::lock_guard<std::mutex> lk(s_mtx);
+    EngineBand& b = s_engBank[kartIdx - 1][bandIdx - 1];
+    b.pcm     = pcm;
+    b.len     = samples;
+    b.rate    = (rate >= 4000) ? rate : kRate;
+    b.baseRpm = (baseRpm01 < 0.10f) ? 0.10f : ((baseRpm01 > 1.20f) ? 1.20f : baseRpm01);
+}
+
+void clearEngineSamples() {
+    std::lock_guard<std::mutex> lk(s_mtx);
+    s_engActive = false;
+    s_engPredRpm = s_engCurRpm;
+    s_engRpmRate = 0.0f;
+    s_engHasTp = false;
+    for (int k = 0; k < 4; k++) {
+        for (int b = 0; b < 4; b++) {
+            s_engBank[k][b] = EngineBand();
+        }
+    }
+    for (int b = 0; b < 4; b++) s_engBandPos[b] = 0.0f;
+    memset(s_tunBuf, 0, sizeof(s_tunBuf));
+    s_tunIdx = 0;
+}
+
+void setEngine(int kartIdx, float rpm01, float load01, float drift01, float boost01, float shiftCut01, float tunnel01, float limiter01, bool active) {
+    (void)drift01;
+    std::lock_guard<std::mutex> lk(s_mtx);
+    if (!active || !s_enabled || s_engLevel <= 0.01f) {
+        s_engActive = false;
+        s_engPredRpm = s_engCurRpm;
+        s_engRpmRate = 0.0f;
+        s_engHasTp = false;
+        return;
+    }
+    const bool  wasActive = s_engActive;
+    const bool  hadTp     = s_engHasTp;
+    const float prevTgt   = s_engTargetRpm;
+    const float newTgt    = (rpm01 < 0.08f) ? 0.08f : ((rpm01 > 1.20f) ? 1.20f : rpm01);
+    const auto  nowTp     = std::chrono::steady_clock::now();
+    const float dt        = hadTp ? std::chrono::duration<float>(nowTp - s_engLastTp).count() : 0.0f;
+    s_engLastTp = nowTp;
+    s_engHasTp  = true;
+
+    if (!wasActive || !hadTp) {
+        s_engCurRpm  = newTgt;
+        s_engPredRpm = newTgt;
+        s_engRpmRate = 0.0f;
+    } else {
+        const float dr = newTgt - prevTgt;
+        if (fabsf(dr) >= 0.085f || shiftCut01 > 0.25f || limiter01 > 0.20f) {
+            s_engRpmRate = 0.0f;
+            s_engPredRpm = newTgt;
+        } else {
+            const float dtClamped = (dt < 0.005f) ? 0.005f : ((dt > 0.15f) ? 0.15f : dt);
+            float vel = dr / dtClamped;
+            if (vel < -0.95f) vel = -0.95f;
+            else if (vel > 1.15f) vel = 1.15f;
+            const float instRate = vel / (float)kRate;
+            s_engRpmRate += (instRate - s_engRpmRate) * 0.40f;
+            s_engPredRpm = newTgt;
+        }
+    }
+
+    s_engKart        = (kartIdx < 1) ? 1 : ((kartIdx > 4) ? 4 : kartIdx);
+    s_engTargetRpm   = newTgt;
+    s_engTargetLoad  = (load01 < 0.0f) ? 0.0f : ((load01 > 1.0f) ? 1.0f : load01);
+    s_engTargetBoost = (boost01 < 0.0f) ? 0.0f : ((boost01 > 1.0f) ? 1.0f : boost01);
+    s_engTargetShift = (shiftCut01 < 0.0f) ? 0.0f : ((shiftCut01 > 1.0f) ? 1.0f : shiftCut01);
+    s_engTargetTun   = (tunnel01 < 0.0f) ? 0.0f : ((tunnel01 > 1.0f) ? 1.0f : tunnel01);
+    s_engTargetLim   = (limiter01 < 0.0f) ? 0.0f : ((limiter01 > 1.0f) ? 1.0f : limiter01);
+    s_engActive      = true;
 }
 
 void stopAll() {
@@ -334,6 +722,12 @@ void stopAll() {
     s_sfxPtr = nullptr;
     s_wavPtr = nullptr;
     s_toneRem = 0;
+    s_engActive = false;
+    s_engPredRpm = s_engCurRpm;
+    s_engRpmRate = 0.0f;
+    s_engHasTp = false;
+    memset(s_tunBuf, 0, sizeof(s_tunBuf));
+    s_tunIdx = 0;
 }
 
 void playByName(const char* name) {
@@ -364,6 +758,16 @@ void playByName(const char* name) {
     else if (strcasecmp(name, "spin") == 0)        id = SfxId::SpinOut;
     else if (strcasecmp(name, "lap") == 0)         id = SfxId::Lap;
     else if (strcasecmp(name, "glider") == 0)      id = SfxId::Glider;
+    else if (strcasecmp(name, "engine_blow") == 0) id = SfxId::EngineBlow;
+    else if (strcasecmp(name, "cd_red") == 0)      id = SfxId::CdRed;
+    else if (strcasecmp(name, "cd_yellow") == 0)   id = SfxId::CdYellow;
+    else if (strcasecmp(name, "cheer") == 0)       id = SfxId::Cheer;
+    else if (strcasecmp(name, "boo") == 0)         id = SfxId::Boo;
+    else if (strcasecmp(name, "applause") == 0)    id = SfxId::Applause;
+    else if (strcasecmp(name, "backfire") == 0)    id = SfxId::Backfire;
+    else if (strcasecmp(name, "shift_pop") == 0)   id = SfxId::ShiftPop;
+    else if (strcasecmp(name, "bov") == 0)         id = SfxId::Bov;
+    else if (strcasecmp(name, "nos_hit") == 0)     id = SfxId::NosHit;
     else if (strcasecmp(name, "bump") == 0)        id = SfxId::Stomp;
     else if (strcasecmp(name, "horn") == 0)        id = SfxId::Meow;
     else if (strcasecmp(name, "shield") == 0)      id = SfxId::Milk;
@@ -371,7 +775,7 @@ void playByName(const char* name) {
     if (id == SfxId::Count) return;
 
     std::lock_guard<std::mutex> lk(s_mtx);
-    if (!s_enabled) return;
+    if (!s_enabled || s_sfxLevel <= 0.01f) return;
     const Clip& cl = s_sfx[(size_t)id];
     if (cl.data && cl.len > 0) {
         s_sfxPtr = cl.data;
@@ -383,7 +787,7 @@ void playByName(const char* name) {
 void playTone(uint16_t freqHz, uint32_t durMs) {
     if (freqHz < 40 || durMs == 0) return;
     std::lock_guard<std::mutex> lk(s_mtx);
-    if (!s_enabled) return;
+    if (!s_enabled || s_sfxLevel <= 0.01f) return;
     s_toneFreq = (float)freqHz;
     s_toneRem = (size_t)(((uint64_t)durMs * kRate) / 1000u);
     s_tonePh = 0.0f;
@@ -392,7 +796,7 @@ void playTone(uint16_t freqHz, uint32_t durMs) {
 void playRawPcm(const int16_t* data, size_t samples, uint32_t rate, bool loop) {
     if (!data || samples == 0 || rate == 0) return;
     std::lock_guard<std::mutex> lk(s_mtx);
-    if (!s_enabled) return;
+    if (!s_enabled || s_sfxLevel <= 0.01f) return;
     s_wavPtr  = data;
     s_wavLen  = samples;
     s_wavPos  = 0.0;
@@ -409,18 +813,22 @@ void mix(int16_t* out, size_t numSamples) {
     }
     for (size_t i = 0; i < numSamples; i++) {
         int32_t acc = 0;
-        if (s_bgmOn && s_bgm.data && s_bgm.len > 0) {
-            acc += (int32_t)(s_bgm.data[s_bgmPos] * 35) / 100;
+        if (s_bgmOn && s_bgmLevel > 0.01f && s_bgm.data && s_bgm.len > 0) {
+            acc += (int32_t)(s_bgm.data[s_bgmPos] * (int32_t)lrintf(32.0f * s_bgmLevel)) / 100;
             if (++s_bgmPos >= s_bgm.len) s_bgmPos = 0;
         }
         if (s_sfxPtr) {
-            acc += (int32_t)(s_sfxPtr[s_sfxPos] * 80) / 100;
+            if (s_sfxLevel > 0.01f) {
+                acc += (int32_t)(s_sfxPtr[s_sfxPos] * (int32_t)lrintf(95.0f * s_sfxLevel)) / 100;
+            }
             if (++s_sfxPos >= s_sfxLen) s_sfxPtr = nullptr;
         }
         if (s_wavPtr) {
             const size_t wi = (size_t)s_wavPos;
             if (wi < s_wavLen) {
-                acc += (int32_t)(s_wavPtr[wi] * 80) / 100;
+                if (s_sfxLevel > 0.01f) {
+                    acc += (int32_t)(s_wavPtr[wi] * (int32_t)lrintf(95.0f * s_sfxLevel)) / 100;
+                }
                 s_wavPos += s_wavStep;
             }
             if ((size_t)s_wavPos >= s_wavLen) {
@@ -431,8 +839,148 @@ void mix(int16_t* out, size_t numSamples) {
         if (s_toneRem > 0) {
             s_tonePh += s_toneFreq / (float)kRate;
             if (s_tonePh >= 1.0f) s_tonePh -= floorf(s_tonePh);
-            acc += (int32_t)lrintf(sinf(6.2831853f * s_tonePh) * 9000.0f);
+            acc += (int32_t)lrintf(sinf(6.2831853f * s_tonePh) * (9000.0f * s_sfxLevel));
             s_toneRem--;
+        }
+        if (s_engActive && s_engLevel > 0.01f) {
+            constexpr float kTwoPi  = 6.2831853f;
+            constexpr float kHalfPi = 1.5707963f;
+            const int k = (s_engKart < 1) ? 0 : ((s_engKart > 4) ? 3 : (s_engKart - 1));
+            s_engPredRpm += s_engRpmRate;
+            const float pMin = fmaxf(0.08f, s_engTargetRpm - 0.08f);
+            const float pMax = fminf(1.16f, s_engTargetRpm + 0.09f);
+            if (s_engPredRpm < pMin) s_engPredRpm = pMin;
+            else if (s_engPredRpm > pMax) s_engPredRpm = pMax;
+            s_engRpmRate *= 0.9996f;
+            const bool isShiftJump = (s_engCurShift > 0.15f) || (fabsf(s_engPredRpm - s_engCurRpm) > 0.09f);
+            const float rpmSlew = isShiftJump ? ((k == 0) ? 0.0065f : 0.0055f)
+                                              : ((k == 0) ? 0.0020f : 0.0018f);
+            s_engCurRpm   += (s_engPredRpm   - s_engCurRpm)   * rpmSlew;
+            s_engCurLoad  += (s_engTargetLoad  - s_engCurLoad)  * 0.0045f;
+            s_engCurBoost += (s_engTargetBoost - s_engCurBoost) * 0.0035f;
+            s_engCurShift += (s_engTargetShift - s_engCurShift) * ((k == 0) ? 0.0220f : 0.0180f);
+            s_engCurTun   += (s_engTargetTun   - s_engCurTun)   * 0.0018f;
+            s_engCurLim   += (s_engTargetLim   - s_engCurLim)   * 0.0200f;
+            float rpm = s_engCurRpm;
+            if (rpm < 0.08f) rpm = 0.08f;
+            if (rpm > 1.16f) rpm = 1.16f;
+            const float load  = (s_engCurLoad  < 0.0f) ? 0.0f : ((s_engCurLoad  > 1.0f) ? 1.0f : s_engCurLoad);
+            const float boost = (s_engCurBoost < 0.0f) ? 0.0f : ((s_engCurBoost > 1.0f) ? 1.0f : s_engCurBoost);
+            const float shift = (s_engCurShift < 0.0f) ? 0.0f : ((s_engCurShift > 1.0f) ? 1.0f : s_engCurShift);
+            const float tun   = (s_engCurTun   < 0.0f) ? 0.0f : ((s_engCurTun   > 1.0f) ? 1.0f : s_engCurTun);
+            const float lim   = (s_engCurLim   < 0.0f) ? 0.0f : ((s_engCurLim   > 1.0f) ? 1.0f : s_engCurLim);
+
+            const EngineBand* bank = s_engBank[k];
+            const bool hasSamples = (bank[0].pcm && bank[0].len > 1) ||
+                                    (bank[1].pcm && bank[1].len > 1) ||
+                                    (bank[2].pcm && bank[2].len > 1) ||
+                                    (bank[3].pcm && bank[3].len > 1);
+
+            float sig = 0.0f;
+            if (hasSamples) {
+                const float b0 = (bank[0].len > 1) ? bank[0].baseRpm : 0.18f;
+                const float b1 = (bank[1].len > 1) ? bank[1].baseRpm : 0.44f;
+                const float b2 = (bank[2].len > 1) ? bank[2].baseRpm : 0.72f;
+                const float b3 = (bank[3].len > 1) ? bank[3].baseRpm : 1.00f;
+                const float s01 = b0 + 0.15f * (b1 - b0), e01 = b1 - 0.15f * (b1 - b0);
+                const float s12 = b1 + 0.15f * (b2 - b1), e12 = b2 - 0.15f * (b2 - b1);
+                const float s23 = b2 + 0.15f * (b3 - b2), e23 = b3 - 0.15f * (b3 - b2);
+                float d01 = e01 - s01; if (d01 < 0.04f) d01 = 0.04f;
+                float d12 = e12 - s12; if (d12 < 0.04f) d12 = 0.04f;
+                float d23 = e23 - s23; if (d23 < 0.04f) d23 = 0.04f;
+                float u01 = (rpm - s01) / d01; if (u01 < 0.0f) u01 = 0.0f; else if (u01 > 1.0f) u01 = 1.0f;
+                float u12 = (rpm - s12) / d12; if (u12 < 0.0f) u12 = 0.0f; else if (u12 > 1.0f) u12 = 1.0f;
+                float u23 = (rpm - s23) / d23; if (u23 < 0.0f) u23 = 0.0f; else if (u23 > 1.0f) u23 = 1.0f;
+                float w[4] = {
+                    cosf(u01 * kHalfPi),
+                    sinf(u01 * kHalfPi) * cosf(u12 * kHalfPi),
+                    sinf(u12 * kHalfPi) * cosf(u23 * kHalfPi),
+                    sinf(u23 * kHalfPi)
+                };
+                float wSum = 0.0f;
+                for (int b = 0; b < 4; b++) {
+                    if (!bank[b].pcm || bank[b].len < 2) w[b] = 0.0f;
+                    wSum += w[b];
+                }
+                if (wSum > 0.0001f) {
+                    const float invW = 1.0f / wSum;
+                    for (int b = 0; b < 4; b++) {
+                        const float wb = w[b] * invW;
+                        if (wb > 0.001f) {
+                            const EngineBand& eb = bank[b];
+                            float ratio = rpm / eb.baseRpm;
+                            if (ratio < 0.32f) ratio = 0.32f;
+                            else if (ratio > 1.85f) ratio = 1.85f;
+                            const float step = ratio * ((float)eb.rate / (float)kRate);
+                            float p = s_engBandPos[b];
+                            if (p >= (float)eb.len || p < 0.0f) p = fmodf(p, (float)eb.len);
+                            if (p < 0.0f) p += (float)eb.len;
+                            const size_t i0 = (size_t)p;
+                            const size_t i1 = (i0 + 1 < eb.len) ? (i0 + 1) : 0;
+                            const float frac = p - (float)i0;
+                            const float samp = ((float)eb.pcm[i0] * (1.0f - frac) + (float)eb.pcm[i1] * frac) / 32768.0f;
+                            sig += wb * samp;
+                            p += step;
+                            if (p >= (float)eb.len) p -= (float)eb.len;
+                            s_engBandPos[b] = p;
+                        }
+                    }
+                }
+                const float drv = (k == 0 || k == 1) ? (0.94f + 0.25f * load + 0.15f * boost)
+                                : (k == 3)           ? (0.96f + 0.28f * load + 0.16f * boost)
+                                                     : (0.95f + 0.26f * load + 0.16f * boost);
+                sig = tanhf(sig * drv);
+            } else {
+                const float f = 48.0f + rpm * 110.0f;
+                s_engFbPh += f / (float)kRate;
+                if (s_engFbPh >= 1.0f) s_engFbPh -= floorf(s_engFbPh);
+                const float ww = kTwoPi * s_engFbPh;
+                sig = tanhf((0.35f * sinf(ww) + 0.18f * sinf(2.0f * ww)) * (0.9f + 0.5f * load)) * 0.45f;
+            }
+
+            // Offener 1-Pol-Filter (F1 V10 10500 Hz, GT 6-Zyl 10200 Hz, Karton-Moped 10000 Hz, Buggy V8 9800 Hz)
+            const float fcBase = (k == 0) ? (1800.0f + rpm * 4200.0f + load * 4500.0f + boost * 1200.0f)
+                               : (k == 1) ? (1600.0f + rpm * 3800.0f + load * 4400.0f + boost * 1200.0f)
+                               : (k == 3) ? (1400.0f + rpm * 3600.0f + load * 4200.0f + boost * 1400.0f)
+                                          : (1500.0f + rpm * 3700.0f + load * 4200.0f + boost * 1300.0f);
+            const float fcMax  = (k == 0) ? 10500.0f : ((k == 1) ? 10200.0f : ((k == 3) ? 9800.0f : 10000.0f));
+            float fc = fcBase * (1.0f - 0.56f * shift);
+            if (fc < 650.0f) fc = 650.0f;
+            if (fc > fcMax)  fc = fcMax;
+            const float a = (kTwoPi * fc) / (kTwoPi * fc + (float)kRate);
+            s_engLp1 += a * (sig - s_engLp1);
+
+            // Drehzahlbegrenzer (15.5 Hz Rat-tat-tat)
+            float limGain = 1.0f;
+            if (lim > 0.05f) {
+                s_engLimPh += 15.5f / (float)kRate;
+                if (s_engLimPh >= 1.0f) s_engLimPh -= 1.0f;
+                limGain = 1.0f - lim * ((s_engLimPh < 0.38f) ? 0.72f : 0.0f);
+            } else {
+                s_engLimPh = 0.0f;
+            }
+
+            const float env = (0.64f + 0.32f * load + 0.16f * boost) * (1.0f - 0.62f * shift) * limGain;
+            float out = s_engLp1 * env;
+
+            // Alle 4 Karts nutzen echte Aufnahmen — kein synthetisches Kompressor-Brummen mehr.
+            (void)s_engTurboPh;
+
+            // Tunnel-Slapback-Echo (~35 ms)
+            const float delayed = s_tunBuf[s_tunIdx];
+            if (tun > 0.01f) {
+                const float sMix = out + delayed * (0.34f * tun);
+                float fb = out + delayed * 0.22f;
+                if (fb > 0.95f) fb = 0.95f; else if (fb < -0.95f) fb = -0.95f;
+                s_tunBuf[s_tunIdx] = fb;
+                out = sMix;
+            } else {
+                s_tunBuf[s_tunIdx] = 0.0f;
+            }
+            if (++s_tunIdx >= kTunBufLen) s_tunIdx = 0;
+
+            const float engAmp = 14800.0f * s_engLevel;
+            acc += (int32_t)lrintf(out * engAmp);
         }
         if (acc > 32767) acc = 32767;
         else if (acc < -32768) acc = -32768;

@@ -117,6 +117,73 @@ return function(G)
     gfx.rect(miniX, by - 1, 1, 7, C.white)
   end
 
+  function FX.drawStartRevEffects(kx, ky, scale, now)
+    local sc = clamp(scale or 1.0, 0.5, 1.5)
+    local revving = (G.state == "countdown" and G.startRevActive)
+    local burnout = (G.state == "race" and (G.startBurnoutTimer or 0) > 0)
+    local blowing = ((G.startBlowSmoke or 0) > 0)
+    if not revving and not burnout and not blowing then return end
+
+    local wL = math.floor(kx - 17 * sc)
+    local wR = math.floor(kx + 17 * sc)
+    local y0 = math.floor(ky - 2 * sc)
+
+    -- Bremsspuren / Burnout-Spuren hinter beiden Hinterreifen
+    if burnout or (revving and (G.startRpm or 0) > 0.68) then
+      local tail = burnout and math.floor((24 + (G.startBurnoutTimer or 0) * 18) * sc) or math.floor(14 * sc)
+      for dx = -1, 1 do
+        gfx.line(wL + dx, y0, wL + dx - 3, y0 + tail, C.shadow)
+        gfx.line(wR + dx, y0, wR + dx + 3, y0 + tail, C.shadow)
+      end
+    end
+
+    -- Auspuff- & Reifenfunken beim Hochdrehen / Raketenstart
+    if revving or burnout then
+      local inSweet = revving and G.startRevAt and (G.startRevAt >= 1.55 and G.startRevAt <= 2.35)
+      local tooEarly = revving and G.startRevAt and (G.startRevAt < 1.55)
+      local spC = tooEarly and C.red or ((inSweet or burnout) and C.gold or C.orange)
+      local nSp = (burnout or inSweet) and 4 or 3
+      for side = -1, 1, 2 do
+        local ex = math.floor(kx + side * 14 * sc)
+        local ey = math.floor(ky - 6 * sc)
+        for j = 1, nSp do
+          local ph = (now * (14 + j * 3) + j * 0.41 + (side > 0 and 0.5 or 0)) % 1.0
+          local len = (8 + ph * 18) * sc
+          local sx2 = ex + math.floor(side * (len * 0.65 + (j - 2) * 3))
+          local sy2 = ey + math.floor((ph * 12 - 6) * sc)
+          gfx.line(ex, ey, sx2, sy2, (j % 2 == 0) and C.white or spC)
+          if ph > 0.45 then gfx.circle(sx2, sy2, 2, spC) end
+        end
+      end
+      if revving and (G.startRpm or 0) > 0.72 then
+        for i = 0, 1 do
+          local ph = (now * 8.5 + i * 0.5) % 1.0
+          local px = (i == 0 and wL or wR) + math.floor((i == 0 and -1 or 1) * (4 + ph * 14) * sc)
+          local py = y0 - math.floor((4 + ph * 16) * sc)
+          gfx.circle(px, py, math.max(2, math.floor((5 - ph * 3) * sc)), tooEarly and C.silverDk or C.puff)
+        end
+      end
+    end
+
+    -- Motorplatzer: dichte Rauchwolke + PUFF!
+    if blowing then
+      local u = 1.0 - clamp((G.startBlowSmoke or 0) / 1.25, 0, 1)
+      for i = 0, 4 do
+        local ph = (u * 1.6 + i * 0.22) % 1.0
+        local cx = math.floor(kx + math.sin(i * 2.1 + now * 6) * 20 * sc)
+        local cy = math.floor(ky - (26 + ph * 42) * sc)
+        local pr = math.max(4, math.floor((14 - ph * 8) * sc))
+        gfx.circle(cx, cy, pr, (i % 2 == 0) and C.silverDk or C.puff)
+      end
+      if u < 0.72 then
+        local pt = "PUFF!"
+        local tw = gfx.text_width(pt, 2)
+        gfx.text(math.floor(kx - tw * 0.5) + 1, math.floor(ky - 74 * sc - u * 18) + 1, pt, C.black, 2)
+        gfx.text(math.floor(kx - tw * 0.5), math.floor(ky - 74 * sc - u * 18), pt, C.amber, 2)
+      end
+    end
+  end
+
   function FX.drawKartExtras(r, sx, sy, sc, now, clipY)
     local limitY = clipY or G.H
     if sy > limitY + 12 then return end
@@ -260,7 +327,10 @@ return function(G)
     end
 
     local sq = r.squashY or 0
-    local bounce = (r.speed > 40) and math.sin(now * 26 + r.drv * 1.7) * 1.1 or 0
+    local revVibX = (r.isPlayer and G.state == "countdown" and G.startRevActive) and (math.sin(now * 86) * 1.6 * scale) or 0
+    local revVibY = (r.isPlayer and G.state == "countdown" and G.startRevActive) and (math.sin(now * 98) * 1.4 * scale) or 0
+    drawX = drawX + revVibX
+    local bounce = ((r.speed > 40) and math.sin(now * 26 + r.drv * 1.7) * 1.1 or 0) + revVibY
     local trickPop = (r.isPlayer and G.trickTimer > 0) and (-math.sin((G.trickTimer / 0.55) * math.pi) * 16) or 0
     local yDraw = ky + bounce + sq * 12 * scale + trickPop
 
@@ -283,10 +353,12 @@ return function(G)
     end
     if r.isPlayer and yDraw < clipY then
       FX.drawDriftSkidMarks(drawX, yDraw, scale, now)
+      FX.drawStartRevEffects(drawX, yDraw, scale, now)
     end
 
     local angKey, flip, drvLeanExtra = G.selectKartAngle(r, now, nil)
-    local effLean = lean + (r.isPlayer and (G.driftDir * 4.0 * G.driftAnim) or 0)
+    local revTilt = (r.isPlayer and G.state == "countdown" and G.startRevActive) and (math.sin(now * 68) * (2.2 + (G.startRpm or 0) * 2.4)) or 0
+    local effLean = lean + revTilt + (r.isPlayer and (G.driftDir * 4.0 * G.driftAnim) or 0)
     if r.isPlayer and G.trickTimer > 0 then
       effLean = effLean + math.sin((G.trickTimer / 0.55) * math.pi * 2.0) * 14.0
     end

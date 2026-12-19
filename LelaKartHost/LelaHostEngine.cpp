@@ -41,7 +41,7 @@ static constexpr int BUF_H = 332;
 static constexpr int MAX_FB_W = 1920;
 static constexpr int MAX_FB_H = 996;
 static constexpr int MAX_LUA_SPRITES = 256;
-static constexpr int MAX_LUA_WAVS    = 16;
+static constexpr int MAX_LUA_WAVS    = 32;
 
 struct SpriteSlot {
     bool       used = false;
@@ -1056,6 +1056,45 @@ static int l_sfx_play_wav(lua_State* L) {
     return 0;
 }
 static int l_sfx_stop(lua_State*) { LelaHostAudio::stopAll(); return 0; }
+static int l_sfx_engine(lua_State* L) {
+    const int kartIdx = (int)luaL_optinteger(L, 1, 1);
+    const float rpm01 = (float)luaL_optnumber(L, 2, 0.14);
+    float load01 = 0.35f, drift01 = 0.0f, boost01 = 0.0f, shiftCut01 = 0.0f;
+    float tunnel01 = 0.0f, limiter01 = 0.0f;
+    bool active = true;
+    if (lua_gettop(L) <= 4 && lua_isboolean(L, 3)) {
+        load01 = lua_toboolean(L, 3) ? 0.95f : 0.35f;
+        active = lua_isnone(L, 4) ? true : (lua_toboolean(L, 4) != 0);
+    } else {
+        load01     = (float)luaL_optnumber(L, 3, 0.35);
+        drift01    = (float)luaL_optnumber(L, 4, 0.0);
+        boost01    = (float)luaL_optnumber(L, 5, 0.0);
+        shiftCut01 = (float)luaL_optnumber(L, 6, 0.0);
+        active     = lua_isnone(L, 7) ? true : (lua_toboolean(L, 7) != 0);
+        tunnel01   = (float)luaL_optnumber(L, 8, 0.0);
+        limiter01  = (float)luaL_optnumber(L, 9, 0.0);
+    }
+    LelaHostAudio::setEngine(kartIdx, rpm01, load01, drift01, boost01, shiftCut01, tunnel01, limiter01, active);
+    return 0;
+}
+static int l_sfx_set_levels(lua_State* L) {
+    const float bgmGain = (float)luaL_optnumber(L, 1, 0.70);
+    const float engGain = (float)luaL_optnumber(L, 2, 0.70);
+    const float sfxGain = (float)luaL_optnumber(L, 3, 0.70);
+    LelaHostAudio::setLevels(bgmGain, engGain, sfxGain);
+    return 0;
+}
+static int l_sfx_set_engine_sample(lua_State* L) {
+    const int kartIdx   = (int)luaL_checkinteger(L, 1);
+    const int bandIdx   = (int)luaL_checkinteger(L, 2);
+    const int wavId     = (int)luaL_checkinteger(L, 3) - 1;
+    const float baseRpm = (float)luaL_optnumber(L, 4, 0.50);
+    if (kartIdx < 1 || kartIdx > 4 || bandIdx < 1 || bandIdx > 4) return 0;
+    if (wavId < 0 || wavId >= MAX_LUA_WAVS || !s_wavs[wavId].used) return 0;
+    const DecodedWav& w = s_wavs[wavId].wav;
+    LelaHostAudio::setEngineSample(kartIdx, bandIdx, w.pcm, w.samples, w.rate, baseRpm);
+    return 0;
+}
 
 // ---------- game.* bindings ----------
 static int l_game_time(lua_State* L) {
@@ -1152,7 +1191,8 @@ static int l_imu_available(lua_State* L) {
 }
 static int l_imu_calibrate(lua_State* L) {
     std::lock_guard<std::mutex> lk(s_inMtx);
-    s_imuBiasS = s_imuSteer;
+    // Lenk-Nullpunkt nur uebernehmen, wenn das Geraet beim Start halbwegs gerade gehalten wird
+    if (fabsf(s_imuSteer) < 0.28f) s_imuBiasS = s_imuSteer;
     s_imuBiasP = s_imuPitch;
     lua_pushboolean(L, s_imuAvail ? 1 : 0);
     return 1;
@@ -1163,8 +1203,8 @@ static int l_imu_read(lua_State* L) {
         lua_pushnumber(L, 0.0); lua_pushnumber(L, 0.0); lua_pushboolean(L, 0);
         return 3;
     }
-    float st = s_imuSteer - s_imuBiasS;
-    float pb = s_imuPitch - s_imuBiasP;
+    float st = (s_imuSteer - s_imuBiasS) * 1.45f;
+    float pb = (s_imuPitch - s_imuBiasP) * 1.65f;
     if (st < -1.0f) st = -1.0f; else if (st > 1.0f) st = 1.0f;
     if (pb < -1.0f) pb = -1.0f; else if (pb > 1.0f) pb = 1.0f;
     bool tap = s_imuTapEdge;
@@ -1255,6 +1295,8 @@ static void registerLuaApi(lua_State* L) {
     static const luaL_Reg sfxLib[] = {
         { "play", l_sfx_play }, { "bgm", l_sfx_bgm }, { "tone", l_sfx_tone },
         { "load_wav", l_sfx_load_wav }, { "play_wav", l_sfx_play_wav }, { "stop", l_sfx_stop },
+        { "engine", l_sfx_engine }, { "set_levels", l_sfx_set_levels },
+        { "set_engine_sample", l_sfx_set_engine_sample },
         { nullptr, nullptr }
     };
     luaL_newlib(L, sfxLib); lua_setglobal(L, "sfx");
@@ -1315,6 +1357,7 @@ static void freeVm() {
         if (s_sprites[i].used) GameMedia_FreePng(s_sprites[i].png);
         s_sprites[i] = SpriteSlot();
     }
+    LelaHostAudio::clearEngineSamples();
     for (int i = 0; i < MAX_LUA_WAVS; i++) {
         if (s_wavs[i].used) GameMedia_FreeWav(s_wavs[i].wav);
         s_wavs[i] = WavSlot();
@@ -1463,6 +1506,12 @@ void setImuState(bool available, float steer, float pitchBack, bool tapEdge) {
     s_imuSteer = steer;
     s_imuPitch = pitchBack;
     if (tapEdge) s_imuTapEdge = true;
+}
+
+void recenterImu() {
+    std::lock_guard<std::mutex> lk(s_inMtx);
+    s_imuBiasS = s_imuSteer;
+    s_imuBiasP = s_imuPitch;
 }
 
 bool switchGame(const std::string& gameId) {

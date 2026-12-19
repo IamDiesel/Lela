@@ -15,9 +15,10 @@ local G = {
   GP_POINTS = { 10, 8, 6, 4, 2, 1 },
 
   C = {},
-  sprDrv = {}, sprDrvSoft = {}, sprDrvTurn = {}, sprDrvDrift = {}, sprDrvFront = {}, sprPodium = {},
-  sprBody = {}, sprBodySoft = {}, sprBodyTurn = {}, sprBodyDrift = {}, sprBodyFront = {},
-  sprBodyLip = {}, sprBodySoftLip = {}, sprBodyTurnLip = {}, sprBodyDriftLip = {}, sprBodyFrontLip = {},
+  sprDrv = {}, sprDrvSoft = {}, sprDrvTurn = {}, sprDrvDrift = {}, sprDrvSide = {}, sprDrvFrontTurn = {}, sprDrvFront = {}, sprPodium = {},
+  sprCeremony = {},
+  sprBody = {}, sprBodySoft = {}, sprBodyTurn = {}, sprBodyDrift = {}, sprBodySide = {}, sprBodyFrontTurn = {}, sprBodyFront = {},
+  sprBodyLip = {}, sprBodySoftLip = {}, sprBodyTurnLip = {}, sprBodyDriftLip = {}, sprBodySideLip = {}, sprBodyFrontTurnLip = {}, sprBodyFrontLip = {},
   racerKartSpr = {},
   sprBg = {},
 
@@ -36,6 +37,23 @@ local G = {
   drsOn = false, drsEffMode = 3, drsTimer = 0, drsHighTime = 0,
   sharpFilter = true,
   hasImu = false,
+  engVolIdx = 3,    -- 1=AUS, 2=LEISE, 3=NORMAL, 4=LAUT
+  bgmVolIdx = 3,    -- 1=AUS, 2=LEISE, 3=NORMAL, 4=LAUT
+  sfxVolIdx = 3,    -- 1=AUS, 2=LEISE, 3=NORMAL, 4=LAUT
+  f1GearMode = 3,   -- 1=A: 4G ENG, 2=B: 4G SPORT, 3=C: 5G F1
+  engGear = 1,
+  engMaxGear = 5,
+  engRpm = 0.14,
+  engLoad = 0.20,
+  engShiftCut = 0,
+  engGearHold = 0,
+  engBlipTimer = 0,
+  engCruiseT = 0,
+  engTopCreep = 0,
+  engPrevSpd = 0,
+  engPrevBoost = false,
+  engLimiter = 0,
+  engSamplesLoaded = {},
   menuStep = 1,
   menuFocus = 1,
   optionsOpen = false,
@@ -51,6 +69,7 @@ local G = {
   gpLastPts = {},
   gpLastRank = {},
   gpOrder = {},
+  raceOrder = {},
 
   segs = {},
   mapPts = {},
@@ -83,10 +102,24 @@ local G = {
   prevPlRank = 6,
   lastZoneId = 1,
 
-  -- Fun mechanics state
+  -- Fun mechanics & traffic-light start state
   startCharge = 0,
   startFired = false,
   startPeak = false,
+  startRevActive = false,
+  startRevAt = nil,
+  startRpm = 0,
+  startBurnoutTimer = 0,
+  startBlowSmoke = 0,
+  cdGreenFade = 0,
+  cdSyncReady = true,
+  cdWaitTimer = 0,
+  mpReadyPeers = {},
+  mpReadyTxAccum = 0,
+  mpFinishWaitTimer = 0,
+  mpFinishSent = false,
+  lastFinishSeq = 0,
+  clientFinWait = 0,
   trickTimer = 0,
   trickCooldown = 0,
   camShake = 0,
@@ -175,31 +208,56 @@ function G.getKartPerf(kIdx)
   }
 end
 
+local KART_SLOT_ANGS = {
+  { "rear",      "sprBody"          },
+  { "soft",      "sprBodySoft"      },
+  { "turn",      "sprBodyTurn"      },
+  { "drift",     "sprBodyDrift"     },
+  { "side",      "sprBodySide"      },
+  { "frontTurn", "sprBodyFrontTurn" },
+  { "front",     "sprBodyFront"     },
+}
+
+local function freeSprSlot(s)
+  if s and gfx.free_sprite then gfx.free_sprite(s) end
+  return nil
+end
+
 function G.refreshKartSlot(slot, kartIdx, colIdx)
   local cur = G.racerKartSpr[slot]
   if cur and cur.kartIdx == kartIdx and cur.colIdx == colIdx and cur.rear then
     return
   end
-  local kc = G.KART_COLORS[colIdx] or G.KART_COLORS[1]
-  local r, g, b = kc.rgb[1], kc.rgb[2], kc.rgb[3]
   cur = cur or {}
-  local mR,  mS,  mT,  mD  = G.sprBody[kartIdx],    G.sprBodySoft[kartIdx],    G.sprBodyTurn[kartIdx],    G.sprBodyDrift[kartIdx]
-  local mRL, mSL, mTL, mDL = G.sprBodyLip[kartIdx], G.sprBodySoftLip[kartIdx], G.sprBodyTurnLip[kartIdx], G.sprBodyDriftLip[kartIdx]
-  cur.rear     = mR  and gfx.recolor_paint(mR,  r, g, b, cur.rear)     or nil
-  cur.soft     = mS  and gfx.recolor_paint(mS,  r, g, b, cur.soft)     or nil
-  cur.turn     = mT  and gfx.recolor_paint(mT,  r, g, b, cur.turn)     or nil
-  cur.drift    = mD  and gfx.recolor_paint(mD,  r, g, b, cur.drift)    or nil
-  cur.rearLip  = mRL and gfx.recolor_paint(mRL, r, g, b, cur.rearLip)  or nil
-  cur.softLip  = mSL and gfx.recolor_paint(mSL, r, g, b, cur.softLip)  or nil
-  cur.turnLip  = mTL and gfx.recolor_paint(mTL, r, g, b, cur.turnLip)  or nil
-  cur.driftLip = mDL and gfx.recolor_paint(mDL, r, g, b, cur.driftLip) or nil
-  if slot <= 2 then
-    local mF, mFL = G.sprBodyFront[kartIdx], G.sprBodyFrontLip[kartIdx]
-    cur.front    = mF  and gfx.recolor_paint(mF,  r, g, b, cur.front)    or nil
-    cur.frontLip = mFL and gfx.recolor_paint(mFL, r, g, b, cur.frontLip) or nil
+  local reuse = (cur.owned == true)
+  if colIdx == 1 then
+    -- Base paint is already Kirschrot: share base sprites directly without extra slots.
+    if reuse then
+      for _, pair in ipairs(KART_SLOT_ANGS) do
+        local k = pair[1]
+        cur[k]          = freeSprSlot(cur[k])
+        cur[k .. "Lip"] = freeSprSlot(cur[k .. "Lip"])
+      end
+    end
+    for _, pair in ipairs(KART_SLOT_ANGS) do
+      local k, tbl = pair[1], pair[2]
+      cur[k]          = G[tbl][kartIdx]
+      cur[k .. "Lip"] = G[tbl .. "Lip"][kartIdx]
+    end
+    cur.owned = false
+  else
+    local kc = G.KART_COLORS[colIdx] or G.KART_COLORS[1]
+    local r, g, b = kc.rgb[1], kc.rgb[2], kc.rgb[3]
+    for _, pair in ipairs(KART_SLOT_ANGS) do
+      local k, tbl = pair[1], pair[2]
+      local mB, mL = G[tbl][kartIdx], G[tbl .. "Lip"][kartIdx]
+      cur[k]          = mB and gfx.recolor_paint(mB, r, g, b, reuse and cur[k] or nil) or nil
+      cur[k .. "Lip"] = mL and gfx.recolor_paint(mL, r, g, b, reuse and cur[k .. "Lip"] or nil) or nil
+    end
+    cur.owned = true
   end
-  cur.kartIdx  = kartIdx
-  cur.colIdx   = colIdx
+  cur.kartIdx = kartIdx
+  cur.colIdx  = colIdx
   G.racerKartSpr[slot] = cur
 end
 
@@ -210,6 +268,14 @@ function G.getModularAngleSprites(kartSlot, drvIdx, angleKey)
     return ks.front or ks.rear,
            G.sprDrvFront[drvIdx] or G.sprDrv[drvIdx],
            ks.frontLip or ks.rearLip
+  elseif angleKey == "front_turn" then
+    return ks.frontTurn or ks.side or ks.front or ks.rear,
+           G.sprDrvFrontTurn[drvIdx] or G.sprDrvSide[drvIdx] or G.sprDrvFront[drvIdx] or G.sprDrv[drvIdx],
+           ks.frontTurnLip or ks.sideLip or ks.frontLip or ks.rearLip
+  elseif angleKey == "side" then
+    return ks.side or ks.drift or ks.turn or ks.rear,
+           G.sprDrvSide[drvIdx] or G.sprDrvDrift[drvIdx] or G.sprDrvTurn[drvIdx] or G.sprDrv[drvIdx],
+           ks.sideLip or ks.driftLip or ks.turnLip or ks.rearLip
   elseif angleKey == "drift" then
     return ks.drift or ks.turn or ks.rear,
            G.sprDrvDrift[drvIdx] or G.sprDrvTurn[drvIdx] or G.sprDrv[drvIdx],
@@ -226,26 +292,59 @@ function G.getModularAngleSprites(kartSlot, drvIdx, angleKey)
   return ks.rear, G.sprDrv[drvIdx], ks.rearLip
 end
 
+local SPIN_RING = {
+  { "rear",       false },
+  { "soft",       false },
+  { "turn",       false },
+  { "drift",      false },
+  { "side",       false },
+  { "front_turn", false },
+  { "front",      false },
+  { "front_turn", true  },
+  { "side",       true  },
+  { "drift",      true  },
+  { "turn",       true  },
+  { "soft",       true  },
+}
+
 function G.selectKartAngle(r, now, relYaw3d)
   if r.spinTimer > 0 then
-    local st = math.floor(now * 20) % 6
-    if st == 0 then return "rear",  false, 0
-    elseif st == 1 then return "soft",  false, 0
-    elseif st == 2 then return "turn",  false, 0
-    elseif st == 3 then return "drift", false, 0
-    elseif st == 4 then return "drift", true,  0
-    else return "soft", true, 0 end
+    local st = (math.floor(now * 24) % 12) + 1
+    local pair = SPIN_RING[st]
+    return pair[1], pair[2], 0
   end
   if r.isPlayer and G.drifting and G.driftDir ~= 0 then
     return "drift", (G.driftDir < 0), G.driftDir * 2.2
+  end
+  if (not r.isPlayer) and relYaw3d ~= nil then
+    local ang = relYaw3d + (r.steerVis or 0) * 0.28
+    while ang > math.pi do ang = ang - 2 * math.pi end
+    while ang < -math.pi do ang = ang + 2 * math.pi end
+    if r.aiDrifting and (r.aiDriftDir or 0) ~= 0 and math.abs(relYaw3d) < 1.2 then
+      return "drift", (r.aiDriftDir < 0), r.aiDriftDir * 1.9
+    end
+    local a = math.abs(ang)
+    local flip = (ang < 0)
+    local drvLean = G.clamp((r.steerVis or 0), -1.0, 1.0) * 1.4
+    if a < 0.16 then
+      return "rear", false, drvLean
+    elseif a < 0.48 then
+      return "soft", flip, drvLean
+    elseif a < 0.84 then
+      return "turn", flip, drvLean
+    elseif a < 1.26 then
+      return "drift", flip, drvLean
+    elseif a < 1.92 then
+      return "side", flip, 0
+    elseif a < 2.68 then
+      return "front_turn", flip, 0
+    end
+    return "front", false, 0
   end
   if (not r.isPlayer) and r.aiDrifting and (r.aiDriftDir or 0) ~= 0 then
     return "drift", (r.aiDriftDir < 0), r.aiDriftDir * 1.9
   end
   local tv = r.steerVis or 0
-  if (not r.isPlayer) and relYaw3d ~= nil then
-    tv = G.clamp(relYaw3d * 1.15 + tv * 0.35, -1.2, 1.2)
-  end
   local atv = math.abs(tv)
   local flip = (tv < 0)
   local drvLean = G.clamp(tv, -1.0, 1.0) * 1.8
@@ -276,9 +375,28 @@ function G.ensurePodiumSprite(drv)
   return G.sprPodium[drv] or G.sprDrv[drv]
 end
 
-local function freeSprSlot(s)
-  if s and gfx.free_sprite then gfx.free_sprite(s) end
-  return nil
+function G.isCatDriver(drvIdx)
+  local d = drvIdx and G.DRIVERS[drvIdx]
+  if not d then return false end
+  return d.id == "lola" or d.id == "snuggles" or d.id == "orange"
+end
+
+function G.ensureCeremonyAssets(isGp)
+  G.sprCeremony = G.sprCeremony or {}
+  if not G.sprCeremony.duckAngry then
+    G.sprCeremony.duckAngry = gfx.load_sprite("sprites/podium_duck_angry.png")
+  end
+  if not G.sprCeremony.duckEnvy then
+    G.sprCeremony.duckEnvy = gfx.load_sprite("sprites/podium_duck_envy.png")
+  end
+  if isGp then
+    if not G.sprCeremony.standCheer then
+      G.sprCeremony.standCheer = gfx.load_sprite("sprites/podium_stand_cheer.png")
+    end
+    if not G.sprCeremony.standBoo then
+      G.sprCeremony.standBoo = gfx.load_sprite("sprites/podium_stand_boo.png")
+    end
+  end
 end
 
 function G.unloadUnusedTrackAssets(nextIdx)
@@ -286,6 +404,33 @@ function G.unloadUnusedTrackAssets(nextIdx)
   -- Generischer Track-Hook: Strecken geben ihre Sprites selbst frei
   for i, tm in ipairs(G.TRACKS) do
     if i ~= nextIdx and tm.unloadAssets then tm.unloadAssets() end
+  end
+  for bi = 1, 5 do
+    if bi ~= nextIdx and G.sprBg[bi] then G.sprBg[bi] = freeSprSlot(G.sprBg[bi]) end
+  end
+  if nextIdx ~= 2 and G.sprGnome then
+    G.sprGnome = freeSprSlot(G.sprGnome); G.sprSun = freeSprSlot(G.sprSun)
+    G.sprCan   = freeSprSlot(G.sprCan);   G.sprBird = freeSprSlot(G.sprBird)
+  end
+  if nextIdx ~= 3 and G.sprCatTree then
+    G.sprCatTree = freeSprSlot(G.sprCatTree); G.sprBasket = freeSprSlot(G.sprBasket)
+    G.sprBlocks  = freeSprSlot(G.sprBlocks);  G.sprVinyl  = freeSprSlot(G.sprVinyl)
+    G.sprRedSofa = freeSprSlot(G.sprRedSofa)
+  end
+  if nextIdx ~= 3 and nextIdx ~= 5 and G.sprRoboVac then
+    G.sprRoboVac = freeSprSlot(G.sprRoboVac)
+  end
+  if nextIdx ~= 4 and G.sprLantern then
+    G.sprLantern = freeSprSlot(G.sprLantern); G.sprOwl = freeSprSlot(G.sprOwl)
+    G.sprStarLamp = freeSprSlot(G.sprStarLamp)
+  end
+  for pi = 1, #G.DRIVERS do
+    if G.sprPodium[pi] then G.sprPodium[pi] = freeSprSlot(G.sprPodium[pi]) end
+  end
+  if G.sprCeremony then
+    for k, s in pairs(G.sprCeremony) do
+      G.sprCeremony[k] = freeSprSlot(s)
+    end
   end
   local spr = G.R3H and G.R3H.spr
   if spr then
@@ -405,14 +550,15 @@ function G.spawnConfetti()
   local C = G.C
   G.confetti = {}
   local cols = { C.pink, C.amber, C.padCyan, C.green, C.orange, C.white }
-  for i = 1, 24 do
+  for i = 1, 36 do
     G.confetti[i] = {
-      x = math.random(40, G.W - 40),
+      x = math.random(20, G.W - 20),
       y = math.random(-40, G.H),
-      vy = math.random(45, 95),
-      vx = math.random(-22, 22),
+      vy = math.random(42, 102),
+      vx = math.random(-20, 20),
+      ph = i * 0.73,
       col = cols[(i % #cols) + 1],
-      sz = (i % 2 == 0) and 5 or 4,
+      sz = (i % 3 == 0) and 6 or ((i % 2 == 0) and 5 or 4),
     }
   end
 end

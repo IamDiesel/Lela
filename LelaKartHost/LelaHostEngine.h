@@ -51,6 +51,7 @@ std::vector<GameInfo> listGames();
 
 void setInputState(const InputState& in);
 void setImuState(bool available, float steer, float pitchBack, bool tapEdge);
+void recenterImu();
 void injectRemoteInput(int x, int y, const std::string& btn, int durationMs);
 
 FrameOutput tickAndRender();

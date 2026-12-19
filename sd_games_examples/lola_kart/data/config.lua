@@ -49,15 +49,15 @@ return function(G)
   }
 
   G.SPEED_TIERS = {
-    { name = "1: Gemuetlich", short = "50cc",  maxSpd = 1650, accel = 980,  curvePush = 0.58, aiSkills = {0.74, 0.80, 0.85, 0.90, 0.95}, kmhScale = 0.036 },
-    { name = "2: Flott",      short = "100cc", maxSpd = 2350, accel = 1350, curvePush = 0.64, aiSkills = {0.82, 0.87, 0.92, 0.96, 1.00}, kmhScale = 0.038 },
-    { name = "3: Turbo",      short = "150cc", maxSpd = 3150, accel = 1780, curvePush = 0.70, aiSkills = {0.88, 0.93, 0.97, 1.01, 1.04}, kmhScale = 0.039 },
+    { name = "1: Gemuetlich", short = "50cc",  maxSpd = 1820, accel = 560,  curvePush = 0.58, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.052 },
+    { name = "2: Flott",      short = "100cc", maxSpd = 2620, accel = 800,  curvePush = 0.64, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.056 },
+    { name = "3: Turbo",      short = "150cc", maxSpd = 3500, accel = 1060, curvePush = 0.70, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.059 },
   }
 
   G.AI_DIFFS = {
-    { id = "easy",   name = "KI: Leicht", short = "Leicht", spdMul = 0.86, dodgeMul = 0.55, boostMul = 0.35, driftChance = 0.20, itemChance = 0.35 },
-    { id = "normal", name = "KI: Normal", short = "Normal", spdMul = 0.99, dodgeMul = 0.82, boostMul = 0.65, driftChance = 0.60, itemChance = 0.65 },
-    { id = "pro",    name = "KI: Profi",  short = "Profi",  spdMul = 1.06, dodgeMul = 0.96, boostMul = 0.92, driftChance = 0.90, itemChance = 0.90 },
+    { id = "easy",   name = "KI: Leicht", short = "Leicht", spdMul = 0.92, dodgeMul = 0.55, boostMul = 0.35, driftChance = 0.20, itemChance = 0.35 },
+    { id = "normal", name = "KI: Normal", short = "Normal", spdMul = 1.00, dodgeMul = 0.82, boostMul = 0.65, driftChance = 0.60, itemChance = 0.65 },
+    { id = "pro",    name = "KI: Profi",  short = "Profi",  spdMul = 1.00, dodgeMul = 0.96, boostMul = 0.95, driftChance = 0.92, itemChance = 0.92 },
   }
 
   G.KARTS = {

@@ -41,7 +41,7 @@ return function(G)
     local pl = G.MP.localPlayer()
     if grantBoost and pl then
       if G.driftCharge >= 1.60 then
-        pl.boostTimer = math.max(pl.boostTimer, 1.55)
+        pl.boostTimer = math.max(pl.boostTimer, 2.20)
         pl.squashY = -0.18
         G.driftPopTimer = 0.26
         G.driftPopCol = G.C.gold
@@ -49,7 +49,7 @@ return function(G)
         G.spawnEmote(pl, "star", 1.1)
         G.showBubble("SUPER-DRIFT TURBO!", 1.4, G.C.amber)
       elseif G.driftCharge >= 0.70 then
-        pl.boostTimer = math.max(pl.boostTimer, 0.95)
+        pl.boostTimer = math.max(pl.boostTimer, 1.40)
         pl.squashY = -0.14
         G.driftPopTimer = 0.22
         G.driftPopCol = G.C.orange
@@ -110,7 +110,7 @@ return function(G)
     local isPl = r.isPlayer
 
     if it == "boost" then
-      r.boostTimer = math.max(r.boostTimer, 2.2)
+      r.boostTimer = math.max(r.boostTimer, 3.10)
       r.squashY = -0.18
       sfx.play("boost")
       if isPl then
@@ -225,6 +225,32 @@ return function(G)
     return true
   end
 
+  function G.ensureEngineSamples(kartIdx)
+    if not (sfx and sfx.load_wav and sfx.set_engine_sample) then return end
+    local k = G.clamp(kartIdx or 1, 1, 4)
+    G.engSamplesLoaded = G.engSamplesLoaded or {}
+    if G.engSamplesLoaded[k] then return end
+    -- Exact proportional baseRpms = renderedRpm / maxRpm (eliminates crossfade pitch jumps!)
+    local BASE_RPM_MAP = {
+      [1] = { 0.360, 0.680, 0.848, 1.000 }, -- F1 V10 (Cockpit-Aufnahme): 6480 / 12240 / 15265 / 18000 RPM
+      [2] = { 0.496, 0.745, 0.892, 1.000 }, -- 6-Zyl GT (Aufnahme): 4201 / 6319 / 7560 / 8476 RPM
+      [3] = { 0.579, 0.709, 0.882, 1.000 }, -- Karton-Racer 50cc Schalt-Moped (Aufnahme): 58.8 / 72.0 / 89.5 / 101.5 Hz
+      [4] = { 0.486, 0.845, 0.927, 1.000 }, -- V8 Buggy (Aufnahme): 118.4 / 205.9 / 225.9 / 243.7 Hz
+    }
+    local rpms = BASE_RPM_MAP[k] or BASE_RPM_MAP[1]
+    local suffixes = { "low", "mid", "high", "red" }
+    local loaded = 0
+    for b = 1, 4 do
+      local path = string.format("audio/eng_k%d_%s.wav", k, suffixes[b])
+      local wid = sfx.load_wav(path)
+      if wid then
+        sfx.set_engine_sample(k, b, wid, rpms[b])
+        loaded = loaded + 1
+      end
+    end
+    G.engSamplesLoaded[k] = (loaded > 0)
+  end
+
   function PHYS.startRace()
     G.MP.paused = false
     G.MP.menuQuitConfirm = false
@@ -264,6 +290,23 @@ return function(G)
     G.startCharge = 0
     G.startFired = false
     G.startPeak = false
+    G.startRevActive = false
+    G.startRevAt = nil
+    G.startRpm = 0
+    G.startBurnoutTimer = 0
+    G.startBlowSmoke = 0
+    G.cdGreenFade = 0
+    G.engGear = 1
+    G.engRpm = 0.14
+    G.engLoad = 0.18
+    G.engShiftCut = 0
+    G.engCruiseT = 0
+    G.engTopCreep = 0
+    G.engPrevSpd = 0
+    G.mpFinishWaitTimer = 0
+    G.mpFinishSent = false
+    G.clientFinWait = 0
+    G.raceOrder = {}
     G.trickTimer = 0
     G.trickCooldown = 0
     G.camShake = 0
@@ -342,13 +385,39 @@ return function(G)
     if G.imuOn and G.hasImu then imu.calibrate() end
 
     G.cdTimer = 0
-    G.cdLast = 4
+    G.cdLast = 0
     G.raceTime = 0
     G.lastHudTick = -1
     G.lastHudRank = -1
+    G.engGear = 1
+    G.engRpm = 0.14
+    G.engLoad = 0.20
+    G.engShiftCut = 0
+    G.engGearHold = 0
+    G.engBlipTimer = 0
+    G.engCruiseT = 0
+    G.engTopCreep = 0
+    G.engPrevSpd = 0
+    G.engPrevBoost = false
+    G.engLimiter = 0
     G.state = "countdown"
-    sfx.bgm(true)
-    sfx.play("countdown")
+    local plStart = G.MP.localPlayer()
+    if plStart then G.ensureEngineSamples(plStart.kartIdx or 1) end
+    if G.MP.applyAudioLevels then G.MP.applyAudioLevels() end
+    sfx.bgm((G.MP.VOL_GAINS and (G.MP.VOL_GAINS[G.bgmVolIdx or 3] or 0.7) or 0.7) > 0.01)
+    if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
+    if G.MP.active then
+      G.cdSyncReady = false
+      G.cdWaitTimer = 0
+      G.mpReadyPeers = {}
+      G.mpReadyTxAccum = 0
+      if G.MP.role == "client" then
+        for _ = 1, 3 do G.MP.sendClientReady() end
+      end
+    else
+      G.cdSyncReady = true
+      G.cdWaitTimer = 0
+    end
     if G.gpActive then
       game.set_hud(string.format("Cup %d/%d · %s · %s", G.gpRaceIdx, #G.TRACKS, G.TRACKS[G.trackIdx].name, G.SPEED_TIERS[G.speedTier].short))
     else
@@ -375,41 +444,72 @@ return function(G)
   end
 
   function PHYS.updateCountdown(dt)
+    local pl = G.MP.localPlayer()
+    if G.MP.active and not G.cdSyncReady then
+      if sfx.engine then sfx.engine((pl and pl.kartIdx) or 1, 0, 0, 0, 0, 0, false) end
+      return
+    end
     G.cdTimer = G.cdTimer + dt
-    -- Raketenstart-Timing waehrend des Countdowns (DRIFT/GAS gedrueckt halten im gruenen Fenster!)
-    if G.inDrift or G.imuDriftHeld then
-      G.startCharge = G.clamp(G.startCharge + dt * 0.72, 0, 1.35)
+
+    -- Ampel-Phasen: 0..0.8 aus, 0.8..1.8 ROT, 1.8..2.8 GELB, >=2.8 GRUEN
+    local phase = (G.cdTimer >= 2.80) and 3 or ((G.cdTimer >= 1.80) and 2 or ((G.cdTimer >= 0.80) and 1 or 0))
+    if phase ~= G.cdLast then
+      G.cdLast = phase
+      if phase == 1 then sfx.play("cd_red")
+      elseif phase == 2 then sfx.play("cd_yellow")
+      elseif phase == 3 then sfx.play("go") end
+    end
+
+    -- Startboost ueber ITEM-Button: Motor starten, hochdrehen & bei hohem Drehmoment halten!
+    if G.inItemEdge and not G.startRevActive and G.cdTimer >= 0.05 then
+      G.startRevActive = true
+      G.startRevAt = G.cdTimer
+    end
+    if G.startRevActive then
+      G.startRpm = math.min(1.06, (G.startRpm or 0) + dt * 2.65)
+      local lim = (G.startRpm > 0.90) and 1.0 or 0.0
+      if sfx.engine then sfx.engine((pl and pl.kartIdx) or 1, G.startRpm, 0.95, 0.0, 0.0, 0.0, not G.MP.paused, 0.0, lim) end
     else
-      G.startCharge = math.max(0, G.startCharge - dt * 0.85)
+      G.startRpm = 0.12
+      if sfx.engine then sfx.engine((pl and pl.kartIdx) or 1, 0.12, 0.16, 0.0, 0.0, 0.0, not G.MP.paused, 0.0, 0.0) end
     end
-    local step = math.floor(G.cdTimer / 0.9)
-    if step ~= G.cdLast and step <= 3 then
-      G.cdLast = step
-      sfx.play(step == 3 and "go" or "countdown")
-    end
-    if G.cdTimer >= 2.95 then
+
+    if G.cdTimer >= 2.80 then
       G.state = "race"
       G.raceTime = 0
-      local pl = G.MP.localPlayer()
+      G.cdGreenFade = 0.80
       local plDrv = (pl and pl.drv) or G.selDriver
       local bCol = (G.trackIdx == 2) and G.C.green or ((G.trackIdx == 3 or G.trackIdx == 5) and G.C.pink or ((G.trackIdx == 4 or G.trackIdx == 7) and G.C.gold or G.C.orange))
-      if G.startCharge >= 0.62 and G.startCharge <= 1.06 and pl then
-        pl.boostTimer = 1.35
-        pl.speed = G.SPEED_TIERS[G.speedTier].maxSpd * 0.92
-        pl.squashY = -0.22
-        sfx.play("boost")
-        G.spawnEmote(pl, "star", 1.3)
-        G.showBubble("RAKETENSTART!! VOLLGAS!", 1.8, G.C.gold)
-      elseif G.startCharge > 1.06 and pl then
-        pl.spinTimer = 0.75
-        pl.speed = 120
-        sfx.play("hiss")
-        G.spawnEmote(pl, "dizzy", 0.9)
-        G.showBubble("VERPUFFT! Zu frueh gezundet!", 1.5, G.C.red)
+      if G.startRevActive and G.startRevAt and pl then
+        if G.startRevAt < 1.55 then
+          -- Zu frueh gedrueckt -> Motorplatzer!
+          pl.spinTimer = 0.90
+          pl.speed = 55
+          G.startBlowSmoke = 1.25
+          G.camShake = 0.36
+          sfx.play("engine_blow")
+          G.spawnEmote(pl, "dizzy", 1.15)
+          G.showBubble("MOTOR GEPLATZT! ZU FRUEH!", 1.8, G.C.red)
+        elseif G.startRevAt <= 2.35 then
+          -- Perfektes Fenster zwischen Rot->Gelb (eher bei Gelb) -> Raketenstart!
+          pl.boostTimer = 2.05
+          pl.speed = G.SPEED_TIERS[G.speedTier].maxSpd * 0.96
+          pl.squashY = -0.24
+          G.startBurnoutTimer = 0.90
+          sfx.play("boost")
+          G.spawnEmote(pl, "star", 1.4)
+          G.showBubble("RAKETENSTART!! VOLLGAS!", 1.8, G.C.gold)
+        else
+          -- Zu spaet gedrueckt -> nur kleiner Bonus
+          pl.boostTimer = 0.45
+          pl.speed = G.SPEED_TIERS[G.speedTier].maxSpd * 0.52
+          G.showBubble("MINI-START!", 1.3, G.C.padCyan)
+        end
       else
         local sTxt = G.trackQuip(plDrv, "start", (G.trackIdx == 1) and G.getQuip(plDrv, "start") or G.TRACKS[G.trackIdx].startTxt)
         G.showBubble(sTxt, 1.8, bCol)
       end
+      G.startRevActive = false
     end
   end
 
@@ -424,6 +524,9 @@ return function(G)
 
     if G.camShake > 0 then G.camShake = math.max(0, G.camShake - dt * 1.4) end
     if (G.curbClickCd or 0) > 0 then G.curbClickCd = math.max(0, G.curbClickCd - dt) end
+    if (G.startBurnoutTimer or 0) > 0 then G.startBurnoutTimer = math.max(0, G.startBurnoutTimer - dt) end
+    if (G.startBlowSmoke or 0) > 0 then G.startBlowSmoke = math.max(0, G.startBlowSmoke - dt) end
+    if (G.cdGreenFade or 0) > 0 then G.cdGreenFade = math.max(0, G.cdGreenFade - dt) end
     if G.trickTimer > 0 then G.trickTimer = math.max(0, G.trickTimer - dt) end
     if G.trickCooldown > 0 then G.trickCooldown = math.max(0, G.trickCooldown - dt) end
 
@@ -438,11 +541,15 @@ return function(G)
 
     if itemEdge and pl then PHYS.useRacerItem(pl, G.MP.localSlot()) end
 
+    -- Strecken-Logik je Physikschritt (bewegte Elemente, Rundenwechsel): optionaler Track-Hook
+    local tmUpd = G.TRACKS[G.trackIdx]
+    if tmUpd and tmUpd.update then tmUpd.update(dt, now, pl) end
+
     -- Stunt-Trick Boost waehrend Rampe/Sprung!
     if pl and (G.hopZ > 18 or G.gliderTimer > 0.15) and G.trickCooldown <= 0 and (driftEdge or bothEdge) and G.trickTimer <= 0 and not G.drifting then
       G.trickTimer = 0.55
       G.trickCooldown = 1.6
-      pl.boostTimer = math.max(pl.boostTimer, 1.15)
+      pl.boostTimer = math.max(pl.boostTimer, 1.65)
       pl.squashY = -0.22
       sfx.play("trick")
       G.spawnEmote(pl, "star", 1.1)
@@ -498,7 +605,7 @@ return function(G)
           G.driftNeutralTimer = 0
           G.driftCounterTimer = 0
           if G.hopZ < 4 then G.hopVz = 135 end
-        elseif G.driftSource == "button" and G.driftHopAge >= 0.08 and math.abs(rawSteer) > 0.22 then
+        elseif G.driftSource == "button" and G.driftHopAge >= 0.08 and math.abs(rawSteer) > 0.15 then
           G.drifting = true
           G.driftDir = (rawSteer < 0) and -1 or 1
           G.driftCharge = 0
@@ -506,7 +613,7 @@ return function(G)
           G.driftNeutralTimer = 0
           G.driftCounterTimer = 0
           if G.hopZ < 4 then G.hopVz = 135 end
-        elseif G.driftSource == "imu" and G.imuDriftHeld and G.driftHopAge >= 0.06 and math.abs(G.imuSteer) > 0.22 then
+        elseif G.driftSource == "imu" and G.imuDriftHeld and G.driftHopAge >= 0.06 and math.abs(G.imuSteer) > 0.15 then
           G.drifting = true
           G.driftDir = (G.imuSteer < 0) and -1 or 1
           G.driftCharge = 0
@@ -639,7 +746,7 @@ return function(G)
         pl.draftTimer = (pl.draftTimer or 0) + dt
         if pl.draftTimer >= 1.25 then
           pl.draftTimer = 0
-          pl.boostTimer = math.max(pl.boostTimer, 1.10)
+          pl.boostTimer = math.max(pl.boostTimer, 1.60)
           pl.squashY = -0.18
           sfx.play("boost")
           G.spawnEmote(pl, "cheer", 1.1)
@@ -675,7 +782,8 @@ return function(G)
       local boostActive = (r.boostTimer > 0)
       local spinning = (r.spinTimer > 0)
 
-      local cap = maxSpd * kp.spdMul
+      local baseCap = maxSpd * kp.spdMul
+      local cap = baseCap
       local rAccel = accel * kp.accMul
       if starActive then cap = cap * 1.24 end
       if boostActive then cap = cap * 1.38 end
@@ -738,12 +846,42 @@ return function(G)
         elseif offSoft then
           local offFloor = maxSpd * kp.offCap
           if r.speed > offFloor then r.speed = math.max(offFloor, r.speed - maxSpd * 0.90 * dt)
-          else r.speed = math.min(offFloor, r.speed + rAccel * 0.65 * dt) end
+          else r.speed = math.min(offFloor, r.speed + rAccel * 0.95 * dt) end
         elseif boostActive then
-          r.speed = math.min(cap, r.speed + rAccel * 1.95 * dt)
+          local bsfc = G.clamp((r.speed - baseCap) / math.max(cap - baseCap, 1), 0.0, 1.0)
+          local boostMul = 1.45 - 0.55 * bsfc -- schneller Antritt, zieht oben sauber in ~1.1s durch G5 bis Limit
+          r.speed = math.min(cap, r.speed + rAccel * boostMul * dt)
         else
-          if r.speed < cap then r.speed = math.min(cap, r.speed + rAccel * dt)
-          else r.speed = math.max(cap, r.speed - maxSpd * 0.7 * dt) end
+          -- Realistische, nicht-lineare Gang-/Drehmoment-/Luftwiderstands-Physik (~5.5-6.5s bis 100% Vmax!)
+          local slopeNow = (sg and sg.ty) or 0
+          local onJumpZone = sg and (sg.launchBoost or sg.jumpRamp or sg.gap or sg.glide)
+          local effCap = cap
+          if (not isAirborne) and (not starActive) and (not onJumpZone) and slopeNow < -0.04 then
+            effCap = cap * math.min(1.08, 1.0 + (-slopeNow - 0.04) * 0.55)
+          end
+          if (G.engShiftCut or 0) > 0.02 and (not isAirborne) then
+            r.speed = math.max(0, r.speed - maxSpd * 0.04 * dt)
+          else
+            local sfc = G.clamp(r.speed / math.max(effCap, 1), 0.0, 1.30)
+            local gNow = G.engGear or 1
+            local gearTorque = math.max(0.82, 1.12 - 0.10 * (gNow - 1))
+            local bandMul = 0.85 + 0.25 * math.sin(G.clamp(G.engRpm or 0.4, 0.15, 1.0) * math.pi)
+            local dragMul = math.max(0.32, 1.0 - 0.68 * (sfc * sfc))
+            if r.speed < effCap then
+              r.speed = math.min(effCap, r.speed + rAccel * gearTorque * bandMul * dragMul * dt)
+            else
+              r.speed = math.max(effCap, r.speed - maxSpd * 0.65 * dt)
+            end
+          end
+          -- Sehr dezenter Steigungs- und Kurvenwiderstand (Topspeed bleibt zuegig erreichbar!)
+          if (not isAirborne) and (not starActive) and (not onJumpZone) then
+            if slopeNow > 0.06 then
+              r.speed = math.max(maxSpd * 0.35, r.speed - (slopeNow - 0.06) * maxSpd * 0.28 * dt)
+            end
+            if (not G.drifting) and math.abs(rawSteer) > 0.60 and r.speed > effCap * 0.92 then
+              r.speed = math.max(effCap * 0.96, r.speed - maxSpd * 0.10 * (math.abs(rawSteer) - 0.60) * dt)
+            end
+          end
         end
 
         local steerInput = rawSteer
@@ -875,7 +1013,7 @@ return function(G)
           r.lap = r.netLap or r.lap
         end
       else
-        G.AI.updateKart(r, idx, dt, now, maxSpd, rAccel, cap, sg, segIdx)
+        G.AI.updateKart(r, idx, dt, now, maxSpd, rAccel, cap, sg, segIdx, baseCap)
       end
 
       -- Streckenfortschritt & Rundenwertung
@@ -890,51 +1028,34 @@ return function(G)
               if r.lap > G.TOTAL_LAPS then
                 r.finished = true
                 r.finishTime = G.raceTime
+                r.totalZ = G.TOTAL_LAPS * G.TRACK_LEN + math.max(1, 50000 - r.finishTime * 100)
+                local sortedNow = G.computeSortedRaceRanks()
                 G.finishMenuSave()
-                G.spawnConfetti()
-                sfx.stop()
                 if G.MP.active then
-                  if G.MP.role == "host" then
-                    if G.gpActive then
-                      local sorted = G.computeSortedRaceRanks()
-                      for rk, sr in ipairs(sorted) do
-                        local pts = G.GP_POINTS[rk] or 1
-                        G.gpTotals[sr.drv] = (G.gpTotals[sr.drv] or 0) + pts
-                        G.gpLastPts[sr.drv] = pts; G.gpLastRank[sr.drv] = rk
-                      end
-                      G.sortGpStandingsOrder()
-                      G.state = "gp_standings"
-                      G.MP.sendGpSync("gp_standings")
-                      sfx.play(pl.rank <= 3 and "victory" or "clear")
-                      game.set_hud(string.format("WLAN Cup %d/%d · %d. Platz!", G.gpRaceIdx, #G.TRACKS, pl.rank))
-                    else
-                      G.state = "finish"; sfx.play(r.rank <= 3 and "victory" or "clear")
-                    end
-                  else
-                    if G.gpActive then
-                      local sorted = G.computeSortedRaceRanks()
-                      for rk, sr in ipairs(sorted) do
-                        G.gpLastPts[sr.drv] = G.GP_POINTS[rk] or 1; G.gpLastRank[sr.drv] = rk
-                      end
-                      G.state = "gp_standings"; sfx.play(pl.rank <= 3 and "victory" or "clear")
-                    else
-                      G.state = "finish"; sfx.play(r.rank <= 3 and "victory" or "clear")
-                    end
-                  end
+                  -- Im Multiplayer weiter simulieren & senden, bis alle menschlichen Fahrer im Ziel sind!
+                  G.clientFinWait = 0
+                  G.releaseDrift(false)
+                  if sfx.engine then sfx.engine(r.kartIdx or 1, 0, 0, 0, 0, 0, false) end
+                  sfx.play(r.rank <= 3 and "victory" or "lap")
+                  G.showBubble(string.format("IM ZIEL! %d. PLATZ! Warte...", r.rank), 4.0, G.C.gold)
                 elseif G.gpActive then
-                  local sorted = G.computeSortedRaceRanks()
-                  for rk, sr in ipairs(sorted) do
+                  G.spawnConfetti()
+                  sfx.stop()
+                  if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
+                  for rk, sr in ipairs(sortedNow) do
                     local pts = G.GP_POINTS[rk] or 1
                     G.gpTotals[sr.drv] = (G.gpTotals[sr.drv] or 0) + pts
                     G.gpLastPts[sr.drv] = pts; G.gpLastRank[sr.drv] = rk
                   end
                   G.sortGpStandingsOrder()
                   G.state = "gp_standings"
-                  sfx.play(pl.rank <= 3 and "victory" or "clear")
-                  game.set_hud(string.format("Cup %d/%d beendet · %d. Platz!", G.gpRaceIdx, #G.TRACKS, pl.rank))
-                else
-                  G.state = "finish"
+                  G.MP.endFocus = 1
                   sfx.play(r.rank <= 3 and "victory" or "clear")
+                  game.set_hud(string.format("Cup %d/%d beendet · %d. Platz!", G.gpRaceIdx, #G.TRACKS, r.rank))
+                else
+                  sfx.stop()
+                  if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
+                  G.UI.enterRaceFinish(sortedNow)
                 end
               else
                 sfx.play("lap")
@@ -962,7 +1083,7 @@ return function(G)
           local bTxt = G.trackQuip(pl.drv, "boost", (G.trackIdx == 1) and G.getQuip(pl.drv, "boost") or G.TRACKS[G.trackIdx].boostTxt)
           G.showBubble(bTxt, 1.4, G.C.gold)
         end
-        r.boostTimer = math.max(r.boostTimer, 1.15)
+        r.boostTimer = math.max(r.boostTimer, 1.65)
         r.squashY = -0.14
       end
 
@@ -972,7 +1093,7 @@ return function(G)
         r._ringLap = r._ringLap or {}
         if r._ringLap[segIdx] ~= r.lap then
           r._ringLap[segIdx] = r.lap
-          r.boostTimer = math.max(r.boostTimer, 1.4)
+          r.boostTimer = math.max(r.boostTimer, 1.95)
           if r.isPlayer then
             sfx.play("boost")
             G.spawnEmote(r, "star", 0.9)
@@ -984,7 +1105,7 @@ return function(G)
       local curSgAfter = G.segs[(math.floor(r.z / G.SEG_LEN) % G.NUM_SEGS) + 1] or sg
       if curSgAfter.launchBoost then
         if (not r.isPlayer) or math.abs(r.x) <= 0.85 then
-          r.boostTimer = math.max(r.boostTimer, 1.45)
+          r.boostTimer = math.max(r.boostTimer, 1.95)
           r.speed = math.max(r.speed, maxSpd * 1.14)
         end
         if r.isPlayer and r._lastLaunchSeg ~= segIdx then
@@ -1060,12 +1181,12 @@ return function(G)
           G.hopVz = mega and 375 or ((G.trackIdx == 4) and 340 or 295)
           G.airVy = math.max(G.airVy, mega and 6.2 or 4.5)
           G.airAlt = math.max(G.airAlt, 0.18)
-          r.boostTimer = math.max(r.boostTimer, 0.95)
+          r.boostTimer = math.max(r.boostTimer, 1.35)
           sfx.play("hop")
           local jTxt = sg.rampTxt or ((G.trackIdx == 4) and "FLUG-SPRUNG IM MONDSCHEIN!" or G.trackQuip(pl.drv, "jump"))
           G.showBubble(jTxt, 1.5, G.C.gold)
         elseif not r.isPlayer then
-          r.boostTimer = math.max(r.boostTimer, 0.72)
+          r.boostTimer = math.max(r.boostTimer, 1.35)
         end
       end
 
@@ -1216,19 +1337,207 @@ return function(G)
     end
 
     -- 6) Platzierungen sortieren & Emote bei Ueberholen
-    for i = 1, #G.racers do
-      local rnk = 1
-      for j = 1, #G.racers do
-        if i ~= j and G.racers[j].totalZ > G.racers[i].totalZ then rnk = rnk + 1 end
+    local sortedAll = G.computeSortedRaceRanks()
+
+    -- Multiplayer: Autoritative Zielauswertung durch Host sobald alle menschlichen Spieler im Ziel sind (oder 15s Timeout)
+    if G.MP.active and G.state == "race" then
+      if G.MP.role == "host" and not G.mpFinishSent then
+        local anyFin, allFin = false, true
+        if G.racers[1] then
+          if G.racers[1].finished then anyFin = true else allFin = false end
+        end
+        for s = 2, 6 do
+          if G.MP.peers[s] and G.racers[s] then
+            if G.racers[s].finished then anyFin = true else allFin = false end
+          end
+        end
+        if anyFin then
+          G.mpFinishWaitTimer = (G.mpFinishWaitTimer or 0) + dt
+          if allFin or G.mpFinishWaitTimer >= 15.0 then
+            G.mpFinishSent = true
+            if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
+            sfx.stop()
+            G.MP.sendFinishSync(sortedAll)
+            if G.gpActive then
+              G.spawnConfetti()
+              for rk, sr in ipairs(sortedAll) do
+                local pts = G.GP_POINTS[rk] or 1
+                G.gpTotals[sr.drv] = (G.gpTotals[sr.drv] or 0) + pts
+                G.gpLastPts[sr.drv] = pts; G.gpLastRank[sr.drv] = rk
+              end
+              G.sortGpStandingsOrder()
+              G.state = "gp_standings"
+              G.MP.endFocus = 1
+              G.MP.sendGpSync("gp_standings")
+              sfx.play((pl and pl.rank <= 3) and "victory" or "clear")
+              game.set_hud(string.format("WLAN Cup %d/%d · %d. Platz!", G.gpRaceIdx, #G.TRACKS, (pl and pl.rank) or 1))
+            else
+              G.UI.enterRaceFinish(sortedAll)
+            end
+            return
+          end
+        end
+      elseif G.MP.role == "client" and pl and pl.finished then
+        G.clientFinWait = (G.clientFinWait or 0) + dt
+        if G.clientFinWait >= 18.0 then
+          if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
+          sfx.stop()
+          if G.gpActive then
+            G.spawnConfetti(); G.state = "gp_standings"; G.MP.endFocus = 1
+          else
+            G.UI.enterRaceFinish(sortedAll)
+          end
+          return
+        end
       end
-      G.racers[i].rank = rnk
     end
-    if pl and pl.rank < G.prevPlRank and G.raceTime > 2.5 and (now - G.lastPassQuipAt) > 4.5 then
+
+    if pl and (not pl.finished) and pl.rank < G.prevPlRank and G.raceTime > 2.5 and (now - G.lastPassQuipAt) > 4.5 then
       G.lastPassQuipAt = now
       G.spawnEmote(pl, "cheer", 1.1)
       G.showBubble(G.trackQuip(pl.drv, "pass"), 1.4, G.C.green)
     end
     if pl then G.prevPlRank = pl.rank end
+
+    -- 4-Band Sportwagen-Getriebe + NOS / Blow-Off / Fehlzuendungen / Tunnel-Echo
+    if sfx.engine and pl then
+      if pl.finished or G.MP.paused or G.state ~= "race" then
+        sfx.engine(pl.kartIdx or 1, 0, 0, 0, 0, 0, false, 0, 0)
+        G.engPrevBoost = false
+      else
+        local F1_GEAR_MODES = {
+          [1] = { gears = { 0.48, 0.76, 1.07, 1.36 },       overdrive = true  }, -- A: 4G ENG (entzerrt, 3 + Boost-G4)
+          [2] = { gears = { 0.44, 0.69, 0.91, 1.10 },       overdrive = false }, -- B: 4G SPORT (entzerrt, alle 4 bis Vmax)
+          [3] = { gears = { 0.46, 0.72, 0.91, 1.09, 1.36 }, overdrive = true  }, -- C: 5G F1 (entzerrt, 4 + Boost-G5)
+        }
+        local KART_GEARS = {
+          [2] = { 0.48, 0.74, 0.96, 1.16, 1.46 }, -- Zoomie-GT 6-Zyl (entzerrt, 4 + Boost-G5)
+          [3] = { 0.44, 0.72, 1.03, 1.32 },       -- Karton-Racer 50cc Schalt-Moped (3 knackige Gaenge + Boost-G4)
+          [4] = { 0.50, 0.78, 1.08, 1.38 },       -- Kratzbaum-Buggy V8 (3 lange + Boost-G4)
+        }
+        local kIdx = G.clamp(pl.kartIdx or 1, 1, 4)
+        local isF1    = (kIdx == 1)
+        local isGT    = (kIdx == 2)
+        local isMoped = (kIdx == 3)
+        local isV8    = (kIdx == 4)
+        local isProp  = true
+        local shiftDur = isF1 and 0.048 or (isGT and 0.062 or (isMoped and 0.078 or 0.072))
+        local blipDur  = isF1 and 0.085 or (isGT and 0.095 or (isMoped and 0.105 or 0.100))
+        local loMul    = isF1 and 0.66  or 0.74
+        local f1Cfg    = isF1 and (F1_GEAR_MODES[G.clamp(G.f1GearMode or 3, 1, 3)] or F1_GEAR_MODES[3]) or nil
+        local gears    = isF1 and f1Cfg.gears or KART_GEARS[kIdx]
+        G.engMaxGear = #gears
+        local g = G.clamp(G.engGear or 1, 1, #gears)
+        local spd01 = G.clamp(pl.speed / math.max(maxSpd, 1), 0, 1.50)
+        local function calcGearRpm(gg)
+          local hi = gears[gg]
+          if isProp then
+            return G.clamp(0.16 + 0.82 * (spd01 / math.max(hi, 0.10)), 0.16, 1.14)
+          end
+          local lo = (gg == 1) and 0.0 or (gears[gg - 1] * loMul)
+          return G.clamp(0.24 + 0.74 * ((spd01 - lo) / math.max(0.08, hi - lo)), 0.14, 1.14)
+        end
+        local rawRpm = (pl.spinTimer > 0) and 0.16 or calcGearRpm(g)
+
+        local isBoostingNow = (pl.boostTimer > 0)
+        if isBoostingNow and not G.engPrevBoost then
+          sfx.play("nos_hit")
+        elseif (not isBoostingNow) and G.engPrevBoost then
+          sfx.play("backfire")
+        end
+        G.engPrevBoost = isBoostingNow
+
+        if (G.engGearHold or 0) > 0 then G.engGearHold = math.max(0, G.engGearHold - dt) end
+        if (G.engShiftCut or 0) > 0 then G.engShiftCut = math.max(0, G.engShiftCut - dt) end
+        if (G.engBlipTimer or 0) > 0 then G.engBlipTimer = math.max(0, G.engBlipTimer - dt) end
+        local upThr = isProp and 0.95 or 0.94
+        local dnThr = isProp and (brakeHeld and 0.64 or 0.56) or (brakeHeld and 0.50 or 0.38)
+        local hasOverdrive = (isF1 and f1Cfg.overdrive) or isGT or isMoped or isV8
+        local odBlock = hasOverdrive and (g == #gears - 1) and (not isBoostingNow) and (spd01 <= gears[g] * 0.97)
+        local odDown  = hasOverdrive and (g == #gears) and (not isBoostingNow) and (spd01 <= (isMoped and 0.99 or (isGT and 1.10 or 1.03)))
+        if pl.spinTimer <= 0 and (not brakeHeld) and (G.engGearHold or 0) <= 0 and (not odBlock) and rawRpm > upThr and g < #gears then
+          g = g + 1
+          G.engShiftCut = shiftDur
+          G.engGearHold = isProp and 0.38 or 0.48
+          G.engCruiseT = 0
+          if isGT and isBoostingNow then
+            sfx.play("bov")
+          elseif (kIdx == 1 or kIdx == 3 or kIdx == 4) and isBoostingNow then
+            sfx.play("shift_pop")
+          end
+          if isProp then
+            rawRpm = calcGearRpm(g)
+          else
+            local lo = (g == 1) and 0.0 or (gears[g - 1] * loMul)
+            local hi = gears[g]
+            rawRpm = G.clamp(0.50 + 0.26 * ((spd01 - lo) / math.max(0.08, hi - lo)), 0.48, 0.74)
+          end
+        elseif pl.spinTimer <= 0 and (G.engGearHold or 0) <= 0 and (rawRpm < dnThr or odDown) and g > 1 then
+          g = g - 1
+          if not odDown then G.engBlipTimer = blipDur end
+          G.engGearHold = odDown and 0.35 or (isProp and 0.22 or 0.32)
+          G.engCruiseT = 0
+          if odDown then G.engTopCreep = 0 end
+          if brakeHeld and g >= 2 then sfx.play("shift_pop") end
+          if isProp then
+            rawRpm = calcGearRpm(g)
+          else
+            rawRpm = math.min(1.00, rawRpm + 0.22)
+          end
+        end
+        G.engGear = g
+
+        local dv = (pl.speed - (G.engPrevSpd or pl.speed)) / math.max(dt, 0.01)
+        G.engPrevSpd = pl.speed
+        local segNow = G.segs[(math.floor(pl.z / G.SEG_LEN) % G.NUM_SEGS) + 1]
+        local slope = (segNow and segNow.ty) or 0
+        local isAir = ((G.airAlt or 0) > 0.25 or G.gliderTimer > 0)
+        local boost01 = isBoostingNow and 1.0 or 0.0
+        local drift01 = G.drifting and G.clamp(0.45 + (G.driftCharge or 0) * 0.35, 0.0, 1.0) or 0.0
+        local tunnel01 = (segNow and (segNow.tunnel or 0) > 0) and 1.0 or 0.0
+
+        local loadTgt
+        if brakeHeld then
+          loadTgt = isProp and 0.12 or 0.10
+          G.engCruiseT = 0
+        elseif isAir then
+          loadTgt = 0.26
+          G.engCruiseT = 0
+        else
+          loadTgt = G.clamp((isProp and 0.62 or 0.56) + (dv / math.max(accel, 1)) * 0.36 + slope * 1.4 + boost01 * 0.30, 0.24, 1.0)
+          if math.abs(dv) < 55 and not G.drifting and boost01 <= 0 and math.abs(slope) < 0.04 then
+            G.engCruiseT = math.min(3.0, (G.engCruiseT or 0) + dt)
+            loadTgt = loadTgt * (1.0 - (isProp and 0.06 or 0.22) * G.clamp((G.engCruiseT - 0.6) / 1.5, 0, 1))
+          else
+            G.engCruiseT = 0
+          end
+        end
+
+        -- Asymptotischer Drehzahl-Anstieg bei Vollgas auf langen Geraden (alle 4 Karts, ohne Boost)
+        if isProp and (not brakeHeld) and (not isBoostingNow) and (not isAir) and pl.spinTimer <= 0 and spd01 >= (isGT and 0.98 or (isMoped and 0.90 or 0.92)) and math.abs(rawSteer) < 0.55 then
+          G.engTopCreep = (G.engTopCreep or 0) + (1.0 - (G.engTopCreep or 0)) * math.min(1.0, dt * 0.38)
+        else
+          G.engTopCreep = math.max(0.0, (G.engTopCreep or 0) - dt * 1.6)
+        end
+        if isProp and (not isBoostingNow) and (G.engTopCreep or 0) > 0.001 then
+          rawRpm = math.min(0.985, rawRpm + (G.engTopCreep or 0) * 0.068)
+        end
+
+        if (G.engBlipTimer or 0) > 0 then
+          local bu = G.engBlipTimer / blipDur
+          rawRpm = math.min(isProp and 1.12 or 1.10, rawRpm + (isProp and 0.16 or 0.18) * bu)
+          loadTgt = math.max(loadTgt, (isProp and 0.92 or 0.85) * bu)
+        end
+        if boost01 > 0 then rawRpm = math.min(1.14, rawRpm + (isProp and 0.05 or 0.06)) end
+        G.engRpm  = G.clamp(rawRpm, 0.14, 1.14)
+        G.engLoad = loadTgt
+        -- Cooler Drehzahlbegrenzer beim Turboboost bleibt!
+        local limiter01 = ((not brakeHeld) and ((isBoostingNow and G.engRpm >= 0.985) or G.engRpm >= 1.04)) and 1.0 or 0.0
+        G.engLimiter = limiter01
+        local shift01 = G.clamp((G.engShiftCut or 0) / shiftDur, 0, 1)
+        sfx.engine(kIdx, G.engRpm, G.engLoad, drift01, boost01, shift01, true, tunnel01, limiter01)
+      end
+    end
 
     if pl then
       local baseIdx = (math.floor(pl.z / G.SEG_LEN) % G.NUM_SEGS) + 1

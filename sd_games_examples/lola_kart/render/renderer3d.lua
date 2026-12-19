@@ -259,11 +259,13 @@ return function(G)
           local sq = r.squashY or 0
           local curbBump = (r.isPlayer and G.onCurb and not falling and r.speed > 160) and sin(now * 62) * 0.12 or 0
           local curbTilt = (r.isPlayer and G.onCurb and not falling and r.speed > 160) and ((r.x < 0 and -2.2 or 2.2) * sin(now * 48)) or 0
-          local bounce = (r.speed > 40 and not falling and not (r.isPlayer and G.gliderTimer > 0)) and (sin(now * 26 + r.drv * 1.7) * 0.05 + curbBump) or 0
+          local revVib = (r.isPlayer and G.state == "countdown" and G.startRevActive) and (sin(now * 92) * 0.04) or 0
+          local revTilt = (r.isPlayer and G.state == "countdown" and G.startRevActive) and (sin(now * 68) * (2.2 + (G.startRpm or 0) * 2.4)) or 0
+          local bounce = ((r.speed > 40 and not falling and not (r.isPlayer and G.gliderTimer > 0)) and (sin(now * 26 + r.drv * 1.7) * 0.05 + curbBump) or 0) + revVib
           local vib = (r.isPlayer and G.drifting and not falling) and (sin(now * 46) * 1.4) or 0
           local flyLean = (r.isPlayer and flying) and ((G.airRoll or 0) * 12.0) or 0
           local fallLean = (r.isPlayer and falling) and ((G.fallSide or 1) * 18.0 * sin(now * 16.0)) or 0
-          local lean = r.isPlayer and (r.steerVis * 1.5 + G.driftDir * 3.8 * G.driftAnim + flyLean + fallLean + curbTilt + vib) or (r.steerVis * 1.3)
+          local lean = r.isPlayer and (r.steerVis * 1.5 + G.driftDir * 3.8 * G.driftAnim + flyLean + fallLean + curbTilt + vib + revTilt) or (r.steerVis * 1.3)
           if r.isPlayer and G.trickTimer > 0 then
             lean = lean + sin((G.trickTimer / 0.55) * math.pi * 2.0) * 15.0
           end
@@ -271,7 +273,10 @@ return function(G)
           local kH = 2.95 * (1.0 - sq * 0.22)
           local vis, sx, sy, sc = r3d.sprite(spB, it.wx, wyMod, it.wz, kH, lean, flip)
           if vis then
-            if r.isPlayer then FX.drawDriftSkidMarks(sx, sy, 1.0, now) end
+            if r.isPlayer then
+              FX.drawDriftSkidMarks(sx, sy, 1.0, now)
+              FX.drawStartRevEffects(sx, sy, 1.0, now)
+            end
             if spD then r3d.sprite(spD, it.wx, wyMod + drvDy, it.wz, kH, lean + drvLeanExtra, flip) end
             if spL then r3d.sprite(spL, it.wx, wyMod, it.wz, kH, lean, flip) end
             if r.isPlayer then

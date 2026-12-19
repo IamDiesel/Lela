@@ -76,10 +76,10 @@ return function(G)
         local s, pitchBack, tapEdge = imu.read()
         G.imuSteer = -s
         G.imuPitch = pitchBack or 0.0
-        G.imuBraking = (pitchBack > 0.24)
-        if not G.imuDriftHeld and pitchBack < -0.22 then
+        G.imuBraking = (pitchBack > 0.25)
+        if not G.imuDriftHeld and pitchBack < -0.18 then
           G.imuDriftHeld = true
-        elseif G.imuDriftHeld and pitchBack > -0.11 then
+        elseif G.imuDriftHeld and pitchBack > -0.09 then
           G.imuDriftHeld = false
         end
         if tapEdge and pl and pl.item then tapItemEdge = true end
