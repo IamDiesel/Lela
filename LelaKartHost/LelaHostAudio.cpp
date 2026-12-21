@@ -56,6 +56,21 @@ struct EngineBand {
     float          baseRpm = 0.5f;
 };
 static constexpr size_t kTunBufLen = 768; // ~35 ms slapback echo @ 22050 Hz
+static constexpr int    kMaxRivals = 2;
+struct RivalVoice {
+    bool  active     = false;
+    int   kart       = 1;
+    float curRpm     = 0.25f;
+    float tgtRpm     = 0.25f;
+    float curGain    = 0.0f;
+    float tgtGain    = 0.0f;
+    float curDop     = 1.0f;
+    float tgtDop     = 1.0f;
+    float bandPos[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    float fbPh       = 0.0f;
+    float lp1        = 0.0f;
+};
+static RivalVoice s_rivals[kMaxRivals];
 static EngineBand s_engBank[4][4];
 static float      s_engBandPos[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
 static bool       s_engActive      = false;
@@ -663,6 +678,7 @@ void clearEngineSamples() {
         }
     }
     for (int b = 0; b < 4; b++) s_engBandPos[b] = 0.0f;
+    for (int ri = 0; ri < kMaxRivals; ri++) s_rivals[ri] = RivalVoice();
     memset(s_tunBuf, 0, sizeof(s_tunBuf));
     s_tunIdx = 0;
 }
@@ -716,6 +732,30 @@ void setEngine(int kartIdx, float rpm01, float load01, float drift01, float boos
     s_engActive      = true;
 }
 
+void setRivalEngine(int slot, int kartIdx, float rpm01, float gain01, float doppler, bool active) {
+    if (slot < 1 || slot > kMaxRivals) return;
+    std::lock_guard<std::mutex> lk(s_mtx);
+    RivalVoice& rv = s_rivals[slot - 1];
+    if (!active || !s_enabled || s_engLevel <= 0.01f || gain01 <= 0.005f) {
+        rv.active  = false;
+        rv.tgtGain = 0.0f;
+        return;
+    }
+    const int kClamped = (kartIdx < 1) ? 1 : ((kartIdx > 4) ? 4 : kartIdx);
+    const float rC = (rpm01 < 0.12f) ? 0.12f : ((rpm01 > 1.15f) ? 1.15f : rpm01);
+    const float gC = (gain01 < 0.0f) ? 0.0f : ((gain01 > 0.65f) ? 0.65f : gain01);
+    const float dC = (doppler < 0.78f) ? 0.78f : ((doppler > 1.26f) ? 1.26f : doppler);
+    if (!rv.active) {
+        rv.curRpm = rC;
+        rv.curDop = dC;
+    }
+    rv.kart    = kClamped;
+    rv.tgtRpm  = rC;
+    rv.tgtGain = gC;
+    rv.tgtDop  = dC;
+    rv.active  = true;
+}
+
 void stopAll() {
     std::lock_guard<std::mutex> lk(s_mtx);
     s_bgmOn = false;
@@ -726,6 +766,7 @@ void stopAll() {
     s_engPredRpm = s_engCurRpm;
     s_engRpmRate = 0.0f;
     s_engHasTp = false;
+    for (int ri = 0; ri < kMaxRivals; ri++) s_rivals[ri] = RivalVoice();
     memset(s_tunBuf, 0, sizeof(s_tunBuf));
     s_tunIdx = 0;
 }
@@ -980,6 +1021,73 @@ void mix(int16_t* out, size_t numSamples) {
             if (++s_tunIdx >= kTunBufLen) s_tunIdx = 0;
 
             const float engAmp = 14800.0f * s_engLevel;
+            float rivalSum = 0.0f;
+            for (int ri = 0; ri < kMaxRivals; ri++) {
+                RivalVoice& rv = s_rivals[ri];
+                if (!rv.active && rv.curGain < 0.002f) continue;
+                rv.curRpm  += (rv.tgtRpm  - rv.curRpm)  * 0.0040f;
+                rv.curGain += (rv.tgtGain - rv.curGain) * 0.0035f;
+                rv.curDop  += (rv.tgtDop  - rv.curDop)  * 0.0035f;
+                if (rv.curGain < 0.002f) continue;
+                const int rk = (rv.kart < 1) ? 0 : ((rv.kart > 4) ? 3 : (rv.kart - 1));
+                const EngineBand* rbank = s_engBank[rk];
+                const bool rHas = (rbank[0].pcm && rbank[0].len > 1) ||
+                                  (rbank[1].pcm && rbank[1].len > 1) ||
+                                  (rbank[2].pcm && rbank[2].len > 1) ||
+                                  (rbank[3].pcm && rbank[3].len > 1);
+                float rRpm = rv.curRpm;
+                if (rRpm < 0.12f) rRpm = 0.12f;
+                if (rRpm > 1.15f) rRpm = 1.15f;
+                float rSig = 0.0f;
+                if (rHas) {
+                    int bestA = -1, bestB = -1;
+                    float dA = 9.0f, dB = 9.0f;
+                    for (int b = 0; b < 4; b++) {
+                        if (!rbank[b].pcm || rbank[b].len < 2) continue;
+                        const float db = fabsf(rRpm - rbank[b].baseRpm);
+                        if (db < dA) { bestB = bestA; dB = dA; bestA = b; dA = db; }
+                        else if (db < dB) { bestB = b; dB = db; }
+                    }
+                    if (bestA >= 0) {
+                        const float wA = (bestB >= 0) ? (dB / fmaxf(0.001f, dA + dB)) : 1.0f;
+                        const float wB = (bestB >= 0) ? (1.0f - wA) : 0.0f;
+                        const int idxs[2] = { bestA, bestB };
+                        const float ws[2] = { wA, wB };
+                        for (int h = 0; h < 2; h++) {
+                            const int b = idxs[h];
+                            if (b < 0 || ws[h] < 0.02f) continue;
+                            const EngineBand& eb = rbank[b];
+                            float ratio = (rRpm / eb.baseRpm) * rv.curDop;
+                            if (ratio < 0.28f) ratio = 0.28f;
+                            else if (ratio > 2.05f) ratio = 2.05f;
+                            const float step = ratio * ((float)eb.rate / (float)kRate);
+                            float p = rv.bandPos[b];
+                            if (p >= (float)eb.len || p < 0.0f) p = fmodf(p, (float)eb.len);
+                            if (p < 0.0f) p += (float)eb.len;
+                            const size_t i0 = (size_t)p;
+                            const size_t i1 = (i0 + 1 < eb.len) ? (i0 + 1) : 0;
+                            const float frac = p - (float)i0;
+                            const float samp = ((float)eb.pcm[i0] * (1.0f - frac) + (float)eb.pcm[i1] * frac) / 32768.0f;
+                            rSig += ws[h] * samp;
+                            p += step;
+                            if (p >= (float)eb.len) p -= (float)eb.len;
+                            rv.bandPos[b] = p;
+                        }
+                    }
+                } else {
+                    const float f = (46.0f + rRpm * 106.0f) * rv.curDop;
+                    rv.fbPh += f / (float)kRate;
+                    if (rv.fbPh >= 1.0f) rv.fbPh -= floorf(rv.fbPh);
+                    rSig = sinf(kTwoPi * rv.fbPh) * 0.28f;
+                }
+                const float rFc = 950.0f + rv.curGain * 4600.0f;
+                const float rA  = (kTwoPi * rFc) / (kTwoPi * rFc + (float)kRate);
+                rv.lp1 += rA * (rSig - rv.lp1);
+                rivalSum += rv.lp1 * rv.curGain;
+            }
+            if (rivalSum != 0.0f) {
+                out = tanhf((out + rivalSum * 0.85f) * 0.96f);
+            }
             acc += (int32_t)lrintf(out * engAmp);
         }
         if (acc > 32767) acc = 32767;

@@ -16,6 +16,7 @@ local G = {
 
   C = {},
   sprDrv = {}, sprDrvSoft = {}, sprDrvTurn = {}, sprDrvDrift = {}, sprDrvSide = {}, sprDrvFrontTurn = {}, sprDrvFront = {}, sprPodium = {},
+  sprDrvThumb = {}, drvLoaded = {}, drvSkinLoaded = {}, kartBaseLoaded = {},
   sprCeremony = {},
   sprCeremonyAnim = {},
   ceremonyStartAt = 0,
@@ -145,6 +146,12 @@ local G = {
   cam3dYaw = 0.0, cam3dPitch = -0.18,
   cam3dReady = false,
 
+  -- TV Host Splitscreen (nur Android/Linux, wenn gfx.split_begin vorhanden)
+  tvSplitAvail = (gfx and gfx.split_begin ~= nil) and true or false,
+  tvSplitOn = (gfx and gfx.split_begin ~= nil and game.load_kv("tvsplit", 0) == 1) and true or false,
+  tvSplitDevIdx = 1, -- 1=AUS, 2=2P, 3=4P
+  splitCams = {},
+
   -- Drift / Hop / Input
   hopZ = 0, hopVz = 0,
   drifting = false, driftDir = 0, driftCharge = 0, driftSource = "none",
@@ -224,13 +231,23 @@ function G.getKartPerf(kIdx)
 end
 
 local KART_SLOT_ANGS = {
-  { "rear",      "sprBody"          },
-  { "soft",      "sprBodySoft"      },
-  { "turn",      "sprBodyTurn"      },
-  { "drift",     "sprBodyDrift"     },
-  { "side",      "sprBodySide"      },
-  { "frontTurn", "sprBodyFrontTurn" },
-  { "front",     "sprBodyFront"     },
+  { "rear",      "sprBody",          ""            },
+  { "soft",      "sprBodySoft",      "_soft"       },
+  { "turn",      "sprBodyTurn",      "_turn"       },
+  { "drift",     "sprBodyDrift",     "_drift"      },
+  { "side",      "sprBodySide",      "_side"       },
+  { "frontTurn", "sprBodyFrontTurn", "_front_turn" },
+  { "front",     "sprBodyFront",     "_front"      },
+}
+
+local DRV_ANG_TBLS = {
+  { "sprDrv",          ""            },
+  { "sprDrvSoft",      "_soft"       },
+  { "sprDrvTurn",      "_turn"       },
+  { "sprDrvDrift",     "_drift"      },
+  { "sprDrvSide",      "_side"       },
+  { "sprDrvFrontTurn", "_front_turn" },
+  { "sprDrvFront",     "_front"      },
 }
 
 local function freeSprSlot(s)
@@ -238,11 +255,119 @@ local function freeSprSlot(s)
   return nil
 end
 
-function G.refreshKartSlot(slot, kartIdx, colIdx)
+function G.getDriverSkinActive(drvIdx)
+  if not G.PROG then return false end
+  return G.PROG.isDriverSkinUnlocked(drvIdx) and G.PROG.isDriverSkinEnabled(drvIdx)
+end
+
+function G.freeDriverSprites(drvIdx)
+  if not drvIdx then return end
+  for _, pair in ipairs(DRV_ANG_TBLS) do
+    local tbl = G[pair[1]]
+    if tbl and tbl[drvIdx] then
+      tbl[drvIdx] = freeSprSlot(tbl[drvIdx])
+    end
+  end
+  G.drvLoaded[drvIdx] = false
+  G.drvSkinLoaded[drvIdx] = false
+end
+
+function G.ensureDriverSprites(drvIdx, forceSkin)
+  local def = drvIdx and G.DRIVERS[drvIdx]
+  if not def then return end
+  local wantSkin = (forceSkin ~= nil) and forceSkin or G.getDriverSkinActive(drvIdx)
+  if G.drvLoaded[drvIdx] and (G.drvSkinLoaded[drvIdx] == wantSkin) and G.sprDrv[drvIdx] then
+    return
+  end
+  G.freeDriverSprites(drvIdx)
+  local prefix = "sprites/drv_" .. def.id
+  for _, pair in ipairs(DRV_ANG_TBLS) do
+    local tbl, suf = G[pair[1]], pair[2]
+    local sp = nil
+    if wantSkin then
+      sp = gfx.load_sprite(prefix .. "_skin" .. suf .. ".png")
+    end
+    if not sp then
+      sp = gfx.load_sprite(prefix .. suf .. ".png")
+    end
+    tbl[drvIdx] = sp
+  end
+  G.drvLoaded[drvIdx] = true
+  G.drvSkinLoaded[drvIdx] = wantSkin
+end
+
+function G.pruneDriverSprites(keepMap)
+  for d = 1, #G.DRIVERS do
+    if G.drvLoaded[d] and (not keepMap or not keepMap[d]) then
+      G.freeDriverSprites(d)
+    end
+  end
+end
+
+function G.freeKartBase(kartIdx)
+  if not kartIdx then return end
+  for _, pair in ipairs(KART_SLOT_ANGS) do
+    local tbl = pair[2]
+    if G[tbl] and G[tbl][kartIdx] then G[tbl][kartIdx] = freeSprSlot(G[tbl][kartIdx]) end
+    local ltbl = tbl .. "Lip"
+    if G[ltbl] and G[ltbl][kartIdx] then G[ltbl][kartIdx] = freeSprSlot(G[ltbl][kartIdx]) end
+  end
+  G.kartBaseLoaded[kartIdx] = false
+end
+
+function G.ensureKartBase(kartIdx)
+  local kr = kartIdx and G.KARTS[kartIdx]
+  if not kr then return end
+  if G.kartBaseLoaded[kartIdx] and G.sprBody[kartIdx] then return end
+  local prefix = "sprites/body_" .. kr.id
+  for _, pair in ipairs(KART_SLOT_ANGS) do
+    local tbl, suf = pair[2], pair[3]
+    G[tbl][kartIdx]          = gfx.load_sprite(prefix .. suf .. ".png")
+    G[tbl .. "Lip"][kartIdx] = gfx.load_sprite(prefix .. suf .. "_lip.png")
+  end
+  G.kartBaseLoaded[kartIdx] = true
+end
+
+function G.pruneUnusedKartBases()
+  local shared = {}
+  for _, cur in pairs(G.racerKartSpr) do
+    if cur and (not cur.owned) and cur.kartIdx then
+      shared[cur.kartIdx] = true
+    end
+  end
+  for k = 1, #G.KARTS do
+    if G.kartBaseLoaded[k] and not shared[k] then
+      G.freeKartBase(k)
+    end
+  end
+end
+
+function G.freeKartSlot(slot)
+  local cur = G.racerKartSpr[slot]
+  if not cur then return end
+  if cur.owned then
+    for _, pair in ipairs(KART_SLOT_ANGS) do
+      local k = pair[1]
+      cur[k]          = freeSprSlot(cur[k])
+      cur[k .. "Lip"] = freeSprSlot(cur[k .. "Lip"])
+    end
+  end
+  G.racerKartSpr[slot] = nil
+end
+
+function G.freeRaceKartSlots()
+  for slot = 2, 6 do
+    G.freeKartSlot(slot)
+  end
+  G.pruneUnusedKartBases()
+end
+
+function G.refreshKartSlot(slot, kartIdx, colIdx, skipPrune)
   local cur = G.racerKartSpr[slot]
   if cur and cur.kartIdx == kartIdx and cur.colIdx == colIdx and cur.rear then
     return
   end
+  G.ensureKartBase(kartIdx)
   cur = cur or {}
   local reuse = (cur.owned == true)
   if colIdx == 1 then
@@ -274,6 +399,28 @@ function G.refreshKartSlot(slot, kartIdx, colIdx)
   cur.kartIdx = kartIdx
   cur.colIdx  = colIdx
   G.racerKartSpr[slot] = cur
+  if not skipPrune then G.pruneUnusedKartBases() end
+end
+
+function G.prepareMenuSprites()
+  G.freeRaceKartSlots()
+  G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
+  G.pruneDriverSprites({ [G.selDriver] = true })
+  G.refreshKartSlot(1, G.selKart, G.selKartCol)
+end
+
+function G.prepareRaceSprites(racers)
+  local keepDrv = {}
+  for i = 1, #racers do
+    local r = racers[i]
+    if r and r.drv then
+      keepDrv[r.drv] = true
+      local wantSkin = r.isPlayer and G.getDriverSkinActive(r.drv) or false
+      G.ensureDriverSprites(r.drv, wantSkin)
+    end
+  end
+  G.pruneDriverSprites(keepDrv)
+  G.pruneUnusedKartBases()
 end
 
 function G.getModularAngleSprites(kartSlot, drvIdx, angleKey)
@@ -374,6 +521,7 @@ function G.selectKartAngle(r, now, relYaw3d)
 end
 
 function G.drawModularKart2D(kartSlot, drvIdx, cx, bottomY, scale, lean, clipY, angleKey, flip, drvLeanExtra)
+  if not G.drvLoaded[drvIdx] then G.ensureDriverSprites(drvIdx, false) end
   local spB, spD, spL = G.getModularAngleSprites(kartSlot, drvIdx, angleKey)
   if not spB then return end
   local dLean = lean + (drvLeanExtra or 0)

@@ -80,9 +80,24 @@ return function(G)
     if not G.drifting or G.driftDir == 0 then return end
 
     local outDir = -G.driftDir
+    local fxId = (G.PROG and G.PROG.fxSkin) or 1
     local tier = (G.driftCharge >= 1.60) and 2 or ((G.driftCharge >= 0.70) and 1 or 0)
     local sparkC = (tier == 2) and C.gold or ((tier == 1) and C.orange or C.padCyan)
     local coreC  = (tier == 2) and C.white or ((tier == 1) and C.amber or C.white)
+    if fxId == 2 then -- Sternenstaub
+      sparkC = (math.floor(now * 14) % 2 == 0) and C.gold or C.purple
+      coreC = C.white
+    elseif fxId == 3 then -- Schneeflocken
+      sparkC = (tier == 2) and C.padCyan or C.white
+      coreC = C.white
+    elseif fxId == 4 then -- Regenbogen
+      local rb = { C.red, C.orange, C.amber, C.green, C.padCyan, C.pink }
+      sparkC = rb[(math.floor(now * 16) % #rb) + 1]
+      coreC = rb[(math.floor(now * 16 + 3) % #rb) + 1]
+    elseif fxId == 5 then -- Herz & Pfote
+      sparkC = (math.floor(now * 12) % 2 == 0) and C.pink or C.amber
+      coreC = C.white
+    end
     local yWheel = math.floor(ky - 4 * sc)
     local pulse  = math.floor(math.sin(now * 34) * 2)
 
@@ -207,14 +222,23 @@ return function(G)
         gfx.line(wx, wy, wx + dx, wy + dy, (s % 2 == 0) and C.amber or C.white)
       end
     end
-    -- Auspuff-Boost-Flamme
+    -- Auspuff-Boost-Flamme (inkl. Effekt-Skins!)
     if (r.boostTimer or 0) > 0 and r.speed > 120 then
       local fl = math.floor((10 + math.sin(now * 45) * 4) * sc)
+      local fxId = (r.isPlayer and G.PROG and G.PROG.fxSkin) or 1
+      local cOut, cIn = C.orange, C.gold
+      if fxId == 2 then cOut, cIn = C.purple, C.gold
+      elseif fxId == 3 then cOut, cIn = C.padCyan, C.white
+      elseif fxId == 4 then
+        local rb = { C.red, C.amber, C.green, C.padCyan, C.pink }
+        cOut = rb[(math.floor(now * 18) % #rb) + 1]
+        cIn = rb[(math.floor(now * 18 + 2) % #rb) + 1]
+      elseif fxId == 5 then cOut, cIn = C.pink, C.white end
       for side = -1, 1, 2 do
         local ex = math.floor(sx + side * 10 * sc)
         local ey = math.floor(sy - 6 * sc)
-        gfx.circle(ex, ey + math.floor(fl * 0.3), math.max(2, math.floor(4 * sc)), C.orange)
-        gfx.circle(ex, ey + math.floor(fl * 0.5), math.max(1, math.floor(2.5 * sc)), C.gold)
+        gfx.circle(ex, ey + math.floor(fl * 0.3), math.max(2, math.floor(4 * sc)), cOut)
+        gfx.circle(ex, ey + math.floor(fl * 0.5), math.max(1, math.floor(2.5 * sc)), cIn)
       end
     end
     -- Schwebendes Emoji-Reaktions-Icon ueber dem Fahrer
@@ -243,19 +267,40 @@ return function(G)
   end
 
   function FX.drawCatGlider(sx, sy, sc, now, steerVis, isPlayer)
+    local gs = (isPlayer and G.PROG and G.PROG.gliderSkin) or 1
     local w = math.max(20, math.floor(44 * sc))
     local h = math.max(7, math.floor(14 * sc))
     local bob = math.sin(now * 8.0) * 2.5 * sc
     local cx = math.floor(sx + (steerVis or 0) * 7 * sc)
     local cy = math.floor(sy - math.floor(48 * sc) + bob)
-    gfx.line(cx - math.floor(w * 0.45), cy + math.floor(h * 0.6), math.floor(sx - 8 * sc), math.floor(sy - 14 * sc), C.silver)
-    gfx.line(cx + math.floor(w * 0.45), cy + math.floor(h * 0.6), math.floor(sx + 8 * sc), math.floor(sy - 14 * sc), C.silver)
-    gfx.rect_outline(cx - w, cy, w * 2, h, C.pink, C.amber)
-    gfx.rect(cx - math.floor(w * 0.45), cy + 1, math.floor(w * 0.9), math.max(3, h - 2), C.padCyan)
-    local ew = math.max(4, math.floor(9 * sc))
-    local eh = math.max(4, math.floor(8 * sc))
-    gfx.rect_outline(cx - math.floor(w * 0.7), cy - eh, ew, eh, C.pink, C.amber)
-    gfx.rect_outline(cx + math.floor(w * 0.7) - ew, cy - eh, ew, eh, C.pink, C.amber)
+    gfx.line(cx - math.floor(w * 0.45), cy + math.floor(h * 0.6), math.floor(sx - 8 * sc), math.floor(sy - 14 * sc), (gs == 5) and C.gold or C.silver)
+    gfx.line(cx + math.floor(w * 0.45), cy + math.floor(h * 0.6), math.floor(sx + 8 * sc), math.floor(sy - 14 * sc), (gs == 5) and C.gold or C.silver)
+    if gs == 2 then -- Traum-Wolke
+      local r = math.max(8, math.floor(16 * sc))
+      gfx.circle(cx - math.floor(w * 0.5), cy + math.floor(h * 0.4), r, C.white)
+      gfx.circle(cx + math.floor(w * 0.5), cy + math.floor(h * 0.4), r, C.white)
+      gfx.circle(cx, cy + math.floor(h * 0.2), math.floor(r * 1.25), C.white)
+      gfx.circle(cx, cy + math.floor(h * 0.5), math.floor(r * 0.8), C.padCyan)
+    elseif gs == 3 then -- Weihnachts-Segel
+      gfx.rect_outline(cx - w, cy, w * 2, h, C.red, C.gold)
+      gfx.rect(cx - math.floor(w * 0.55), cy + 1, math.floor(w * 1.1), math.max(3, h - 2), C.greenDk)
+      for li = -2, 2 do gfx.circle(cx + li * math.floor(w * 0.36), cy + h, math.max(1, math.floor(2.2 * sc)), (li % 2 == 0) and C.gold or C.white) end
+    elseif gs == 4 then -- Pizzakarton
+      gfx.rect_outline(cx - w, cy, w * 2, h, C.bronze, C.amber)
+      gfx.rect(cx - math.floor(w * 0.85), cy + 2, math.floor(w * 1.7), math.max(3, h - 4), C.amber)
+      for pi = -2, 2 do gfx.circle(cx + pi * math.floor(w * 0.32), cy + math.floor(h * 0.5), math.max(2, math.floor(3 * sc)), C.red) end
+    elseif gs == 5 then -- Gold-Fluegel
+      gfx.rect_outline(cx - w, cy, w * 2, h, C.goldDk, C.white)
+      gfx.rect(cx - math.floor(w * 0.85), cy + 1, math.floor(w * 1.7), math.max(3, h - 2), C.gold)
+      gfx.circle(cx, cy + math.floor(h * 0.5), math.max(2, math.floor(4 * sc)), C.white)
+    else -- Standard Katzen-Gleiter
+      gfx.rect_outline(cx - w, cy, w * 2, h, C.pink, C.amber)
+      gfx.rect(cx - math.floor(w * 0.45), cy + 1, math.floor(w * 0.9), math.max(3, h - 2), C.padCyan)
+      local ew = math.max(4, math.floor(9 * sc))
+      local eh = math.max(4, math.floor(8 * sc))
+      gfx.rect_outline(cx - math.floor(w * 0.7), cy - eh, ew, eh, C.pink, C.amber)
+      gfx.rect_outline(cx + math.floor(w * 0.7) - ew, cy - eh, ew, eh, C.pink, C.amber)
+    end
     if isPlayer then
       local wp = math.floor(now * 32) % 20
       for i = 0, 2 do
@@ -370,8 +415,9 @@ return function(G)
     end
   end
 
-  function R2D.drawWorld()
-    local pl = G.MP.localPlayer()
+  function R2D.drawWorld2DForRacer(focusRacer, isSplit, slotNum)
+    local pl = focusRacer or G.MP.localPlayer()
+    local isLocalFocus = (pl == G.MP.localPlayer())
     local segs = G.segs
     local camBack = G.CAM_BACK
     local camH = G.CAM_H
@@ -655,10 +701,16 @@ return function(G)
       end
     end
 
-    if G.state == "intro" then
+    if isSplit then
+      G.UI.drawSplitHud(pl, slotNum or 1, now, isLocalFocus)
+    elseif G.state == "intro" then
       G.UI.drawIntroOverlay(now)
     else
       G.UI.drawRaceHudOverlay(pl, now, lastPlX, lastPlY)
     end
+  end
+
+  function R2D.drawWorld()
+    R2D.drawWorld2DForRacer(G.MP.localPlayer(), false, G.MP.localSlot())
   end
 end

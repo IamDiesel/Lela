@@ -66,6 +66,12 @@ static int         s_fbW = BUF_W;
 static int         s_fbH = BUF_H;
 static int         s_resMode3d = 3;
 static bool        s_smoothFilter = false;
+static uint16_t*   s_splitFb = nullptr;
+static int         s_splitOutW = BUF_W * 2;
+static int         s_splitOutH = BUF_H * 2;
+static int         s_splitCols = 1;
+static int         s_splitRows = 1;
+static bool        s_splitActive = false;
 
 static bool        s_running = false;
 static bool        s_exitRequested = false;
@@ -286,7 +292,9 @@ static int l_gfx_circle(lua_State* L) {
     const int lcy = (int)lrintf((float)luaL_checknumber(L, 2));
     const int lr  = (int)lrintf((float)luaL_checknumber(L, 3));
     const int cx = sxMap(lcx), cy = syMap(lcy);
-    int r = (s_fbW == BUF_W) ? lr : ((lr * s_fbW + (BUF_W >> 1)) / BUF_W);
+    int r = (s_fbW == BUF_W) ? lr
+          : (s_splitActive ? ((lr * s_fbH + (BUF_H >> 1)) / BUF_H)
+                           : ((lr * s_fbW + (BUF_W >> 1)) / BUF_W));
     if (lr > 0 && r < 1) r = 1;
     const uint16_t col = (uint16_t)luaL_checkinteger(L, 4);
     for (int dy = -r; dy <= r; dy++) {
@@ -319,6 +327,12 @@ static int l_gfx_line(lua_State* L) {
 }
 
 static inline int textPixScale(int sc) {
+    if (s_splitActive) {
+        const int sx = s_fbW / BUF_W;
+        const int sy = s_fbH / BUF_H;
+        const int m = (sx < sy) ? sx : sy;
+        return sc * ((m > 0) ? m : 1);
+    }
     if (s_fbW <= 320)  return (sc > 1) ? (sc / 2) : 1;
     if (s_fbW >= 1800) return sc * 3;
     if (s_fbW >= 1152) return sc * 2;
@@ -486,7 +500,7 @@ static int l_gfx_sprite(lua_State* L) {
     const int x = sxMap((int)luaL_checknumber(L, 2));
     const int y = syMap((int)luaL_checknumber(L, 3));
     const bool flip = lua_toboolean(L, 4) != 0;
-    float sc = (float)luaL_optnumber(L, 5, 1.0) * ((float)s_fbW / (float)BUF_W);
+    float sc = (float)luaL_optnumber(L, 5, 1.0) * (s_splitActive ? ((float)s_fbH / (float)BUF_H) : ((float)s_fbW / (float)BUF_W));
     if (sc < 0.05f) sc = 0.05f; if (sc > 12.0f) sc = 12.0f;
     if (id < 0 || id >= MAX_LUA_SPRITES || !s_sprites[id].used || !s_fb || !s_sprites[id].png.rgb) return 0;
     drawPngBuf(s_sprites[id].png, x, y, flip, sc);
@@ -593,7 +607,7 @@ static int l_gfx_sprite_3d(lua_State* L) {
     if (id < 0 || id >= MAX_LUA_SPRITES || !s_sprites[id].used) return 0;
     const DecodedPng& png = s_sprites[id].png;
     if (!png.rgb || !png.alpha || png.w <= 0 || png.h <= 0) return 0;
-    const float scFb = (float)s_fbW / (float)BUF_W;
+    const float scFb = s_splitActive ? ((float)s_fbH / (float)BUF_H) : ((float)s_fbW / (float)BUF_W);
     const int cx = sxMap((int)lrintf((float)luaL_checknumber(L, 2)));
     const int bottomY = syMap((int)lrintf((float)luaL_checknumber(L, 3)));
     float scale = (float)luaL_checknumber(L, 4) * scFb;
@@ -887,13 +901,16 @@ static int l_r3d_set_dist_scale(lua_State* L) {
 }
 
 static int l_r3d_render(lua_State* L) {
-    applyResMode(s_resMode3d);
+    if (!s_splitActive) {
+        applyResMode(s_resMode3d);
+    }
     if (!s_fb) return 0;
     float camX = (float)luaL_checknumber(L, 1), camY = (float)luaL_checknumber(L, 2), camZ = (float)luaL_checknumber(L, 3);
     float yaw  = (float)luaL_checknumber(L, 4), pitch = (float)luaL_checknumber(L, 5);
     float fov  = (float)luaL_optnumber(L, 6, 280.0);
     uint16_t bgCol = (uint16_t)luaL_optinteger(L, 7, 0);
-    float effFov = fov * ((float)s_fbW / (float)BUF_W);
+    const float fovScale = s_splitActive ? ((float)s_fbH / (float)BUF_H) : ((float)s_fbW / (float)BUF_W);
+    float effFov = fov * fovScale;
     LuaRenderer3D::render(s_fb, s_fbW, s_fbH, camX, camY, camZ, yaw, pitch, effFov, bgCol);
     return 0;
 }
@@ -911,11 +928,12 @@ static int l_r3d_sprite(lua_State* L) {
         (float)luaL_checknumber(L, 5), (float)luaL_optnumber(L, 6, 0.0),
         lua_toboolean(L, 7) != 0, sx, sy, sc);
     if (!ok) { lua_pushboolean(L, 0); return 1; }
-    const float inv = (float)BUF_W / (float)s_fbW;
+    const float invX = (float)BUF_W / (float)s_fbW;
+    const float invY = (float)BUF_H / (float)s_fbH;
     lua_pushboolean(L, 1);
-    lua_pushnumber(L, sx * inv);
-    lua_pushnumber(L, sy * inv);
-    lua_pushnumber(L, sc * inv);
+    lua_pushnumber(L, sx * invX);
+    lua_pushnumber(L, sy * invY);
+    lua_pushnumber(L, sc * invY);
     return 4;
 }
 
@@ -933,7 +951,7 @@ static int l_r3d_project(lua_State* L) {
     lua_pushboolean(L, 1);
     lua_pushnumber(L, sx * invX);
     lua_pushnumber(L, sy * invY);
-    lua_pushnumber(L, sc * invX);
+    lua_pushnumber(L, sc * (s_splitActive ? invY : invX));
     return 4;
 }
 
@@ -1114,6 +1132,81 @@ static int l_sfx_engine(lua_State* L) {
     LelaHostAudio::setEngine(kartIdx, rpm01, load01, drift01, boost01, shiftCut01, tunnel01, limiter01, active);
     return 0;
 }
+static int l_gfx_split_begin(lua_State* L) {
+    int cols = (int)luaL_optinteger(L, 1, 1);
+    int rows = (int)luaL_optinteger(L, 2, 2);
+    if (cols < 1) cols = 1; if (cols > 2) cols = 2;
+    if (rows < 1) rows = 1; if (rows > 2) rows = 2;
+    s_splitOutW = BUF_W * 2; // 1280
+    s_splitOutH = BUF_H * 2; // 664
+    if (!s_splitFb) {
+        s_splitFb = (uint16_t*)calloc((size_t)s_splitOutW * (size_t)s_splitOutH, sizeof(uint16_t));
+    }
+    if (!s_splitFb) { lua_pushboolean(L, 0); return 1; }
+    memset(s_splitFb, 0, (size_t)s_splitOutW * (size_t)s_splitOutH * sizeof(uint16_t));
+    s_splitCols = cols;
+    s_splitRows = rows;
+    s_fbW = s_splitOutW / cols;
+    s_fbH = s_splitOutH / rows;
+    s_splitActive = true;
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static int l_gfx_split_capture(lua_State* L) {
+    if (!s_splitActive || !s_splitFb || !s_fb) return 0;
+    const int idx = (int)luaL_optinteger(L, 1, 0);
+    const int total = s_splitCols * s_splitRows;
+    if (idx < 0 || idx >= total) return 0;
+    const int col = idx % s_splitCols;
+    const int row = idx / s_splitCols;
+    const int cw = s_splitOutW / s_splitCols;
+    const int ch = s_splitOutH / s_splitRows;
+    const int dstX = col * cw;
+    const int dstY = row * ch;
+    const int copyW = (s_fbW < cw) ? s_fbW : cw;
+    const int copyH = (s_fbH < ch) ? s_fbH : ch;
+    for (int y = 0; y < copyH; y++) {
+        memcpy(s_splitFb + (size_t)(dstY + y) * s_splitOutW + dstX,
+               s_fb + (size_t)y * s_fbW,
+               (size_t)copyW * sizeof(uint16_t));
+    }
+    return 0;
+}
+
+static int l_gfx_split_end(lua_State*) {
+    if (!s_splitActive || !s_splitFb || !s_fb) {
+        s_splitActive = false;
+        return 0;
+    }
+    // Feine dunkle Trennlinien zwischen den Splitscreen-Fenstern
+    const uint16_t barCol = GameGfx::c565(18, 22, 32);
+    if (s_splitCols == 2) {
+        const int mx = s_splitOutW / 2;
+        GameGfx::fillRect32(s_splitFb, s_splitOutW, s_splitOutH, mx - 1, 0, 3, s_splitOutH, barCol);
+    }
+    if (s_splitRows == 2) {
+        const int my = s_splitOutH / 2;
+        GameGfx::fillRect32(s_splitFb, s_splitOutW, s_splitOutH, 0, my - 1, s_splitOutW, 3, barCol);
+    }
+    memcpy(s_fb, s_splitFb, (size_t)s_splitOutW * (size_t)s_splitOutH * sizeof(uint16_t));
+    s_fbW = s_splitOutW;
+    s_fbH = s_splitOutH;
+    s_splitActive = false;
+    return 0;
+}
+
+static int l_sfx_engine_rival(lua_State* L) {
+    const int slot    = (int)luaL_checkinteger(L, 1);
+    const int kartIdx = (int)luaL_optinteger(L, 2, 1);
+    const float rpm01 = (float)luaL_optnumber(L, 3, 0.25);
+    const float gain  = (float)luaL_optnumber(L, 4, 0.0);
+    const float dop   = (float)luaL_optnumber(L, 5, 1.0);
+    const bool active = lua_isnone(L, 6) ? (gain > 0.005f) : (lua_toboolean(L, 6) != 0);
+    LelaHostAudio::setRivalEngine(slot, kartIdx, rpm01, gain, dop, active);
+    return 0;
+}
+
 static int l_sfx_set_levels(lua_State* L) {
     const float bgmGain = (float)luaL_optnumber(L, 1, 0.70);
     const float engGain = (float)luaL_optnumber(L, 2, 0.70);
@@ -1312,7 +1405,10 @@ static void registerLuaApi(lua_State* L) {
         { "builtin_sprite", l_gfx_builtin_sprite }, { "sprite", l_gfx_sprite },
         { "sprite_3d", l_gfx_sprite_3d }, { "sprite_size", l_gfx_sprite_size },
         { "recolor_paint", l_gfx_recolor_paint }, { "road_seg", l_gfx_road_seg },
-        { "bg_scroll", l_gfx_bg_scroll }, { nullptr, nullptr }
+        { "bg_scroll", l_gfx_bg_scroll },
+        { "split_begin", l_gfx_split_begin }, { "split_capture", l_gfx_split_capture },
+        { "split_end", l_gfx_split_end },
+        { nullptr, nullptr }
     };
     luaL_newlib(L, gfxLib); lua_setglobal(L, "gfx");
 
@@ -1333,7 +1429,8 @@ static void registerLuaApi(lua_State* L) {
     static const luaL_Reg sfxLib[] = {
         { "play", l_sfx_play }, { "bgm", l_sfx_bgm }, { "tone", l_sfx_tone },
         { "load_wav", l_sfx_load_wav }, { "play_wav", l_sfx_play_wav }, { "stop", l_sfx_stop },
-        { "engine", l_sfx_engine }, { "set_levels", l_sfx_set_levels },
+        { "engine", l_sfx_engine }, { "engine_rival", l_sfx_engine_rival },
+        { "set_levels", l_sfx_set_levels },
         { "set_engine_sample", l_sfx_set_engine_sample },
         { nullptr, nullptr }
     };
@@ -1532,6 +1629,8 @@ void shutdown() {
     freeVm();
     LelaHostAudio::shutdown();
     if (s_fb) { free(s_fb); s_fb = nullptr; }
+    if (s_splitFb) { free(s_splitFb); s_splitFb = nullptr; }
+    s_splitActive = false;
     s_running = false;
 }
 
@@ -1682,6 +1781,7 @@ FrameOutput tickAndRender() {
     if (dt < 0.001) dt = 0.001;
     if (dt > 0.25)  dt = 0.25;
 
+    s_splitActive = false;
     collectInput();
     if (s_resMode3d >= 6) {
         applyResMode(s_resMode3d);

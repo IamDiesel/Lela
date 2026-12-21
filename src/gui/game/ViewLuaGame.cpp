@@ -1811,6 +1811,17 @@ static int l_sfx_engine(lua_State* L) {
     return 0;
 }
 
+static int l_sfx_engine_rival(lua_State* L) {
+    const int slot    = (int)luaL_checkinteger(L, 1);
+    const int kartIdx = (int)luaL_optinteger(L, 2, 1);
+    const float rpm01 = (float)luaL_optnumber(L, 3, 0.25);
+    const float gain  = (float)luaL_optnumber(L, 4, 0.0);
+    const float dop   = (float)luaL_optnumber(L, 5, 1.0);
+    const bool active = lua_isnone(L, 6) ? (gain > 0.005f) : (lua_toboolean(L, 6) != 0);
+    LolaAudio::setRivalEngine(slot, kartIdx, rpm01, gain, dop, active, s_sfxEnabled);
+    return 0;
+}
+
 static int l_sfx_set_levels(lua_State* L) {
     const float bgmGain = (float)luaL_optnumber(L, 1, 0.70);
     const float engGain = (float)luaL_optnumber(L, 2, 0.70);
@@ -2265,6 +2276,7 @@ static void registerLuaApi(lua_State* L) {
         { "play_wav", l_sfx_play_wav },
         { "stop",       l_sfx_stop },
         { "engine",     l_sfx_engine },
+        { "engine_rival", l_sfx_engine_rival },
         { "set_levels", l_sfx_set_levels },
         { "set_engine_sample", l_sfx_set_engine_sample },
         { nullptr, nullptr }

@@ -17,6 +17,7 @@ void setLevels(float bgmGain, float engGain, float sfxGain = 1.0f);
 void setEngineSample(int kartIdx, int bandIdx, const int16_t* pcm, size_t samples, uint32_t rate, float baseRpm01);
 void clearEngineSamples();
 void setEngine(int kartIdx, float rpm01, float load01, float drift01, float boost01, float shiftCut01, float tunnel01, float limiter01, bool active);
+void setRivalEngine(int slot, int kartIdx, float rpm01, float gain01, float doppler, bool active);
 void stopAll();
 
 // Thread-safe audio mix callback (22050 Hz Mono 16-bit PCM)

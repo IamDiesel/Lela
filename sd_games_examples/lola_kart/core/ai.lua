@@ -41,7 +41,7 @@ return function(G)
     elseif r.speed < aiCap then
       local sfc = G.clamp(r.speed / math.max(aiCap, 1), 0.0, 1.30)
       local gearTorque = math.max(0.82, 1.12 - 0.30 * math.min(1.0, sfc))
-      local dragMul = math.max(0.32, 1.0 - 0.68 * (sfc * sfc))
+      local dragMul = (G.calcDragMul and G.calcDragMul(sfc)) or math.max(0.32, 1.0 - 0.68 * (sfc * sfc))
       r.speed = math.min(aiCap, r.speed + rAccel * gearTorque * dragMul * dt)
     else
       r.speed = math.max(aiCap, r.speed - maxSpd * 0.65 * dt)

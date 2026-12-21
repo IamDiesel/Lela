@@ -6,6 +6,7 @@ game.load_module("data/track8_jaegerstueble_data.lua")(G)
 game.load_module("data/track9_catgp_data.lua")(G)
 game.load_module("data/track10_traum_data.lua")(G)
 game.load_module("data/track11_tierarzt_data.lua")(G)
+game.load_module("core/progress.lua")(G)
 game.load_module("core/input.lua")(G)
 game.load_module("core/ai.lua")(G)
 game.load_module("core/physics.lua")(G)
@@ -59,6 +60,7 @@ function on_init()
 
   G.selGpCup   = G.clamp(game.load_kv("gpcup", 1), 1, #G.GP_CUPS)
   G.loadCustomGp()
+  if G.PROG and G.PROG.load then G.PROG.load() end
   for tr = 1, #G.TRACKS do
     G.bestTenths[tr] = G.bestTenths[tr] or { 0, 0, 0 }
     for t = 1, 3 do
@@ -74,39 +76,19 @@ function on_init()
     end
   end
 
+  -- On-Demand Sprite Loader: nur leichte Front-Thumbnails (9 Slots) + aktiver Spieler vorladen!
   for i, d in ipairs(G.DRIVERS) do
-    G.sprDrv[i]          = gfx.load_sprite("sprites/drv_" .. d.id .. ".png")
-    G.sprDrvSoft[i]      = gfx.load_sprite("sprites/drv_" .. d.id .. "_soft.png")
-    G.sprDrvTurn[i]      = gfx.load_sprite("sprites/drv_" .. d.id .. "_turn.png")
-    G.sprDrvDrift[i]     = gfx.load_sprite("sprites/drv_" .. d.id .. "_drift.png")
-    G.sprDrvSide[i]      = gfx.load_sprite("sprites/drv_" .. d.id .. "_side.png")
-    G.sprDrvFrontTurn[i] = gfx.load_sprite("sprites/drv_" .. d.id .. "_front_turn.png")
-    G.sprDrvFront[i]     = gfx.load_sprite("sprites/drv_" .. d.id .. "_front.png")
+    G.sprDrvThumb[i] = gfx.load_sprite("sprites/drv_" .. d.id .. "_front.png")
   end
-  for k, kr in ipairs(G.KARTS) do
-    G.sprBody[k]             = gfx.load_sprite("sprites/body_" .. kr.id .. ".png")
-    G.sprBodySoft[k]         = gfx.load_sprite("sprites/body_" .. kr.id .. "_soft.png")
-    G.sprBodyTurn[k]         = gfx.load_sprite("sprites/body_" .. kr.id .. "_turn.png")
-    G.sprBodyDrift[k]        = gfx.load_sprite("sprites/body_" .. kr.id .. "_drift.png")
-    G.sprBodySide[k]         = gfx.load_sprite("sprites/body_" .. kr.id .. "_side.png")
-    G.sprBodyFrontTurn[k]    = gfx.load_sprite("sprites/body_" .. kr.id .. "_front_turn.png")
-    G.sprBodyFront[k]        = gfx.load_sprite("sprites/body_" .. kr.id .. "_front.png")
-    G.sprBodyLip[k]          = gfx.load_sprite("sprites/body_" .. kr.id .. "_lip.png")
-    G.sprBodySoftLip[k]      = gfx.load_sprite("sprites/body_" .. kr.id .. "_soft_lip.png")
-    G.sprBodyTurnLip[k]      = gfx.load_sprite("sprites/body_" .. kr.id .. "_turn_lip.png")
-    G.sprBodyDriftLip[k]     = gfx.load_sprite("sprites/body_" .. kr.id .. "_drift_lip.png")
-    G.sprBodySideLip[k]      = gfx.load_sprite("sprites/body_" .. kr.id .. "_side_lip.png")
-    G.sprBodyFrontTurnLip[k] = gfx.load_sprite("sprites/body_" .. kr.id .. "_front_turn_lip.png")
-    G.sprBodyFrontLip[k]     = gfx.load_sprite("sprites/body_" .. kr.id .. "_front_lip.png")
-  end
-  G.refreshKartSlot(1, G.selKart, G.selKartCol)
+  G.prepareMenuSprites()
 
-  G.sprTree   = gfx.load_sprite("sprites/tree.png")
-  G.sprTires  = gfx.load_sprite("sprites/tires.png")
-  G.sprBox    = gfx.load_sprite("sprites/itembox.png")
-  G.sprFlag   = gfx.load_sprite("sprites/flag.png")
-  G.sprBush   = gfx.load_sprite("sprites/bush.png")
-  G.sprTrophy = gfx.load_sprite("sprites/trophy_gold.png")
+  G.sprTree      = gfx.load_sprite("sprites/tree.png")
+  G.sprTires     = gfx.load_sprite("sprites/tires.png")
+  G.sprBox       = gfx.load_sprite("sprites/itembox.png")
+  G.sprFlag      = gfx.load_sprite("sprites/flag.png")
+  G.sprBush      = gfx.load_sprite("sprites/bush.png")
+  G.sprTrophy    = gfx.load_sprite("sprites/trophy_gold.png")
+  G.sprGoldTreat = gfx.load_sprite("sprites/prop_gold_treat.png")
 
   G.sprItems = {
     horn   = gfx.load_sprite("sprites/item_horn.png"),
@@ -185,6 +167,10 @@ function on_update(dt)
       end
       G.menuTouchDown = true; G.touchCooldown = 0.2
       sfx.play("click"); return
+    end
+    if MP.progOpen then
+      MP.updateProgressModal(dt, touches, confEdge, backEdge)
+      return
     end
     if MP.customCupOpen then
       MP.updateCustomCupEditor(dt, touches, confEdge, backEdge)
@@ -382,7 +368,8 @@ end
 function on_draw()
   if G.state == "menu" then
     G.UI.drawMenu()
-    if MP.customCupOpen then G.UI.drawCustomCupEditor()
+    if MP.progOpen then G.UI.drawProgressModal()
+    elseif MP.customCupOpen then G.UI.drawCustomCupEditor()
     elseif MP.menuQuitConfirm then G.UI.drawMenuSystemOverlay() end
   elseif G.state == "mp_lobby" then
     G.UI.drawLobby()
@@ -398,6 +385,44 @@ function on_draw()
     G.UI.drawPodium()
   elseif G.state == "dev_shot" and G.DEVSHOT then
     G.DEVSHOT.draw()
+  elseif G.tvSplitAvail and (G.state == "race" or G.state == "countdown") and (not MP.paused) and (
+      ((G.tvSplitDevIdx or 1) >= 2) or (MP.active and MP.role == "host" and G.tvSplitOn and MP.humanCount() >= 2)
+    ) then
+    local views = {}
+    if (G.tvSplitDevIdx or 1) >= 2 then
+      local targetN = (G.tvSplitDevIdx == 2) and 2 or 4
+      for i = 1, math.min(targetN, #G.racers) do views[#views + 1] = i end
+    else
+      for i = 1, #G.racers do
+        local r = G.racers[i]
+        if (r.isPlayer or r.isRemote) and #views < 4 then views[#views + 1] = i end
+      end
+    end
+    local cols = (#views <= 2) and 1 or 2
+    local rows = 2
+    if #views >= 2 and gfx.split_begin(cols, rows) then
+      G.splitCams = G.splitCams or {}
+      local now = game.time()
+      for cell = 1, cols * rows do
+        local rSlot = views[cell]
+        if rSlot and G.racers[rSlot] then
+          G.splitCams[cell] = G.splitCams[cell] or {}
+          if G.use3d then
+            G.R3D.drawWorld3DForRacer(G.racers[rSlot], G.splitCams[cell], true, rSlot)
+          else
+            G.R2D.drawWorld2DForRacer(G.racers[rSlot], true, rSlot)
+          end
+        else
+          G.UI.drawSplitOverviewQuad(now)
+        end
+        gfx.split_capture(cell - 1)
+      end
+      gfx.split_end()
+    elseif G.use3d then
+      G.R3D.drawWorld3D()
+    else
+      G.R2D.drawWorld()
+    end
   elseif G.use3d then
     G.R3D.drawWorld3D()
     if MP.paused then G.UI.drawPauseOverlay() end
@@ -405,4 +430,5 @@ function on_draw()
     G.R2D.drawWorld()
     if MP.paused then G.UI.drawPauseOverlay() end
   end
+  if G.UI and G.UI.drawProgressToast then G.UI.drawProgressToast(game.time()) end
 end

@@ -262,8 +262,9 @@ return function(G)
       gfx.text(180 + math.floor((280 - gfx.text_width(nx, 1)) / 2), 283, nx, focusCol(f == 7, C.white), 1)
 
     elseif step == 2 then
-      -- Schritt 2: 3x3 Fahrer + rechte Vorschau mit Eingeloggt-Markierung
+      -- Schritt 2: 3x3 Fahrer (nur Thumbs -> SRAM/Slot-sicher!) + rechte Live-Vorschau inkl. Skin-Umschalter
       local gx0, gy0, cw, ch, gap = 12, 36, 124, 84, 6
+      local ks1 = G.racerKartSpr[1]
       for i = 1, #G.DRIVERS do
         local r = math.floor((i - 1) / 3); local c = (i - 1) % 3
         local x = gx0 + c * (cw + gap); local y = gy0 + r * (ch + gap)
@@ -274,44 +275,112 @@ return function(G)
           gfx.rect_outline(x + cw - 26, y + 4, 22, 13, C.greenDk, C.green)
           gfx.text(x + cw - 21, y + 7, "OK", C.white, 1)
         end
-        G.drawModularKart2D(1, i, x + math.floor(cw * 0.5), y + 66, 0.62, 0, G.H, "front", false, 0)
+        if G.PROG and G.PROG.isDriverSkinUnlocked(i) then
+          local skOn = G.PROG.isDriverSkinEnabled(i)
+          gfx.circle(x + 9, y + 10, 4, skOn and C.gold or C.padCyan)
+        end
+        local cxD, byD = x + math.floor(cw * 0.5), y + 66
+        local spDrvThumb = (G.sprDrvThumb and G.sprDrvThumb[i]) or G.sprDrvFront[i]
+        if ks1 and ks1.front then
+          gfx.sprite_3d(ks1.front, cxD, byD, 0.62, 0, G.H, false)
+        end
+        if spDrvThumb then
+          gfx.sprite_3d(spDrvThumb, cxD, byD, 0.62, 0, G.H, false)
+        end
+        if ks1 and ks1.frontLip then
+          gfx.sprite_3d(ks1.frontLip, cxD, byD, 0.62, 0, G.H, false)
+        end
         local nm = (foc and "> " or "") .. G.DRIVERS[i].name
-        gfx.text(x + math.floor((cw - gfx.text_width(nm, 1)) / 2), y + ch - 13, nm, focusCol(foc, sel and C.white or C.white), 1)
+        gfx.text(x + math.floor((cw - gfx.text_width(nm, 1)) / 2), y + ch - 13, nm, focusCol(foc, C.white), 1)
       end
 
       local showDrv = (f >= 1 and f <= 9) and f or G.selDriver
       local drv = G.DRIVERS[showDrv] or G.DRIVERS[1]
       local isLogged = (showDrv == G.selDriver)
+      local skUnlocked = G.PROG and G.PROG.isDriverSkinUnlocked(showDrv)
+      local skActive = G.getDriverSkinActive(showDrv)
+      G.ensureDriverSprites(showDrv, skActive)
+      G.pruneDriverSprites({ [G.selDriver] = true, [showDrv] = true })
+
       gfx.rect_outline(408, 36, 220, 264, C.panel, C.border)
       gfx.text(420, 46, isLogged and "EINGELOGGT [OK]" or "VORSCHAU:", isLogged and C.green or C.padCyan, 1)
-      gfx.rect_outline(418, 60, 200, 128, C.card, isLogged and C.orange or C.border)
+      gfx.rect_outline(418, 60, 200, 124, C.card, isLogged and C.orange or C.border)
       local bob = math.sin(now * 6) * 1.2
-      G.drawModularKart2D(1, showDrv, 518, 166 + bob, 1.06, 0, G.H, "front", false, 0)
-      gfx.text(420, 198, drv.name, C.amber, 2)
+      G.drawModularKart2D(1, showDrv, 518, 162 + bob, 1.04, 0, G.H, "front", false, 0)
+      local hdrNm = drv.name .. (skActive and (" · " .. (drv.skinName or "Skin")) or "")
+      while #hdrNm > 6 and gfx.text_width(hdrNm, 1) > 198 do
+        hdrNm = string.sub(hdrNm, 1, #hdrNm - 2)
+      end
+      gfx.text(420, 189, hdrNm, C.amber, 1)
       local qp = G.getQuip(showDrv, "start")
       if #qp > 31 then qp = string.sub(qp, 1, 30) .. "." end
-      gfx.text(420, 224, qp, C.white, 1)
+      gfx.text(420, 202, qp, C.white, 1)
+
+      -- Skin-Umschalter (418..618, 216..244)
+      local skinNm = drv.skinName or "Skin"
+      if skUnlocked then
+        gfx.rect_outline(418, 216, 200, 28, skActive and C.greenDk or C.card, skActive and C.green or C.amber)
+        local sLbl = skActive and ("SKIN: " .. skinNm .. " [AN]") or ("SKIN: " .. skinNm .. " [AUS]")
+        while #sLbl > 8 and gfx.text_width(sLbl, 1) > 190 do
+          sLbl = string.sub(sLbl, 1, #sLbl - 2)
+        end
+        gfx.text(418 + math.floor((200 - gfx.text_width(sLbl, 1)) / 2), 226, sLbl, skActive and C.white or C.amber, 1)
+      else
+        gfx.rect_outline(418, 216, 200, 28, C.card, C.border)
+        local l1 = "SKIN: " .. skinNm .. " (GESP.)"
+        while #l1 > 8 and gfx.text_width(l1, 1) > 190 do l1 = string.sub(l1, 1, #l1 - 2) end
+        gfx.text(418 + math.floor((200 - gfx.text_width(l1, 1)) / 2), 220, l1, C.muted, 1)
+        local hint = G.PROG and G.PROG.getDriverSkinHint(showDrv) or ""
+        while #hint > 8 and gfx.text_width(hint, 1) > 190 do hint = string.sub(hint, 1, #hint - 2) end
+        gfx.text(418 + math.floor((200 - gfx.text_width(hint, 1)) / 2), 232, hint, C.amber, 1)
+      end
 
       drawCursorBox(418, 254, 200, 38, f == 10, false, C.orange, C.amber)
       local bLbl = isLogged and "WEITER ZU KART >" or "EINLOGGEN & WEITER >"
       gfx.text(418 + math.floor((200 - gfx.text_width(bLbl, 1)) / 2), 269, bLbl, focusCol(f == 10, C.white), 1)
 
     elseif step == 3 then
-      -- Schritt 3: Kart & Lackfarbe
-      local showKart = (f >= 1 and f <= 4) and f or G.selKart
+      -- Schritt 3: 3x3 Karts (9), 2x7 Lackfarben (14), Effekt & Gleiter
+      local nK = #G.KARTS
+      local nC = #G.KART_COLORS
+      local cBase = nK
+      local fxF, glF, bkF, nxF = cBase + nC + 1, cBase + nC + 2, cBase + nC + 3, cBase + nC + 4
+      local showKart = (f >= 1 and f <= nK) and f or G.selKart
+      local showCol  = (f > cBase and f <= cBase + nC) and (f - cBase) or G.selKartCol
       local krt = G.KARTS[showKart] or G.KARTS[1]
-      local col = G.KART_COLORS[G.selKartCol] or G.KART_COLORS[1]
-      G.refreshKartSlot(2, showKart, G.selKartCol)
-      local prevSlot = (showKart == G.selKart) and 1 or 2
+      local col = G.KART_COLORS[showCol] or G.KART_COLORS[1]
+      local kUnl = (not G.PROG) or G.PROG.isKartUnlocked(showKart)
+      local cUnl = (not G.PROG) or G.PROG.isColorUnlocked(showCol)
+      local prevSlot = (showKart == G.selKart and showCol == G.selKartCol) and 1 or 2
+      if prevSlot == 2 then
+        G.refreshKartSlot(2, showKart, showCol)
+      end
 
       gfx.rect_outline(12, 36, 256, 264, C.panel, C.border)
-      gfx.rect_outline(20, 44, 240, 122, C.card, (showKart == G.selKart) and C.orange or C.border)
+      gfx.rect_outline(20, 44, 240, 122, C.card, (kUnl and cUnl) and ((showKart == G.selKart) and C.orange or C.border) or C.red)
       local bob = math.sin(now * 7) * 1.1
       local tt = TURNTABLE[(math.floor(now * 1.8) % #TURNTABLE) + 1]
       G.drawModularKart2D(prevSlot, G.selDriver, 80, 144 + bob, 1.02, 0, G.H, "front", false, 0)
       G.drawModularKart2D(prevSlot, G.selDriver, 198, 144 + bob, 1.02, 0, G.H, tt[1], tt[2], 0)
-      gfx.text(22, 173, krt.name .. " · " .. col.name, C.white, 1)
-      gfx.text(22, 187, krt.tag, C.amber, 1)
+      if not kUnl then
+        gfx.rect_alpha(21, 45, 238, 18, C.padDark, 210)
+        local lh = "GESP.: " .. (G.PROG and G.PROG.getKartUnlockHint(showKart) or "")
+        while #lh > 8 and gfx.text_width(lh, 1) > 230 do lh = string.sub(lh, 1, #lh - 2) end
+        gfx.text(26, 50, lh, C.amber, 1)
+      elseif not cUnl then
+        gfx.rect_alpha(21, 45, 238, 18, C.padDark, 210)
+        local lh = "LACK GESP.: " .. (G.PROG and G.PROG.getColorUnlockHint(showCol) or "")
+        while #lh > 8 and gfx.text_width(lh, 1) > 230 do lh = string.sub(lh, 1, #lh - 2) end
+        gfx.text(26, 50, lh, C.padCyan, 1)
+      end
+
+      local title3 = krt.name .. " · " .. col.name
+      while #title3 > 8 and gfx.text_width(title3, 1) > 236 do title3 = string.sub(title3, 1, #title3 - 2) end
+      gfx.text(22, 173, title3, C.white, 1)
+      local tag3 = (not kUnl) and (G.PROG and G.PROG.getKartUnlockHint(showKart) or "Gesperrt")
+                or ((not cUnl) and (G.PROG and G.PROG.getColorUnlockHint(showCol) or "Gesperrt") or (krt.tag or ""))
+      while #tag3 > 8 and gfx.text_width(tag3, 1) > 236 do tag3 = string.sub(tag3, 1, #tag3 - 2) end
+      gfx.text(22, 187, tag3, (kUnl and cUnl) and C.amber or C.red, 1)
 
       local sLabels = { "Tempo", "Beschl.", "Drift", "Offroad" }
       local sCols   = { C.padCyan, C.green, C.pink, C.amber }
@@ -322,38 +391,76 @@ return function(G)
       end
 
       gfx.rect_outline(274, 36, 354, 264, C.panel, C.border)
-      gfx.text(282, 45, "KART-MODELL WAEHLEN:", C.amber, 1)
-      for k = 1, #G.KARTS do
-        local row = math.floor((k - 1) / 2); local colI = (k - 1) % 2
-        local bx = 282 + colI * 171; local by = 60 + row * 48
+      gfx.text(282, 43, string.format("KART-MODELL (%d/%d):", (function()
+        local u = 0; for ki = 1, nK do if (not G.PROG) or G.PROG.isKartUnlocked(ki) then u = u + 1 end end; return u
+      end)(), nK), C.amber, 1)
+      for k = 1, nK do
+        local row = math.floor((k - 1) / 3); local colI = (k - 1) % 3
+        local bx = 282 + colI * 114; local by = 56 + row * 31
         local active = (G.selKart == k)
         local foc = (f == k)
-        drawCursorBox(bx, by, 166, 42, foc, active, C.card, C.border)
+        local unl = (not G.PROG) or G.PROG.isKartUnlocked(k)
+        drawCursorBox(bx, by, 110, 28, foc, active, unl and C.card or C.padDark, unl and C.border or C.silverDk)
+        local nm = G.KARTS[k].name
+        local maxW = active and 82 or (unl and 98 or 82)
+        while #nm > 4 and gfx.text_width(nm, 1) > maxW do nm = string.sub(nm, 1, #nm - 2) end
+        gfx.text(bx + 6, by + 10, nm, focusCol(foc, unl and C.white or C.muted), 1)
         if active then
-          gfx.rect_outline(bx + 140, by + 4, 22, 12, C.greenDk, C.green)
-          gfx.text(bx + 145, by + 6, "OK", C.white, 1)
+          gfx.text(bx + 90, by + 10, "OK", foc and C.black or C.green, 1)
+        elseif not unl then
+          gfx.text(bx + 88, by + 10, "[X]", foc and C.black or C.red, 1)
         end
-        gfx.text(bx + 8, by + 8, (foc and "> " or "") .. G.KARTS[k].name, focusCol(foc, C.white), 1)
-        gfx.text(bx + 8, by + 24, G.KARTS[k].tag, focusCol(foc, active and C.amber or C.muted), 1)
       end
 
-      gfx.text(282, 164, "LACKFARBE: " .. col.name .. " (< / >)", C.amber, 1)
-      for cI = 1, #G.KART_COLORS do
-        local bx = 282 + (cI - 1) * 42
+      local colHdr = "LACK: " .. col.name .. (cUnl and "" or " (GESP.)")
+      gfx.text(282, 153, colHdr, cUnl and C.amber or C.red, 1)
+      for cI = 1, nC do
+        local r = math.floor((cI - 1) / 7); local c = (cI - 1) % 7
+        local bx = 282 + c * 48; local by = 166 + r * 22
         local active = (G.selKartCol == cI)
-        local foc = (f == 4 + cI)
+        local foc = (f == cBase + cI)
+        local unl = (not G.PROG) or G.PROG.isColorUnlocked(cI)
         local kc2 = G.KART_COLORS[cI]
-        drawCursorBox(bx, 180, 38, 38, foc, active, C.card, C.border)
-        gfx.rect_outline(bx + 5, 185, 28, 28, kc2.c565 or C.pink, active and C.white or C.padDark)
-        if active then gfx.text(bx + 13, 195, "OK", (cI == 8 or cI == 5) and C.black or C.white, 1) end
+        drawCursorBox(bx, by, 44, 19, foc, active, C.card, C.border)
+        if cI == 14 then
+          -- Animierter Regenbogen-Schimmer fuer Sternenstaub
+          local rCols = { C.pink, C.gold, C.padCyan, C.green, C.orange, C.blue }
+          local sh = math.floor(now * 8)
+          for bi = 0, 5 do
+            gfx.rect(bx + 3 + bi * 6, by + 3, 6, 13, rCols[((bi + sh) % #rCols) + 1])
+          end
+        else
+          gfx.rect(bx + 3, by + 3, 38, 13, kc2.c565 or C.pink)
+        end
+        if not unl then
+          gfx.rect_alpha(bx + 3, by + 3, 38, 13, C.black, 140)
+          gfx.text(bx + 19, by + 6, "L", C.amber, 1)
+        elseif active then
+          gfx.text(bx + 15, by + 6, "OK", (cI == 8 or cI == 5 or cI == 13 or cI == 10 or cI == 14) and C.black or C.white, 1)
+        end
       end
 
-      drawCursorBox(282, 250, 110, 42, f == 13, false, C.card, C.border)
-      gfx.text(282 + math.floor((110 - gfx.text_width("< ZURUECK", 1)) / 2), 267, "< ZURUECK", focusCol(f == 13, C.white), 1)
+      -- Effekt- & Gleiter-Skins (24 / 25)
+      local fxIdx = (G.PROG and G.PROG.fxSkin) or 1
+      local glIdx = (G.PROG and G.PROG.gliderSkin) or 1
+      local fxDef = (G.EFFECT_SKINS and G.EFFECT_SKINS[fxIdx]) or { name = "Standard" }
+      local glDef = (G.GLIDER_SKINS and G.GLIDER_SKINS[glIdx]) or { name = "Standard" }
+      drawCursorBox(282, 216, 166, 26, f == fxF, false, C.card, C.pink)
+      local fxLbl = "FX: " .. fxDef.name
+      while #fxLbl > 6 and gfx.text_width(fxLbl, 1) > 154 do fxLbl = string.sub(fxLbl, 1, #fxLbl - 2) end
+      gfx.text(282 + math.floor((166 - gfx.text_width(fxLbl, 1)) / 2), 225, fxLbl, focusCol(f == fxF, C.white), 1)
 
-      drawCursorBox(400, 250, 220, 42, f == 14, false, C.orange, C.amber)
+      drawCursorBox(454, 216, 166, 26, f == glF, false, C.card, C.padCyan)
+      local glLbl = "GL: " .. glDef.name
+      while #glLbl > 6 and gfx.text_width(glLbl, 1) > 154 do glLbl = string.sub(glLbl, 1, #glLbl - 2) end
+      gfx.text(454 + math.floor((166 - gfx.text_width(glLbl, 1)) / 2), 225, glLbl, focusCol(f == glF, C.white), 1)
+
+      drawCursorBox(282, 252, 110, 40, f == bkF, false, C.card, C.border)
+      gfx.text(282 + math.floor((110 - gfx.text_width("< ZURUECK", 1)) / 2), 268, "< ZURUECK", focusCol(f == bkF, C.white), 1)
+
+      drawCursorBox(400, 252, 220, 40, f == nxF, false, C.orange, C.amber)
       local nx = "WEITER ZU STRECKE >"
-      gfx.text(400 + math.floor((220 - gfx.text_width(nx, 1)) / 2), 267, nx, focusCol(f == 14, C.white), 1)
+      gfx.text(400 + math.floor((220 - gfx.text_width(nx, 1)) / 2), 268, nx, focusCol(f == nxF, C.white), 1)
 
     else
       -- Schritt 4: Strecke (Einzel) oder Grand-Prix-Cup-Auswahl (GP) + Start
@@ -413,7 +520,17 @@ return function(G)
         gfx.text(434, 148, "Best: " .. G.fmtTime(bt), C.amber, 1)
         gfx.text(434, 163, drv.name .. " · " .. krt.name, C.white, 1)
         gfx.text(434, 178, G.SPEED_TIERS[G.speedTier].short .. " · " .. G.AI_DIFFS[G.aiDiff].short, C.padCyan, 1)
-        gfx.text(434, 192, resName, C.muted, 1)
+        local prLine = resName
+        if G.PROG then
+          local mc = G.PROG.trackMissionCount(showTr)
+          if showTr >= 5 then
+            local tc, tmMax = G.PROG.trackTreatsCount(showTr)
+            prLine = string.format("Miss: %d/3 · Leck: %d/%d", mc, tc, tmMax)
+          else
+            prLine = string.format("Miss: %d/3 · %s", mc, resName)
+          end
+        end
+        gfx.text(434, 192, prLine, C.gold, 1)
       end
 
       drawCursorBox(434, 206, 184, 32, f == MP.FOCUS_KART, false, C.card, C.border)
@@ -425,8 +542,15 @@ return function(G)
     end
 
     -- Gemeinsame Fusszeile
-    local hint = MP.hasPad and "[D-PAD] Waehlen · [A] Weiter · [B] Zurueck" or "Antippen zum Waehlen · Oben Schritt antippen"
-    gfx.text(14, 316, hint, C.muted, 1)
+    if step == 1 and G.PROG then
+      gfx.text(14, 316, MP.hasPad and "[D-PAD] Waehlen · [A] OK" or "Antippen · Schritt oben", C.muted, 1)
+      local pLbl = string.format("AUFGABEN %d/%d", G.PROG.totalProgressDone(), G.PROG.totalProgressMax())
+      gfx.rect_outline(366, 310, 152, 20, C.card, C.amber)
+      gfx.text(366 + math.floor((152 - gfx.text_width(pLbl, 1)) / 2), 316, pLbl, C.amber, 1)
+    else
+      local hint = MP.hasPad and "[D-PAD] Waehlen · [A] Weiter · [B] Zurueck" or "Antippen zum Waehlen · Oben Schritt antippen"
+      gfx.text(14, 316, hint, C.muted, 1)
+    end
     gfx.rect_outline(526, 310, 102, 20, C.card, C.padCyan)
     gfx.text(526 + math.floor((102 - gfx.text_width("OPTIONEN", 1)) / 2), 316, "OPTIONEN", C.padCyan, 1)
   end
@@ -1090,6 +1214,15 @@ return function(G)
     gfx.text(320 - math.floor(gfx.text_width(ttl, 2) / 2), 11, ttl, (pl and pl.rank <= 3) and C.gold or C.white, 2)
     local sub = G.fmtTime(pl and pl.finishTime or 0) .. " · " .. G.SPEED_TIERS[G.speedTier].short .. " · " .. G.getQuip((pl and pl.drv) or G.selDriver, (pl and pl.rank <= 3) and "win" or "lose")
     gfx.text(320 - math.floor(gfx.text_width(sub, 1) / 2), 31, sub, C.green, 1)
+    if G.PROG and (#G.PROG.lastUnlocks > 0 or #G.PROG.lastMissions > 0) then
+      local bTxt = (#G.PROG.lastUnlocks > 0)
+        and ("NEU: " .. G.PROG.lastUnlocks[1])
+        or string.format("+%d Mission%s erledigt!", #G.PROG.lastMissions, (#G.PROG.lastMissions > 1) and "en" or "")
+      local bw = math.min(460, gfx.text_width(bTxt, 1) + 20)
+      local bx = 320 - math.floor(bw * 0.5)
+      gfx.rect_outline(bx, 48, bw, 17, C.padDark, (#G.PROG.lastUnlocks > 0) and C.gold or C.green)
+      gfx.text(320 - math.floor(gfx.text_width(bTxt, 1) * 0.5), 53, bTxt, (#G.PROG.lastUnlocks > 0) and C.gold or C.green, 1)
+    end
 
     drawCursorBox(164, 294, 148, 32, MP.endFocus == 1, false, C.orange, C.amber)
     gfx.text(164 + math.floor((148 - gfx.text_width("NOCHMAL", 1)) / 2), 306, "NOCHMAL", focusCol(MP.endFocus == 1, C.white), 1)
@@ -1109,6 +1242,9 @@ return function(G)
     end
     if not G.devPreview then
       G.saveGpRecord(G.gpCupIdx or G.selGpCup, G.speedTier, plPts, plRank)
+      if G.PROG and G.PROG.onGpPodium then
+        G.PROG.onGpPodium(G.gpOrder, G.devPreview)
+      end
     end
     G.state = "podium"
     MP.endFocus = 1
@@ -1177,6 +1313,15 @@ return function(G)
     local sub = string.format("Du: %d/%d Pkt (%s) · %s", plPts, G.getActiveGpCount() * G.GP_POINTS[1], G.SPEED_TIERS[G.speedTier].short,
       catOnPodium and i18n.cheerSub or i18n.booSub)
     gfx.text(320 - math.floor(gfx.text_width(sub, 1) / 2), 32, sub, catOnPodium and C.green or C.amber, 1)
+    if G.PROG and (#G.PROG.lastUnlocks > 0 or #G.PROG.lastMissions > 0) then
+      local bTxt = (#G.PROG.lastUnlocks > 0)
+        and ("NEU: " .. G.PROG.lastUnlocks[1])
+        or string.format("+%d Erfolg%s!", #G.PROG.lastMissions, (#G.PROG.lastMissions > 1) and "e" or "")
+      local bw = math.min(460, gfx.text_width(bTxt, 1) + 20)
+      local bx = 320 - math.floor(bw * 0.5)
+      gfx.rect_outline(bx, 48, bw, 17, C.padDark, (#G.PROG.lastUnlocks > 0) and C.gold or C.green)
+      gfx.text(320 - math.floor(gfx.text_width(bTxt, 1) * 0.5), 53, bTxt, (#G.PROG.lastUnlocks > 0) and C.gold or C.green, 1)
+    end
 
     drawCursorBox(164, 294, 148, 32, MP.endFocus == 1, false, C.orange, C.amber)
     gfx.text(164 + math.floor((148 - gfx.text_width("NEUER CUP", 1)) / 2), 306, "NEUER CUP", focusCol(MP.endFocus == 1, C.white), 1)
@@ -1562,5 +1707,275 @@ return function(G)
     local skipTxt = MP.hasPad and "[A] UEBERSPRINGEN >>" or "TIPPEN / [A] UEBERSPRINGEN >>"
     local sw = gfx.text_width(skipTxt, 1)
     gfx.text(G.W - sw - 14, 313, skipTxt, blink and C.amber or C.white, 1)
+  end
+
+  function UI.drawProgressModal()
+    if not G.PROG then return end
+    local PROG = G.PROG
+    local tab = MP.progTab or 1
+    gfx.rect_alpha(0, 0, G.W, G.H, C.black, 195)
+    gfx.rect_outline(20, 14, 600, 304, C.panel, C.amber)
+
+    gfx.text(32, 20, "AUFGABEN & BELOHNUNGEN", C.amber, 2)
+    local sumTxt = string.format("%d/%d · %d/21 Leckerlis",
+      PROG.totalProgressDone(), PROG.totalProgressMax(), PROG.totalTreatsCollected())
+    gfx.text(608 - gfx.text_width(sumTxt, 1), 25, sumTxt, C.gold, 1)
+
+    local tabs = {
+      { x = 32,  lbl = string.format("STRECKEN (%d/33)", PROG.totalMissionsDone()) },
+      { x = 229, lbl = string.format("KARRIERE (%d/12)", PROG.totalCareerDone()) },
+      { x = 426, lbl = "BELOHNUNGEN" },
+    }
+    for ti = 1, 3 do
+      local t = tabs[ti]
+      local act = (tab == ti)
+      drawCursorBox(t.x, 46, 182, 26, act, false, C.card, act and C.white or C.border)
+      gfx.text(t.x + math.floor((182 - gfx.text_width(t.lbl, 1)) / 2), 55, t.lbl, focusCol(act, C.white), 1)
+    end
+
+    if tab == 1 then
+      local nTr = #G.TRACKS
+      local selTr = clamp(MP.progTrack or 1, 1, nTr)
+      for i = 1, nTr do
+        local ry = 80 + (i - 1) * 17
+        local sel = (i == selTr)
+        local mc = PROG.trackMissionCount(i)
+        local allDone = (mc >= 3)
+        gfx.rect_outline(32, ry, 210, 16, sel and C.blue or C.card, sel and C.white or (allDone and C.green or C.border))
+        local nm = (G.TRACKS[i].short or G.TRACKS[i].name or ("T" .. i))
+        if #nm > 13 then nm = string.sub(nm, 1, 12) .. "." end
+        gfx.text(36, ry + 4, string.format("%2d. %s", i, nm), sel and C.white or C.white, 1)
+        local badge = (i >= 5)
+          and string.format("%d/3·%dL", mc, (PROG.trackTreatsCount(i)))
+          or string.format("%d/3", mc)
+        gfx.text(238 - gfx.text_width(badge, 1), ry + 4, badge, allDone and C.green or (sel and C.amber or C.muted), 1)
+      end
+
+      -- Rechte Detailkarte
+      gfx.rect_outline(252, 80, 356, 188, C.card, C.border)
+      local tm = G.TRACKS[selTr] or {}
+      drawTrackPreviewBox(selTr, 262, 86, 152, 80, (selTr >= 5) and C.padCyan or C.amber,
+        (selTr >= 5) and "3D" or "2D", nil, nil)
+      local dName = tm.name or ("Strecke " .. selTr)
+      while #dName > 8 and gfx.text_width(dName, 1) > 176 do dName = string.sub(dName, 1, #dName - 2) end
+      gfx.text(422, 90, dName, C.amber, 1)
+      gfx.text(422, 106, string.format("Missionen: %d / 3", PROG.trackMissionCount(selTr)), C.green, 1)
+      if selTr >= 5 then
+        local tc, tmMax = PROG.trackTreatsCount(selTr)
+        gfx.text(422, 124, string.format("Leckerlis: %d / %d", tc, tmMax), C.gold, 1)
+        for s = 1, 3 do
+          local col = PROG.isTreatCollected(selTr, s) and C.gold or C.silverDk
+          gfx.circle(430 + (s - 1) * 20, 145, 7, col)
+          if PROG.isTreatCollected(selTr, s) then
+            gfx.circle(428 + (s - 1) * 20, 143, 2, C.white)
+          end
+        end
+      else
+        gfx.text(422, 126, "2D-Strecke", C.muted, 1)
+        gfx.text(422, 140, "(keine Leckerlis)", C.muted, 1)
+      end
+
+      local rowM = 0
+      for mi, ms in ipairs(PROG.MISSIONS) do
+        if ms.tr == selTr then
+          local my = 172 + rowM * 30
+          local done = PROG.isMissionDone(mi)
+          gfx.rect_outline(262, my, 336, 26, done and C.greenDk or C.panel, done and C.green or C.border)
+          gfx.text(268, my + 5, done and "[OK]" or "[  ]", done and C.green or C.muted, 1)
+          gfx.text(300, my + 4, ms.title, done and C.white or C.amber, 1)
+          local dsc = ms.desc or ""
+          while #dsc > 8 and gfx.text_width(dsc, 1) > 290 do dsc = string.sub(dsc, 1, #dsc - 2) end
+          gfx.text(300, my + 14, dsc, done and C.white or C.muted, 1)
+          rowM = rowM + 1
+        end
+      end
+
+    elseif tab == 2 then
+      for idx, c in ipairs(PROG.CAREER) do
+        local col = (idx - 1) % 2
+        local row = math.floor((idx - 1) / 2)
+        local bx = 32 + col * 292
+        local by = 80 + row * 31
+        local done = PROG.isCareerDone(c.bit)
+        gfx.rect_outline(bx, by, 284, 28, done and C.greenDk or C.card, done and C.green or (c.secret and C.pink or C.border))
+        local titleTxt = (c.secret and not done) and "??? Geheim-Erfolg" or c.title
+        gfx.text(bx + 6, by + 4, (done and "[OK] " or "") .. titleTxt, done and C.white or (c.secret and C.pink or C.amber), 1)
+        local rightTxt
+        if done then rightTxt = "ERLEDIGT"
+        elseif c.secret then rightTxt = "GEHEIM"
+        else rightTxt = string.format("%d/%d", PROG.stats[c.stat] or 0, c.goal) end
+        gfx.text(bx + 278 - gfx.text_width(rightTxt, 1), by + 4, rightTxt, done and C.green or C.padCyan, 1)
+        local subTxt = (c.secret and not done) and (c.desc or "Geheim!") or (c.reward or "")
+        while #subTxt > 8 and gfx.text_width(subTxt, 1) > 270 do subTxt = string.sub(subTxt, 1, #subTxt - 2) end
+        gfx.text(bx + 6, by + 16, subTxt, done and C.white or C.muted, 1)
+      end
+
+    else
+      -- Tab 3: Belohnungen-Uebersicht (4 kompakte Spalten)
+      local cols = {
+        { x = 32,  w = 140, title = "KARTS (5-9)" },
+        { x = 178, w = 136, title = "LACKE (9-14)" },
+        { x = 320, w = 140, title = "FX & GLEITER" },
+        { x = 466, w = 142, title = "9 FAHRER-SKINS" },
+      }
+      for _, cc in ipairs(cols) do
+        gfx.rect_outline(cc.x, 80, cc.w, 188, C.card, C.border)
+        gfx.text(cc.x + 6, 86, cc.title, C.amber, 1)
+      end
+      -- Spalte 1: Karts 5..9
+      for i = 5, #G.KARTS do
+        local ry = 104 + (i - 5) * 31
+        local unl = PROG.isKartUnlocked(i)
+        gfx.text(38, ry, (unl and "OK " or "· ") .. G.KARTS[i].name, unl and C.green or C.white, 1)
+        local h = unl and "Freigeschaltet" or PROG.getKartUnlockHint(i)
+        while #h > 6 and gfx.text_width(h, 1) > 128 do h = string.sub(h, 1, #h - 2) end
+        gfx.text(38, ry + 11, h, unl and C.padCyan or C.muted, 1)
+      end
+      -- Spalte 2: Lacke 9..14
+      for i = 9, #G.KART_COLORS do
+        local ry = 104 + (i - 9) * 26
+        local unl = PROG.isColorUnlocked(i)
+        gfx.text(184, ry, (unl and "OK " or "· ") .. G.KART_COLORS[i].name, unl and C.green or C.white, 1)
+        local h = unl and "Freigeschaltet" or PROG.getColorUnlockHint(i)
+        while #h > 6 and gfx.text_width(h, 1) > 124 do h = string.sub(h, 1, #h - 2) end
+        gfx.text(184, ry + 10, h, unl and C.padCyan or C.muted, 1)
+      end
+      -- Spalte 3: Effekte (2..5) & Gleiter (2..5)
+      local y3 = 104
+      for i = 2, (G.EFFECT_SKINS and #G.EFFECT_SKINS or 5) do
+        local unl = PROG.isEffectUnlocked(i)
+        gfx.text(326, y3, (unl and "OK " or "· ") .. "FX: " .. G.EFFECT_SKINS[i].name, unl and C.green or C.pink, 1)
+        y3 = y3 + 19
+      end
+      y3 = y3 + 8
+      for i = 2, (G.GLIDER_SKINS and #G.GLIDER_SKINS or 5) do
+        local unl = PROG.isGliderUnlocked(i)
+        gfx.text(326, y3, (unl and "OK " or "· ") .. "GL: " .. G.GLIDER_SKINS[i].name, unl and C.green or C.padCyan, 1)
+        y3 = y3 + 19
+      end
+      -- Spalte 4: 9 Fahrer-Skins
+      for i = 1, #G.DRIVERS do
+        local ry = 103 + (i - 1) * 17
+        local unl = PROG.isDriverSkinUnlocked(i)
+        local nm = (G.DRIVERS[i].skinName or G.DRIVERS[i].name)
+        while #nm > 6 and gfx.text_width(nm, 1) > 114 do nm = string.sub(nm, 1, #nm - 2) end
+        gfx.text(472, ry, (unl and "OK " or "· ") .. nm, unl and C.green or C.white, 1)
+      end
+    end
+
+    drawCursorBox(240, 276, 160, 32, false, false, C.orange, C.amber)
+    local cl = "SCHLIESSEN"
+    gfx.text(240 + math.floor((160 - gfx.text_width(cl, 1)) / 2), 288, cl, C.white, 1)
+  end
+
+  function UI.drawProgressToast(now)
+    if not G.PROG then return end
+    G.PROG.tickToast(now)
+    if now >= (G.PROG.toastUntil or 0) or (G.PROG.toastTxt or "") == "" then return end
+    local t1 = G.PROG.toastTxt or ""
+    local t2 = G.PROG.toastSub or ""
+    local wMax = math.max(gfx.text_width(t1, 1), gfx.text_width(t2, 1))
+    local bw = clamp(wMax + 32, 180, 440)
+    local bx = 320 - math.floor(bw * 0.5)
+    local by = 38
+    local rim = (G.PROG.toastCol and G.PROG.toastCol ~= 0) and G.PROG.toastCol or C.gold
+    gfx.rect_alpha(bx, by, bw, 30, C.padDark, 220)
+    gfx.rect(bx, by, bw, 2, rim)
+    gfx.rect(bx, by + 28, bw, 2, rim)
+    gfx.rect(bx, by, 2, 30, rim)
+    gfx.rect(bx + bw - 2, by, 2, 30, rim)
+    gfx.text(320 - math.floor(gfx.text_width(t1, 1) * 0.5), by + 6, t1, rim, 1)
+    gfx.text(320 - math.floor(gfx.text_width(t2, 1) * 0.5), by + 17, t2, C.white, 1)
+  end
+
+  function UI.drawSplitHud(racer, slotNum, now, isLocal)
+    if not racer then return end
+    local drv = G.DRIVERS[racer.drv] or G.DRIVERS[1]
+    local badgeC = isLocal and C.gold or C.padCyan
+    -- Kompakter Name + Slot oben links
+    gfx.rect_alpha(8, 8, 178, 28, C.padDark, 195)
+    gfx.rect(8, 8, 178, 2, badgeC)
+    gfx.rect(8, 34, 178, 2, badgeC)
+    gfx.text(14, 16, string.format("P%d  %s", slotNum, string.upper(drv.name or "?")), badgeC, 1)
+    -- Platz + Runde oben rechts
+    local rk = racer.rank or 1
+    local rkCol = (rk == 1) and C.gold or ((rk <= 3) and C.amber or C.white)
+    gfx.rect_alpha(498, 8, 134, 42, C.padDark, 195)
+    gfx.rect(498, 8, 134, 2, rkCol)
+    gfx.text(508, 14, string.format("%d.", rk), rkCol, 2)
+    gfx.text(544, 16, string.format("RD %d/%d", math.min(racer.lap or 1, G.TOTAL_LAPS), G.TOTAL_LAPS), C.white, 1)
+    gfx.text(544, 30, string.format("%d km/h", math.floor((racer.speed or 0) * 0.145)), C.padCyan, 1)
+    if racer.item then
+      local itDef = G.ITEM_INFO and G.ITEM_INFO[racer.item]
+      local nm = (itDef and itDef.short) or string.upper(tostring(racer.item))
+      gfx.rect_alpha(260, 8, 120, 24, C.padDark, 210)
+      gfx.rect(260, 8, 120, 2, C.amber)
+      gfx.text(320 - math.floor(gfx.text_width(nm, 1) * 0.5), 16, nm, C.amber, 1)
+    end
+    if G.state == "countdown" then
+      local n = math.ceil(G.cdTimer or 0)
+      local txt = (n > 0) and tostring(n) or "LOS!"
+      local tw = gfx.text_width(txt, 3)
+      gfx.text(320 - math.floor(tw * 0.5), 130, txt, (n > 0) and C.gold or C.green, 3)
+    elseif racer.finished then
+      local ft = "ZIEL! " .. G.fmtTime(racer.finishTime or G.raceTime)
+      gfx.rect_alpha(210, 146, 220, 36, C.padDark, 220)
+      gfx.rect(210, 146, 220, 2, C.gold)
+      gfx.text(320 - math.floor(gfx.text_width(ft, 1) * 0.5), 160, ft, C.gold, 1)
+    end
+  end
+
+  function UI.drawSplitOverviewQuad(now)
+    gfx.clear(C.panel)
+    gfx.rect_outline(10, 10, 620, 312, C.card, C.border)
+    local tr = G.TRACKS[G.trackIdx]
+    local hdr = (tr and string.upper(tr.name) or "RENNEN") .. "  ·  " .. G.fmtTime(G.raceTime or 0)
+    gfx.text(320 - math.floor(gfx.text_width(hdr, 2) * 0.5), 24, hdr, C.gold, 2)
+    -- Rangliste links
+    local sorted = {}
+    for i, r in ipairs(G.racers) do sorted[#sorted + 1] = { r = r, idx = i } end
+    table.sort(sorted, function(a, b) return (a.r.rank or 9) < (b.r.rank or 9) end)
+    for k, e in ipairs(sorted) do
+      local ry = 76 + (k - 1) * 34
+      local drv = G.DRIVERS[e.r.drv] or G.DRIVERS[1]
+      local isH = e.r.isPlayer or e.r.isRemote
+      gfx.rect_outline(28, ry, 286, 28, isH and C.cardHi or C.panel, isH and C.gold or C.border)
+      gfx.text(38, ry + 10, string.format("%d. %s", e.r.rank or k, drv.name or "?"), isH and C.gold or C.white, 1)
+      local rt = e.r.finished and G.fmtTime(e.r.finishTime or 0) or string.format("Rd %d/%d", math.min(e.r.lap or 1, G.TOTAL_LAPS), G.TOTAL_LAPS)
+      gfx.text(302 - gfx.text_width(rt, 1), ry + 10, rt, C.padCyan, 1)
+    end
+    -- Strecken-Minimap rechts (falls 3D-Strecke mit Spline oder Kreis-Fallback)
+    local mx, my, mw, mh = 340, 76, 272, 200
+    gfx.rect_outline(mx, my, mw, mh, C.padDark, C.blue)
+    if G.trackIdx >= 5 and G.segs and #G.segs > 0 then
+      local x0, x1, z0, z1 = 1e9, -1e9, 1e9, -1e9
+      for i = 1, #G.segs, 4 do
+        local s = G.segs[i]
+        if s.wx and s.wz then
+          if s.wx < x0 then x0 = s.wx end; if s.wx > x1 then x1 = s.wx end
+          if s.wz < z0 then z0 = s.wz end; if s.wz > z1 then z1 = s.wz end
+        end
+      end
+      local sx = (mw - 32) / math.max(1, x1 - x0)
+      local sz = (mh - 32) / math.max(1, z1 - z0)
+      local sc = math.min(sx, sz)
+      local ox = mx + (mw - (x1 - x0) * sc) * 0.5
+      local oz = my + (mh - (z1 - z0) * sc) * 0.5
+      for i = 1, #G.segs, 3 do
+        local a = G.segs[i]
+        local b = G.segs[((i + 2) % #G.segs) + 1]
+        if a.wx and b.wx then
+          gfx.line(math.floor(ox + (a.wx - x0) * sc), math.floor(my + mh - 16 - (a.wz - z0) * sc),
+                   math.floor(ox + (b.wx - x0) * sc), math.floor(my + mh - 16 - (b.wz - z0) * sc), C.silver)
+        end
+      end
+      for _, e in ipairs(sorted) do
+        local wx, _, wz = G.evalTrack3D(e.r.z, e.r.x)
+        local px = math.floor(ox + (wx - x0) * sc)
+        local pz = math.floor(my + mh - 16 - (wz - z0) * sc)
+        local dc = e.r.isPlayer and C.gold or (e.r.isRemote and C.padCyan or C.red)
+        gfx.circle(px, pz, (e.r.isPlayer or e.r.isRemote) and 6 or 4, dc)
+      end
+    end
   end
 end

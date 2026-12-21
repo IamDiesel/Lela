@@ -132,9 +132,9 @@ return function(G)
   }
 
   G.SPEED_TIERS = {
-    { name = "1: Gemuetlich", short = "50cc",  maxSpd = 1820, accel = 560,  curvePush = 0.58, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.052, yarnSpd = 4400 },
-    { name = "2: Flott",      short = "100cc", maxSpd = 2620, accel = 800,  curvePush = 0.64, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.056, yarnSpd = 6100 },
-    { name = "3: Turbo",      short = "150cc", maxSpd = 3500, accel = 1060, curvePush = 0.70, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.059, yarnSpd = 8200 },
+    { name = "1: Gemuetlich", short = "50cc",  maxSpd = 1930, accel = 600,  curvePush = 0.58, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.052, yarnSpd = 4400 },
+    { name = "2: Flott",      short = "100cc", maxSpd = 2780, accel = 855,  curvePush = 0.64, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.056, yarnSpd = 6100 },
+    { name = "3: Turbo",      short = "150cc", maxSpd = 3710, accel = 1130, curvePush = 0.70, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.059, yarnSpd = 8200 },
   }
 
   G.AI_DIFFS = {
@@ -144,21 +144,48 @@ return function(G)
   }
 
   G.KARTS = {
-    { id = "classic", name = "Klassik-Flitzer", tag = "Ausgewogener Allrounder",    stats = {3, 3, 3, 3} },
-    { id = "zoomie",  name = "Zoomie-GT",       tag = "Max-Tempo & Windschatten",   stats = {5, 3, 3, 2} },
-    { id = "karton",  name = "Karton-Racer",    tag = "Blitz-Start & Enge Kurven",  stats = {2, 5, 4, 2} },
-    { id = "buggy",   name = "Kratzbaum-Buggy", tag = "Stark im Sand & Offroad",    stats = {3, 2, 4, 5} },
+    { id = "classic", name = "Klassik-Flitzer", tag = "Ausgewogener Allrounder",   stats = {3, 3, 3, 3}, soundBank = 1 },
+    { id = "zoomie",  name = "Zoomie-GT",       tag = "Max-Tempo & Windschatten",  stats = {5, 3, 3, 2}, soundBank = 2 },
+    { id = "karton",  name = "Karton-Racer",    tag = "Blitz-Start & Enge Kurven", stats = {2, 5, 4, 2}, soundBank = 3 },
+    { id = "buggy",   name = "Kratzbaum-Buggy", tag = "Stark im Sand & Offroad",   stats = {3, 2, 4, 5}, soundBank = 4 },
+    { id = "gokart",  name = "Turbo-Gokart",    tag = "Pures Rennkart-Feeling",    stats = {4, 4, 4, 2}, soundBank = 1 },
+    { id = "cart",    name = "Lachs-Wagen",     tag = "Supermarkt-Sprinter!",      stats = {3, 5, 3, 3}, soundBank = 3 },
+    { id = "sauger",  name = "Saug-Jet",        tag = "Drift- & Kurven-Koenig",    stats = {3, 4, 5, 3}, soundBank = 2 },
+    { id = "sled",    name = "Kufen-Express",   tag = "Stark auf Eis & Offroad",   stats = {4, 3, 4, 5}, soundBank = 4 },
+    { id = "rocket",  name = "Traum-Rakete",    tag = "Mega-Speed & Luftkontrolle",stats = {5, 4, 4, 1}, soundBank = 2 },
   }
 
   G.KART_COLORS = {
-    { name = "Kirschrot",  rgb = {225, 29, 72}  },
-    { name = "Lola-Pink",  rgb = {236, 72, 153} },
-    { name = "Ozeanblau",  rgb = {24, 144, 245} },
-    { name = "Smaragd",    rgb = {28, 185, 84}  },
-    { name = "Sonnengelb", rgb = {245, 198, 22} },
-    { name = "Tuerkis",    rgb = {20, 196, 196} },
-    { name = "Lavendel",   rgb = {155, 89, 246} },
-    { name = "Perlweiss",  rgb = {232, 238, 246}},
+    { name = "Kirschrot",    rgb = {225, 29, 72}  },
+    { name = "Lola-Pink",    rgb = {236, 72, 153} },
+    { name = "Ozeanblau",    rgb = {24, 144, 245} },
+    { name = "Smaragd",      rgb = {28, 185, 84}  },
+    { name = "Sonnengelb",   rgb = {245, 198, 22} },
+    { name = "Tuerkis",      rgb = {20, 196, 196} },
+    { name = "Lavendel",     rgb = {155, 89, 246} },
+    { name = "Perlweiss",    rgb = {232, 238, 246}},
+    { name = "Nachtschwarz", rgb = {46, 54, 72}   },
+    { name = "Eisblau",      rgb = {104, 212, 255}},
+    { name = "Tiger-Orange", rgb = {249, 115, 22} },
+    { name = "Rosagold",     rgb = {242, 156, 168}},
+    { name = "Gold-Chrom",   rgb = {250, 196, 36} },
+    { name = "Sternenstaub", rgb = {196, 92, 255}, animated = true },
+  }
+
+  G.EFFECT_SKINS = {
+    { id = "std",     name = "Standard" },
+    { id = "stars",   name = "Sternenstaub" },
+    { id = "snow",    name = "Schneeflocken" },
+    { id = "rainbow", name = "Regenbogen" },
+    { id = "hearts",  name = "Herz & Pfote" },
+  }
+
+  G.GLIDER_SKINS = {
+    { id = "cat",   name = "Katzen-Gleiter" },
+    { id = "cloud", name = "Traum-Wolke" },
+    { id = "xmas",  name = "Weihnachts-Segel" },
+    { id = "pizza", name = "Pizzakarton" },
+    { id = "gold",  name = "Gold-Fluegel" },
   }
 
   G.Z5_NAMES = {

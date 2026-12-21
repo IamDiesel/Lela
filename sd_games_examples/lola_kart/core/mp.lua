@@ -6,6 +6,10 @@ return function(G)
   MP.customDraft = {}
   MP.customFocus = 1
   MP.customWarnUntil = 0
+  MP.progOpen = false
+  MP.progTab = 1       -- 1=STRECKEN, 2=KARRIERE, 3=BELOHNUNGEN
+  MP.progScroll = 0
+  MP.progTrack = 5
   MP.gpPreviewPinIdx = nil
   MP.gpPreviewPinCup = 0
   MP.customLastTrack = 1
@@ -923,12 +927,61 @@ return function(G)
 
   function MP.returnToMainMenu()
     MP.paused = false; MP.menuQuitConfirm = false; MP.overlayPage = "root"
+    MP.progOpen = false
     MP.verTapCount = 0; G.devPreview = false
     if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
     sfx.bgm(false); sfx.stop(); G.gpActive = false
     MP.resetToSingle()
+    if G.prepareMenuSprites then G.prepareMenuSprites() end
     G.state = "menu"; G.menuTouchDown = true; G.touchCooldown = 0.24
     MP.setMenuStep(G.menuStep or 1)
+  end
+
+  function MP.openProgressModal(tab)
+    MP.progOpen = true
+    MP.progTab = G.clamp(tab or 1, 1, 3)
+    MP.progTrack = G.clamp(G.trackIdx or 5, 1, #G.TRACKS)
+    MP.resetMenuNav(0.12)
+    sfx.play("click")
+  end
+
+  function MP.updateProgressModal(dt, touches, confEdge, backEdge)
+    local nTr = #G.TRACKS
+    if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
+      G.menuTouchDown = true; G.touchCooldown = 0.14
+      local tx, ty = touches[1].x, touches[1].y
+      if ty >= 46 and ty <= 72 then
+        if tx >= 32 and tx <= 214 then MP.progTab = 1; sfx.play("click"); return
+        elseif tx >= 229 and tx <= 411 then MP.progTab = 2; sfx.play("click"); return
+        elseif tx >= 426 and tx <= 608 then MP.progTab = 3; sfx.play("click"); return end
+      end
+      if MP.progTab == 1 and tx >= 32 and tx <= 242 and ty >= 80 and ty <= 80 + nTr * 17 then
+        local idx = math.floor((ty - 80) / 17) + 1
+        if idx >= 1 and idx <= nTr then
+          MP.progTrack = idx
+          sfx.play("click")
+          return
+        end
+      end
+      if tx >= 240 and tx <= 400 and ty >= 274 and ty <= 312 then
+        MP.progOpen = false; MP.resetMenuNav(0.12); sfx.play("click"); return
+      end
+      if tx < 16 or tx > 624 or ty < 10 or ty > 322 then
+        MP.progOpen = false; MP.resetMenuNav(0.12); sfx.play("click"); return
+      end
+      return
+    elseif #touches == 0 then
+      G.menuTouchDown = false
+    end
+
+    local mvL, mvR, mvU, mvD = MP.pollMenuNav(dt)
+    if mvL and MP.progTab > 1 then MP.progTab = MP.progTab - 1; sfx.play("click")
+    elseif mvR and MP.progTab < 3 then MP.progTab = MP.progTab + 1; sfx.play("click")
+    elseif MP.progTab == 1 and mvU and MP.progTrack > 1 then MP.progTrack = MP.progTrack - 1; sfx.play("click")
+    elseif MP.progTab == 1 and mvD and MP.progTrack < nTr then MP.progTrack = MP.progTrack + 1; sfx.play("click")
+    elseif backEdge or confEdge then
+      MP.progOpen = false; MP.resetMenuNav(0.12); sfx.play("click")
+    end
   end
 
   function MP.openOptionsOverlay()
@@ -988,6 +1041,9 @@ return function(G)
       if not G.pipeAvail then
         items[#items + 1] = { id = "filter", kind = "cycle", label = "TV-FILTER: " .. (G.sharpFilter and "SCHARF" or "WEICH") }
       end
+      if G.tvSplitAvail then
+        items[#items + 1] = { id = "tvsplit", kind = "cycle", label = "TV-SPLITSCREEN: " .. (G.tvSplitOn and "AN" or "AUS") }
+      end
       items[#items + 1] = { id = "back", kind = "back", label = "< ZURUECK" }
       return items
     elseif page == "ctrl" then
@@ -1008,11 +1064,30 @@ return function(G)
         { id = "back",       kind = "back", label = "< ZURUECK" },
       }
     elseif page == "dev" then
+      local items = {
+        { id = "dev_cheer",    kind = "primary", label = "SIEGEREHRUNG: JUBEL (KATZE)" },
+        { id = "dev_boo",      kind = "warn",    label = "SIEGEREHRUNG: BUUH (PROTEST)" },
+        { id = "sub_dev_prog", kind = "sub",     label = "FORTSCHRITT & ITEMS  >" },
+        { id = "dev_shot",     kind = "sub",     label = "KAMERA / SCREENSHOT-MODUS" },
+      }
+      if G.tvSplitAvail then
+        local spNames = { "AUS", "2P (1x2)", "4P (2x2)" }
+        local si = G.clamp(G.tvSplitDevIdx or 1, 1, 3)
+        items[#items + 1] = { id = "dev_split", kind = "cycle", label = "TV-SPLIT TEST: " .. spNames[si] }
+      end
+      items[#items + 1] = { id = "back", kind = "back", label = "< ZURUECK" }
+      return items
+    elseif page == "dev_prog" then
+      local ulOn = G.PROG and G.PROG.devUnlockAll
+      local fIdx = (G.PROG and G.PROG.devForceItem) or 0
+      local fNm  = (G.PROG and G.PROG.DEV_ITEM_NAMES and G.PROG.DEV_ITEM_NAMES[fIdx + 1]) or "ZUFALL"
       return {
-        { id = "dev_cheer", kind = "primary", label = "SIEGEREHRUNG: JUBEL (KATZE)" },
-        { id = "dev_boo",   kind = "warn",    label = "SIEGEREHRUNG: BUUH (PROTEST)" },
-        { id = "dev_shot",  kind = "sub",     label = "KAMERA / SCREENSHOT-MODUS" },
-        { id = "back",      kind = "back",    label = "< ZURUECK" },
+        { id = "dev_unlock",      kind = "cycle",   label = "FREISCHALT-TEST: " .. (ulOn and "AN" or "AUS") },
+        { id = "dev_grant_step",  kind = "primary", label = "+5 MISSIONEN & +3 LECKERLIS" },
+        { id = "dev_unlock_perm", kind = "primary", label = "ALLES DAUERHAFT FREISCHALTEN" },
+        { id = "dev_item",        kind = "cycle",   label = "DEV-ITEM: " .. fNm },
+        { id = "dev_reset_prog",  kind = "danger",  label = "FORTSCHRITT ZURUECKSETZEN" },
+        { id = "back",            kind = "back",    label = "< ZURUECK" },
       }
     end
     return {}
@@ -1034,6 +1109,7 @@ return function(G)
       elseif p == "ctrl" then return "STEUERUNG", "OPTIONEN > STEUERUNG"
       elseif p == "info" then return "INFO", "OPTIONEN > INFO"
       elseif p == "dev" then return "ENTWICKLER", "INFO > ENTWICKLERMODUS"
+      elseif p == "dev_prog" then return "FORTSCHRITT & ITEMS", "ENTWICKLER > FORTSCHRITT"
       end
       return "OPTIONEN", "AUDIO · GRAFIK · STEUERUNG · INFO"
     end
@@ -1070,7 +1146,7 @@ return function(G)
 
   function MP.getMenuOptionsItems()
     local p = MP.overlayPage or "root"
-    if p == "audio" or p == "gfx" or p == "ctrl" or p == "info" or p == "dev" then
+    if p == "audio" or p == "gfx" or p == "ctrl" or p == "info" or p == "dev" or p == "dev_prog" then
       return MP.getSubmenuItems(p)
     end
     return {
@@ -1108,6 +1184,12 @@ return function(G)
       sfx.play("click"); return true
     elseif id == "filter" then
       MP.toggleSharpFilter(); return true
+    elseif id == "tvsplit" then
+      if G.tvSplitAvail then
+        G.tvSplitOn = not G.tvSplitOn
+        game.save_kv("tvsplit", G.tvSplitOn and 1 or 0)
+      end
+      sfx.play("click"); return true
     elseif id == "imu" then
       if G.hasImu then G.imuOn = not G.imuOn; game.save_kv("imu", G.imuOn and 1 or 0) end
       sfx.play("click"); return true
@@ -1183,7 +1265,9 @@ return function(G)
   local function stepOptionsBack()
     local p = MP.overlayPage or "root"
     MP.verTapCount = 0
-    if p == "dev" then
+    if p == "dev_prog" then
+      MP.overlayPage = "dev"; MP.pauseFocus = 3; MP.resetMenuNav(0.10); sfx.play("click")
+    elseif p == "dev" then
       MP.overlayPage = "info"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click")
     elseif p == "audio" or p == "gfx" or p == "ctrl" or p == "info" then
       MP.overlayPage = "root"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click")
@@ -1215,10 +1299,44 @@ return function(G)
       end
     elseif id == "info_sys" or id == "info_stats" then
       MP.verTapCount = 0; sfx.play("click")
+    elseif id == "sub_dev_prog" then
+      MP.overlayPage = "dev_prog"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click")
     elseif id == "dev_cheer" then
       MP.launchDevCelebration("cheer")
     elseif id == "dev_boo" then
       MP.launchDevCelebration("boo")
+    elseif id == "dev_unlock" then
+      if G.PROG then
+        G.PROG.devUnlockAll = not G.PROG.devUnlockAll
+        if (not G.PROG.devUnlockAll) then
+          if not G.PROG.isKartUnlocked(G.selKart) then G.selKart = 1 end
+          if not G.PROG.isColorUnlocked(G.selKartCol) then G.selKartCol = 1 end
+          if not G.PROG.isEffectUnlocked(G.PROG.fxSkin) then G.PROG.fxSkin = 1 end
+          if not G.PROG.isGliderUnlocked(G.PROG.gliderSkin) then G.PROG.gliderSkin = 1 end
+        end
+        if G.prepareMenuSprites then G.prepareMenuSprites() end
+        sfx.play("click")
+      end
+    elseif id == "dev_grant_step" then
+      if G.PROG then G.PROG.grantStepProgress() end
+      sfx.play("victory")
+    elseif id == "dev_unlock_perm" then
+      if G.PROG then G.PROG.unlockAllPermanent() end
+      sfx.play("victory")
+    elseif id == "dev_reset_prog" then
+      if G.PROG then G.PROG.resetAll() end
+      sfx.play("spin")
+    elseif id == "dev_item" then
+      if G.PROG then
+        local n = #(G.PROG.DEV_ITEM_IDS or {}) + 1
+        G.PROG.devForceItem = (((G.PROG.devForceItem or 0) + (dir or 1)) % n)
+        sfx.play("click")
+      end
+    elseif id == "dev_split" then
+      if G.tvSplitAvail then
+        G.tvSplitDevIdx = (((G.tvSplitDevIdx or 1) - 1 + (dir or 1)) % 3) + 1
+        sfx.play("click")
+      end
     elseif id == "dev_shot" then
       MP.menuQuitConfirm = false
       MP.overlayPage = "root"
@@ -1278,7 +1396,10 @@ return function(G)
         end
       end
     end
-    -- Optionen-Button unten rechts
+    -- Aufgaben-Button & Optionen-Button unten rechts
+    if G.menuStep == 1 and tx >= 366 and tx <= 518 and ty >= 306 and ty <= 332 then
+      MP.openProgressModal(1); return
+    end
     if tx >= 522 and tx <= 630 and ty >= 308 and ty <= 332 then
       MP.openOptionsOverlay(); sfx.play("click"); return
     end
@@ -1327,37 +1448,68 @@ return function(G)
         if tx >= x and tx <= x + cw and ty >= y and ty <= y + ch then
           local wasSame = (G.selDriver == i)
           G.selDriver = i; MP.menuFocus = i; game.save_kv("drv", G.selDriver)
+          G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
+          G.pruneDriverSprites({ [G.selDriver] = true })
           if wasSame then MP.setMenuStep(3) else sfx.play("click") end
           return
         end
       end
-      if tx >= 416 and tx <= 620 and ty >= 254 and ty <= 294 then
+      if tx >= 418 and tx <= 618 and ty >= 216 and ty <= 248 then
+        if G.PROG and G.PROG.toggleDriverSkin(G.selDriver) then
+          G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
+          sfx.play("victory")
+        else
+          sfx.play("click")
+        end
+        return
+      elseif tx >= 416 and tx <= 620 and ty >= 254 and ty <= 294 then
         MP.setMenuStep(3)
-      elseif tx >= 416 and tx <= 620 and ty >= 36 and ty <= 250 then
+      elseif tx >= 416 and tx <= 620 and ty >= 36 and ty <= 214 then
         MP.setMenuStep(3)
       end
 
     elseif step == 3 then
+      -- 3x3 Kart-Raster (alle 9 Karts)
       for k = 1, #G.KARTS do
-        local row = math.floor((k - 1) / 2); local colI = (k - 1) % 2
-        local bx = 282 + colI * 171; local by = 60 + row * 48
-        if tx >= bx and tx <= bx + 166 and ty >= by and ty <= by + 42 then
-          G.selKart = k; MP.menuFocus = k
-          game.save_kv("kart", G.selKart); G.refreshKartSlot(1, G.selKart, G.selKartCol)
+        local row = math.floor((k - 1) / 3); local colI = (k - 1) % 3
+        local bx = 282 + colI * 114; local by = 56 + row * 31
+        if tx >= bx and tx <= bx + 110 and ty >= by and ty <= by + 28 then
+          MP.menuFocus = k
+          if (not G.PROG) or G.PROG.isKartUnlocked(k) then
+            G.selKart = k; game.save_kv("kart", G.selKart)
+            G.refreshKartSlot(1, G.selKart, G.selKartCol)
+          end
           sfx.play("click"); return
         end
       end
+      -- 2x7 Lackfarben (14 Farben)
       for cI = 1, #G.KART_COLORS do
-        local bx = 282 + (cI - 1) * 42
-        if tx >= bx and tx <= bx + 38 and ty >= 180 and ty <= 218 then
-          G.selKartCol = cI; MP.menuFocus = 4 + cI
-          game.save_kv("kcol", G.selKartCol); G.refreshKartSlot(1, G.selKart, G.selKartCol)
+        local r = math.floor((cI - 1) / 7); local c = (cI - 1) % 7
+        local bx = 282 + c * 48; local by = 166 + r * 22
+        if tx >= bx and tx <= bx + 44 and ty >= by and ty <= by + 19 then
+          MP.menuFocus = 9 + cI
+          if (not G.PROG) or G.PROG.isColorUnlocked(cI) then
+            G.selKartCol = cI; game.save_kv("kcol", G.selKartCol)
+            G.refreshKartSlot(1, G.selKart, G.selKartCol)
+          end
           sfx.play("click"); return
         end
       end
-      if tx >= 282 and tx <= 392 and ty >= 250 and ty <= 292 then
+      -- Effekt- & Gleiter-Skins
+      if ty >= 216 and ty <= 244 then
+        if tx >= 282 and tx <= 448 then
+          MP.menuFocus = 24
+          if G.PROG then G.PROG.cycleEffectSkin(1) end
+          sfx.play("click"); return
+        elseif tx >= 454 and tx <= 620 then
+          MP.menuFocus = 25
+          if G.PROG then G.PROG.cycleGliderSkin(1) end
+          sfx.play("click"); return
+        end
+      end
+      if tx >= 282 and tx <= 392 and ty >= 252 and ty <= 292 then
         MP.setMenuStep(2)
-      elseif tx >= 400 and tx <= 620 and ty >= 250 and ty <= 292 then
+      elseif tx >= 400 and tx <= 620 and ty >= 252 and ty <= 292 then
         MP.setMenuStep(4)
       end
 
@@ -1462,26 +1614,38 @@ return function(G)
           if mvL then f = G.clamp(G.selDriver or 3, 1, 9) end
         end
       elseif step == 3 then
-        if f <= 4 then
-          local r = math.floor((f - 1) / 2); local c = (f - 1) % 2
+        local nK = #G.KARTS
+        local nC = #G.KART_COLORS
+        local cBase = nK
+        local fxF, glF, bkF, nxF = cBase + nC + 1, cBase + nC + 2, cBase + nC + 3, cBase + nC + 4
+        if f <= nK then
+          local r = math.floor((f - 1) / 3); local c = (f - 1) % 3
           if mvL and c > 0 then f = f - 1
-          elseif mvR and c == 0 then f = f + 1
-          elseif mvU and r > 0 then f = f - 2
-          elseif mvD then f = (r == 0) and (f + 2) or (4 + G.selKartCol) end
-        elseif f <= 12 then
-          local ci = f - 4
-          if mvL then ci = (ci > 1) and (ci - 1) or #G.KART_COLORS
-          elseif mvR then ci = (ci < #G.KART_COLORS) and (ci + 1) or 1
-          elseif mvU then f = (ci <= 4) and 3 or 4; ci = nil
-          elseif mvD then f = 14; ci = nil end
+          elseif mvR and c < 2 then f = f + 1
+          elseif mvU and r > 0 then f = f - 3
+          elseif mvD then f = (r < 2) and math.min(nK, f + 3) or (cBase + G.clamp(G.selKartCol or 1, 1, nC)) end
+        elseif f <= cBase + nC then
+          local ci = f - cBase
+          local r = math.floor((ci - 1) / 7); local c = (ci - 1) % 7
+          if mvL then ci = (c > 0) and (ci - 1) or math.min(nC, r * 7 + 7)
+          elseif mvR then ci = (c < 6 and ci < nC) and (ci + 1) or (r * 7 + 1)
+          elseif mvU then if r > 0 then ci = ci - 7 else f = 7 + math.min(2, math.floor(c / 3)); ci = nil end
+          elseif mvD then if r == 0 and ci + 7 <= nC then ci = ci + 7 else f = (c <= 3) and fxF or glF; ci = nil end end
           if ci then
-            f = 4 + ci
-            G.selKartCol = ci; game.save_kv("kcol", G.selKartCol); G.refreshKartSlot(1, G.selKart, G.selKartCol)
+            f = cBase + ci
+            if (not G.PROG) or G.PROG.isColorUnlocked(ci) then
+              G.selKartCol = ci; game.save_kv("kcol", G.selKartCol); G.refreshKartSlot(1, G.selKart, G.selKartCol)
+            end
           end
+        elseif f == fxF or f == glF then
+          if mvL and f == glF then f = fxF
+          elseif mvR and f == fxF then f = glF
+          elseif mvU then f = cBase + math.min(nC, (f == fxF) and 9 or 13)
+          elseif mvD then f = (f == fxF) and bkF or nxF end
         else
-          if mvL and f == 14 then f = 13
-          elseif mvR and f == 13 then f = 14
-          elseif mvU then f = 4 + G.selKartCol end
+          if mvL and f == nxF then f = bkF
+          elseif mvR and f == bkF then f = nxF
+          elseif mvU then f = (f == bkF) and fxF or glF end
         end
       else -- step == 4
         local FE, FK, FS = MP.FOCUS_EDIT, MP.FOCUS_KART, MP.FOCUS_START
@@ -1537,13 +1701,28 @@ return function(G)
         end
         MP.setMenuStep(3)
       elseif step == 3 then
-        if f >= 1 and f <= 4 then
-          G.selKart = f; game.save_kv("kart", G.selKart); G.refreshKartSlot(1, G.selKart, G.selKartCol)
-          MP.menuFocus = 14; sfx.play("click")
-        elseif f >= 5 and f <= 12 then
-          G.selKartCol = f - 4; game.save_kv("kcol", G.selKartCol); G.refreshKartSlot(1, G.selKart, G.selKartCol)
-          MP.menuFocus = 14; sfx.play("click")
-        elseif f == 13 then
+        local nK = #G.KARTS
+        local nC = #G.KART_COLORS
+        local cBase = nK
+        local fxF, glF, bkF, nxF = cBase + nC + 1, cBase + nC + 2, cBase + nC + 3, cBase + nC + 4
+        if f >= 1 and f <= nK then
+          if (not G.PROG) or G.PROG.isKartUnlocked(f) then
+            G.selKart = f; game.save_kv("kart", G.selKart); G.refreshKartSlot(1, G.selKart, G.selKartCol)
+            MP.menuFocus = nxF
+          end
+          sfx.play("click")
+        elseif f > cBase and f <= cBase + nC then
+          local ci = f - cBase
+          if (not G.PROG) or G.PROG.isColorUnlocked(ci) then
+            G.selKartCol = ci; game.save_kv("kcol", G.selKartCol); G.refreshKartSlot(1, G.selKart, G.selKartCol)
+            MP.menuFocus = nxF
+          end
+          sfx.play("click")
+        elseif f == fxF then
+          if G.PROG then G.PROG.cycleEffectSkin(1) end; sfx.play("click")
+        elseif f == glF then
+          if G.PROG then G.PROG.cycleGliderSkin(1) end; sfx.play("click")
+        elseif f == bkF then
           MP.setMenuStep(2)
         else
           MP.setMenuStep(4)
@@ -1605,12 +1784,20 @@ return function(G)
     local function cycleDrv(dir)
       G.selDriver = ((G.selDriver - 1 + dir) % #G.DRIVERS) + 1
       game.save_kv("drv", G.selDriver)
+      G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
+      G.pruneDriverSprites({ [G.selDriver] = true })
       MP.sendClientCfg()
       sfx.play("click")
     end
 
     local function cycleKart(dir)
-      G.selKart = ((G.selKart - 1 + dir) % #G.KARTS) + 1
+      local n = #G.KARTS
+      local cur = G.selKart or 1
+      for _ = 1, n do
+        cur = ((cur - 1 + dir) % n) + 1
+        if (not G.PROG) or G.PROG.isKartUnlocked(cur) then break end
+      end
+      G.selKart = cur
       game.save_kv("kart", G.selKart)
       G.refreshKartSlot(1, G.selKart, G.selKartCol)
       MP.sendClientCfg()
@@ -1618,7 +1805,13 @@ return function(G)
     end
 
     local function cycleCol(dir)
-      G.selKartCol = ((G.selKartCol - 1 + dir) % #G.KART_COLORS) + 1
+      local n = #G.KART_COLORS
+      local cur = G.selKartCol or 1
+      for _ = 1, n do
+        cur = ((cur - 1 + dir) % n) + 1
+        if (not G.PROG) or G.PROG.isColorUnlocked(cur) then break end
+      end
+      G.selKartCol = cur
       game.save_kv("kcol", G.selKartCol)
       G.refreshKartSlot(1, G.selKart, G.selKartCol)
       MP.sendClientCfg()

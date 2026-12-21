@@ -233,6 +233,7 @@ return function(G)
     parrot        = "sprites/prop_k11_parrot.png",
     hamster       = "sprites/prop_k11_hamster.png",
     turtle        = "sprites/prop_k11_turtle.png",
+    bucket        = "sprites/prop_k11_bucket.png",
   }
   -- Wand-Bilder: flache, deckende Bild-Vierecke (r3d.add_quad_sprite, max. 8 je Strecke)
   local WALLPIC_FILES = {
@@ -605,11 +606,33 @@ return function(G)
       G.boxSegs[#G.boxSegs + 1] = si
       segs[si].hasBoxes = true
     end
-    for _, b in ipairs({ { "wait", 1.4, -0.3 }, { "jar", 1.3, 0.0 }, { "ramp", 0.6, 0.0 }, { "turn", 1.0, 0.0 },
-                         { "shelfA", 1.0, 0.0 }, { "xray", 1.2, 0.0 }, { "tree", 1.2, 0.3 }, { "final", 1.2, 0.0 } }) do
+    for _, b in ipairs({ { "wait", 1.4, -0.3 }, { "wait", 0.9, -0.78 }, { "dog", 0.4, -0.78 },
+                         { "jar", 1.3, 0.0 }, { "ramp", 0.6, 0.0 }, { "turn", 1.0, 0.0 },
+                         { "shelfA", 1.0, 0.62 }, { "shelfA", 1.8, 0.62 },
+                         { "xray", 1.2, 0.0 }, { "tree", 0.7, -0.68 }, { "tree", 1.2, -0.68 },
+                         { "final", 1.2, 0.0 } }) do
       local s = segs[segAtTag(b[1], b[2])]
       s.boost = true; s.boostLane = b[3]
     end
+    -- Alternative Express-Routen (breiter + Risiko-/Belohnungs-Spuren):
+    Z11.expressWait, Z11.expressShelf, Z11.expressTree = {}, {}, {}
+    rangeSegs(segs, cpIdx("wait"), cpIdx("dog"), function(s, i)
+      s.hw = max(s.hw, 8.2)
+      s.expressLane = -0.78
+      s.conveyorLane = -0.78; s.conveyorSpd = 210
+      Z11.expressWait[#Z11.expressWait + 1] = i
+    end)
+    rangeSegs(segs, cpIdx("shelfA"), cpIdx("shelfB"), function(s, i)
+      s.expressLane = 0.62
+      s.conveyorLane = 0.62; s.conveyorSpd = 240
+      Z11.expressShelf[#Z11.expressShelf + 1] = i
+    end)
+    rangeSegs(segs, cpIdx("tree") - 0.5, cpIdx("tree") + 0.8, function(s, i)
+      s.hw = max(s.hw, 8.0)
+      s.expressLane = -0.68
+      s.conveyorLane = -0.68; s.conveyorSpd = 230
+      Z11.expressTree[#Z11.expressTree + 1] = i
+    end)
     -- Umgekippte Wassernaepfe: Hindernis ueber G.dynObs (loest je Durchfahrt hoechstens einmal aus;
     -- eine Segment-Pfuetze wuerde auf den ~5 Einheiten langen Segmenten mehrfach schleudern lassen)
     Z11.bowlSegs = {}
@@ -628,13 +651,20 @@ return function(G)
     rangeSegs(segs, cpIdx("table") - 0.9, cpIdx("lip") - 0.15, function(s, i)
       Z11.tableSegs[#Z11.tableSegs + 1] = i; s.onTable = true
     end)
-    -- Laufbaender: erst links, dann rechts (zwei Geraete hintereinander)
-    local bMid = (cpIdx("belt") + cpIdx("beltEnd")) * 0.5
-    rangeSegs(segs, cpIdx("belt") + 0.15, bMid - 0.1, function(s, i)
-      Z11.beltA[#Z11.beltA + 1] = i; s.beltLane = -0.5; s.conveyorLane = -0.5
+    -- Doppel-Laufbaender im Hundephysio: links (-0.52) & rechts (+0.52) parallel!
+    -- Eine Spur ist schnell (+310), die andere rueckwaerts (-180) — wechselt in Runde 2!
+    Z11.beltSegs = {}
+    rangeSegs(segs, cpIdx("belt") + 0.1, cpIdx("beltEnd") - 0.1, function(s, i)
+      s.hw = max(s.hw, 8.2)
+      s.dualBelt = true
+      Z11.beltSegs[#Z11.beltSegs + 1] = i
     end)
-    rangeSegs(segs, bMid + 0.1, cpIdx("beltEnd") - 0.15, function(s, i)
-      Z11.beltB[#Z11.beltB + 1] = i; s.beltLane = 0.5; s.conveyorLane = 0.5
+    local bMid = (cpIdx("belt") + cpIdx("beltEnd")) * 0.5
+    rangeSegs(segs, cpIdx("belt") + 0.15, bMid - 0.1, function(_, i)
+      Z11.beltA[#Z11.beltA + 1] = i
+    end)
+    rangeSegs(segs, bMid + 0.1, cpIdx("beltEnd") - 0.15, function(_, i)
+      Z11.beltB[#Z11.beltB + 1] = i
     end)
     Z11.jarSeg = segAtTag("jar")
     Z11.scaleSeg = segAtTag("table", 0.4)
@@ -665,13 +695,15 @@ return function(G)
   end
 
   --- Flaches Wandbild (deckendes Bild-Viereck) an einer Wand; Rueckfall: farbige Flaeche.
-  local function wallPic(key, face, a0, a1, y0, y1, d, fallbackCol)
+  --- maxD begrenzt die Sichtweite (260), damit ferne Bilder bei 16-bit-Z-Puffer nie durch Waende flimmern!
+  local function wallPic(key, face, a0, a1, y0, y1, d, fallbackCol, maxD)
     local img = R3H.spr[key]
+    local md = maxD or 260
     local function q(x1, y1_, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4)
       if img and r3d.add_quad_sprite then
-        r3d.add_quad_sprite(img, x1, y1_, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4, 0, 0)
+        r3d.add_quad_sprite(img, x1, y1_, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4, md, 0)
       else
-        r3d.add_quad(x1, y1_, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4, fallbackCol or col.white, 0, 0)
+        r3d.add_quad(x1, y1_, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4, fallbackCol or col.white, md, 0)
       end
     end
     -- Bild-Koordinaten: Ecke 1 = oben links (aus Blickrichtung des Betrachters)
@@ -735,16 +767,12 @@ return function(G)
             end
           end
           if isOpen then
-            -- Unterseite des Sturzes und Tuerzarge (Holz)
+            -- Tuerzarge (Holz); Sturz-Unterseite wird bereits vom Quader (mask=62) gezeichnet (kein Z-Fighting!)
             if axis == "x" then
-              r3d.add_quad(pos - WALL_T, DOOR_H, b0, pos + WALL_T, DOOR_H, b0, pos + WALL_T, DOOR_H, b1,
-                           pos - WALL_T, DOOR_H, b1, col.white, 0, 0)
               box(pos - WALL_T - 0.6, 0, b0, pos + WALL_T + 0.6, DOOR_H, b0 + 2.4, col.frame, col.frame, col.woodSd, nil, 0, 61)
               box(pos - WALL_T - 0.6, 0, b1 - 2.4, pos + WALL_T + 0.6, DOOR_H, b1, col.frame, col.frame, col.woodSd, nil, 0, 61)
               box(pos - WALL_T - 0.6, DOOR_H - 2.4, b0, pos + WALL_T + 0.6, DOOR_H, b1, col.frame, col.frame, col.frame, col.woodSd, 0, 62)
             else
-              r3d.add_quad(b0, DOOR_H, pos + WALL_T, b1, DOOR_H, pos + WALL_T, b1, DOOR_H, pos - WALL_T,
-                           b0, DOOR_H, pos - WALL_T, col.white, 0, 0)
               box(b0, 0, pos - WALL_T - 0.6, b0 + 2.4, DOOR_H, pos + WALL_T + 0.6, col.frame, col.woodSd, col.frame, nil, 0, 61)
               box(b1 - 2.4, 0, pos - WALL_T - 0.6, b1, DOOR_H, pos + WALL_T + 0.6, col.frame, col.woodSd, col.frame, nil, 0, 61)
               box(b0, DOOR_H - 2.4, pos - WALL_T - 0.6, b1, DOOR_H, pos + WALL_T + 0.6, col.frame, col.frame, col.frame, col.woodSd, 0, 62)
@@ -794,7 +822,7 @@ return function(G)
     local bottles = { col.bottleA, col.bottleB, col.bottleC, col.bottleD }
     local alongX = (face == "n" or face == "s")
     local a0, a1 = alongX and x0 or z0, alongX and x1 or z1
-    local d = ((face == "n") and z1 + 0.2) or ((face == "s") and z0 - 0.2) or ((face == "e") and x1 + 0.2) or (x0 - 0.2)
+    local d = ((face == "n") and z1 + 0.75) or ((face == "s") and z0 - 0.75) or ((face == "e") and x1 + 0.75) or (x0 - 0.75)
     local mid = (a0 + a1) * 0.5
     for _, door in ipairs({ { a0 + 1.5, mid - 0.6 }, { mid + 0.6, a1 - 1.5 } }) do
       panel(face, door[1], door[2], 4, h - 3, d, gfx.rgb(200, 226, 236))
@@ -803,7 +831,7 @@ return function(G)
           local w = (door[2] - door[1]) / 4
           for j = 0, 3 do
             local c = bottles[((j + k) % 4) + 1]
-            panel(face, door[1] + j * w + 0.6, door[1] + (j + 1) * w - 0.6, y - 5, y, d + ((face == "n" or face == "e") and 0.1 or -0.1), c, nil, nil, nil, 160)
+            panel(face, door[1] + j * w + 0.6, door[1] + (j + 1) * w - 0.6, y - 5, y, d + ((face == "n" or face == "e") and 0.65 or -0.65), c, nil, nil, nil, 160)
           end
         end
       end
@@ -845,15 +873,15 @@ return function(G)
     -- Windfang: Garderobenbank, Schuhmatte, Haustuer als flaches Wandbild
     solid("bank", 4, 0, 400, 22, 9, 460, col.wood, col.woodSd, col.woodSd)
     box(4, 9, 400, 8, 30, 460, col.woodSd, col.woodDk, col.woodDk, nil, 0, 61)
-    wallPic("z11PicDoor", "s", 40, 100, 0, 62, BZ1 - 2.6, col.frame)
+    wallPic("z11PicDoor", "s", 40, 100, 0, 62, BZ1 - 3.2, col.frame, 360)
     Z11.doorPos = { x = 70.0, z = BZ1 - 6.0 }    -- Billboard etwas vor der Wand (Tiefenpuffer)
 
     -- Wartezimmer: zwei Stuhlinseln (Slalom), Aquarium-Schrank, Zeitschriftentisch, Hundebett
     chairRow(196, 380 + WALL_T, 230, 462)
     chairRow(282, 478, 316, 560 - WALL_T)
     solid("aquarium-schrank", 330, 0, 528, 380, 14, 556, col.woodSd, col.woodDk, col.woodSd)
-    box(332, 14, 532, 378, 40, 554, rgb(120, 190, 230), rgb(90, 160, 210), rgb(90, 160, 210), nil, 0, 61)
-    wallPic("z11PicAquar", "s", 333, 377, 15, 39, 531.6, rgb(120, 190, 230))
+    box(332, 14, 532, 378, 40, 554, rgb(120, 190, 230), rgb(90, 160, 210), rgb(90, 160, 210), nil, 0, 45)
+    wallPic("z11PicAquar", "s", 333, 377, 15, 39, 527.6, rgb(120, 190, 230), 220)
     solid("zeitschriften", 236, 0, 536, 262, 7, 556, col.wood, col.woodSd, col.woodSd)
     box(176, 0, 386, 192, 7, 400, col.wood, col.woodSd, col.woodSd, nil, 0, 61)
     -- Bellos Hundebett (Bello selbst ist eine Figur, siehe Laufzeit-Deko)
@@ -865,29 +893,29 @@ return function(G)
       Z11.dogPush = -sideOf(ds, bx, bz)     -- WUFF schiebt von Bello weg
     end
 
-    -- Empfang: Tresen entlang der Nordwand (niedrig: das Glas soll aus Katzenhoehe sichtbar sein)
-    R3H.addBoxTex(440, 0, 532, 566, 15, 556, col.wood, col.wood, col.wood, col.woodDk, 0, 61, 0, TX.COUNTER, TX.COUNTER, 0.05)
-    box(438, 15, 530, 568, 16.5, 558, col.white, col.white, col.white, col.woodDk, 0, 61)
-    SOLIDS[#SOLIDS + 1] = { 438, 530, 568, 558, 16.5, "tresen", 0 }
-    box(520, 16.5, 548, 540, 32, 552, col.black, col.black, rgb(70, 130, 200), col.black, 0, 61)
+    -- Empfang: Tresen etwas nach Sueden gerueckt (z=524..542), damit Dr. Pfote frei dahinter steht!
+    R3H.addBoxTex(440, 0, 524, 566, 15, 542, col.wood, col.wood, col.wood, col.woodDk, 0, 61, 0, TX.COUNTER, TX.COUNTER, 0.05)
+    box(438, 15, 522, 568, 16.5, 544, col.white, col.white, col.white, col.woodDk, 0, 61)
+    SOLIDS[#SOLIDS + 1] = { 438, 522, 568, 544, 16.5, "tresen", 0 }
+    box(520, 16.5, 536, 540, 32, 540, col.black, col.black, rgb(70, 130, 200), col.black, 0, 61)
     do
       local js = segs[Z11.jarSeg]
-      Z11.jarPos = { x = js.wx, z = 539.0 }
-      Z11.jarSide = sideOf(js, js.wx, 539.0)
-      Z11.vetDeskPos = { x = 470.0, z = 553.0 }
+      Z11.jarPos = { x = js.wx, z = 532.0 }
+      Z11.jarSide = sideOf(js, js.wx, 532.0)
+      Z11.vetDeskPos = { x = 472.0, z = 550.5 }
     end
     solid("empfang-sofa", 404, 0, 386, 470, 10, 404, col.seat, col.seatSd, col.seatSd)
 
     -- Flur: Absperrung zwischen den beiden Zimmertueren (Wischwagen, Boxen, Band)
     solid("absperrung", 548, 0, 258, 612, 10, 276, col.barrier, col.barrier, col.barrier)
-    for _, zf in ipairs({ { 257.7, "s" }, { 276.3, "n" } }) do
+    for _, zf in ipairs({ { 257.2, "s" }, { 276.8, "n" } }) do
       for x = 552, 604, 12 do panel(zf[2], x, x + 6, 1.5, 8.5, zf[1], col.black) end
     end
     box(552, 10, 262, 566, 26, 272, rgb(90, 150, 230), rgb(70, 120, 200), rgb(70, 120, 200), nil, 0, 61)
     box(590, 10, 262, 608, 22, 272, col.wood, col.woodSd, col.woodSd, nil, 0, 61)
     solid("flurbank", 610, 0, 300, 618, 9, 360, col.wood, col.woodSd, col.woodSd)
-    wallPic("z11PicTeeth", "w", 402, 430, 16, 52, BX1 - 2.6, col.white)
-    wallPic("z11PicWash", "w", 121, 149, 16, 52, BX1 - 2.6, col.white)
+    wallPic("z11PicTeeth", "w", 402, 430, 16, 52, BX1 - 3.6, col.white, 220)
+    wallPic("z11PicWash", "w", 121, 149, 16, 52, BX1 - 3.6, col.white, 220)
 
     -- Behandlung: Edelstahl-Tisch unter der Tisch-Strecke, Schraenke, OP-Lampe am Deckenarm
     do
@@ -901,18 +929,18 @@ return function(G)
       Z11.lampPos = { x = ls.wx, z = ls.wz }
       box(ls.wx - 1, 62, ls.wz - 1, ls.wx + 1, CEIL, ls.wz + 1, col.steelDk, col.steelDk, col.steelDk, nil, 0, 60)
       box(ls.wx - 9, 58, ls.wz - 9, ls.wx + 9, 62, ls.wz + 9, col.steel, col.steelSd, col.steelSd, col.light, 0, 63)
-      Z11.vetTablePos = { x = (tx0 + tx1) * 0.5 + 6, z = tz1 + 20 }
+      Z11.vetTablePos = { x = 448.0, z = 354.0 }
     end
     cabinet("schrank-bh1", 300, 364, 360, 380 - WALL_T, 40, "s")
     cabinet("schrank-bh2", 256, 272 + WALL_T, 300, 290, 30, "n")
-    -- Hundekaefige an der Nordwand, Waschbecken an der Trennwand
+    -- Hundekaefige weiter westlich (endet x=420), damit Dr. Pfote frei daneben steht!
     for k = 0, 2 do
-      local x0 = 384 + k * 22
-      solid("hundekaefig", x0, 0, 360, x0 + 20, 18, 380 - WALL_T, col.steelSd, col.steelDk, col.steelDk)
-      panel("s", x0 + 2, x0 + 18, 2, 16, 359.7, col.bars)
+      local x0 = 362 + k * 20
+      solid("hundekaefig", x0, 0, 360, x0 + 18, 18, 380 - WALL_T, col.steelSd, col.steelDk, col.steelDk)
+      panel("s", x0 + 2, x0 + 16, 2, 16, 359.1, col.bars)
     end
     solid("waschbecken", 444, 0, 272 + WALL_T, 476, 20, 286, col.white, col.steelSd, col.steelSd)
-    box(448, 20, 276, 472, 21, 284, col.steel, col.steel, col.steel, nil, 0, 1)
+    box(448, 20.4, 276, 472, 21.2, 284, col.steel, col.steel, col.steel, nil, 0, 1)
     box(458, 21, 276, 460, 28, 278, col.chrome, col.chrome, col.chrome, nil, 0, 61)
     -- OP-Kehre: OP-Tisch an der Westwand mit Lampe, Infusionsstaender, Monitor-Wagen
     solid("op-tisch", 146, 0, 244, 172, 24, 284, col.steel, col.steelSd, col.steelSd)
@@ -922,8 +950,8 @@ return function(G)
     solid("infusion", 156, 0, 352, 160, 44, 356, col.chrome, col.chrome, col.chrome)
     box(152, 36, 350, 164, 44, 358, rgb(200, 230, 250), rgb(170, 210, 240), rgb(170, 210, 240), nil, 0, 61)
     solid("monitor", 148, 0, 172, 170, 30, 186, col.steelSd, col.steelDk, col.steelDk)
-    panel("e", 174, 184, 18, 28, 170.3, col.black)
-    panel("e", 176, 182, 22, 23, 170.5, col.mint)
+    panel("e", 174, 184, 18, 28, 170.8, col.black)
+    panel("e", 176, 182, 22, 23, 171.5, col.mint)
     -- OP-Kehre: Stapel Hundeboxen an der Wandecke (Innenseite der Kehre)
     solid("boxenstapel", 250, 0, 258, 272, 18, 282, col.kennel, col.kennelSd, col.kennelSd)
     box(252, 18, 260, 270, 30, 280, col.kennel, col.kennelSd, col.kennelSd, nil, 0, 61)
@@ -956,7 +984,7 @@ return function(G)
           box(bx, y, 166, bx + 4, y + 8 + ((j * 3 + k) % 4), 172, c, c, c, nil, 180, 1 + 32)
         end
       end
-      for x = 270, 520, 50 do box(x, 0, 162, x + 1.6, 58, 176, col.woodSd, col.woodDk, col.woodDk, nil, 0, 60) end
+      for x = 270, 520, 50 do box(x, 0, 162, x + 1.6, 58, 176.6, col.woodSd, col.woodDk, col.woodDk, nil, 0, 60) end
       cabinet("pillenschrank", 498, 250, 538, 268 - WALL_T, 36, "s")
     end
 
@@ -980,7 +1008,7 @@ return function(G)
       for x = 380, 520, 9 do box(x, 0, 2 + WALL_T, x + 1.2, 52, 4 + WALL_T, col.wood, col.woodSd, col.woodSd, nil, 200, 1 + 32) end
       for y = 6, 50, 7 do box(380, y, 2.6 + WALL_T, 521, y + 1.0, 3.4 + WALL_T, col.wood, col.woodSd, col.woodSd, nil, 200, 1 + 32) end
       SOLIDS[#SOLIDS + 1] = { 380, 0, 521, 6, 52, "sprossenwand", 0 }
-      wallPic("z11PicFit", "s", 420, 470, 18, 50, 160 - WALL_T - 0.6, col.white)
+      wallPic("z11PicFit", "s", 420, 470, 18, 50, 160 - WALL_T - 1.6, col.white, 220)
     end
 
     -- Roentgen: Geraet mit Tunnel (Innenwaende, Decke, Aussenhuelle), Bilder an den Innenwaenden
@@ -992,17 +1020,17 @@ return function(G)
       solid("roentgen-sued", x0, 0, zi0 - 6, x1, H + 6, zi0, col.xray, col.xraySd, col.xray)
       solid("roentgen-nord", x0, 0, zi1, x1, H + 6, zi1 + 6, col.xray, col.xraySd, col.xray)
       box(x0, H, zi0 - 6, x1, H + 6, zi1 + 6, col.xray, col.xraySd, col.xraySd, col.xrayIn, 0, 63)
-      panel("n", x0, x1, 0, H, zi0, col.xrayIn, TX.TUNNEL, (x1 - x0) / 24, 1)
-      panel("s", x0, x1, 0, H, zi1, col.xrayIn, TX.TUNNEL, (x1 - x0) / 24, 1)
+      panel("n", x0, x1, 0, H, zi0 + 0.45, col.xrayIn, TX.TUNNEL, (x1 - x0) / 24, 1)
+      panel("s", x0, x1, 0, H, zi1 - 0.45, col.xrayIn, TX.TUNNEL, (x1 - x0) / 24, 1)
       -- Leuchtkaesten 24 x 10 (Bildformat 2,4 : 1), abwechselnd links und rechts
       local w = (x1 - x0) / 3
       local function lightbox(key, face, k, z)
         local mid = x1 - w * (k - 0.5)
         wallPic(key, face, mid - 12, mid + 12, 1.0, 11.0, z, col.xrayIn)
       end
-      lightbox("z11PicXrayCat", "n", 1, zi0 + 0.3)
-      lightbox("z11PicXrayDob", "s", 2, zi1 - 0.3)
-      lightbox("z11PicXrayDog", "n", 3, zi0 + 0.3)
+      lightbox("z11PicXrayCat", "n", 1, zi0 + 1.05)
+      lightbox("z11PicXrayDob", "s", 2, zi1 - 1.05)
+      lightbox("z11PicXrayDog", "n", 3, zi0 + 1.05)
       Z11.xrayX0, Z11.xrayX1 = x0, x1
     end
 
@@ -1020,7 +1048,7 @@ return function(G)
             local y0 = lvl * 22
             box(xa, y0, z, xb, y0 + 21, z + 21, col.kennel, col.kennelSd, col.kennelSd, nil, 0,
                 1 + ((side[3] == "e") and 8 or 4))
-            local fx = (side[3] == "e") and xb + 0.2 or xa - 0.2
+            local fx = (side[3] == "e") and xb + 0.85 or xa - 0.85
             -- Gitter vorne (dunkle Flaeche) mit heller Umrandung
             panel(side[3], z + 3, z + 18, y0 + 3, y0 + 18, fx, col.bars)
             if (col_ + lvl) % 2 == 0 then
@@ -1054,7 +1082,7 @@ return function(G)
       local s0, s1 = segs[i], segs[(i % NUM_SEGS) + 1]
       if not s0.gap then
         local hw0, hw1 = s0.hw, s1.hw
-        local lift = 0.30
+        local lift = 0.55
         local y0, y1 = s0.wy + lift, s1.wy + lift
         local l0x, l0z = s0.wx - s0.rx * hw0, s0.wz - s0.rz * hw0
         local r0x, r0z = s0.wx + s0.rx * hw0, s0.wz + s0.rz * hw0
@@ -1064,7 +1092,7 @@ return function(G)
         local odd = (floor(i / 2) % 2 == 0)
 
         if i <= 2 then
-          r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, (i == 1) and C.white or col.black, 200, 1)
+          r3d.add_quad(l1x,y1+0.25,l1z, r1x,y1+0.25,r1z, r0x,y0+0.25,r0z, l0x,y0+0.25,l0z, (i == 1) and C.white or col.black, 200, 1)
         elseif surf == "mat" then
           R3H.addQuadTex(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, col.white, 200, 1, TX.MAT, 1.0, 1.0)
         elseif surf == "ramp" or surf == "shelfUp" or surf == "shelfDn" then
@@ -1073,8 +1101,8 @@ return function(G)
           R3H.addQuadTex(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, col.rubber, 200, 1, tex, 1.0, 1.0)
           if s0.wy > 0.5 or s1.wy > 0.5 then
             local side = (surf == "ramp") and col.mintDk or col.woodSd
-            r3d.add_quad(l1x,y1,l1z, l0x,y0,l0z, l0x,0,l0z, l1x,0,l1z, side, 200, 1)
-            r3d.add_quad(r0x,y0,r0z, r1x,y1,r1z, r1x,0,r1z, r0x,0,r0z, side, 200, 1)
+            r3d.add_quad(l1x,y1,l1z, l0x,y0,l0z, l0x,0.1,l0z, l1x,0.1,l1z, side, 200, 1)
+            r3d.add_quad(r0x,y0,r0z, r1x,y1,r1z, r1x,0.1,r1z, r0x,0.1,r0z, side, 200, 1)
           end
           local rc = odd and ((surf == "ramp") and col.mint or col.bottleC) or C.white
           r3d.add_quad(l1x,y1+1.6,l1z, l1x,y1+1.1,l1z, l0x,y0+1.1,l0z, l0x,y0+1.6,l0z, rc, 160, 1)
@@ -1083,10 +1111,10 @@ return function(G)
           -- Absprungkeil aus Handtuechern am Tischende
           local c = odd and gfx.rgb(250, 190, 200) or gfx.rgb(170, 220, 250)
           r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, c, 200, 1)
-          r3d.add_quad(l1x,y1,l1z, l0x,y0,l0z, l0x,Y_TABLE,l0z, l1x,Y_TABLE,l1z, c, 200, 1)
-          r3d.add_quad(r0x,y0,r0z, r1x,y1,r1z, r1x,Y_TABLE,r1z, r0x,Y_TABLE,r0z, c, 200, 1)
+          r3d.add_quad(l1x,y1,l1z, l0x,y0,l0z, l0x,Y_TABLE+0.15,l0z, l1x,Y_TABLE+0.15,l1z, c, 200, 1)
+          r3d.add_quad(r0x,y0,r0z, r1x,y1,r1z, r1x,Y_TABLE+0.15,r1z, r0x,Y_TABLE+0.15,r0z, c, 200, 1)
           if s1.gap then
-            r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r1x,Y_TABLE,r1z, l1x,Y_TABLE,l1z, col.white, 200, 1)
+            r3d.add_quad(l1x,y1,l1z, r1x,y1,r1z, r1x,Y_TABLE+0.15,r1z, l1x,Y_TABLE+0.15,l1z, col.white, 200, 1)
           end
         elseif surf == "tunnel" then
           R3H.addQuadTex(l1x,y1,l1z, r1x,y1,r1z, r0x,y0,r0z, l0x,y0,l0z, col.xrayIn, 200, 1, TX.TUNNEL, 1.0, 1.0)
@@ -1101,17 +1129,30 @@ return function(G)
           r3d.add_quad(r1x,y1,r1z, f1x,y1,f1z, f0x,y0,f0z, r0x,y0,r0z, ec, 140, 1)
         end
 
-        -- Laufband: dunkler Gurt auf der Bandspur (Textur laeuft je Runde vor/zurueck)
-        if s0.beltLane and s1.beltLane then
-          local ln, half = s0.beltLane, 0.42
+        -- Doppel-Laufband im Physio: zwei parallele Gurte (-0.52 links / +0.52 rechts)
+        if s0.dualBelt and s1.dualBelt then
+          for _, ln in ipairs({ -0.52, 0.52 }) do
+            local half = 0.36
+            local a0x, _, a0z = lp(s0, ln - half)
+            local b0x, _, b0z = lp(s0, ln + half)
+            local a1x, _, a1z = lp(s1, ln - half)
+            local b1x, _, b1z = lp(s1, ln + half)
+            R3H.addQuadTex(a1x,s1.wy+0.90,a1z, b1x,s1.wy+0.90,b1z, b0x,s0.wy+0.90,b0z, a0x,s0.wy+0.90,a0z, col.belt, 175, 1, TX.BELT, 1.0, 1.0)
+          end
+        end
+
+        -- Alternative Express-Abkuerzung (gold-mint Streifen bei y+0.96, null Z-Fighting!)
+        if s0.expressLane and s1.expressLane and i % 2 == 0 then
+          local ln, half = s0.expressLane, 0.24
           local a0x, _, a0z = lp(s0, ln - half)
           local b0x, _, b0z = lp(s0, ln + half)
           local a1x, _, a1z = lp(s1, ln - half)
           local b1x, _, b1z = lp(s1, ln + half)
-          R3H.addQuadTex(a1x,y1+0.5,a1z, b1x,y1+0.5,b1z, b0x,y0+0.5,b0z, a0x,y0+0.5,a0z, col.belt, 175, 1, TX.BELT, 1.0, 1.0)
+          local ec = (floor(i / 2) % 2 == 0) and col.tapeB or col.mint
+          r3d.add_quad(a1x,s1.wy+0.96,a1z, b1x,s1.wy+0.96,b1z, b0x,s0.wy+0.96,b0z, a0x,s0.wy+0.96,a0z, ec, 165, 1)
         end
 
-        -- Turbo-Felder und Wasserlachen (am umgekippten Wassernapf, siehe Z11.bowlSegs)
+        -- Turbo-Felder (y+1.05) und Wasserlachen (y+0.82) sauber getrennt!
         if s0.boost or s0.waterLane then
           local ln = s0.boost and s0.boostLane or s0.waterLane
           local half = 0.36
@@ -1120,31 +1161,33 @@ return function(G)
           local a1x, _, a1z = lp(s1, ln - half)
           local b1x, _, b1z = lp(s1, ln + half)
           if s0.boost then
-            R3H.addQuadTex(a1x,y1+0.12,a1z, b1x,y1+0.12,b1z, b0x,y0+0.12,b0z, a0x,y0+0.12,a0z, C.white, 175, 3, TX.TURBO, 1.0, 1.0)
+            R3H.addQuadTex(a1x,s1.wy+1.05,a1z, b1x,s1.wy+1.05,b1z, b0x,s0.wy+1.05,b0z, a0x,s0.wy+1.05,a0z, C.white, 175, 3, TX.TURBO, 1.0, 1.0)
           else
-            r3d.add_quad(a1x,y1+0.1,a1z, b1x,y1+0.1,b1z, b0x,y0+0.1,b0z, a0x,y0+0.1,a0z, gfx.rgb(150, 200, 240), 165, 1)
+            r3d.add_quad(a1x,s1.wy+0.82,a1z, b1x,s1.wy+0.82,b1z, b0x,s0.wy+0.82,b0z, a0x,s0.wy+0.82,a0z, gfx.rgb(150, 200, 240), 165, 1)
           end
         end
 
-        -- Klebeband-Markierung: Rand in Mint/Gelb (je zwei Segmente ein Stueck), Mittellinie gestrichelt
+        -- Klebeband-Markierung: sauber ueber Boden/Belag getrennt (kein Z-Fighting mit Matte/Tunnel/Belt!)
         if TAPED[surf] and i > 2 and i % 2 == 1 then
           local s2 = segs[((i + 1) % NUM_SEGS) + 1]
           if TAPED[s2.surf] and not s2.gap then
-            local y2 = s2.wy + lift
+            local tOff = (surf == "floor" or surf == "table") and 0.58 or 0.86
+            local tOff2 = (s2.surf == "floor" or s2.surf == "table") and 0.58 or 0.86
+            local ty0, ty1, ty2 = s0.wy + tOff, s1.wy + tOff, s2.wy + tOff2
             local tw = 0.9
             local tc = (floor(i / 4) % 2 == 0) and col.tapeA or col.tapeB
             local L0x, L0z = s0.wx - s0.rx * hw0, s0.wz - s0.rz * hw0
             local L2x, L2z = s2.wx - s2.rx * s2.hw, s2.wz - s2.rz * s2.hw
             local R0x, R0z = s0.wx + s0.rx * hw0, s0.wz + s0.rz * hw0
             local R2x, R2z = s2.wx + s2.rx * s2.hw, s2.wz + s2.rz * s2.hw
-            r3d.add_quad(L2x - s2.rx * tw, y2, L2z - s2.rz * tw, L2x, y2, L2z, L0x, y0, L0z,
-                         L0x - s0.rx * tw, y0, L0z - s0.rz * tw, tc, 120, 1)
-            r3d.add_quad(R2x, y2, R2z, R2x + s2.rx * tw, y2, R2z + s2.rz * tw, R0x + s0.rx * tw, y0, R0z + s0.rz * tw,
-                         R0x, y0, R0z, tc, 120, 1)
+            r3d.add_quad(L2x - s2.rx * tw, ty2, L2z - s2.rz * tw, L2x, ty2, L2z, L0x, ty0, L0z,
+                         L0x - s0.rx * tw, ty0, L0z - s0.rz * tw, tc, 120, 1)
+            r3d.add_quad(R2x, ty2, R2z, R2x + s2.rx * tw, ty2, R2z + s2.rz * tw, R0x + s0.rx * tw, ty0, R0z + s0.rz * tw,
+                         R0x, ty0, R0z, tc, 120, 1)
             if i % 4 == 1 and surf ~= "table" then
               local dw = 0.2
-              r3d.add_quad(s1.wx-s1.rx*dw,y1,s1.wz-s1.rz*dw, s1.wx+s1.rx*dw,y1,s1.wz+s1.rz*dw,
-                           s0.wx+s0.rx*dw,y0,s0.wz+s0.rz*dw, s0.wx-s0.rx*dw,y0,s0.wz-s0.rz*dw, C.white, 90, 1)
+              r3d.add_quad(s1.wx-s1.rx*dw,ty1,s1.wz-s1.rz*dw, s1.wx+s1.rx*dw,ty1,s1.wz+s1.rz*dw,
+                           s0.wx+s0.rx*dw,ty0,s0.wz+s0.rz*dw, s0.wx-s0.rx*dw,ty0,s0.wz-s0.rz*dw, C.white, 90, 1)
             end
           end
         end
@@ -1202,8 +1245,8 @@ return function(G)
   local BARK_REST = { 5.0, 4.2, 2.8 }   -- Pause zwischen zwei Bell-Attacken je Runde
   local BARK_WARN, BARK_ON = 1.0, 0.55   -- Luft holen / Bellen (Sekunden)
   local BARK_PUSH = 0.38                 -- Querversatz durch das WUFF
-  local BELT_FWD, BELT_BACK = 220, -170  -- Laufband: Zusatz-Hoechstgeschwindigkeit auf der Bandspur
-  local NET_SPEED = 260                  -- Dr. Pfote mit Kescher: Laufgeschwindigkeit (Strecken-z/s)
+  local BELT_FWD, BELT_BACK = 310, -180  -- Doppel-Laufband: Express vs. Rueckwaerts-Training
+  local NET_SPEED = 340                  -- Dr. Pfote mit Kescher: Laufgeschwindigkeit (Strecken-z/s)
   local PATIENTS = { "parrot", "hamster", "turtle" }
   local PATIENT_TXT = {
     parrot  = "PATIENT DES TAGES: EIN FRECHER PAPAGEI!",
@@ -1245,20 +1288,66 @@ return function(G)
     -- (Z11.forcePatient: fester Wert fuer Tests/Vorfuehrung, sonst nil)
     Z11.patient = Z11.forcePatient or ((G.MP and G.MP.active) and "hamster" or PATIENTS[math.random(1, #PATIENTS)])
     Z11.rare = (not (G.MP and G.MP.active)) and (math.random(1, 8) == 1)
-    -- Riesen-Thermometer (ab Runde 2): pendelt quer ueber den Behandlungstisch
+    -- Riesen-Thermometer: ab Runde 1 aktiv (schneller in Runde 2/3!)
     local ts = Z11.tableSegs[floor(#Z11.tableSegs * 0.6) + 1]
     Z11.thermo = {
-      kind = "thermo", seg = ts, z = (ts - 0.5) * SL, amp = 0.85, spd = 1.6, phase = 0.4,
+      kind = "thermo", seg = ts, z = (ts - 0.5) * SL, amp = 0.85, spd = 1.1, phase = 0.4,
       low = false, h = 12.0, hitKey = "thermoHit", okKey = "thermoOk", hitTxt = "PIEKS! Fieber gemessen!",
       okTxt = "Dem Thermometer entwischt!", alertedLap = 0,
     }
-    -- Dr. Pfote mit Kescher (Runde 3): laeuft im suedlichen Flur auf und ab, der Kescher pendelt
+    addDynObs(Z11.thermo)
+    -- Dr. Pfote mit Kescher (Runde 3): laeuft im suedlichen Flur auf und ab (kleiner & sauber im Gang!)
     local nA, nB = segAtTag("hall2", 0.9), segAtTag("net", 1.6)
     Z11.net = {
       kind = "vetnet", seg = nA, z = (nA - 0.5) * SL, zA = (nA - 0.5) * SL, zB = (nB - 0.5) * SL, dir = -1,
-      amp = 0.75, spd = 1.3, phase = 0.0, low = false, h = 40.0,
+      amp = 0.62, spd = 1.45, phase = 0.0, low = false, h = 26.0,
       hitKey = "netHit", okKey = "netOk", hitTxt = "IM KESCHER! ... und wieder raus!",
       okTxt = "Dem Kescher entwischt!", alertedLap = 0,
+    }
+    -- Entgegenkommende Gefahren (rollen/fliegen dir direkt entgegen!)
+    local oHamA, oHamB = segAtTag("desk", 0.2), segAtTag("hall", 2.2)
+    local oParA, oParB = segAtTag("wait", 0.3), segAtTag("dog", 1.5)
+    local oBucA, oBucB = segAtTag("hall2", 0.5), segAtTag("net", 1.2)
+    Z11.oncoming = {
+      {
+        kind = "hamster", seg = oHamB, z = (oHamB - 0.5) * SL, zMin = (oHamA - 0.5) * SL, zMax = (oHamB - 0.5) * SL,
+        vz = -215, amp = 0.68, spd = 1.7, phase = 0.0, low = true, h = 2.8,
+        hitTxt = "FRONTAL! Hamsterkugel-Crash!", okTxt = "Super ausgewichen!", alertedLap = 0,
+      },
+      {
+        kind = "parrot", seg = oParB, z = (oParB - 0.5) * SL, zMin = (oParA - 0.5) * SL, zMax = (oParB - 0.5) * SL,
+        vz = -240, amp = 0.72, spd = 2.2, phase = 1.4, low = false, h = 3.2,
+        hitTxt = "KRAECHZ! Papagei im Tiefflug!", okTxt = "Knapp am Papagei vorbei!", alertedLap = 0,
+      },
+    }
+    Z11.oncomingBucket = {
+      kind = "bucket", seg = oBucB, z = (oBucB - 0.5) * SL, zMin = (oBucA - 0.5) * SL, zMax = (oBucB - 0.5) * SL,
+      vz = -195, amp = 0.60, spd = 1.1, phase = 2.1, low = true, h = 3.0,
+      hitTxt = "PLATSCH! Putzeimer gerammt!", okTxt = "Am Putzeimer vorbei!", alertedLap = 0,
+    }
+    for _, ob in ipairs(Z11.oncoming) do G.dynObs[#G.dynObs + 1] = ob end
+    G.dynObs[#G.dynObs + 1] = Z11.oncomingBucket
+
+    -- Seitlich zuschnappende Gefahren (idle -> warn '!' -> snap!)
+    Z11.snappers = {
+      {
+        seg = segAtTag("cats", 1.8), z = (segAtTag("cats", 1.8) - 0.5) * SL,
+        side = -1, xIdle = -1.16, xSnap = -0.18, sprKey = "z11CatFaceA", h = 7.5,
+        idleDur = 2.2, warnDur = 0.85, snapDur = 0.65, offset = 0.0,
+        hitTxt = "SCHNAPP! Neugierige Katzenpfote!", okTxt = "Knapp ausgewichen!",
+      },
+      {
+        seg = segAtTag("tree", 0.8), z = (segAtTag("tree", 0.8) - 0.5) * SL,
+        side = 1, xIdle = 1.16, xSnap = 0.18, sprKey = "z11CatFaceB", h = 7.5,
+        idleDur = 2.0, warnDur = 0.80, snapDur = 0.65, offset = 1.4,
+        hitTxt = "SCHNAPP! Kratzbaum-Falle!", okTxt = "Abkuerzung geschafft!",
+      },
+      {
+        seg = segAtTag("dog", 0.6), z = (segAtTag("dog", 0.6) - 0.5) * SL,
+        side = 1, xIdle = 1.16, xSnap = 0.22, sprKey = "z11DogCone", h = 8.0,
+        idleDur = 2.4, warnDur = 0.85, snapDur = 0.65, offset = 2.6,
+        hitTxt = "SCHNAPP! Halskrausen-Alarm!", okTxt = "Flott vorbei!",
+      },
     }
     -- Patient des Tages als bewegtes Hindernis
     local p = Z11.patient
@@ -1288,13 +1377,11 @@ return function(G)
     end
   end
 
-  --- Laufbaender: Richtung je Runde (Runde 2 "Training": gegen die Fahrtrichtung).
+  --- Doppel-Laufband: Express-Seite (+310) & Rueckwaerts-Seite (-180) tauschen in Runde 2!
   local function setBelts(lap)
-    local spd = (lap == 2) and BELT_BACK or BELT_FWD
-    for _, list in ipairs({ Z11.beltA or {}, Z11.beltB or {} }) do
-      for _, i in ipairs(list) do G.segs[i].conveyorSpd = spd end
-    end
-    if r3d.set_tex_scroll then r3d.set_tex_scroll(TX.BELT, 0.0, (spd > 0) and -BELT_SCROLL or BELT_SCROLL * 0.8) end
+    Z11.fastBeltLane = (lap == 2) and 0.52 or -0.52
+    Z11.slowBeltLane = -Z11.fastBeltLane
+    if r3d.set_tex_scroll then r3d.set_tex_scroll(TX.BELT, 0.0, -BELT_SCROLL * ((lap == 2) and 1.15 or 1.0)) end
   end
 
   --- Stellt die Zustaende fuer Runde `lap` her und kuendigt Wechsel an.
@@ -1302,13 +1389,22 @@ return function(G)
     Z11.lapState = lap
     for _, i in ipairs(Z11.hallSegs or {}) do G.segs[i].slippery = (lap >= 2) or nil end
     Z11.bark.active = (lap >= 2)
-    if lap >= 2 then addDynObs(Z11.thermo) else removeDynObs(Z11.thermo) end
-    if lap >= 3 then addDynObs(Z11.net) else removeDynObs(Z11.net) end
+    if Z11.thermo then
+      Z11.thermo.spd = (lap == 1) and 1.1 or ((lap == 2) and 1.7 or 2.1)
+      addDynObs(Z11.thermo)
+    end
+    if lap >= 3 then
+      addDynObs(Z11.net)
+      if Z11.oncomingBucket then removeDynObs(Z11.oncomingBucket) end
+    else
+      removeDynObs(Z11.net)
+      if Z11.oncomingBucket then addDynObs(Z11.oncomingBucket) end
+    end
     setBelts(lap)
     if lap == 2 then
-      Z11.announceTxt = "GONG! \"LOLA, BITTE IN ZIMMER 2 - FIEBER MESSEN!\""
+      Z11.announceTxt = "GONG! \"LOLA, IN ZIMMER 2!\" · EXPRESS-BAND JETZT RECHTS!"
     elseif lap >= 3 then
-      Z11.announceTxt = "GONG! DR. PFOTE HOLT DEN KESCHER - ABER DIE TUER IST OFFEN!"
+      Z11.announceTxt = "GONG! DR. PFOTE HOLT DEN KESCHER - DIE TUER IST OFFEN!"
     end
     if lap > 1 and Z11.announceTxt then Z11.announceAt = now + 1.6 end
   end
@@ -1433,12 +1529,70 @@ return function(G)
       end
     end
 
+    -- Doppel-Laufband-Physik: schnelle Express-Spur (+310) vs. Trainingsspur (-180)
+    local fLane = Z11.fastBeltLane or -0.52
+    for _, r in ipairs(racers) do
+      local sg = G.segs[segOf(r.z)]
+      if sg and sg.dualBelt and (r.spinTimer or 0) <= 0 then
+        if abs(r.x - fLane) < 0.40 then
+          r.speed = (r.speed or 0) + BELT_FWD * dt * 2.1
+          r.boostTimer = max(r.boostTimer or 0, 0.25)
+        elseif abs(r.x + fLane) < 0.40 then
+          r.speed = max(120, (r.speed or 0) + BELT_BACK * dt * 1.9)
+        end
+      end
+    end
+
+    -- Entgegenkommende Gefahren bewegen (rollen/fliegen dir entgegen!)
+    local spdMul = 1.0 + (min(3, max(1, lap)) - 1) * 0.22
+    local function stepOncoming(ob)
+      if not ob then return end
+      ob.z = ob.z + ob.vz * spdMul * dt
+      if ob.z < ob.zMin then ob.z = ob.zMax end
+      ob.seg = segOf(ob.z)
+    end
+    for _, ob in ipairs(Z11.oncoming or {}) do stepOncoming(ob) end
+    if lap < 3 then stepOncoming(Z11.oncomingBucket) end
+
+    -- Seitlich zuschnappende Gefahren (idle -> warn -> snap!)
+    for _, sn in ipairs(Z11.snappers or {}) do
+      local cyc = (now + (sn.offset or 0)) % (sn.idleDur + sn.warnDur + sn.snapDur)
+      local phase, ext = "idle", 0.0
+      if cyc >= sn.idleDur and cyc < sn.idleDur + sn.warnDur then
+        phase = "warn"; ext = 0.08 + abs(sin(now * 26)) * 0.08
+      elseif cyc >= sn.idleDur + sn.warnDur then
+        phase = "snap"
+        local u = (cyc - sn.idleDur - sn.warnDur) / sn.snapDur
+        ext = (u < 0.22) and (u / 0.22) or ((u > 0.72) and ((1.0 - u) / 0.28) or 1.0)
+      end
+      sn.phase = phase
+      sn.xNow = sn.xIdle + (sn.xSnap - sn.xIdle) * ext
+      if phase == "snap" and ext > 0.55 then
+        for _, r in ipairs(racers) do
+          if segDist(r.z, sn.z) < 115 and (r.starTimer or 0) <= 0 and (r.blinkTimer or 0) <= 0 and (r.spinTimer or 0) <= 0 then
+            local hitSide = (sn.side < 0) and (r.x < sn.xSnap + 0.14) or (r.x > sn.xSnap - 0.14)
+            local hopped = (G.hopZ or 0) >= 24 and r.isPlayer
+            if hitSide and not hopped then
+              r.spinTimer = 0.95; r.blinkTimer = 1.1; r.speed = (r.speed or 0) * 0.50
+              if r.isPlayer then
+                sfx.play("hiss")
+                G.showBubble(sn.hitTxt, 1.3, G.C.red)
+              end
+              sn.alertedLap = r.lap
+            elseif r.isPlayer and sn.alertedLap ~= r.lap then
+              sn.alertedLap = r.lap
+              G.showBubble(sn.okTxt, 1.0, G.C.green)
+            end
+          end
+        end
+      end
+    end
+
     -- Laufband: kurzer Hinweis beim ersten Betreten je Runde
-    if pl and Z11.beltLap ~= lap and plSg.beltLane then
+    if pl and Z11.beltLap ~= lap and plSg.dualBelt then
       Z11.beltLap = lap
-      local key = (lap == 2) and "beltBack" or "beltFwd"
-      G.showBubble(G.trackQuip(pl.drv, key, (lap == 2) and "TRAINING! Das Band laeuft rueckwaerts!" or "LAUFBAND-TURBO!"),
-                   1.3, (lap == 2) and G.C.red or G.C.gold)
+      local sideTxt = (lap == 2) and "RECHTS" or "LINKS"
+      G.showBubble("DOPPEL-LAUFBAND! SCHNELLE SPUR: " .. sideTxt .. "!", 1.5, G.C.gold)
     end
 
     -- Haustuer offen (Runde 3): Ansage in der Katzenstation
@@ -1490,11 +1644,20 @@ return function(G)
       if img then r3d.sprite(img, bp.x, 3.0, bp.z, 22.0, shake, false) end
     end
 
-    -- Dr. Pfote: Runde 1 winkt sie hinter dem Tresen, ab Runde 2 steht sie mit Thermometer am Tisch
+    -- Dr. Pfote: Runde 1 winkt sie frei hinter dem Tresen, ab Runde 2 steht sie frei neben dem Tisch
     local vp = (lap >= 2) and Z11.vetTablePos or Z11.vetDeskPos
     local vImg = (lap >= 2) and spr.z11VetThermo or spr.z11VetWave
     if vp and vImg and vis(vp.x, vp.z, 300 * 300) then
-      r3d.sprite(vImg, vp.x, 0.0, vp.z, 52.0, sin(now * 2.0) * 1.5, false)
+      r3d.sprite(vImg, vp.x, 0.0, vp.z, 42.0, sin(now * 2.0) * 1.5, false)
+    end
+
+    -- Seitlich zuschnappende Gefahren (Katzen/Hund springen vom Rand vor!)
+    for _, sn in ipairs(Z11.snappers or {}) do
+      local sx, sy, sz = G.evalTrack3D(sn.z, sn.xNow or sn.xIdle)
+      if sx and vis(sx, sz, 210 * 210) and spr[sn.sprKey] then
+        local shake = (sn.phase == "warn") and sin(now * 44) * 5.0 or ((sn.phase == "snap") and -sn.side * 10.0 or 0)
+        r3d.sprite(spr[sn.sprKey], sx, sy + 0.3, sz, sn.h or 7.5, shake, sn.side > 0)
+      end
     end
 
     -- Leckerli-Glas auf dem Tresen (umgekippt in der Runde, in der es umgestossen wurde)
@@ -1529,7 +1692,7 @@ return function(G)
     end
   end
 
-  --- Bildschirm-Deko: gruener Roentgen-Schimmer im Tunnel.
+  --- Bildschirm-Deko: gruener Roentgen-Schimmer im Tunnel + blinkendes '!' vor Schnappern.
   function Z11.drawDecorScreen(now)
     if not gfx.rect_alpha then return end
     local pl = G.MP.localPlayer()
@@ -1537,6 +1700,20 @@ return function(G)
     local sg = G.segs[segOf(pl.z)]
     if sg and sg.surf == "tunnel" then
       gfx.rect_alpha(0, 0, G.W or 640, G.H or 332, gfx.rgb(60, 220, 160), 34 + floor(sin(now * 9) * 6))
+    end
+    -- Pulsierendes Warn-Ausrufezeichen ueber aktiven/ladenden Schnappern
+    if r3d.project and gfx.rect_outline and gfx.text then
+      for _, sn in ipairs(Z11.snappers or {}) do
+        if sn.phase == "warn" or sn.phase == "snap" then
+          local sx, sy, sz = G.evalTrack3D(sn.z, sn.xNow or sn.xIdle)
+          local vis, px, py, sc = r3d.project(sx, sy + (sn.h or 7.5) + 2.2, sz, true)
+          if vis and sc > 2.5 and px > 12 and px < (G.W or 640) - 12 and py > 12 and py < (G.H or 332) - 12 then
+            local wc = (sn.phase == "snap") and G.C.red or ((floor(now * 14) % 2 == 0) and G.C.gold or G.C.red)
+            gfx.rect_outline(floor(px) - 8, floor(py) - 10, 16, 18, wc, G.C.white)
+            gfx.text(floor(px) - 3, floor(py) - 5, "!", G.C.white, 1)
+          end
+        end
+      end
     end
   end
 
