@@ -45,54 +45,60 @@ def load_font(px: int, bold: bool = True):
 
 
 class Canvas:
-    """Kleiner Zeichen-Helfer: Koordinaten in Ziel-Pixeln, intern supersampled."""
+    """Kleiner Zeichen-Helfer: Koordinaten in Ziel-Pixeln, intern supersampled.
 
-    def __init__(self, w: int, h: int):
-        self.w, self.h = w, h
-        self.img = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
+    res > 1 rendert dieselbe Zeichnung mit res-facher Aufloesung (Ausgabe w*res x h*res). Gedacht fuer
+    grosse Billboards nah an der Fahrbahn: der 3D-Renderer verwirft Sprites, die mehr als 4,5-fach
+    vergroessert wuerden; mehr Pixel verschieben diese Grenze. `ss` ist der interne Massstab
+    (Ziel-Pixel -> Zeichenflaeche) fuer direkte Aufrufe auf `d`.
+    """
+
+    def __init__(self, w: int, h: int, res: int = 1):
+        self.w, self.h, self.res = w, h, res
+        self.ss = SS * res
+        self.img = Image.new("RGBA", (w * self.ss, h * self.ss), (0, 0, 0, 0))
         self.d = ImageDraw.Draw(self.img)
 
     # -- Grundformen -------------------------------------------------------
-    @staticmethod
-    def _p(pts):
-        return [(x * SS, y * SS) for x, y in pts]
+    def _p(self, pts):
+        return [(x * self.ss, y * self.ss) for x, y in pts]
 
     def poly(self, pts, fill, outline=OUT, width=1.4):
         self.d.polygon(self._p(pts), fill=fill, outline=outline if outline else None,
-                       width=max(1, int(width * SS)) if outline else 0)
+                       width=max(1, int(width * self.ss)) if outline else 0)
 
     def ellipse(self, cx, cy, rx, ry, fill, outline=OUT, width=1.4):
-        box = [(cx - rx) * SS, (cy - ry) * SS, (cx + rx) * SS, (cy + ry) * SS]
+        box = [(cx - rx) * self.ss, (cy - ry) * self.ss, (cx + rx) * self.ss, (cy + ry) * self.ss]
         self.d.ellipse(box, fill=fill, outline=outline if outline else None,
-                       width=max(1, int(width * SS)) if outline else 0)
+                       width=max(1, int(width * self.ss)) if outline else 0)
 
     def rect(self, x0, y0, x1, y1, fill, outline=OUT, width=1.4, radius=0):
-        box = [x0 * SS, y0 * SS, x1 * SS, y1 * SS]
-        w = max(1, int(width * SS)) if outline else 0
+        box = [x0 * self.ss, y0 * self.ss, x1 * self.ss, y1 * self.ss]
+        w = max(1, int(width * self.ss)) if outline else 0
         if radius > 0:
-            self.d.rounded_rectangle(box, radius=radius * SS, fill=fill, outline=outline if outline else None, width=w)
+            self.d.rounded_rectangle(box, radius=radius * self.ss, fill=fill, outline=outline if outline else None, width=w)
         else:
             self.d.rectangle(box, fill=fill, outline=outline if outline else None, width=w)
 
     def line(self, pts, fill, width=1.4):
-        self.d.line(self._p(pts), fill=fill, width=max(1, int(width * SS)), joint="curve")
+        self.d.line(self._p(pts), fill=fill, width=max(1, int(width * self.ss)), joint="curve")
 
     def pieslice(self, cx, cy, rx, ry, a0, a1, fill, outline=OUT, width=1.4):
-        box = [(cx - rx) * SS, (cy - ry) * SS, (cx + rx) * SS, (cy + ry) * SS]
+        box = [(cx - rx) * self.ss, (cy - ry) * self.ss, (cx + rx) * self.ss, (cy + ry) * self.ss]
         self.d.pieslice(box, a0, a1, fill=fill, outline=outline if outline else None,
-                        width=max(1, int(width * SS)) if outline else 0)
+                        width=max(1, int(width * self.ss)) if outline else 0)
 
     def text(self, x, y, s, px, fill, anchor="mm", stroke=0, stroke_fill=OUT):
-        f = load_font(int(px * SS))
-        self.d.text((x * SS, y * SS), s, font=f, fill=fill, anchor=anchor,
-                    stroke_width=int(stroke * SS), stroke_fill=stroke_fill)
+        f = load_font(int(px * self.ss))
+        self.d.text((x * self.ss, y * self.ss), s, font=f, fill=fill, anchor=anchor,
+                    stroke_width=int(stroke * self.ss), stroke_fill=stroke_fill)
 
     def glow(self, cx, cy, r, color, strength=170):
         """Weicher Lichthof (wird additiv-aehnlich unter die Zeichnung gelegt)."""
         layer = Image.new("RGBA", self.img.size, (0, 0, 0, 0))
         ld = ImageDraw.Draw(layer)
-        rr = r * SS
-        ld.ellipse([cx * SS - rr, cy * SS - rr, cx * SS + rr, cy * SS + rr], fill=with_alpha(color, strength))
+        rr = r * self.ss
+        ld.ellipse([cx * self.ss - rr, cy * self.ss - rr, cx * self.ss + rr, cy * self.ss + rr], fill=with_alpha(color, strength))
         layer = layer.filter(ImageFilter.GaussianBlur(rr * 0.45))
         self.img = Image.alpha_composite(self.img, layer)
         self.d = ImageDraw.Draw(self.img)
@@ -103,7 +109,7 @@ class Canvas:
 
     # -- Ausgabe -------------------------------------------------------------
     def result(self) -> Image.Image:
-        im = self.img.resize((self.w, self.h), Image.LANCZOS)
+        im = self.img.resize((self.w * self.res, self.h * self.res), Image.LANCZOS)
         arr = np.array(im)
         a = arr[:, :, 3]
         arr[a < 14] = 0  # Saubere Kanten fuer den Alpha-Test im Renderer

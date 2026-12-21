@@ -373,14 +373,23 @@ return function(G)
   function R2D.drawWorld()
     local pl = G.MP.localPlayer()
     local segs = G.segs
-    local camZ = (pl.z - G.CAM_BACK + G.TRACK_LEN) % G.TRACK_LEN
+    local camBack = G.CAM_BACK
+    local camH = G.CAM_H
     local camX = pl.x * 0.86
+    if G.state == "intro" then
+      local u = clamp((G.introTimer or 0) / math.max(0.5, G.introDur or 3.0), 0.0, 1.0)
+      local s = u * u * (3.0 - 2.0 * u)
+      camBack = 1350 + (G.CAM_BACK - 1350) * s
+      camH = 520 + (G.CAM_H - 520) * s
+      camX = pl.x * 0.86 + math.sin((1.0 - s) * math.pi) * 0.72
+    end
+    local camZ = (pl.z - camBack + G.TRACK_LEN) % G.TRACK_LEN
     local baseFloat = camZ / G.SEG_LEN
     local baseIdx = (math.floor(baseFloat) % G.NUM_SEGS) + 1
     local frac = baseFloat - math.floor(baseFloat)
     local nextIdx = (baseIdx % G.NUM_SEGS) + 1
     local camRoadY = segs[baseIdx].y + (segs[nextIdx].y - segs[baseIdx].y) * frac
-    local camY = camRoadY + G.CAM_H
+    local camY = camRoadY + camH
 
     local horizonY = 120
     local now = game.time()
@@ -646,6 +655,10 @@ return function(G)
       end
     end
 
-    G.UI.drawRaceHudOverlay(pl, now, lastPlX, lastPlY)
+    if G.state == "intro" then
+      G.UI.drawIntroOverlay(now)
+    else
+      G.UI.drawRaceHudOverlay(pl, now, lastPlX, lastPlY)
+    end
   end
 end

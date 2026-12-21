@@ -72,6 +72,8 @@ def main() -> int:
     patterns = [
         os.path.join(spr_dir, "prop_*.png"),
         os.path.join(spr_dir, "pano_*.png"),
+        os.path.join(spr_dir, "podium_*.png"),
+        os.path.join(spr_dir, "preview_*.png"),
     ]
     files = sorted({p for pat in patterns for p in glob.glob(pat)})
     converted = 0

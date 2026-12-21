@@ -37,3 +37,9 @@ __pycache__/
 *.iml
 LelaKartAndroid/app/src/main/assets/
 LelaKartLinux/dist/
+
+# Lokale Geraete-, IP-, Port- und Test-Notizen (privat)
+docs/LOCAL_DEV_SETUP.de.md
+
+# Temporäre Agenten-Screenshot-Konfiguration (lokal)
+**/lola_kart/dev_shots.lua

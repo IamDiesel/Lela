@@ -17,13 +17,24 @@ local G = {
   C = {},
   sprDrv = {}, sprDrvSoft = {}, sprDrvTurn = {}, sprDrvDrift = {}, sprDrvSide = {}, sprDrvFrontTurn = {}, sprDrvFront = {}, sprPodium = {},
   sprCeremony = {},
+  sprCeremonyAnim = {},
+  ceremonyStartAt = 0,
+  ceremonySigns = {},
+  devPreview = false,
+  devPreviewMode = "cheer",
+  devCheerCatIdx = 0,
   sprBody = {}, sprBodySoft = {}, sprBodyTurn = {}, sprBodyDrift = {}, sprBodySide = {}, sprBodyFrontTurn = {}, sprBodyFront = {},
   sprBodyLip = {}, sprBodySoftLip = {}, sprBodyTurnLip = {}, sprBodyDriftLip = {}, sprBodySideLip = {}, sprBodyFrontTurnLip = {}, sprBodyFrontLip = {},
   racerKartSpr = {},
   sprBg = {},
+  sprTrackPrev = {},
+  sprTrackPrevOrder = {},
 
   -- Runtime state
-  state = "menu", -- menu | garage | mp_lobby | countdown | race | finish | gp_standings | podium
+  state = "menu", -- menu | garage | mp_lobby | intro | countdown | race | finish | gp_standings | podium
+  introTimer = 0,
+  introDur = 4.2,
+  introTouchHeld = false,
   gameMode = "gp",
   trackIdx = 1,
   selDriver = 1,
@@ -40,7 +51,6 @@ local G = {
   engVolIdx = 3,    -- 1=AUS, 2=LEISE, 3=NORMAL, 4=LAUT
   bgmVolIdx = 3,    -- 1=AUS, 2=LEISE, 3=NORMAL, 4=LAUT
   sfxVolIdx = 3,    -- 1=AUS, 2=LEISE, 3=NORMAL, 4=LAUT
-  f1GearMode = 3,   -- 1=A: 4G ENG, 2=B: 4G SPORT, 3=C: 5G F1
   engGear = 1,
   engMaxGear = 5,
   engRpm = 0.14,
@@ -59,8 +69,13 @@ local G = {
   optionsOpen = false,
   optFocus = 1,
   bestTenths = { {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} },
-  gpBestPts = { 0, 0, 0 },
-  gpBestMedal = { 0, 0, 0 },
+  selGpCup = 1,
+  customGpTracks = { 5, 8, 9, 10 },
+  gpCupIdx = 1,
+  gpCupName = "Retro-Cup",
+  gpTrackList = {},
+  gpBestPts = {},
+  gpBestMedal = {},
 
   gpActive = false,
   gpRaceIdx = 1,
@@ -316,7 +331,7 @@ function G.selectKartAngle(r, now, relYaw3d)
   if r.isPlayer and G.drifting and G.driftDir ~= 0 then
     return "drift", (G.driftDir < 0), G.driftDir * 2.2
   end
-  if (not r.isPlayer) and relYaw3d ~= nil then
+  if ((not r.isPlayer) or G.state == "intro") and relYaw3d ~= nil then
     local ang = relYaw3d + (r.steerVis or 0) * 0.28
     while ang > math.pi do ang = ang - 2 * math.pi end
     while ang < -math.pi do ang = ang + 2 * math.pi end
@@ -372,7 +387,125 @@ function G.ensurePodiumSprite(drv)
   if not G.sprPodium[drv] then
     G.sprPodium[drv] = gfx.load_sprite(G.DRIVERS[drv].podiumFile)
   end
-  return G.sprPodium[drv] or G.sprDrv[drv]
+  return G.sprPodium[drv] or G.sprDrvFront[drv] or G.sprDrv[drv]
+end
+
+function G.getGpCup(idx)
+  local cups = G.GP_CUPS
+  if not cups or #cups == 0 then
+    return { id = "all", name = "Lola-Cup", short = "Cup", tag = "", isAll = true, tracks = { 1, 2, 3, 4 } }
+  end
+  return cups[G.clamp(idx or G.selGpCup or 1, 1, #cups)]
+end
+
+function G.sanitizeTrackList(list, fallback)
+  local maxT = (G.TRACKS and #G.TRACKS) or 10
+  local seen, out = {}, {}
+  if type(list) == "table" then
+    for _, v in ipairs(list) do
+      local id = tonumber(v)
+      if id then
+        id = math.floor(id)
+        if id >= 1 and id <= maxT and not seen[id] and #out < 10 then
+          seen[id] = true
+          out[#out + 1] = id
+        end
+      end
+    end
+  end
+  if #out < 2 and type(fallback) == "table" then
+    seen, out = {}, {}
+    for _, v in ipairs(fallback) do
+      local id = math.floor(tonumber(v) or 0)
+      if id >= 1 and id <= maxT and not seen[id] and #out < 10 then
+        seen[id] = true
+        out[#out + 1] = id
+      end
+    end
+  end
+  if #out < 2 then
+    out = {}
+    for i = 1, math.min(maxT, 4) do out[i] = i end
+  end
+  return out
+end
+
+function G.getGpTracks(idx)
+  local maxT = (G.TRACKS and #G.TRACKS) or 10
+  local cup = G.getGpCup(idx)
+  if cup.isAll then
+    local all = {}
+    for i = 1, maxT do all[i] = i end
+    return all
+  elseif cup.isCustom then
+    return G.sanitizeTrackList(G.customGpTracks, G.CUSTOM_GP_DEFAULT or { 5, 8, 9, 10 })
+  end
+  return G.sanitizeTrackList(cup.tracks, { 1, 2, 3, 4 })
+end
+
+function G.getActiveGpCount()
+  if G.gpTrackList and #G.gpTrackList > 0 then return #G.gpTrackList end
+  return #G.getGpTracks(G.selGpCup)
+end
+
+function G.getGpRecord(cupIdx, tier)
+  local c = G.clamp(cupIdx or G.selGpCup or 1, 1, (G.GP_CUPS and #G.GP_CUPS) or 5)
+  local t = G.clamp(tier or G.speedTier or 1, 1, 3)
+  local pts = (G.gpBestPts[c] and G.gpBestPts[c][t]) or 0
+  local med = (G.gpBestMedal[c] and G.gpBestMedal[c][t]) or 0
+  return pts, med
+end
+
+function G.saveGpRecord(cupIdx, tier, pts, rank)
+  local c = G.clamp(cupIdx or G.gpCupIdx or G.selGpCup or 1, 1, (G.GP_CUPS and #G.GP_CUPS) or 5)
+  local t = G.clamp(tier or G.speedTier or 1, 1, 3)
+  G.gpBestPts[c] = G.gpBestPts[c] or { 0, 0, 0 }
+  G.gpBestMedal[c] = G.gpBestMedal[c] or { 0, 0, 0 }
+  if (pts or 0) > (G.gpBestPts[c][t] or 0) then
+    G.gpBestPts[c][t] = pts
+    game.save_kv("gb" .. c .. "_" .. t, pts)
+  end
+  if rank and rank >= 1 and rank <= 3 then
+    local prevM = G.gpBestMedal[c][t] or 0
+    if prevM == 0 or rank < prevM then
+      G.gpBestMedal[c][t] = rank
+      game.save_kv("gm" .. c .. "_" .. t, rank)
+    end
+  end
+end
+
+function G.loadCustomGp()
+  local cnt = game.load_kv("cgpn", 0)
+  local loaded = {}
+  if cnt >= 2 and cnt <= 10 then
+    local p1 = game.load_kv("cgp1", 0)
+    local p2 = game.load_kv("cgp2", 0)
+    for i = 1, cnt do
+      local packed = (i <= 5) and p1 or p2
+      local shift = ((i - 1) % 5) * 4
+      local tid = math.floor(packed / (2 ^ shift)) % 16
+      if tid >= 1 and tid <= #G.TRACKS then
+        loaded[#loaded + 1] = tid
+      end
+    end
+  end
+  G.customGpTracks = G.sanitizeTrackList((#loaded >= 2) and loaded or G.CUSTOM_GP_DEFAULT, G.CUSTOM_GP_DEFAULT)
+  if G.GP_CUPS and G.GP_CUPS[5] then G.GP_CUPS[5].tracks = G.customGpTracks end
+end
+
+function G.saveCustomGp(list)
+  local clean = G.sanitizeTrackList(list, G.CUSTOM_GP_DEFAULT)
+  G.customGpTracks = clean
+  if G.GP_CUPS and G.GP_CUPS[5] then G.GP_CUPS[5].tracks = clean end
+  local p1, p2 = 0, 0
+  for i = 1, #clean do
+    local mul = 2 ^ (((i - 1) % 5) * 4)
+    if i <= 5 then p1 = p1 + clean[i] * mul
+    else p2 = p2 + clean[i] * mul end
+  end
+  game.save_kv("cgpn", #clean)
+  game.save_kv("cgp1", p1)
+  game.save_kv("cgp2", p2)
 end
 
 function G.isCatDriver(drvIdx)
@@ -381,26 +514,176 @@ function G.isCatDriver(drvIdx)
   return d.id == "lola" or d.id == "snuggles" or d.id == "orange"
 end
 
-function G.ensureCeremonyAssets(isGp)
-  G.sprCeremony = G.sprCeremony or {}
-  if not G.sprCeremony.duckAngry then
-    G.sprCeremony.duckAngry = gfx.load_sprite("sprites/podium_duck_angry.png")
+function G.freeCeremonyAnim()
+  if G.sprCeremonyAnim then
+    if G.sprCeremonyAnim.drivers then
+      for _, entry in pairs(G.sprCeremonyAnim.drivers) do
+        if entry then
+          if entry.b and entry.b ~= entry.a then freeSprSlot(entry.b) end
+          freeSprSlot(entry.a)
+        end
+      end
+    end
+    freeSprSlot(G.sprCeremonyAnim.stage)
+    freeSprSlot(G.sprCeremonyAnim.stormCloud)
+    freeSprSlot(G.sprCeremonyAnim.standA)
+    if G.sprCeremonyAnim.standB and G.sprCeremonyAnim.standB ~= G.sprCeremonyAnim.standA then
+      freeSprSlot(G.sprCeremonyAnim.standB)
+    end
   end
-  if not G.sprCeremony.duckEnvy then
-    G.sprCeremony.duckEnvy = gfx.load_sprite("sprites/podium_duck_envy.png")
+  G.sprCeremonyAnim = {}
+end
+
+function G.loadCeremonySpritesForOrder(orderList, isGp)
+  G.unloadUnusedTrackAssets(0)
+  local anim = { drivers = {} }
+  G.sprCeremonyAnim = anim
+
+  anim.stage = gfx.load_sprite("sprites/podium_stage.png")
+  anim.stormCloud = gfx.load_sprite("sprites/podium_stormcloud.png")
+
+  local catOnPodium = false
+  for rk = 1, 3 do
+    if G.isCatDriver(orderList[rk]) then catOnPodium = true end
   end
+  anim.catOnPodium = catOnPodium
+
   if isGp then
-    if not G.sprCeremony.standCheer then
-      G.sprCeremony.standCheer = gfx.load_sprite("sprites/podium_stand_cheer.png")
-    end
-    if not G.sprCeremony.standBoo then
-      G.sprCeremony.standBoo = gfx.load_sprite("sprites/podium_stand_boo.png")
+    local mode = catOnPodium and "cheer" or "boo"
+    anim.standMode = mode
+    anim.standA = gfx.load_sprite("sprites/podium_stand_" .. mode .. "_a.png")
+    anim.standB = gfx.load_sprite("sprites/podium_stand_" .. mode .. "_b.png")
+    if not anim.standA then
+      anim.standA = gfx.load_sprite("sprites/podium_stand_" .. mode .. ".png")
     end
   end
+
+  local rankOf = {}
+  for rk = 1, #orderList do
+    local d = orderList[rk]
+    if d and not rankOf[d] then rankOf[d] = rk end
+  end
+
+  for d = 1, #G.DRIVERS do
+    local def = G.DRIVERS[d]
+    local rk = rankOf[d]
+    local isDuck = (def.id == "duck")
+    local pose
+    if rk == 1 then
+      pose = "win"
+    elseif rk == 2 or rk == 3 then
+      pose = isDuck and "envy" or "win"
+    else
+      pose = isDuck and "angry" or "clap"
+    end
+    local pa = "sprites/podium_" .. def.id .. "_" .. pose .. "_a.png"
+    local pb = "sprites/podium_" .. def.id .. "_" .. pose .. "_b.png"
+    local sa = gfx.load_sprite(pa)
+    local sb = sa and gfx.load_sprite(pb) or nil
+    if not sa then
+      local fb = (pose == "angry" and "sprites/podium_duck_angry.png")
+              or (pose == "envy"  and "sprites/podium_duck_envy.png")
+              or def.podiumFile
+      sa = gfx.load_sprite(fb)
+    end
+    anim.drivers[d] = { pose = pose, a = sa, b = sb or sa }
+  end
+  G.ceremonyStartAt = game.time()
+  return catOnPodium
+end
+
+function G.pickCeremonySigns(orderList)
+  local i18n = G.ceremonyI18n()
+  local function pickUnique(pool, n)
+    local copy, out = {}, {}
+    for i = 1, #pool do copy[i] = pool[i] end
+    for i = 1, math.min(n, #copy) do
+      local j = i + math.random(0, #copy - i)
+      copy[i], copy[j] = copy[j], copy[i]
+      out[i] = copy[i]
+    end
+    return out
+  end
+
+  -- Seed leicht aus Laufzeit variieren, damit Vorschauen immer frische Sprueche ziehen
+  local seed = math.floor((game.time() or 1) * 1000) % 100000
+  if seed > 0 then math.randomseed(seed + (#orderList * 37) + (G.devCheerCatIdx or 0) * 13) end
+
+  local winCatId = nil
+  for rk = 1, 3 do
+    local dIdx = orderList[rk]
+    if G.isCatDriver(dIdx) and G.DRIVERS[dIdx] then
+      winCatId = G.DRIVERS[dIdx].id
+      break
+    end
+  end
+
+  if winCatId then
+    local catLbl = (i18n.catShort and i18n.catShort[winCatId]) or (i18n.catDefault or "KATZE")
+    local s1
+    if winCatId == "lola" then
+      s1 = catLbl .. "!"
+    else
+      s1 = string.format(i18n.catForeverFmt or "%s\nFOREVER!", catLbl)
+    end
+    local extras = pickUnique(i18n.cheerPool or { "MIAU!", "SUPER!", "HURRA!" }, 3)
+    G.ceremonySigns = { s1, extras[1] or "MIAU!", extras[2] or "SUPER!", extras[3] or "HURRA!" }
+  else
+    local shorts = pickUnique(i18n.booShort or { "SCHIEBUNG!", "BUUUH!" }, 2)
+    local longs  = pickUnique(i18n.booLong  or { "GASPEDAL\nMANIPULIERT!", "RENNLEITUNG\nBESTOCHEN!" }, 2)
+    G.ceremonySigns = { shorts[1] or "SCHIEBUNG!", longs[1] or "GASPEDAL\nMANIPULIERT!", longs[2] or "RENNLEITUNG\nBESTOCHEN!", shorts[2] or "BUUUH!" }
+  end
+  return G.ceremonySigns
+end
+
+function G.getCeremonyDriverFrame(drv, isFrameB)
+  local entry = G.sprCeremonyAnim and G.sprCeremonyAnim.drivers and G.sprCeremonyAnim.drivers[drv]
+  if entry then
+    return (isFrameB and entry.b) or entry.a
+  end
+  return G.ensurePodiumSprite(drv)
+end
+
+function G.freeTrackPreviews()
+  if G.sprTrackPrev then
+    for k, s in pairs(G.sprTrackPrev) do
+      if s then freeSprSlot(s) end
+      G.sprTrackPrev[k] = nil
+    end
+  end
+  G.sprTrackPrevOrder = {}
+end
+
+function G.ensureTrackPreview(tid)
+  if not tid or tid < 1 or tid > ((G.TRACKS and #G.TRACKS) or 10) then return nil end
+  G.sprTrackPrev = G.sprTrackPrev or {}
+  G.sprTrackPrevOrder = G.sprTrackPrevOrder or {}
+  local ord = G.sprTrackPrevOrder
+  if G.sprTrackPrev[tid] then
+    for i = #ord, 1, -1 do
+      if ord[i] == tid then table.remove(ord, i) end
+    end
+    ord[#ord + 1] = tid
+    return G.sprTrackPrev[tid]
+  end
+  while #ord >= 4 do
+    local oldId = table.remove(ord, 1)
+    if oldId and G.sprTrackPrev[oldId] then
+      freeSprSlot(G.sprTrackPrev[oldId])
+      G.sprTrackPrev[oldId] = nil
+    end
+  end
+  local sp = gfx.load_sprite("sprites/preview_track" .. tostring(tid) .. ".png")
+  if sp then
+    G.sprTrackPrev[tid] = sp
+    ord[#ord + 1] = tid
+  end
+  return sp
 end
 
 function G.unloadUnusedTrackAssets(nextIdx)
   if r3d and r3d.set_sky_pano then r3d.set_sky_pano(nil) end
+  G.freeTrackPreviews()
   -- Generischer Track-Hook: Strecken geben ihre Sprites selbst frei
   for i, tm in ipairs(G.TRACKS) do
     if i ~= nextIdx and tm.unloadAssets then tm.unloadAssets() end
@@ -432,6 +715,7 @@ function G.unloadUnusedTrackAssets(nextIdx)
       G.sprCeremony[k] = freeSprSlot(s)
     end
   end
+  G.freeCeremonyAnim()
   local spr = G.R3H and G.R3H.spr
   if spr then
     if nextIdx ~= 6 and spr.z6Ready then

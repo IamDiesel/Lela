@@ -32,7 +32,59 @@ return function(G)
     local pTun = seg and seg.tunnel or 0
     local kdt = clamp(R3H.lastDt or 0.033, 0.004, 0.18)
 
-    if not G.cam3dReady then
+    if G.state == "intro" then
+      local endYaw = atan(tx, tz)
+      local endX = clamp(px - sin(endYaw) * 9.8, 4.0, limXMax)
+      local endY = clamp(py + 6.2, limYMin, limYMax)
+      local endZ = clamp(pz - cos(endYaw) * 9.8, 4.0, limZMax)
+      local endLookX = px + tx * lookAhead
+      local endLookZ = pz + tz * lookAhead
+      local endLookY = py + 1.5 + (ty or 0.0) * 6.5
+
+      local u = clamp((G.introTimer or 0) / max(0.5, G.introDur or 4.2), 0.0, 1.0)
+      local s = u * u * (3.0 - 2.0 * u)
+      local inv = 1.0 - s
+
+      local p0x, p0y, p0z, p1x, p1y, p1z
+      local l0x, l0y, l0z, l1x, l1y, l1z
+      if G.trackIdx == 5 then
+        -- Indoor safe arc west of the TV bench (avoids East wall & sloped roof)
+        p0x, p0y, p0z = 192.0, 82.0, 212.0
+        l0x, l0y, l0z = 284.0, 46.0, 152.0
+        p1x, p1y, p1z = 250.0, 56.0, 162.0
+        l1x, l1y, l1z = 294.0, 44.0, 146.0
+      else
+        local x0, y0, z0, _, _, _, rx0, rz0 = G.evalTrack3D(pl.z + 24 * G.SEG_LEN, 0)
+        local x1, y1, z1, _, _, _, rx1, rz1 = G.evalTrack3D(pl.z + 10 * G.SEG_LEN, 0)
+        local hiMax = max(limYMin + 6.0, limYMax - 6.0)
+        p0x = clamp(x0 + rx0 * 14.0, 8.0, limXMax - 4.0)
+        p0y = clamp(y0 + 22.0, limYMin + 4.0, hiMax)
+        p0z = clamp(z0 + rz0 * 14.0, 8.0, limZMax - 4.0)
+        l0x, l0y, l0z = x1, y1 + 2.0, z1
+        p1x = clamp(x1 + rx1 * 12.0, 8.0, limXMax - 4.0)
+        p1y = clamp(y1 + 11.0, limYMin + 3.0, hiMax)
+        p1z = clamp(z1 + rz1 * 12.0, 8.0, limZMax - 4.0)
+        l1x, l1y, l1z = px + tx * 4.0, py + 1.8, pz + tz * 4.0
+      end
+
+      local w0, w1, w2 = inv * inv, 2.0 * inv * s, s * s
+      local cx = clamp(w0 * p0x + w1 * p1x + w2 * endX, 4.0, limXMax)
+      local cy = clamp(w0 * p0y + w1 * p1y + w2 * endY, limYMin, limYMax)
+      local cz = clamp(w0 * p0z + w1 * p1z + w2 * endZ, 4.0, limZMax)
+      local lx = w0 * l0x + w1 * l1x + w2 * endLookX
+      local ly = w0 * l0y + w1 * l1y + w2 * endLookY
+      local lz = w0 * l0z + w1 * l1z + w2 * endLookZ
+
+      G.cam3dX, G.cam3dY, G.cam3dZ = cx, cy, cz
+      G.cam3dYaw = atan(lx - cx, lz - cz)
+      local dl = sqrt((lx - cx) * (lx - cx) + (lz - cz) * (lz - cz))
+      G.cam3dPitch = clamp(atan(ly - cy, max(1.0, dl)), -1.15, 0.45)
+      G.camFov3d = 262.0 + 6.0 * s
+      G.camBack3d = 9.8
+      G.camH3d = 6.2
+      G.cam3dReady = true
+      R3H.lookTy = ty or 0.0
+    elseif not G.cam3dReady then
       G.cam3dReady = true
       G.camFov3d = 268.0
       G.camBack3d = 9.8
@@ -148,7 +200,7 @@ return function(G)
       sid = sid + 1
       local dx, dy, dz = kx - G.cam3dX, ky - G.cam3dY, kz - G.cam3dZ
       local relYaw3d = nil
-      if not r.isPlayer then
+      if (not r.isPlayer) or G.state == "intro" then
         local rYaw = atan(rtx, rtz)
         local viewYaw = atan(dx, dz)
         local dyaw = rYaw - viewYaw
@@ -419,6 +471,10 @@ return function(G)
     FX.drawHornWaves3D(py)
 
     if tMeta.drawDecorScreen then tMeta.drawDecorScreen(now) end
-    G.UI.drawRaceHudOverlay(pl, now, lastPlX, lastPlY)
+    if G.state == "intro" then
+      G.UI.drawIntroOverlay(now)
+    else
+      G.UI.drawRaceHudOverlay(pl, now, lastPlX, lastPlY)
+    end
   end
 end

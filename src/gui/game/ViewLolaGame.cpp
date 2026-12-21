@@ -1,6 +1,7 @@
 #pragma GCC optimize ("O2")
 #include "ViewLolaGame.h"
 #include "LolaGameAssets.h"
+#include "GameMem.h"
 #include "LolaGameAudio.h"
 #include "GamePixelFont.h"
 #include "GameStorage.h"
@@ -305,44 +306,44 @@ static int           s_wormsCaught     = 0;
 static int           s_wormTotal       = 0;
 static bool          s_sfxEnabled      = true;
 
-static DlcInfo       s_dlc[MAX_DLC];
+static DlcInfo*      s_dlc = nullptr;   // MAX_DLC Eintraege, siehe ensureWorldMem()
 static int           s_dlcCount        = 0;
 
-static Platform      s_plats[MAX_PLAT];
+static Platform*     s_plats = nullptr;   // MAX_PLAT Eintraege, siehe ensureWorldMem()
 static int           s_platCount       = 0;
 static Ladder        s_ladders[MAX_LADDER];
 static int           s_ladderCount     = 0;
 static ClimbTree     s_trees[MAX_TREES];
 static int           s_treeCount       = 0;
-static SwingRope     s_ropes[MAX_ROPES];
+static SwingRope*    s_ropes = nullptr;   // MAX_ROPES Eintraege, siehe ensureWorldMem()
 static int           s_ropeCount       = 0;
 static WetPatch      s_wets[MAX_WET];
 static int           s_wetCount        = 0;
-static GrassTuft     s_tufts[MAX_TUFTS];
+static GrassTuft*    s_tufts = nullptr;   // MAX_TUFTS Eintraege, siehe ensureWorldMem()
 static int           s_tuftCount       = 0;
-static Item          s_items[MAX_ITEMS];
+static Item*         s_items = nullptr;   // MAX_ITEMS Eintraege, siehe ensureWorldMem()
 static int           s_itemCount       = 0;
 static FriendNpc     s_friends[MAX_FRIENDS];
 static int           s_friendCount     = 0;
-static OrangeCat     s_orangeCats[MAX_ORANGECAT];
+static OrangeCat*    s_orangeCats = nullptr;   // MAX_ORANGECAT Eintraege, siehe ensureWorldMem()
 static int           s_orangeCatCount  = 0;
-static Earthworm     s_worms[MAX_WORMS];
+static Earthworm*    s_worms = nullptr;   // MAX_WORMS Eintraege, siehe ensureWorldMem()
 static int           s_wormCount       = 0;
-static Beetle        s_beetles[MAX_BEETLES];
+static Beetle*       s_beetles = nullptr;   // MAX_BEETLES Eintraege, siehe ensureWorldMem()
 static int           s_beetleCount     = 0;
 static VacBot        s_vacBots[MAX_VACBOTS];
 static int           s_vacBotCount     = 0;
-static Magpie        s_magpies[MAX_MAGPIES];
+static Magpie*       s_magpies = nullptr;   // MAX_MAGPIES Eintraege, siehe ensureWorldMem()
 static int           s_magpieCount     = 0;
 static Hedgehog      s_hedgehogs[MAX_HEDGEHOGS];
 static int           s_hedgehogCount   = 0;
 static HazardJet     s_jets[MAX_JETS];
 static int           s_jetCount        = 0;
-static GarageDoor    s_doors[MAX_DOORS];
+static GarageDoor*   s_doors = nullptr;   // MAX_DOORS Eintraege, siehe ensureWorldMem()
 static int           s_doorCount       = 0;
 static BabyEnemy     s_babies[MAX_BABIES];
 static int           s_babyCount       = 0;
-static Particle      s_parts[MAX_PARTS];
+static Particle*     s_parts = nullptr;   // MAX_PARTS Eintraege, siehe ensureWorldMem()
 
 // Spieler (Lola)
 static float         s_px              = 120.0f;
@@ -2813,6 +2814,48 @@ static bool onHwGameKey(uint8_t, uint8_t hidKey, const char*) {
     }
 }
 
+// Legt die groesseren Felder der Spielwelt beim ersten Spielstart an (PSRAM,
+// siehe GameMem.h). Als feste Felder kosteten sie 13 KB internes SRAM, auch
+// wenn nie gespielt wurde. false, wenn kein Speicher da ist.
+static bool ensureWorldMem() {
+    bool ok = true;
+    ok = GameMem_Ensure(s_dlc, MAX_DLC) && ok;
+    ok = GameMem_Ensure(s_plats, MAX_PLAT) && ok;
+    ok = GameMem_Ensure(s_ropes, MAX_ROPES) && ok;
+    ok = GameMem_Ensure(s_tufts, MAX_TUFTS) && ok;
+    ok = GameMem_Ensure(s_items, MAX_ITEMS) && ok;
+    ok = GameMem_Ensure(s_orangeCats, MAX_ORANGECAT) && ok;
+    ok = GameMem_Ensure(s_worms, MAX_WORMS) && ok;
+    ok = GameMem_Ensure(s_beetles, MAX_BEETLES) && ok;
+    ok = GameMem_Ensure(s_magpies, MAX_MAGPIES) && ok;
+    ok = GameMem_Ensure(s_doors, MAX_DOORS) && ok;
+    ok = GameMem_Ensure(s_parts, MAX_PARTS) && ok;
+    return ok;
+}
+
+// Ersatzbildschirm, falls die Spielwelt keinen Speicher bekommt: Hinweis,
+// ein Tipper fuehrt zurueck zur Spieleauswahl. Ohne Zeitgeber - die Spiellogik
+// laeuft dann gar nicht erst an.
+static lv_obj_t* buildOutOfMemoryScreen() {
+    s_scr = lv_obj_create(nullptr);
+    lv_obj_set_size(s_scr, SCREEN_W, SCREEN_H);
+    lv_obj_set_style_bg_color(s_scr, lv_color_hex(0x0F172A), 0);
+    lv_obj_set_style_bg_opa(s_scr, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(s_scr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_scr, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_scr, [](lv_event_t*) {
+        gui.switchScreen(SCREEN_GAME_LAUNCHER, LV_SCR_LOAD_ANIM_NONE);
+    }, LV_EVENT_CLICKED, nullptr);
+
+    lv_obj_t* label = lv_label_create(s_scr);
+    lv_label_set_text(label, "Zu wenig Speicher fuer das Spiel.\nTippen fuehrt zurueck.");
+    lv_obj_set_style_text_color(label, lv_color_white(), 0);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(label);
+    return s_scr;
+}
+
 } // namespace
 
 void ViewLolaGame::onExit() {
@@ -2836,6 +2879,9 @@ void ViewLolaGame::onExit() {
 
 lv_obj_t* ViewLolaGame::build() {
     onExit();
+    // Vor allem anderen: Menue, Levelsuche und Spiellogik greifen ohne weitere
+    // Pruefung auf die Felder der Spielwelt zu.
+    if (!ensureWorldMem()) return buildOutOfMemoryScreen();
     loadHighScore();
     LolaAudio::init();
     scanDlcLevels();

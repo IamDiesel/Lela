@@ -4,16 +4,21 @@ game.load_module("data/config.lua")(G)
 game.load_module("data/drivers.lua")(G)
 game.load_module("data/track8_jaegerstueble_data.lua")(G)
 game.load_module("data/track9_catgp_data.lua")(G)
+game.load_module("data/track10_traum_data.lua")(G)
+game.load_module("data/track11_tierarzt_data.lua")(G)
 game.load_module("core/input.lua")(G)
 game.load_module("core/ai.lua")(G)
 game.load_module("core/physics.lua")(G)
 game.load_module("core/mp.lua")(G)
+game.load_module("core/dev_shot.lua")(G)
 game.load_module("tracks/track_classic.lua")(G)
 game.load_module("tracks/track5_zoomies.lua")(G)
 game.load_module("tracks/track6_ausflug.lua")(G)
 game.load_module("tracks/track7_supermarkt.lua")(G)
 game.load_module("tracks/track8_jaegerstueble.lua")(G)
 game.load_module("tracks/track9_catgp.lua")(G)
+game.load_module("tracks/track10_traum.lua")(G)
+game.load_module("tracks/track11_tierarzt.lua")(G)
 game.load_module("render/renderer2d.lua")(G)
 game.load_module("render/renderer3d.lua")(G)
 game.load_module("render/ui.lua")(G)
@@ -38,7 +43,6 @@ function on_init()
   G.engVolIdx   = G.clamp(game.load_kv("eng_vol", 3), 1, 4)
   G.bgmVolIdx   = G.clamp(game.load_kv("bgm_vol", 3), 1, 4)
   G.sfxVolIdx   = G.clamp(game.load_kv("sfx_vol", 3), 1, 4)
-  G.f1GearMode  = G.clamp(game.load_kv("f1_gear", 3), 1, 3)
   MP.applyAudioLevels()
   if gfx.set_filter then gfx.set_filter(not G.sharpFilter) end
   MP.maxResMode = (r3d and r3d.max_res and r3d.max_res()) or 6
@@ -49,20 +53,25 @@ function on_init()
   G.drsHighTime = 0
   if r3d and r3d.set_res then r3d.set_res(G.res3dMode) end
   -- Pipelining (Tab5): Kern 0 zeichnet Bild N, waehrend Lua schon Bild N+1 rechnet.
-  -- Nur verfuegbar, wenn die Engine r3d.set_pipeline anbietet (nicht in der Android-Version).
+  -- Fest aktiviert, wenn verfuegbar (auf Android nicht vorhanden).
   G.pipeAvail  = (r3d and r3d.set_pipeline) ~= nil
-  G.pipeOn     = G.pipeAvail and (game.load_kv("pipe", G.PIPE_DEFAULT) ~= 0) or false
-  if G.pipeAvail then G.pipeOn = r3d.set_pipeline(G.pipeOn) end
+  G.pipeOn     = G.pipeAvail and (r3d.set_pipeline(true) ~= false) or false
 
+  G.selGpCup   = G.clamp(game.load_kv("gpcup", 1), 1, #G.GP_CUPS)
+  G.loadCustomGp()
   for tr = 1, #G.TRACKS do
     G.bestTenths[tr] = G.bestTenths[tr] or { 0, 0, 0 }
     for t = 1, 3 do
       G.bestTenths[tr][t] = game.load_kv("best_" .. tr .. "_" .. t, 0)
     end
   end
-  for t = 1, 3 do
-    G.gpBestPts[t]   = game.load_kv("gp_best_" .. t, 0)
-    G.gpBestMedal[t] = game.load_kv("gp_medal_" .. t, 0)
+  for c = 1, #G.GP_CUPS do
+    G.gpBestPts[c]   = { 0, 0, 0 }
+    G.gpBestMedal[c] = { 0, 0, 0 }
+    for t = 1, 3 do
+      G.gpBestPts[c][t]   = game.load_kv("gb" .. c .. "_" .. t, 0)
+      G.gpBestMedal[c][t] = game.load_kv("gm" .. c .. "_" .. t, 0)
+    end
   end
 
   for i, d in ipairs(G.DRIVERS) do
@@ -114,6 +123,7 @@ function on_init()
   G.state = "menu"
   MP.setMenuStep(1)
   sfx.bgm(false)
+  if G.DEVSHOT and G.DEVSHOT.tryAutoStart then G.DEVSHOT.tryAutoStart() end
 end
 
 function on_update(dt)
@@ -133,13 +143,27 @@ function on_update(dt)
 
   MP.pollNet(dt)
 
+  if G.state == "dev_shot" and G.DEVSHOT then
+    G.DEVSHOT.update(dt, touches, confEdge, backEdge, startEdge)
+    return
+  end
+
   if G.state == "mp_lobby" then
     if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
     if startEdge then
-      MP.menuQuitConfirm = not MP.menuQuitConfirm
-      MP.pauseFocus = 1; MP.resetMenuNav(0.12)
+      if MP.customCupOpen then
+        MP.customCupOpen = false; MP.resetMenuNav(0.12)
+      elseif MP.menuQuitConfirm then
+        MP.menuQuitConfirm = false; MP.overlayPage = "root"; MP.resetMenuNav(0.12)
+      else
+        MP.openOptionsOverlay()
+      end
       G.menuTouchDown = true; G.touchCooldown = 0.2
       sfx.play("click"); return
+    end
+    if MP.customCupOpen then
+      MP.updateCustomCupEditor(dt, touches, confEdge, backEdge)
+      return
     end
     if MP.menuQuitConfirm then
       MP.updateMenuSystemOverlay(dt, touches, confEdge, backEdge)
@@ -152,10 +176,19 @@ function on_update(dt)
   if G.state == "menu" then
     if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
     if startEdge then
-      MP.menuQuitConfirm = not MP.menuQuitConfirm
-      MP.pauseFocus = 1; MP.resetMenuNav(0.12)
+      if MP.customCupOpen then
+        MP.customCupOpen = false; MP.resetMenuNav(0.12)
+      elseif MP.menuQuitConfirm then
+        MP.menuQuitConfirm = false; MP.overlayPage = "root"; MP.resetMenuNav(0.12)
+      else
+        MP.openOptionsOverlay()
+      end
       G.menuTouchDown = true; G.touchCooldown = 0.2
       sfx.play("click"); return
+    end
+    if MP.customCupOpen then
+      MP.updateCustomCupEditor(dt, touches, confEdge, backEdge)
+      return
     end
     if MP.menuQuitConfirm then
       MP.updateMenuSystemOverlay(dt, touches, confEdge, backEdge)
@@ -219,16 +252,21 @@ function on_update(dt)
       elseif G.state == "gp_standings" then
         if tx >= 130 and tx <= 370 and ty >= 260 and ty <= 302 then
           sfx.play("click")
+          local nRaces = G.getActiveGpCount()
           if MP.active then
             if MP.role == "host" then
-              if G.gpRaceIdx < #G.TRACKS then
-                G.gpRaceIdx = G.gpRaceIdx + 1; G.trackIdx = G.gpRaceIdx; MP.hostStartRace(false)
+              if G.gpRaceIdx < nRaces then
+                G.gpRaceIdx = G.gpRaceIdx + 1
+                G.trackIdx = (G.gpTrackList and G.gpTrackList[G.gpRaceIdx]) or G.gpRaceIdx
+                MP.hostStartRace(false)
               else
                 MP.sendGpSync("podium"); G.UI.enterPodium()
               end
             end
-          elseif G.gpRaceIdx < #G.TRACKS then
-            G.gpRaceIdx = G.gpRaceIdx + 1; G.trackIdx = G.gpRaceIdx; PHYS.startRace()
+          elseif G.gpRaceIdx < nRaces then
+            G.gpRaceIdx = G.gpRaceIdx + 1
+            G.trackIdx = (G.gpTrackList and G.gpTrackList[G.gpRaceIdx]) or G.gpRaceIdx
+            PHYS.startRace()
           else
             G.UI.enterPodium()
           end
@@ -239,28 +277,47 @@ function on_update(dt)
       else
         if tx >= 164 and tx <= 312 and ty >= 294 and ty <= 326 then
           sfx.play("click")
-          if MP.active then if MP.role == "host" then MP.hostStartRace(true) end else PHYS.startGrandPrix() end
+          if G.devPreview then
+            if G.devPreviewMode == "cheer" then
+              MP.launchDevCelebration("cheer")
+            else
+              G.pickCeremonySigns(G.gpOrder)
+              G.ceremonyStartAt = game.time()
+              G.spawnConfetti()
+              G.spawnFireworks()
+              sfx.play("boo")
+            end
+          elseif MP.active then
+            if MP.role == "host" then MP.hostStartRace(true) end
+          else
+            PHYS.startGrandPrix()
+          end
           return
         elseif tx >= 328 and tx <= 476 and ty >= 294 and ty <= 326 then
-          sfx.play("click"); G.gpActive = false; MP.resetToSingle(); G.state = "menu"; MP.setMenuStep(1); game.set_hud("Cup oder Strecke & Fahrer waehlen"); return
+          sfx.play("click"); G.devPreview = false; G.gpActive = false; MP.resetToSingle(); G.state = "menu"; MP.setMenuStep(1); game.set_hud("Cup oder Strecke & Fahrer waehlen"); return
         end
       end
     elseif #touches == 0 then G.menuTouchDown = false end
     return
   end
 
-  if (G.state == "race" or G.state == "countdown") and startEdge then
-    MP.paused = not MP.paused; MP.pauseFocus = 1; MP.resetMenuNav(0.12)
+  if (G.state == "race" or G.state == "countdown" or G.state == "intro") and startEdge then
+    MP.paused = not MP.paused; MP.overlayPage = "root"; MP.pauseFocus = 1; MP.resetMenuNav(0.12)
     if MP.paused and sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
     G.menuTouchDown = true; G.touchCooldown = 0.2; sfx.play("click")
   end
 
-  if (G.state == "race" or G.state == "countdown") and MP.paused then
+  if (G.state == "race" or G.state == "countdown" or G.state == "intro") and MP.paused then
     local act = MP.updatePauseMenu(dt, touches, confEdge, backEdge)
     if act == "restart" or act == "menu" or act == "exit" then return end
     if not MP.active then return end
     G.inLeft, G.inRight, G.inBrake, G.inDrift, G.inItem = false, false, false, false, false
     G.inDriftEdge, G.inDriftRelEdge, G.inItemEdge = false, false, false
+  end
+
+  if G.state == "intro" then
+    PHYS.updateIntro(dt, touches, confEdge)
+    return
   end
 
   if G.state == "countdown" then
@@ -312,8 +369,8 @@ function on_update(dt)
     if pl and (hudS ~= G.lastHudTick or pl.rank ~= G.lastHudRank) then
       G.lastHudTick = hudS; G.lastHudRank = pl.rank
       if G.gpActive then
-        game.set_hud(string.format("Cup %d/%d · %s · %d. Pl · Rd %d/%d",
-          G.gpRaceIdx, #G.TRACKS, G.TRACKS[G.trackIdx].short, pl.rank, math.min(pl.lap, G.TOTAL_LAPS), G.TOTAL_LAPS))
+        game.set_hud(string.format("%s %d/%d · %s · %d. Pl · Rd %d/%d",
+          G.gpCupName or "Cup", G.gpRaceIdx, G.getActiveGpCount(), G.TRACKS[G.trackIdx].short, pl.rank, math.min(pl.lap, G.TOTAL_LAPS), G.TOTAL_LAPS))
       else
         game.set_hud(string.format("%s · %d. Pl · Rd %d/%d · %s",
           G.TRACKS[G.trackIdx].short, pl.rank, math.min(pl.lap, G.TOTAL_LAPS), G.TOTAL_LAPS, G.fmtTime(G.raceTime)))
@@ -325,10 +382,12 @@ end
 function on_draw()
   if G.state == "menu" then
     G.UI.drawMenu()
-    if MP.menuQuitConfirm then G.UI.drawMenuSystemOverlay() end
+    if MP.customCupOpen then G.UI.drawCustomCupEditor()
+    elseif MP.menuQuitConfirm then G.UI.drawMenuSystemOverlay() end
   elseif G.state == "mp_lobby" then
     G.UI.drawLobby()
-    if MP.menuQuitConfirm then G.UI.drawMenuSystemOverlay() end
+    if MP.customCupOpen then G.UI.drawCustomCupEditor()
+    elseif MP.menuQuitConfirm then G.UI.drawMenuSystemOverlay() end
   elseif G.state == "garage" then
     G.UI.drawGarage()
   elseif G.state == "finish" then
@@ -337,6 +396,8 @@ function on_draw()
     G.UI.drawGpStandings()
   elseif G.state == "podium" then
     G.UI.drawPodium()
+  elseif G.state == "dev_shot" and G.DEVSHOT then
+    G.DEVSHOT.draw()
   elseif G.use3d then
     G.R3D.drawWorld3D()
     if MP.paused then G.UI.drawPauseOverlay() end

@@ -190,7 +190,7 @@ return function(G)
         end
       end
       local yz = (r.z + 110) % G.TRACK_LEN
-      G.yarns[#G.yarns + 1] = { z = yz, x = r.x, target = bestIdx, life = 4.2 }
+      G.yarns[#G.yarns + 1] = { z = yz, x = r.x, target = bestIdx, owner = rIdx, life = 5.5 }
       if isPl and G.MP.active then G.MP.sendItem("yarn", yz, r.x, bestIdx or 0) end
       if isPl then
         sfx.play("hop")
@@ -254,6 +254,7 @@ return function(G)
   function PHYS.startRace()
     G.MP.paused = false
     G.MP.menuQuitConfirm = false
+    G.MP.overlayPage = "root"
     G.buildTrack()
     G.racers = {}
     G.yarns = {}
@@ -400,16 +401,33 @@ return function(G)
     G.engPrevSpd = 0
     G.engPrevBoost = false
     G.engLimiter = 0
-    G.state = "countdown"
+    G.state = "intro"
+    G.introTimer = 0
+    G.introDur = G.use3d and 4.2 or 3.0
+    G.introTouchHeld = true
     local plStart = G.MP.localPlayer()
     if plStart then G.ensureEngineSamples(plStart.kartIdx or 1) end
     if G.MP.applyAudioLevels then G.MP.applyAudioLevels() end
     sfx.bgm((G.MP.VOL_GAINS and (G.MP.VOL_GAINS[G.bgmVolIdx or 3] or 0.7) or 0.7) > 0.01)
     if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
+    G.cdSyncReady = false
+    G.cdWaitTimer = 0
+    G.mpReadyPeers = {}
+    G.mpReadyTxAccum = 0
+    if G.gpActive then
+      game.set_hud(string.format("%s %d/%d · %s · %s", G.gpCupName or "Cup", G.gpRaceIdx, G.getActiveGpCount(), G.TRACKS[G.trackIdx].name, G.SPEED_TIERS[G.speedTier].short))
+    else
+      game.set_hud(G.TRACKS[G.trackIdx].name .. " · " .. G.SPEED_TIERS[G.speedTier].short .. " · " .. diff.short)
+    end
+  end
+
+  function PHYS.finishIntro()
+    G.state = "countdown"
+    G.cdTimer = 0
+    G.cdLast = 0
     if G.MP.active then
       G.cdSyncReady = false
       G.cdWaitTimer = 0
-      G.mpReadyPeers = {}
       G.mpReadyTxAccum = 0
       if G.MP.role == "client" then
         for _ = 1, 3 do G.MP.sendClientReady() end
@@ -418,14 +436,33 @@ return function(G)
       G.cdSyncReady = true
       G.cdWaitTimer = 0
     end
-    if G.gpActive then
-      game.set_hud(string.format("Cup %d/%d · %s · %s", G.gpRaceIdx, #G.TRACKS, G.TRACKS[G.trackIdx].name, G.SPEED_TIERS[G.speedTier].short))
-    else
-      game.set_hud(G.TRACKS[G.trackIdx].name .. " · " .. G.SPEED_TIERS[G.speedTier].short .. " · " .. diff.short)
+  end
+
+  function PHYS.updateIntro(dt, touches, confEdge)
+    G.introTimer = (G.introTimer or 0) + dt
+    if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
+    if (not touches) or #touches == 0 then
+      G.introTouchHeld = false
+    end
+    local touchTap = (touches and #touches > 0 and not G.introTouchHeld)
+    if G.introTimer >= 0.25 and (confEdge or G.inItemEdge or G.inDriftEdge or touchTap) then
+      G.introTouchHeld = true
+      G.inItemEdge = false
+      G.inDriftEdge = false
+      G.cam3dReady = false
+      sfx.play("click")
+      PHYS.finishIntro()
+      return
+    end
+    if G.introTimer >= (G.introDur or 4.2) then
+      PHYS.finishIntro()
     end
   end
 
   function PHYS.startGrandPrix()
+    G.gpCupIdx = G.clamp(G.selGpCup or 1, 1, #G.GP_CUPS)
+    G.gpTrackList = G.getGpTracks(G.gpCupIdx)
+    G.gpCupName = G.getGpCup(G.gpCupIdx).name
     G.gpActive = true
     G.gpRaceIdx = 1
     G.gpDrivers = { G.selDriver }
@@ -439,7 +476,7 @@ return function(G)
       G.gpTotals[d] = 0; G.gpLastPts[d] = 0; G.gpLastRank[d] = 6
     end
     G.sortGpStandingsOrder()
-    G.trackIdx = 1
+    G.trackIdx = G.gpTrackList[1] or 1
     PHYS.startRace()
   end
 
@@ -959,7 +996,10 @@ return function(G)
             G.onCurb = false
             G.releaseDrift(false)
             sfx.play("spin")
-            G.showBubble("WHOA!! ABGESTUERZT!", 1.3, G.C.orange)
+            -- Absturz-Text: Fahrer-Spruch "fall" bzw. Strecken-Text fallTxt (optional)
+            local tmFall = G.TRACKS[G.trackIdx]
+            G.showBubble(G.trackQuip(r.drv, "fall", (tmFall and tmFall.fallTxt) or "WHOA!! ABGESTUERZT!"),
+                         1.3, G.C.orange)
           end
         else
           local effCurvePush = G.assistOn and (tier.curvePush * 0.45) or tier.curvePush
@@ -1051,7 +1091,7 @@ return function(G)
                   G.state = "gp_standings"
                   G.MP.endFocus = 1
                   sfx.play(r.rank <= 3 and "victory" or "clear")
-                  game.set_hud(string.format("Cup %d/%d beendet · %d. Platz!", G.gpRaceIdx, #G.TRACKS, r.rank))
+                  game.set_hud(string.format("%s %d/%d beendet · %d. Platz!", G.gpCupName or "Cup", G.gpRaceIdx, G.getActiveGpCount(), r.rank))
                 else
                   sfx.stop()
                   if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
@@ -1246,20 +1286,45 @@ return function(G)
       if G.hornWaves[hi].life <= 0 then table.remove(G.hornWaves, hi) end
     end
 
+    local baseYarnSpd = (tier and tier.yarnSpd) or math.max(4400, maxSpd * 2.30)
     for yi = #G.yarns, 1, -1 do
       local y = G.yarns[yi]
       y.life = y.life - dt
-      y.z = (y.z + 4500 * dt) % G.TRACK_LEN
-      if y.target and G.racers[y.target] then
-        local tgt = G.racers[y.target]
-        y.x = y.x + (tgt.x - y.x) * (1.0 - math.exp(-5.5 * dt))
+      local tgt = (y.target and G.racers[y.target]) or nil
+      local yarnSpd = baseYarnSpd
+      if tgt then
+        yarnSpd = math.max(baseYarnSpd, (tgt.speed or 0) + maxSpd * 0.95)
+      end
+      local prevZ = y.z
+      local stepZ = yarnSpd * dt
+      y.z = (y.z + stepZ) % G.TRACK_LEN
+      if tgt then
+        local prevRel = (tgt.z - prevZ + G.TRACK_LEN) % G.TRACK_LEN
+        local latRate = (prevRel < 900) and 14.0 or 8.0
+        y.x = y.x + (tgt.x - y.x) * (1.0 - math.exp(-latRate * dt))
         local dz = math.abs(tgt.z - y.z)
         if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
-        if dz < 140 and math.abs(tgt.x - y.x) < 0.42 then
+        if (dz < 140 or prevRel <= stepZ + 140) and math.abs(tgt.x - y.x) < 0.48 then
           if absorbOrSpin(tgt, 2.0, 0.25, "Wollknaeuel-Volltreffer!", G.C.pink) then
             sfx.play("spin")
           end
           y.life = 0
+        end
+      else
+        for ri = 1, #G.racers do
+          if ri ~= y.owner then
+            local r = G.racers[ri]
+            local prevRel = (r.z - prevZ + G.TRACK_LEN) % G.TRACK_LEN
+            local dz = math.abs(r.z - y.z)
+            if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
+            if (dz < 140 or prevRel <= stepZ + 140) and math.abs(r.x - y.x) < 0.44 then
+              if absorbOrSpin(r, 2.0, 0.25, "Wollknaeuel-Volltreffer!", G.C.pink) then
+                sfx.play("spin")
+              end
+              y.life = 0
+              break
+            end
+          end
         end
       end
       if y.life <= 0 then table.remove(G.yarns, yi) end
@@ -1370,7 +1435,7 @@ return function(G)
               G.MP.endFocus = 1
               G.MP.sendGpSync("gp_standings")
               sfx.play((pl and pl.rank <= 3) and "victory" or "clear")
-              game.set_hud(string.format("WLAN Cup %d/%d · %d. Platz!", G.gpRaceIdx, #G.TRACKS, (pl and pl.rank) or 1))
+              game.set_hud(string.format("WLAN %s %d/%d · %d. Platz!", G.gpCupName or "Cup", G.gpRaceIdx, G.getActiveGpCount(), (pl and pl.rank) or 1))
             else
               G.UI.enterRaceFinish(sortedAll)
             end
@@ -1405,13 +1470,9 @@ return function(G)
         sfx.engine(pl.kartIdx or 1, 0, 0, 0, 0, 0, false, 0, 0)
         G.engPrevBoost = false
       else
-        local F1_GEAR_MODES = {
-          [1] = { gears = { 0.48, 0.76, 1.07, 1.36 },       overdrive = true  }, -- A: 4G ENG (entzerrt, 3 + Boost-G4)
-          [2] = { gears = { 0.44, 0.69, 0.91, 1.10 },       overdrive = false }, -- B: 4G SPORT (entzerrt, alle 4 bis Vmax)
-          [3] = { gears = { 0.46, 0.72, 0.91, 1.09, 1.36 }, overdrive = true  }, -- C: 5G F1 (entzerrt, 4 + Boost-G5)
-        }
         local KART_GEARS = {
-          [2] = { 0.48, 0.74, 0.96, 1.16, 1.46 }, -- Zoomie-GT 6-Zyl (entzerrt, 4 + Boost-G5)
+          [1] = { 0.46, 0.72, 0.91, 1.09, 1.36 }, -- Klassik-Flitzer F1 V10 (4 lange + Boost-G5)
+          [2] = { 0.48, 0.74, 0.96, 1.16, 1.46 }, -- Zoomie-GT 6-Zyl (4 lange + Boost-G5)
           [3] = { 0.44, 0.72, 1.03, 1.32 },       -- Karton-Racer 50cc Schalt-Moped (3 knackige Gaenge + Boost-G4)
           [4] = { 0.50, 0.78, 1.08, 1.38 },       -- Kratzbaum-Buggy V8 (3 lange + Boost-G4)
         }
@@ -1424,8 +1485,7 @@ return function(G)
         local shiftDur = isF1 and 0.048 or (isGT and 0.062 or (isMoped and 0.078 or 0.072))
         local blipDur  = isF1 and 0.085 or (isGT and 0.095 or (isMoped and 0.105 or 0.100))
         local loMul    = isF1 and 0.66  or 0.74
-        local f1Cfg    = isF1 and (F1_GEAR_MODES[G.clamp(G.f1GearMode or 3, 1, 3)] or F1_GEAR_MODES[3]) or nil
-        local gears    = isF1 and f1Cfg.gears or KART_GEARS[kIdx]
+        local gears    = KART_GEARS[kIdx]
         G.engMaxGear = #gears
         local g = G.clamp(G.engGear or 1, 1, #gears)
         local spd01 = G.clamp(pl.speed / math.max(maxSpd, 1), 0, 1.50)
@@ -1452,7 +1512,7 @@ return function(G)
         if (G.engBlipTimer or 0) > 0 then G.engBlipTimer = math.max(0, G.engBlipTimer - dt) end
         local upThr = isProp and 0.95 or 0.94
         local dnThr = isProp and (brakeHeld and 0.64 or 0.56) or (brakeHeld and 0.50 or 0.38)
-        local hasOverdrive = (isF1 and f1Cfg.overdrive) or isGT or isMoped or isV8
+        local hasOverdrive = true
         local odBlock = hasOverdrive and (g == #gears - 1) and (not isBoostingNow) and (spd01 <= gears[g] * 0.97)
         local odDown  = hasOverdrive and (g == #gears) and (not isBoostingNow) and (spd01 <= (isMoped and 0.99 or (isGT and 1.10 or 1.03)))
         if pl.spinTimer <= 0 and (not brakeHeld) and (G.engGearHold or 0) <= 0 and (not odBlock) and rawRpm > upThr and g < #gears then

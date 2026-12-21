@@ -1,6 +1,6 @@
 # LeLa OS: Hardware, Build und Einrichtung
 
-[Zurück zum README](../README.md) · [Funktionen im Detail](FEATURES.de.md) · [Fehleranalysen und Schutzmechanismen](ENGINEERING_NOTES.de.md)
+[Zurück zum README](../README.md) · [Build, Test & Debugging](BUILD_AND_TEST_GUIDE.de.md) · [Funktionen im Detail](FEATURES.de.md) · [Fehleranalysen und Schutzmechanismen](ENGINEERING_NOTES.de.md)
 
 ## 2. Hardware-Voraussetzungen
 

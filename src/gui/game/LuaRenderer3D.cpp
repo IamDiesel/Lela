@@ -380,6 +380,7 @@ static float s_halfW = 320.0f, s_halfH = 166.0f, s_fov = 280.0f;
 static int   s_drawnTris = 0;
 static float s_fogStart = 9.0f, s_fogSlope = 1.9f;
 static int   s_fogMin   = 186;
+static float s_distScale2 = 1.0f; // 1.0 = normal, 0.0 = unbegrenzt (kein maxDist-Culling)
 
 static const DecodedPng* s_skyPano        = nullptr;
 static uint16_t          s_skyTopCol      = 0;
@@ -423,8 +424,16 @@ static int                     s_workerCount  = 0;
 #endif
 
 #ifdef ESP_PLATFORM
+//! Nur L2-SRAM gilt als "intern" fuer die Renderpuffer. Der RTC/LP-Speicher (0x5010_8000..) ist wegen
+//! CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP ebenfalls MALLOC_CAP_INTERNAL, verkraftet aber die
+//! 128-Bit-PIE-Zugriffe (esp.vst.128) nicht: Store access fault in p4_zero128(). Bei knappem L2-SRAM
+//! (z. B. nach dem WLAN-Upload) landeten Bandpuffer dort und das Geraet stuerzte beim Rennstart ab.
+static inline void* r3dRejectNonL2(void* p) {
+    if (p && !esp_ptr_in_dram(p)) { heap_caps_free(p); return nullptr; }
+    return p;
+}
 static inline void* r3dAllocInternal(size_t sz) {
-    void* p = heap_caps_malloc(sz, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    void* p = r3dRejectNonL2(heap_caps_malloc(sz, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     if (!p) p = heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     return p ? p : malloc(sz);
 }
@@ -433,7 +442,7 @@ static inline void* r3dAllocPsram(size_t sz) {
     return p ? p : malloc(sz);
 }
 static inline void* r3dAllocAlignedInternal(size_t align, size_t sz) {
-    return heap_caps_aligned_alloc(align, sz, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return r3dRejectNonL2(heap_caps_aligned_alloc(align, sz, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
 }
 static inline void r3dFree(void* p) { heap_caps_free(p); }
 #endif
@@ -845,7 +854,7 @@ static bool ensureOutBandCap(size_t outBytes) {
     for (int k = 0; k < MAX_WORKERS && allOut; k++) {
         for (int p = 0; p < 2; p++) {
 #ifdef ESP_PLATFORM
-            s_outBand[k][p] = (uint16_t*)heap_caps_aligned_alloc(64, allocBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+            s_outBand[k][p] = (uint16_t*)r3dRejectNonL2(heap_caps_aligned_alloc(64, allocBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
 #else
             s_outBand[k][p] = (uint16_t*)malloc(allocBytes);
 #endif
@@ -859,7 +868,7 @@ static bool ensureOutBandCap(size_t outBytes) {
         for (int k = 0; k < MAX_WORKERS && allOut; k++) {
             for (int p = 0; p < 2; p++) {
 #ifdef ESP_PLATFORM
-                s_outBand[k][p] = (uint16_t*)heap_caps_aligned_alloc(64, allocBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+                s_outBand[k][p] = (uint16_t*)r3dRejectNonL2(heap_caps_aligned_alloc(64, allocBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
 #else
                 s_outBand[k][p] = (uint16_t*)malloc(allocBytes);
 #endif
@@ -2385,6 +2394,10 @@ void setFog(float startDist, float slope, int minMul) {
     s_fogMin = minMul;
 }
 
+void setDistScale(float mult) {
+    s_distScale2 = (mult <= 0.0f) ? 0.0f : (mult * mult);
+}
+
 void release() {
     waitPipelineIdle(); // laufendes Pipeline-Bild darf nicht auf geaenderte Daten treffen
 #ifdef ESP_PLATFORM
@@ -2416,6 +2429,7 @@ void release() {
     s_visPropCnt = 0;
     s_visQuadCnt = 0;
     s_gridReady = false;
+    s_distScale2 = 1.0f;
     s_texMask   = 0;
     s_skyPano   = nullptr;
     s_skyUsePano = false;
@@ -3036,8 +3050,8 @@ IRAM_ATTR static inline void projectPrimitive(int qi, float camX, float camY, fl
     const float cdy = q.cy - camY;
     const float cdz = q.cz - camZ;
 
-    if (q.maxDist2 > 0.0f) {
-        if (cdx * cdx + cdy * cdy + cdz * cdz > q.maxDist2) return;
+    if (q.maxDist2 > 0.0f && s_distScale2 > 0.0f) {
+        if (cdx * cdx + cdy * cdy + cdz * cdz > q.maxDist2 * s_distScale2) return;
     }
     if (!(q.flags & 1) && (cdx * q.nx + cdy * q.ny + cdz * q.nz) >= 0.0f) return;
 
@@ -3255,7 +3269,7 @@ static void collectVisProps(int outW) {
         const float dy = pr.wy - s_camY;
         const float dz = pr.wz - s_camZ;
         const float d2 = dx * dx + dy * dy + dz * dz;
-        if (pr.maxDist2 > 0.0f && d2 > pr.maxDist2) continue;
+        if (pr.maxDist2 > 0.0f && s_distScale2 > 0.0f && d2 > pr.maxDist2 * s_distScale2) continue;
         const float vz = dx * s_fx + dy * s_fy + dz * s_fz;
         if (vz < Z_NEAR) continue;
         const float vx = dx * s_rx + dy * s_ry + dz * s_rz;

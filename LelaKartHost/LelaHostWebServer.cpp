@@ -1,6 +1,7 @@
 #include "LelaHostWebServer.h"
 #include "LelaHostNet.h"
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
 #include <chrono>
@@ -226,7 +227,7 @@ static void handleClient(int cfd) {
             "img{width:100%%;border-radius:8px;border:1px solid #475569}</style></head><body>"
             "<h2>Lola-Kart 3D · WLAN Loader (%s)</h2>"
             "<div class='card'><b>IP:</b> %s:%u &nbsp; <b>Spiel:</b> %s &nbsp; <b>FPS:</b> %.1f<br><b>HUD:</b> %s</div>"
-            "<div class='card'><button onclick=\"fetch('/api/reload',{method:'POST'}).then(()=>location.reload())\">Spiel neu laden (Hot-Reload)</button></div>"
+            "<div class='card'><button onclick=\"fetch('/api/reload',{method:'POST'}).then(()=>location.reload())\">Spiel neu laden (Hot-Reload)</button> &nbsp; <a href='/screenshots' style='color:#38bdf8;font-weight:bold'>Gespeicherte Screenshots</a></div>"
             "<div class='card'><h3>Live-Screenshot</h3><img id='s' src='/api/screenshot?t=0'>"
             "<script>setInterval(()=>{document.getElementById('s').src='/api/screenshot?t='+Date.now()},2000)</script></div>"
             "</body></html>",
@@ -247,6 +248,62 @@ static void handleClient(int cfd) {
             sendHttp(cfd, 200, "OK", "image/bmp", bmp.data(), bmp.size());
         } else {
             sendJson(cfd, 503, "{\"ok\":false,\"error\":\"no_frame\"}");
+        }
+    } else if (method == "GET" && path == "/screenshots") {
+        std::string dirPath = s_gamesRoot + "/lola_kart/screenshots";
+        std::string html =
+            "<!doctype html><html><head><meta charset='utf-8'><title>Lola-Kart Screenshots</title>"
+            "<style>body{font-family:sans-serif;background:#0f172a;color:#e2e8f0;max-width:960px;margin:24px auto;padding:0 16px}"
+            ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}"
+            ".card{background:#1e293b;border:1px solid #334155;border-radius:10px;padding:10px}"
+            "img{width:100%;border-radius:6px;display:block;margin-bottom:6px}"
+            "a{color:#38bdf8;text-decoration:none}</style></head><body>"
+            "<h2>Gespeicherte Screenshots</h2><p><a href='/'>&larr; Zurueck zum Loader</a></p><div class='grid'>";
+        DIR* d = opendir(dirPath.c_str());
+        int count = 0;
+        if (d) {
+            std::vector<std::string> names;
+            struct dirent* ent;
+            while ((ent = readdir(d)) != nullptr) {
+                std::string n = ent->d_name;
+                if (n.size() > 4 && n.compare(n.size() - 4, 4, ".bmp") == 0 && isSafeRelPath(n)) {
+                    names.push_back(n);
+                }
+            }
+            closedir(d);
+            std::sort(names.begin(), names.end(), std::greater<std::string>());
+            for (const auto& n : names) {
+                html += "<div class='card'><a href='/screenshots/" + n + "' download='" + n + "'>"
+                        "<img src='/screenshots/" + n + "'>" + n + "</a></div>";
+                count++;
+            }
+        }
+        if (count == 0) html += "<p>Noch keine Screenshots gespeichert.</p>";
+        html += "</div></body></html>";
+        sendHttp(cfd, 200, "OK", "text/html; charset=utf-8", html.data(), html.size());
+    } else if (method == "GET" && path.rfind("/screenshots/", 0) == 0) {
+        std::string name = path.substr(strlen("/screenshots/"));
+        if (name.empty() || name.find('/') != std::string::npos || name.find('\\') != std::string::npos || !isSafeRelPath(name)) {
+            sendJson(cfd, 400, "{\"ok\":false,\"error\":\"bad_name\"}");
+        } else {
+            std::string full = s_gamesRoot + "/lola_kart/screenshots/" + name;
+            FILE* f = fopen(full.c_str(), "rb");
+            if (!f) {
+                sendJson(cfd, 404, "{\"ok\":false,\"error\":\"not_found\"}");
+            } else {
+                fseek(f, 0, SEEK_END);
+                long sz = ftell(f);
+                fseek(f, 0, SEEK_SET);
+                if (sz > 0 && sz <= 16L * 1024L * 1024L) {
+                    std::vector<uint8_t> buf((size_t)sz);
+                    size_t rd = fread(buf.data(), 1, (size_t)sz, f);
+                    fclose(f);
+                    sendHttp(cfd, 200, "OK", "image/bmp", buf.data(), rd);
+                } else {
+                    fclose(f);
+                    sendJson(cfd, 500, "{\"ok\":false,\"error\":\"bad_size\"}");
+                }
+            }
         }
     } else if (method == "POST" && path == "/api/reload") {
         if (s_cb.requestReload) s_cb.requestReload();

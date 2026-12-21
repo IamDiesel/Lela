@@ -171,3 +171,32 @@ Steht die Kamera-App nur im Hauptmenü, läuft dort statt des Kamera-Servers ein
   * **Zielgenauigkeit & Achstreue:** Alle **9 / 9 Ziele** wurden mit **Ø 11,2 px** Abweichung getroffen (`6,1–21,0 px`, Zielradius 40 px); vor dem Klick war das Gerät extrem ruhig (`preW` `1,4–3,1 °/s`), die 3D-Achstreue lag konstant bei `axisDot = 0,97–1,00`.
   * **Filterwirkung:** Von 54 Impulsen wurden 39 akzeptiert und **15 Störimpulse** beim Greifen/Positionieren sauber gefiltert (`pre_drop: 7`, `posture: 3`, `pre_gyro: 2`, `axis: 2`, `recoil: 1`). Ergebnis im NVS (`lela tapcal`): `med=0,308 g · thresh=0,240 g · eff=0,220 g · axis=(-0,873, 0,230, 0,430)`.
 
+### Internes RAM: Spiele belegen ihren Speicher erst beim Start (20./21.12.2026)
+
+**Anlass.** Die Babycam fiel aus: im Vollbild ein Standbild ohne Hinweis (der Ton lief weiter), danach dauerhaft „Video pausiert - Speicher knapp“. Nach einem Neustart genügte einmal Pausieren und wieder Starten.
+
+**Befund.**
+
+* Die Meldung kommt vom Sicherheitsventil (`BabyService`): fällt der größte zusammenhängende DMA-Block im internen RAM unter 12 KB, pausiert das Video, damit der WLAN-Treiber nicht abstürzt. Fortgesetzt wird erst ab 32 KB über 10 s.
+* Ursache war nicht die Babycam, sondern fest einkompilierter Speicher der Spiele. Laut Map-Datei belegte `src/gui/game` dauerhaft 65,7 KB Daten und 21,2 KB Code (`IRAM_ATTR` im 3D-Renderer) im internen RAM – auch wenn nie gespielt wurde. Die Ton-Puffer des Kart-Spiels lagen doppelt vor, weil `LolaGameAudio.h` mit `static`-Feldern in zwei Dateien eingebunden ist.
+* Gemessen: am Start 161 KB frei (14.12.: 266 KB). Mit Video und Ton 85 KB frei bei einem DMA-Block von 36 KB; während die HA-App ihre Daten lud, 11 KB – unter der Schwelle. Im Fehlerzustand 77 KB frei, DMA-Block 25 KB: zu wenig für die Wiederaufnahme, das Video blieb aus.
+* Der große Block, den das Video beim Start reserviert, liegt im PSRAM und hilft hier nicht. Knapp ist nur das interne RAM.
+
+**Umsetzung.** `gui/game/GameMem.h`: Felder werden beim Spielstart im PSRAM angelegt (`GameMem_Ensure`), wertinitialisiert wie ein statisches Feld, und bleiben bis zum Neustart stehen – so gibt es keine Fragen zur Lebensdauer, etwa wenn der Lautsprecher-Task noch aus einem Puffer spielt. Umgestellt: Motor- und Echo-Puffer (`LolaGameAudio.h`, 18,4 KB), Sprite-Tabelle (`ViewLuaGame.cpp`, 9,2 KB), elf Felder der Spielwelt (`ViewLolaGame.cpp`, 13,1 KB). Ohne Speicher startet das Spiel mit einem Hinweis nicht.
+
+**Ergebnis.**
+
+| Zustand | vorher: frei / DMA-Block | nachher |
+| --- | --- | --- |
+| Babyphone aus | 161 / 121 KB | 189 / 147 KB |
+| Video + Ton, erster Start | 85 / 36 KB | 130 / 79 KB |
+| nach Pause und zweitem Start | „Speicher knapp“ | 130 / 71 KB |
+
+Spiele-Daten im internen RAM laut Map-Datei: 65.697 → 25.061 Bytes. Der vorher scheiternde Ablauf (Start, Pause, Start) lief einmal ohne Ventil durch.
+
+**Offen.**
+
+* 3D-Renderer: 19,2 KB Daten und 21,2 KB Code liegen weiter fest im internen RAM. Beides gehört zu den innersten Schleifen und wird nur zusammen mit einer Bildraten-Messung im Spiel angefasst.
+* Das Ventil bleibt nach einem Einbruch hängen, wenn der DMA-Block zwischen 12 und 32 KB liegt, und im Vollbild ist seine Meldung nicht zu sehen (dort zeichnet LVGL nicht). Ein Standbild darf nie stumm bleiben – noch nicht umgesetzt.
+* Nicht gemessen: HA-App plus Video mit der neuen Firmware, Dauerlauf.
+* Regel für neuen Code: keine großen `static`-Felder in Modulen, die nicht dauernd laufen. Kontrolle über die Map-Datei (Abschnitte im Bereich `0x4ff00000` bis `0x4ffc0000`).

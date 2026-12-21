@@ -52,6 +52,145 @@ return function(G)
     return focused and C.black or normalCol
   end
 
+  local function medalLabel(md)
+    if md == 1 then return "GOLD"
+    elseif md == 2 then return "SILBER"
+    elseif md == 3 then return "BRONZE" end
+    return "KEIN POKAL"
+  end
+
+  local function getActiveCupPreviewTrack(selIdx, pvTracks, now)
+    local nTr = #pvTracks
+    if nTr <= 0 then return 1, 1 end
+    if MP.gpPreviewPinCup == selIdx and MP.gpPreviewPinIdx and pvTracks[MP.gpPreviewPinIdx] then
+      return pvTracks[MP.gpPreviewPinIdx], MP.gpPreviewPinIdx
+    end
+    local idx = (math.floor(now / 2.2) % nTr) + 1
+    return pvTracks[idx] or 1, idx
+  end
+
+  local function drawTrackPreviewBox(tid, x, y, w, h, rimCol, topBadge, botLeft, botRight)
+    local sp = G.ensureTrackPreview(tid)
+    gfx.rect(x, y, w, h, C.padDark)
+    if sp then
+      gfx.sprite(sp, x, y, false, w / 368.0)
+    else
+      local msg = "Vorschau #" .. tostring(tid)
+      gfx.text(x + math.floor((w - gfx.text_width(msg, 1)) * 0.5), y + math.floor((h - 8) * 0.5), msg, C.muted, 1)
+    end
+    gfx.rect(x, y, w, 1, rimCol or C.border)
+    gfx.rect(x, y + h - 1, w, 1, rimCol or C.border)
+    gfx.rect(x, y, 1, h, rimCol or C.border)
+    gfx.rect(x + w - 1, y, 1, h, rimCol or C.border)
+    if topBadge and topBadge ~= "" then
+      local bw = gfx.text_width(topBadge, 1) + 8
+      local bx = x + w - bw - 3
+      local by = y + 3
+      local bCol = (topBadge == "3D") and C.padCyan or C.amber
+      gfx.rect_alpha(bx, by, bw, 12, C.padDark, 195)
+      gfx.rect(bx, by, bw, 1, bCol)
+      gfx.rect(bx, by + 11, bw, 1, bCol)
+      gfx.rect(bx, by, 1, 12, bCol)
+      gfx.rect(bx + bw - 1, by, 1, 12, bCol)
+      gfx.text(bx + 4, by + 3, topBadge, bCol, 1)
+    end
+    if (botLeft and botLeft ~= "") or (botRight and botRight ~= "") then
+      gfx.rect_alpha(x + 1, y + h - 15, w - 2, 14, C.padDark, 190)
+      if botLeft and botLeft ~= "" then
+        local bl = botLeft
+        local maxBl = w - ((botRight and botRight ~= "") and (gfx.text_width(botRight, 1) + 16) or 10)
+        while #bl > 4 and gfx.text_width(bl, 1) > maxBl do
+          bl = string.sub(bl, 1, #bl - 2)
+        end
+        if bl ~= botLeft then bl = bl .. "." end
+        gfx.text(x + 5, y + h - 11, bl, C.white, 1)
+      end
+      if botRight and botRight ~= "" then
+        gfx.text(x + w - gfx.text_width(botRight, 1) - 5, y + h - 11, botRight, C.padCyan, 1)
+      end
+    end
+  end
+
+  local function drawGpCupSelector(f, isLobby)
+    gfx.text(20, 42, "GRAND PRIX CUP WAEHLEN:", C.amber, 1)
+    local selIdx = G.clamp(G.selGpCup or 1, 1, #G.GP_CUPS)
+    for ci = 1, #G.GP_CUPS do
+      local cup = G.GP_CUPS[ci]
+      local trList = G.getGpTracks(ci)
+      local cy = 58 + (ci - 1) * 42
+      local active = (selIdx == ci)
+      local foc = (f == ci)
+      drawCursorBox(20, cy, 186, 38, foc, active, C.card, cup.isAll and C.amber or (cup.isCustom and C.padCyan or C.border))
+      local ttl = (foc and "> " or "") .. cup.name
+      if #ttl > 22 then ttl = string.sub(ttl, 1, 21) .. "." end
+      gfx.text(28, cy + 7, ttl, focusCol(foc, C.white), 1)
+      local sub = cup.isAll and ("Alle " .. #trList .. " Rennen")
+               or (cup.isCustom and (#trList .. " eigene Rennen")
+               or (#trList .. " Rennen · " .. ((trList[1] and trList[1] >= 5) and "3D" or "2D")))
+      gfx.text(28, cy + 22, sub, focusCol(foc, active and C.amber or C.muted), 1)
+      if active then
+        gfx.rect_outline(178, cy + 4, 22, 12, foc and C.black or C.greenDk, foc and C.white or C.green)
+        gfx.text(183, cy + 6, "OK", foc and C.amber or C.white, 1)
+      end
+    end
+
+    -- Rechte Vorschau-Karte mit Streckenliste & Rekord / Bearbeiten-Button
+    local pvCup = G.getGpCup(selIdx)
+    local pvTracks = G.getGpTracks(selIdx)
+    local _, activeRowIdx = getActiveCupPreviewTrack(selIdx, pvTracks, game.time())
+    gfx.rect_outline(214, 58, 194, 206, C.card, pvCup.isCustom and C.padCyan or (pvCup.isAll and C.amber or C.border))
+    gfx.text(222, 65, pvCup.name, C.amber, 1)
+    gfx.text(222, 78, pvCup.tag or "", C.muted, 1)
+
+    local nTr = #pvTracks
+    local listY0 = 93
+    local maxH = (pvCup.isCustom or nTr <= 6) and 126 or 132
+    local stepY = (nTr > 7) and 13 or ((nTr > 5) and 16 or 21)
+    if listY0 + nTr * stepY > listY0 + maxH then stepY = math.max(12, math.floor(maxH / math.max(1, nTr))) end
+    for i, tid in ipairs(pvTracks) do
+      local tm = G.TRACKS[tid]
+      if tm then
+        local ry = listY0 + (i - 1) * stepY
+        local is3d = (tid >= 5)
+        local isPv = (i == activeRowIdx)
+        if isPv then
+          gfx.rect_alpha(217, ry - 2, 188, math.max(11, stepY - 1), C.blue, 140)
+        end
+        local nm = tm.name
+        if #nm > 19 then nm = string.sub(nm, 1, 18) .. "." end
+        local pref = isPv and "> " or "  "
+        gfx.text(219, ry, string.format("%s%d. %s", pref, i, nm), isPv and C.amber or C.white, 1)
+        gfx.text(382, ry, is3d and "3D" or "2D", is3d and C.padCyan or C.muted, 1)
+      end
+    end
+
+    local bp, md = G.getGpRecord(selIdx, G.speedTier)
+    if pvCup.isCustom then
+      local focE = (f == MP.FOCUS_EDIT)
+      drawCursorBox(220, 224, 182, 34, focE, false, C.blue, C.padCyan)
+      local bl = "CUP BEARBEITEN"
+      gfx.text(220 + math.floor((182 - gfx.text_width(bl, 1)) / 2), 237, bl, focusCol(focE, C.white), 1)
+    else
+      gfx.rect_outline(220, 228, 182, 28, C.panel, (md > 0) and C.gold or C.border)
+      local recTxt = (bp > 0)
+        and string.format("%d/%d · %s", bp, nTr * G.GP_POINTS[1], medalLabel(md))
+        or "Noch kein Pokal"
+      gfx.text(220 + math.floor((182 - gfx.text_width(recTxt, 1)) / 2), 238, recTxt, (md > 0) and C.green or C.muted, 1)
+    end
+
+    local tip
+    if pvCup.isCustom then
+      tip = (bp > 0)
+        and string.format("Eigener Cup Rekord: %d/%d · %s", bp, nTr * G.GP_POINTS[1], medalLabel(md))
+        or "Tipp: Zeile tippen = Vorschau · Cup bearbeiten"
+    elseif isLobby then
+      tip = "Alle fahren " .. nTr .. " Rennen · Zeile tippen = Vorschau"
+    else
+      tip = string.format("Rekord (%s): %d/%d Pkt · %s", G.SPEED_TIERS[G.speedTier].short, bp, nTr * G.GP_POINTS[1], medalLabel(md))
+    end
+    gfx.text(20, 274, tip, (bp > 0) and C.green or C.muted, 1)
+  end
+
   function UI.drawMenu()
     gfx.gradient(14, 24, 46, 26, 44, 82)
     local step = G.menuStep or 1
@@ -75,11 +214,12 @@ return function(G)
     if step == 1 then
       -- Schritt 1: Modus (1=GP, 2=Einzel, 3=WLAN)
       local netIp = (net and net.local_ip) and net.local_ip() or ""
-      local md = G.gpBestMedal[G.speedTier] or 0
-      local mTxt = (md == 1) and "GOLD" or ((md == 2) and "SILBER" or ((md == 3) and "BRONZE" or "POKAL"))
-      local bp = G.gpBestPts[G.speedTier] or 0
+      local gpCup = G.getGpCup(G.selGpCup)
+      local gpTracks = G.getGpTracks(G.selGpCup)
+      local bp, md = G.getGpRecord(G.selGpCup, G.speedTier)
+      local mTxt = medalLabel(md)
       local cards = {
-        { title = "GRAND PRIX", sub = #G.TRACKS .. " Rennen · Lola-Cup", sub2 = (bp > 0) and string.format("Rekord: %d/%d (%s)", bp, #G.TRACKS * G.GP_POINTS[1], mTxt) or "Noch kein Pokal", sel = (G.gameMode == "gp"), col = C.orange },
+        { title = "GRAND PRIX", sub = gpCup.name .. " (" .. #gpTracks .. " Rennen)", sub2 = (bp > 0) and string.format("Rekord: %d/%d (%s)", bp, #gpTracks * G.GP_POINTS[1], mTxt) or (#G.GP_CUPS .. " Cups · Eigener Cup"), sel = (G.gameMode == "gp"), col = C.orange },
         { title = "EINZELRENNEN", sub = "Freie Streckenwahl", sub2 = "4x 2D + " .. (#G.TRACKS - 4) .. "x echte 3D-Welt", sel = (G.gameMode == "single"), col = C.blue },
         { title = "WLAN 2-6P", sub = "Mehrspieler im WLAN", sub2 = (netIp ~= "") and netIp or "Lokal verfuegbar", sel = false, col = C.greenDk },
       }
@@ -106,7 +246,7 @@ return function(G)
       local row2 = {
         { lbl = "TEMPOSTUFE", val = tier.name .. " (" .. tier.short .. ")", hint = "< / > wechseln", col = C.amber },
         { lbl = "KI-STAERKE", val = diff.short, hint = "< / > wechseln", col = (G.aiDiff == 3) and C.red or C.green },
-        { lbl = "OPTIONEN", val = (MP.RES_NAMES[G.res3dMode] or "640p"), hint = (G.sharpFilter and "Scharf" or "Weich") .. (G.imuOn and " · IMU" or ""), col = C.padCyan },
+        { lbl = "OPTIONEN", val = (MP.RES_NAMES[G.res3dMode] or "640p"), hint = ((not G.pipeAvail) and (G.sharpFilter and "Scharf" or "Weich") or "Audio · Grafik") .. (G.imuOn and " · IMU" or ""), col = C.padCyan },
       }
       for i = 1, 3 do
         local cx = 12 + (i - 1) * 208
@@ -216,23 +356,10 @@ return function(G)
       gfx.text(400 + math.floor((220 - gfx.text_width(nx, 1)) / 2), 267, nx, focusCol(f == 14, C.white), 1)
 
     else
-      -- Schritt 4: Strecke (Einzel) oder Lola-Cup (GP) + Start
+      -- Schritt 4: Strecke (Einzel) oder Grand-Prix-Cup-Auswahl (GP) + Start
       gfx.rect_outline(12, 36, 404, 264, C.panel, C.border)
       if G.gameMode == "gp" then
-        gfx.text(24, 48, "LOLA-CUP · ALLE " .. #G.TRACKS .. " RENNEN", C.amber, 2)
-        local rowH = (#G.TRACKS > 8) and 21 or ((#G.TRACKS > 7) and 23 or 26)
-        for tr = 1, #G.TRACKS do
-          local ry = ((#G.TRACKS > 8) and 70 or ((#G.TRACKS > 7) and 72 or 76)) + (tr - 1) * rowH
-          local is3d = (tr >= 5)
-          gfx.rect_outline(24, ry, 380, math.min(22, rowH - 1), C.card, is3d and C.padCyan or C.border)
-          local rowTy = (rowH < 23) and 6 or 7
-          gfx.text(34, ry + rowTy, tr .. ". " .. G.TRACKS[tr].name, C.white, 1)
-          gfx.text(346, ry + rowTy, is3d and "[3D]" or "[2D]", is3d and C.padCyan or C.muted, 1)
-        end
-        local md = G.gpBestMedal[G.speedTier] or 0
-        local mTxt = (md == 1) and "GOLD" or ((md == 2) and "SILBER" or ((md == 3) and "BRONZE" or "KEIN POKAL"))
-        local bp = G.gpBestPts[G.speedTier] or 0
-        gfx.text(24, 268, string.format("Rekord (%s): %d/%d Pkt · %s", G.SPEED_TIERS[G.speedTier].short, bp, #G.TRACKS * G.GP_POINTS[1], mTxt), C.green, 1)
+        drawGpCupSelector(f, false)
       else
         gfx.text(20, 44, "STRECKE WAEHLEN:", C.amber, 1)
         local nTr = #G.TRACKS
@@ -252,15 +379,42 @@ return function(G)
         gfx.text(20, 268, "Tipp: Mit D-Pad waehlen, [A] startet sofort!", C.muted, 1)
       end
 
-      -- Rechte Zusammenfassung & Start-CTA
+      -- Rechte Vorschau, Zusammenfassung & Start-CTA
       local drv = G.DRIVERS[G.selDriver] or G.DRIVERS[1]
       local krt = G.KARTS[G.selKart] or G.KARTS[1]
+      local resName = MP.RES_NAMES[G.res3dMode] or "640p"
       gfx.rect_outline(424, 36, 204, 264, C.panel, C.border)
-      G.drawModularKart2D(1, G.selDriver, 526, 122, 0.88, 0, G.H, "front", false, 0)
-      gfx.text(436, 134, drv.name, C.amber, 1)
-      gfx.text(436, 149, krt.name, C.white, 1)
-      gfx.text(436, 166, G.SPEED_TIERS[G.speedTier].short .. " · " .. G.AI_DIFFS[G.aiDiff].name, C.padCyan, 1)
-      gfx.text(436, 182, MP.RES_NAMES[G.res3dMode] or "640p", C.muted, 1)
+      if G.gameMode == "gp" then
+        local selIdx = G.clamp(G.selGpCup or 1, 1, #G.GP_CUPS)
+        local pvCup = G.getGpCup(selIdx)
+        local pvTracks = G.getGpTracks(selIdx)
+        local pvTid, rowIdx = getActiveCupPreviewTrack(selIdx, pvTracks, now)
+        local pvTm = G.TRACKS[pvTid] or {}
+        drawTrackPreviewBox(pvTid, 434, 44, 184, 96, pvCup.isCustom and C.padCyan or C.amber,
+          (pvTid >= 5) and "3D" or "2D",
+          string.format("%d/%d · %s", rowIdx, #pvTracks, pvTm.short or pvTm.name or ""), nil)
+        -- Kompakte Cup-Fortschrittspunkte unter der Vorschau
+        local nDots = math.min(10, #pvTracks)
+        local dotGap = (nDots > 7) and 9 or 12
+        local dx0 = 526 - math.floor(((nDots - 1) * dotGap) * 0.5)
+        for di = 1, nDots do
+          gfx.circle(dx0 + (di - 1) * dotGap, 146, (di == rowIdx) and 3 or 2, (di == rowIdx) and C.amber or C.border)
+        end
+        gfx.text(434, 155, pvCup.name .. " (" .. #pvTracks .. " Rd)", C.amber, 1)
+        gfx.text(434, 169, drv.name .. " · " .. krt.name, C.white, 1)
+        gfx.text(434, 183, G.SPEED_TIERS[G.speedTier].short .. " · " .. G.AI_DIFFS[G.aiDiff].short .. " · " .. resName, C.padCyan, 1)
+      else
+        local showTr = (f >= 1 and f <= #G.TRACKS) and f or G.clamp(G.trackIdx or 1, 1, #G.TRACKS)
+        local pvTm = G.TRACKS[showTr] or {}
+        local bt = (G.bestTenths[showTr] and G.bestTenths[showTr][G.speedTier] or 0) / 10.0
+        drawTrackPreviewBox(showTr, 434, 44, 184, 96, (showTr >= 5) and C.padCyan or C.amber,
+          (showTr >= 5) and "3D" or "2D",
+          pvTm.name or ("Strecke " .. showTr), nil)
+        gfx.text(434, 148, "Best: " .. G.fmtTime(bt), C.amber, 1)
+        gfx.text(434, 163, drv.name .. " · " .. krt.name, C.white, 1)
+        gfx.text(434, 178, G.SPEED_TIERS[G.speedTier].short .. " · " .. G.AI_DIFFS[G.aiDiff].short, C.padCyan, 1)
+        gfx.text(434, 192, resName, C.muted, 1)
+      end
 
       drawCursorBox(434, 206, 184, 32, f == MP.FOCUS_KART, false, C.card, C.border)
       gfx.text(434 + math.floor((184 - gfx.text_width("< KART AENDERN", 1)) / 2), 218, "< KART AENDERN", focusCol(f == MP.FOCUS_KART, C.white), 1)
@@ -560,14 +714,32 @@ return function(G)
   end
 
   local function drawAnimatedPodiumScene(orderList, isGp, now)
-    -- Himmel + bunte Wimpelkette
+    local anim = G.sprCeremonyAnim or {}
+    local i18n = G.ceremonyI18n()
+    local elapsed = math.max(0, now - (G.ceremonyStartAt or now))
+
+    -- 1) Buehnen-Hintergrund & sanft schwingende Scheinwerfer-Kegel
     if isGp then
-      gfx.gradient(18, 34, 82, 54, 96, 168)
+      gfx.gradient(14, 24, 58, 34, 62, 122)
       for i = 1, 20 do
         local sx = (i * 97 + 29) % (G.W - 20) + 10
-        local sy = (i * 41 + 11) % 108 + 6
-        if ((math.floor(now * 4) + i) % 3) ~= 0 then gfx.rect(sx, sy, 2, 2, (i % 2 == 0) and C.white or C.gold) end
+        local sy = (i * 41 + 11) % 92 + 6
+        if ((math.floor(now * 4) + i) % 3) ~= 0 then
+          gfx.rect(sx, sy, 2, 2, (i % 2 == 0) and C.white or C.gold)
+        end
       end
+    else
+      gfx.gradient(18, 34, 78, 46, 86, 152)
+    end
+
+    -- Subtile Buehnen-Spots (ohne treppenfoermige oder olive Balken)
+    for _, lx in ipairs({ 140, 320, 500 }) do
+      gfx.circle(lx, 48, 5, C.amber)
+      gfx.circle(lx, 48, 2, C.white)
+    end
+
+    -- Feuerwerk (Grand Prix)
+    if isGp then
       for _, fw in ipairs(G.fireworks) do
         local ph = (now * 0.72 + fw.t) % 1.0
         local r = math.floor(ph * 28)
@@ -578,26 +750,21 @@ return function(G)
           end
         end
       end
-    else
-      gfx.gradient(24, 52, 108, 76, 128, 198)
     end
 
-    -- Bodenflaeche
-    gfx.rect(0, 250, G.W, 82, gfx.rgb(58, 72, 92))
-    gfx.rect(0, 250, G.W, 3, C.amber)
+    -- Roter Teppich & Buehnenboden mit Goldkante
+    gfx.rect(0, 246, G.W, 86, gfx.rgb(34, 38, 62))
+    gfx.rect(0, 246, G.W, 3, C.amber)
+    gfx.rect(0, 249, G.W, 36, gfx.rgb(98, 22, 34))
+    gfx.rect(0, 285, G.W, 2, C.goldDk)
 
     -- Wimpel-Girlande
     local bCols = { C.pink, C.amber, C.padCyan, C.green, C.orange }
     for bi = 0, 15 do
       local bx = bi * 40 + 4
-      local by = 52 + math.floor(math.sin(now * 3.0 + bi * 0.7) * 2)
-      gfx.rect(bx, by, 14, 7, bCols[(bi % #bCols) + 1])
-      gfx.rect(bx + 3, by + 7, 8, 4, bCols[(bi % #bCols) + 1])
-    end
-
-    -- Konfetti-Regen
-    for _, cf in ipairs(G.confetti) do
-      gfx.rect(math.floor(cf.x), math.floor(cf.y), cf.sz, cf.sz, cf.col)
+      local by = 50 + math.floor(math.sin(now * 3.0 + bi * 0.7) * 2)
+      gfx.rect(bx, by, 14, 6, bCols[(bi % #bCols) + 1])
+      gfx.rect(bx + 3, by + 6, 8, 4, bCols[(bi % #bCols) + 1])
     end
 
     local catOnPodium = false
@@ -605,150 +772,287 @@ return function(G)
       if G.isCatDriver(orderList[rk]) then catOnPodium = true end
     end
 
-    -- Grand Prix: Katzentribuene im Hintergrund (Jubel vs. Protest-Plakate!)
+    -- 2) Grand Prix: 2-Frame-Katzentribuene + dynamische i18n-Schilder exakt auf den Blanko-Tafeln
     if isGp then
-      G.ensureCeremonyAssets(true)
-      local stSpr = catOnPodium and G.sprCeremony.standCheer or G.sprCeremony.standBoo
-      local stBob = math.floor(math.sin(now * (catOnPodium and 8.5 or 13.0)) * 2.0)
+      local isStandB = (math.floor(now * (catOnPodium and 3.6 or 5.2)) % 2) == 1
+      local stSpr = isStandB and (anim.standB or anim.standA) or anim.standA
+      local stSc = 1.12
+      local stBob = math.floor(math.sin(now * (catOnPodium and 7.2 or 12.0)) * (catOnPodium and 1.5 or 2.2))
+      local standBotY = 186 + stBob
       if stSpr then
-        gfx.sprite_3d(stSpr, 320, 224 + stBob, 1.04, 0, G.H, false)
+        -- Kein horizontales Kippen (stLean = 0), damit Text & gemalte Schilder 1:1 synchron sitzen!
+        gfx.sprite_3d(stSpr, 320, standBotY, stSc, 0, G.H, false)
       end
-      local signs
+
+      -- Lokalisierte 1- oder 2-zeilige Texte exakt pixelgenau auf Frame A und Frame B der Blanko-Schilder setzen
+      local signTxts = G.ceremonySigns
+      if (not signTxts) or #signTxts < 4 then
+        signTxts = G.pickCeremonySigns(orderList)
+      end
+      local anchors
       if catOnPodium then
-        local catName = "KATZE"
-        for rk = 1, 3 do
-          if G.isCatDriver(orderList[rk]) then
-            catName = string.upper(G.DRIVERS[orderList[rk]].name)
-            break
-          end
-        end
-        if #catName > 9 then catName = "MEOW" end
-        signs = {
-          { x = 148, y = 90,  txt = catName .. "!", bg = C.pink,    fg = C.white },
-          { x = 250, y = 76,  txt = "MEOW!",        bg = C.amber,   fg = C.black },
-          { x = 396, y = 76,  txt = "SUPER!",       bg = C.padCyan, fg = C.black },
-          { x = 492, y = 90,  txt = "HURRA!",       bg = C.green,   fg = C.black },
-        }
-      else
-        signs = {
-          { x = 128, y = 88,  txt = "SCHIEBUNG!",             bg = C.white, fg = C.red },
-          { x = 248, y = 70,  txt = "GASPEDAL MANIPULIERT!",  bg = C.amber, fg = C.black },
-          { x = 404, y = 70,  txt = "RENNLEITUNG BESTOCHEN!", bg = C.amber, fg = C.black },
-          { x = 516, y = 88,  txt = "BUUUH!",                 bg = C.white, fg = C.red },
-        }
-      end
-      for si, sg in ipairs(signs) do
-        local sw = gfx.text_width(sg.txt, 1) + 12
-        local swayX = math.floor(math.sin(now * (catOnPodium and 4.5 or 7.5) + si * 1.4) * 3)
-        local swayY = math.floor(math.cos(now * (catOnPodium and 5.2 or 8.2) + si * 1.1) * 3)
-        local sx = clamp(sg.x + swayX - math.floor(sw * 0.5), 8, G.W - sw - 8)
-        local sy = sg.y + swayY
-        gfx.rect(sx + math.floor(sw * 0.5) - 1, sy + 16, 3, 20, C.bronzeDk)
-        gfx.rect_outline(sx, sy, sw, 17, sg.bg, C.black)
-        gfx.text(sx + 6, sy + 5, sg.txt, sg.fg, 1)
-      end
-    else
-      G.ensureCeremonyAssets(false)
-    end
-
-    -- Zuschauer um das Podium (Plaetze 4-6): applaudieren, ausser Entenkueken -> Gewitterwolke!
-    local crowdPos = {
-      { rk = 4, x = 62,  y = 282 },
-      { rk = 5, x = 114, y = 286 },
-      { rk = 6, x = 564, y = 284 },
-    }
-    for _, cp in ipairs(crowdPos) do
-      local drv = orderList[cp.rk]
-      if drv and G.DRIVERS[drv] then
-        local isDuck = (G.DRIVERS[drv].id == "duck")
-        if isDuck then
-          local stomp = math.abs(math.sin(now * 10.5)) * -4.0
-          local shake = math.sin(now * 26.0) * 1.8
-          local sp = G.sprCeremony.duckAngry or G.ensurePodiumSprite(drv)
-          if sp then gfx.sprite_3d(sp, math.floor(cp.x + shake), math.floor(cp.y + stomp), 0.78, math.sin(now * 18) * 3.0, G.H, false) end
-          drawStormCloud(cp.x, cp.y - 74, now)
-          -- Wut-Dampfwoelkchen
-          local puffP = (now * 2.2) % 1.0
-          gfx.circle(math.floor(cp.x + 18 + puffP * 8), math.floor(cp.y - 44 - puffP * 14), 3, C.white)
+        if isStandB then
+          anchors = {
+            { dx = -155, dy = -80, bw = 40, bg = C.pink,    fg = C.white, sh = C.black },
+            { dx = -40,  dy = -83, bw = 40, bg = C.amber,   fg = C.black },
+            { dx = 50,   dy = -84, bw = 40, bg = C.padCyan, fg = C.black },
+            { dx = 152,  dy = -80, bw = 40, bg = C.green,   fg = C.black },
+          }
         else
-          local hop = math.abs(math.sin(now * 6.5 + cp.rk)) * -3.5
-          local sp = G.ensurePodiumSprite(drv)
-          if sp then gfx.sprite_3d(sp, cp.x, math.floor(cp.y + hop), 0.76, math.sin(now * 6.0 + cp.rk) * 3.0, G.H, false) end
-          -- Klatschen-Funken
-          if (math.floor(now * 8.0 + cp.rk) % 2) == 0 then
-            gfx.line(cp.x - 16, cp.y - 36, cp.x - 22, cp.y - 42, C.gold)
-            gfx.line(cp.x + 16, cp.y - 36, cp.x + 22, cp.y - 42, C.gold)
-          end
+          anchors = {
+            { dx = -152, dy = -68, bw = 40, bg = C.pink,    fg = C.white, sh = C.black },
+            { dx = -39,  dy = -70, bw = 40, bg = C.amber,   fg = C.black },
+            { dx = 52,   dy = -70, bw = 40, bg = C.padCyan, fg = C.black },
+            { dx = 151,  dy = -68, bw = 40, bg = C.green,   fg = C.black },
+          }
         end
-        local shortN = string.sub(G.DRIVERS[drv].name, 1, 7)
-        gfx.text(cp.x - math.floor(gfx.text_width(shortN, 1) * 0.5), cp.y + 2, cp.rk .. "." .. shortN, C.white, 1)
+      else
+        if isStandB then
+          anchors = {
+            { dx = -154, dy = -71, bw = 30, bg = C.white, fg = C.red   },
+            { dx = -76,  dy = -86, bw = 33, bg = C.amber, fg = C.black },
+            { dx = 76,   dy = -85, bw = 34, bg = C.amber, fg = C.black },
+            { dx = 152,  dy = -71, bw = 28, bg = C.white, fg = C.red   },
+          }
+        else
+          anchors = {
+            { dx = -154, dy = -68, bw = 30, bg = C.white, fg = C.red   },
+            { dx = -76,  dy = -82, bw = 34, bg = C.amber, fg = C.black },
+            { dx = 76,   dy = -82, bw = 33, bg = C.amber, fg = C.black },
+            { dx = 152,  dy = -68, bw = 28, bg = C.white, fg = C.red   },
+          }
+        end
+      end
+      local woodRimIn = gfx.rgb(168, 112, 60)
+      for si = 1, 4 do
+        local a = anchors[si]
+        local rawTxt = signTxts[si] or ""
+        local lines = {}
+        for part in string.gmatch(rawTxt .. "\n", "([^\n]*)\n") do
+          if part ~= "" then lines[#lines + 1] = part end
+        end
+        if #lines == 0 then lines[1] = "" end
+        local maxW = 0
+        for _, ln in ipairs(lines) do
+          local lw = gfx.text_width(ln, 1)
+          if lw > maxW then maxW = lw end
+        end
+        local nLines = #lines
+        local needsBoard = (nLines > 1) or (maxW > (a.bw - 4))
+        local halfNeed = needsBoard and (math.floor((math.max(a.bw + 4, maxW + 10)) * 0.5) + 4) or (math.floor(maxW * 0.5) + 6)
+        local cx = clamp(320 + a.dx, halfNeed, G.W - halfNeed)
+        local cy = standBotY + a.dy
+        if needsBoard then
+          -- Deckendes 1- oder 2-zeiliges Holzschild exakt ueber dem Stock-Anker (kein Doppelrahmen!)
+          local sw = math.max(a.bw + 4, maxW + 10)
+          local sh = (nLines > 1) and 24 or 18
+          local bx = cx - math.floor(sw * 0.5)
+          local by = cy - math.floor(sh * 0.5)
+          gfx.rect_outline(bx - 1, by - 1, sw + 2, sh + 2, C.bronzeDk, C.bronzeDk)
+          gfx.rect_outline(bx, by, sw, sh, woodRimIn, C.bronzeDk)
+          gfx.rect(bx + 1, by + 1, sw - 2, sh - 2, a.bg)
+        end
+        local totalH = nLines * 10 - 2
+        local y0 = cy - math.floor(totalH * 0.5)
+        for li, ln in ipairs(lines) do
+          local lw = gfx.text_width(ln, 1)
+          local tx = cx - math.floor(lw * 0.5)
+          local ty = y0 + (li - 1) * 10
+          if a.sh then gfx.text(tx + 1, ty + 1, ln, a.sh, 1) end
+          gfx.text(tx, ty, ln, a.fg, 1)
+        end
       end
     end
 
-    -- Siegertreppe (1. / 2. / 3.)
+    -- 3) Konfetti-Regen (sanft hinter den vorderen Figuren)
+    for _, cf in ipairs(G.confetti) do
+      gfx.rect(math.floor(cf.x), math.floor(cf.y), cf.sz, cf.sz, cf.col)
+    end
+
+    -- 4) Alle 6 uebrigen Charaktere (vollstaendiges 9er-Roster!) symmetrisch um das Podium:
+    -- 2-Frame Klatschen oder (Entenkueken) wuetendes Stampfen unter eigener 3D-Gewitterwolke + Regen!
+    local onPod = {}
+    for rk = 1, 3 do
+      if orderList[rk] then onPod[orderList[rk]] = true end
+    end
+    local crowdList = {}
+    local seenCrowd = {}
+    for rk = 4, #orderList do
+      local d = orderList[rk]
+      if d and G.DRIVERS[d] and not onPod[d] and not seenCrowd[d] then
+        seenCrowd[d] = true
+        crowdList[#crowdList + 1] = { drv = d, rk = rk }
+      end
+    end
+    for d = 1, #G.DRIVERS do
+      if not onPod[d] and not seenCrowd[d] then
+        seenCrowd[d] = true
+        crowdList[#crowdList + 1] = { drv = d, rk = nil }
+      end
+    end
+    local crowdSlots = {
+      { x = 34,  y = 276, sc = 0.68 }, -- 1: links aussen (Platz 4)
+      { x = 132, y = 276, sc = 0.68 }, -- 2: links innen (Platz 5)
+      { x = 508, y = 276, sc = 0.68 }, -- 3: rechts innen (Platz 6)
+      { x = 606, y = 276, sc = 0.68 }, -- 4: rechts aussen (Gast)
+      { x = 83,  y = 256, sc = 0.60 }, -- 5: links hinten (Gast)
+      { x = 557, y = 256, sc = 0.60 }, -- 6: rechts hinten (Gast)
+    }
+    local shortMap = {
+      lola = "Lola", snuggles = "Snugg.", fox = "Fuchs", duck = "Ente",
+      orange = "Orange", baby = "Baby", dobby = "Dobby",
+      peng_m = "Hr.Ping", peng_f = "Fr.Ping",
+    }
+    local drawOrder = { 5, 6, 1, 2, 3, 4 }
+    for _, si in ipairs(drawOrder) do
+      local entry = crowdList[si]
+      local cp = crowdSlots[si]
+      if entry and cp then
+        local drv = entry.drv
+        local dDef = G.DRIVERS[drv]
+        local phase = entry.rk or (si + 6)
+        local isDuck = (dDef.id == "duck")
+        if isDuck then
+          local isB = (math.floor(now * 5.2) % 2) == 1
+          local stomp = isB and 0 or -3
+          local shake = math.sin(now * 24.0) * 1.4
+          local sp = G.getCeremonyDriverFrame(drv, isB)
+          if sp then
+            gfx.sprite_3d(sp, math.floor(cp.x + shake), math.floor(cp.y + stomp), cp.sc, isB and 1.8 or -1.8, G.H, false)
+          end
+          -- 3D-Gewitterwolke deutlich ueber dem Kopf + echter animierter Regen + Mini-Blitz!
+          local clY = cp.y - math.floor(cp.sc * 102)
+          local clBob = math.floor(math.sin(now * 3.0) * 2.0)
+          -- Animierte blaue Regentropfen von der Wolke aufs Entenkueken
+          local rainCol = gfx.rgb(96, 188, 255)
+          for ri = 0, 7 do
+            local rx0 = cp.x - 20 + ri * 6
+            local fallP = (now * 2.9 + ri * 0.23) % 1.0
+            local ry = clY + 4 + math.floor(fallP * (cp.y - clY - 10))
+            local rx = rx0 - math.floor(fallP * 4)
+            gfx.line(rx, ry, rx - 1, ry + 7, rainCol)
+          end
+          -- Kurzer Blitz-Effekt alle ~2 Sekunden
+          local boltP = now % 2.1
+          if boltP > 1.86 and boltP < 1.98 then
+            gfx.line(cp.x - 4, clY + 2, cp.x + 3, clY + 12, C.gold)
+            gfx.line(cp.x + 3, clY + 12, cp.x - 2, clY + 13, C.gold)
+            gfx.line(cp.x - 2, clY + 13, cp.x + 5, clY + 24, C.white)
+          end
+          if anim.stormCloud then
+            gfx.sprite_3d(anim.stormCloud, cp.x, clY + clBob, 0.72, math.sin(now * 2.4) * 2.0, G.H, false)
+          else
+            drawStormCloud(cp.x, clY + clBob - 10, now)
+          end
+        else
+          local isB = (math.floor(now * 4.4 + phase * 0.37) % 2) == 1
+          local hop = isB and -3 or 0
+          local sp = G.getCeremonyDriverFrame(drv, isB)
+          if sp then
+            gfx.sprite_3d(sp, cp.x, math.floor(cp.y + hop), cp.sc, math.sin(now * 5.0 + phase) * 2.0, G.H, false)
+          end
+          if isB then
+            local dx = math.floor(cp.sc * 22)
+            local dy = math.floor(cp.sc * 54)
+            gfx.line(cp.x - dx, cp.y - dy, cp.x - dx - 4, cp.y - dy - 4, C.gold)
+            gfx.line(cp.x + dx, cp.y - dy, cp.x + dx + 4, cp.y - dy - 4, C.gold)
+          end
+        end
+        local shortN = shortMap[dDef.id] or string.sub(dDef.name, 1, 7)
+        local lbl = entry.rk and (entry.rk .. "." .. shortN) or shortN
+        local lw = gfx.text_width(lbl, 1)
+        local lx = clamp(cp.x - math.floor(lw * 0.5), 4, G.W - lw - 4)
+        gfx.text(lx, cp.y + 2, lbl, entry.rk and C.white or C.muted, 1)
+      end
+    end
+
+    -- 5) 3D-Siegertreppe + 1.5s Pop-In-Choreografie (Platz 3 -> 2 -> 1 + Pokal!)
+    local stageY = 286
+    if anim.stage then
+      gfx.sprite_3d(anim.stage, 320, stageY, 1.04, 0, G.H, false)
+    end
     local pod = {
-      { rk = 2, x = 166, w = 98,  y = 228, h = 58, fill = C.silverDk, rim = C.silver, lbl = "2", kSc = 0.80 },
-      { rk = 1, x = 266, w = 108, y = 204, h = 82, fill = C.goldDk,   rim = C.gold,   lbl = "1", kSc = 0.90 },
-      { rk = 3, x = 376, w = 98,  y = 240, h = 46, fill = C.bronzeDk, rim = C.bronze, lbl = "3", kSc = 0.76 },
+      { rk = 3, cx = 410, topY = 221, x = 372, w = 78, y = 220, h = 58, fill = C.bronzeDk, rim = C.bronze, lbl = "3", kSc = 0.78, showAt = 0.25 },
+      { rk = 2, cx = 228, topY = 208, x = 190, w = 78, y = 208, h = 70, fill = C.silverDk, rim = C.silver, lbl = "2", kSc = 0.80, showAt = 0.60 },
+      { rk = 1, cx = 320, topY = 186, x = 280, w = 80, y = 186, h = 92, fill = C.goldDk,   rim = C.gold,   lbl = "1", kSc = 0.90, showAt = 1.00 },
     }
     for _, p in ipairs(pod) do
       local drv = orderList[p.rk]
-      local kx = p.x + math.floor(p.w * 0.5)
+      local reveal = clamp((elapsed - p.showAt) / 0.30, 0, 1)
+      local popOff = (reveal < 1) and math.floor((1 - reveal) * (1 - reveal) * 26) or 0
+      local kx = p.cx
       local isDuck = drv and G.DRIVERS[drv] and (G.DRIVERS[drv].id == "duck")
       local sp, flip, bounce, lean = nil, false, 0, 0
-      if drv then
+      if drv and reveal > 0 then
         if isDuck and p.rk == 1 then
-          sp = G.ensurePodiumSprite(drv)
-          bounce = math.abs(math.sin(now * 7.8)) * -10.0
-          lean = math.sin(now * 7.8) * 4.5
+          local isB = (math.floor(now * 5.0) % 2) == 1
+          sp = G.getCeremonyDriverFrame(drv, isB)
+          bounce = isB and -9 or -2
+          lean = isB and 3.5 or -3.5
         elseif isDuck and (p.rk == 2 or p.rk == 3) then
-          -- Entenkueken auf Platz 2/3: verhaltene Freude + neidischer Seitenblick zu Platz 1!
-          sp = G.sprCeremony.duckEnvy or G.ensurePodiumSprite(drv)
+          local isB = (math.floor(now * 2.4) % 2) == 1
+          sp = G.getCeremonyDriverFrame(drv, isB)
           flip = (p.rk == 3) -- Platz 2 blickt rechts (-> 1.), Platz 3 gespiegelt links (<- 1.)!
-          bounce = math.abs(math.sin(now * 2.8)) * -1.8
-          lean = (p.rk == 2) and 2.0 or -2.0
+          bounce = isB and -1 or 0
+          lean = (p.rk == 2) and 1.5 or -1.5
         else
-          sp = G.ensurePodiumSprite(drv)
-          bounce = math.abs(math.sin(now * ((p.rk == 1) and 6.2 or 4.8) + p.rk)) * ((p.rk == 1) and -7.5 or -3.5)
-          lean = math.sin(now * 4.2 + p.rk) * ((p.rk == 1) and 3.5 or 2.0)
+          local isB = (math.floor(now * ((p.rk == 1) and 4.6 or 3.8) + p.rk) % 2) == 1
+          sp = G.getCeremonyDriverFrame(drv, isB)
+          bounce = isB and ((p.rk == 1) and -7 or -3) or 0
+          lean = math.sin(now * 4.0 + p.rk) * ((p.rk == 1) and 2.5 or 1.5)
         end
       end
 
-      if isGp and p.rk == 1 and G.sprTrophy then
-        kx = p.x + 38
-        local glow = 16 + math.floor(math.sin(now * 6.5) * 3)
-        gfx.circle(p.x + 86, p.y - 24, glow, C.amber)
-        gfx.sprite_3d(G.sprTrophy, p.x + 86, p.y, 0.58, math.sin(now * 4.0) * 3.0, G.H, false)
+      if not anim.stage then
+        gfx.rect_outline(p.x, p.y, p.w, p.h, p.fill, p.rim)
+      end
+
+      if isGp and p.rk == 1 and G.sprTrophy and reveal > 0.1 then
+        kx = p.cx - 18
+        local glow = 13 + math.floor(math.sin(now * 6.5) * 3)
+        gfx.circle(p.cx + 26, p.topY - 22 + popOff, glow, C.amber)
+        gfx.sprite_3d(G.sprTrophy, p.cx + 26, p.topY + 2 + popOff, 0.54, math.sin(now * 4.0) * 2.5, G.H, false)
       end
 
       if sp then
-        gfx.sprite_3d(sp, kx, math.floor(p.y + bounce), p.kSc, lean, G.H, flip)
+        gfx.sprite_3d(sp, kx, math.floor(p.topY + bounce + popOff), p.kSc, lean, G.H, flip)
       end
-      if isDuck and p.rk == 1 and (math.floor(now * 6) % 2 == 0) then
-        gfx.circle(kx - 20, p.y - 58, 2, C.gold)
-        gfx.circle(kx + 20, p.y - 62, 2, C.white)
-      elseif isDuck and (p.rk == 2 or p.rk == 3) then
-        gfx.text(kx + ((p.rk == 2) and 14 or -28), p.y - 58, "hmm...", C.white, 1)
+      if reveal > 0.8 and isDuck and p.rk == 1 and (math.floor(now * 6) % 2 == 0) then
+        gfx.circle(kx - 22, p.topY - 62, 2, C.gold)
+        gfx.circle(kx + 22, p.topY - 66, 2, C.white)
+      elseif reveal > 0.8 and isDuck and (p.rk == 2 or p.rk == 3) then
+        local eTxt = i18n.duckEnvy or "hmm..."
+        local ex = kx + ((p.rk == 2) and 10 or -38)
+        local ey = p.topY - 74
+        gfx.text(ex + 1, ey + 1, eTxt, C.black, 1)
+        gfx.text(ex, ey, eTxt, C.white, 1)
       end
 
-      -- Treppenblock + Medaille + Name
-      gfx.rect_outline(p.x, p.y, p.w, p.h, p.fill, p.rim)
-      gfx.text(p.x + 6, p.y + 4, p.lbl, C.white, 2)
-      drawMedal(p.x + p.w - 14, p.y + 16, p.rk, now)
+      -- Rank-Zahl, Medaille, Name & Punkte/Zeit mit 1px Schatten fuer knackigen Kontrast auf Gold/Silber
+      gfx.text(p.x + 8, p.y + 11, p.lbl, C.black, 2)
+      gfx.text(p.x + 7, p.y + 10, p.lbl, C.white, 2)
+      drawMedal(p.x + p.w - 13, p.y + 18, p.rk, now)
       if drv and G.DRIVERS[drv] then
-        local nm = G.DRIVERS[drv].name
-        if #nm > 11 then nm = string.sub(nm, 1, 10) .. "." end
-        gfx.text(p.x + math.floor((p.w - gfx.text_width(nm, 1)) / 2), p.y + p.h - 22, nm, (drv == G.selDriver) and C.gold or C.white, 1)
+        local nm = shortMap[G.DRIVERS[drv].id] or G.DRIVERS[drv].name
+        if #nm > 10 then nm = string.sub(nm, 1, 9) .. "." end
+        local nx = p.x + math.floor((p.w - gfx.text_width(nm, 1)) / 2)
+        local ny = p.y + p.h - 24
+        gfx.text(nx + 1, ny + 1, nm, C.black, 1)
+        gfx.text(nx, ny, nm, (drv == G.selDriver) and C.amber or C.white, 1)
         if isGp then
           local pt = string.format("%d Pkt", G.gpTotals[drv] or 0)
-          gfx.text(p.x + math.floor((p.w - gfx.text_width(pt, 1)) / 2), p.y + p.h - 11, pt, C.white, 1)
+          local px = p.x + math.floor((p.w - gfx.text_width(pt, 1)) / 2)
+          gfx.text(px + 1, ny + 12, pt, C.black, 1)
+          gfx.text(px, ny + 11, pt, C.white, 1)
         else
           local ft = 0
           for _, rc in ipairs(G.racers) do
             if rc.drv == drv then ft = rc.finishTime or 0; break end
           end
-          local tm = (ft > 0) and G.fmtTime(ft) or "Im Rennen"
-          gfx.text(p.x + math.floor((p.w - gfx.text_width(tm, 1)) / 2), p.y + p.h - 11, tm, C.padCyan, 1)
+          local tm = (ft > 0) and G.fmtTime(ft) or "--:--.-"
+          local tx = p.x + math.floor((p.w - gfx.text_width(tm, 1)) / 2)
+          gfx.text(tx + 1, ny + 12, tm, C.black, 1)
+          gfx.text(tx, ny + 11, tm, C.padCyan, 1)
         end
       end
     end
@@ -760,8 +1064,8 @@ return function(G)
     G.raceOrder = {}
     local list = sortedList or G.computeSortedRaceRanks()
     for rk, r in ipairs(list) do G.raceOrder[rk] = r.drv end
-    G.ensureCeremonyAssets(false)
-    for rk = 1, math.min(6, #G.raceOrder) do G.ensurePodiumSprite(G.raceOrder[rk]) end
+    -- On-Demand: Strecken-Sprites freigeben und exakt die benoetigten 2-Frame-Posen laden!
+    G.loadCeremonySpritesForOrder(G.raceOrder, false)
     G.spawnConfetti()
     G.state = "finish"
     MP.endFocus = 1
@@ -793,26 +1097,19 @@ return function(G)
     gfx.text(328 + math.floor((148 - gfx.text_width("MENUE", 1)) / 2), 306, "MENUE", focusCol(MP.endFocus == 2, C.white), 1)
   end
 
-  function UI.enterPodium()
+  function UI.enterPodium(isDevPreview)
+    G.devPreview = (isDevPreview == true)
     G.sortGpStandingsOrder()
-    G.ensureCeremonyAssets(true)
-    for rk = 1, math.min(6, #G.gpOrder) do G.ensurePodiumSprite(G.gpOrder[rk]) end
+    -- On-Demand: Strecken-Sprites freigeben und exakt die benoetigten 2-Frame-Posen + Tribuene laden!
+    local catOnPodium = G.loadCeremonySpritesForOrder(G.gpOrder, true)
+    G.pickCeremonySigns(G.gpOrder)
     local plRank, plPts = 6, 0
     for rk, drv in ipairs(G.gpOrder) do
       if drv == G.selDriver then plRank = rk; plPts = G.gpTotals[drv] or 0; break end
     end
-    if plPts > (G.gpBestPts[G.speedTier] or 0) then
-      G.gpBestPts[G.speedTier] = plPts
-      game.save_kv("gp_best_" .. G.speedTier, plPts)
+    if not G.devPreview then
+      G.saveGpRecord(G.gpCupIdx or G.selGpCup, G.speedTier, plPts, plRank)
     end
-    if plRank <= 3 then
-      local prevM = G.gpBestMedal[G.speedTier] or 0
-      if prevM == 0 or plRank < prevM then
-        G.gpBestMedal[G.speedTier] = plRank
-        game.save_kv("gp_medal_" .. G.speedTier, plRank)
-      end
-    end
-    local catOnPodium = G.isCatDriver(G.gpOrder[1]) or G.isCatDriver(G.gpOrder[2]) or G.isCatDriver(G.gpOrder[3])
     G.state = "podium"
     MP.endFocus = 1
     MP.resetMenuNav(0.15)
@@ -821,7 +1118,7 @@ return function(G)
     sfx.stop()
     if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
     sfx.play(catOnPodium and "cheer" or "boo")
-    game.set_hud(string.format("Lola-Cup Siegerehrung · %d. Platz!", plRank))
+    game.set_hud(string.format("%s Siegerehrung · %d. Platz!", G.gpCupName or "Grand Prix", plRank))
   end
 
   function UI.drawGpStandings()
@@ -829,10 +1126,10 @@ return function(G)
     for _, cf in ipairs(G.confetti) do gfx.rect(math.floor(cf.x), math.floor(cf.y), cf.sz, cf.sz, cf.col) end
     gfx.rect_outline(76, 16, 488, 298, C.panel, C.amber)
 
-    local nTr = #G.TRACKS
+    local nTr = G.getActiveGpCount()
     local ttl = string.format("RENNEN %d/%d: %s", G.gpRaceIdx, nTr, string.upper(G.TRACKS[G.trackIdx].name))
     gfx.text(320 - math.floor(gfx.text_width(ttl, 2) / 2), 26, ttl, C.amber, 2)
-    local sub = "LOLA-CUP · AKTUELLER PUNKTESTAND"
+    local sub = string.upper(G.gpCupName or "GRAND PRIX") .. " · AKTUELLER PUNKTESTAND"
     gfx.text(320 - math.floor(gfx.text_width(sub, 1) / 2), 48, sub, C.padCyan, 1)
 
     for idx, drv in ipairs(G.gpOrder) do
@@ -864,14 +1161,21 @@ return function(G)
       if drv == G.selDriver then plRank = rk; plPts = G.gpTotals[drv] or 0; break end
     end
 
-    local banner = (plRank == 1) and "GOLD-POKAL! LOLA-CUP SIEGER!" or
-                   ((plRank == 2) and "SILBER-POKAL! 2. PLATZ!" or
-                   ((plRank == 3) and "BRONZE-POKAL! 3. PLATZ!" or string.format("%d. PLATZ IM LOLA-CUP!", plRank)))
+    local cupLbl = string.upper(G.gpCupName or "GRAND PRIX")
+    local banner = (plRank == 1) and ("GOLD! " .. cupLbl .. " SIEGER!") or
+                   ((plRank == 2) and ("SILBER! " .. cupLbl .. " 2. PLATZ!") or
+                   ((plRank == 3) and ("BRONZE! " .. cupLbl .. " 3. PLATZ!") or string.format("%d. PLATZ · %s!", plRank, cupLbl)))
+    if gfx.text_width(banner, 2) > 516 then
+      banner = (plRank == 1) and "GOLD-POKAL! CUP-SIEGER!" or
+               ((plRank == 2) and "SILBER-POKAL! 2. PLATZ!" or
+               ((plRank == 3) and "BRONZE-POKAL! 3. PLATZ!" or string.format("%d. PLATZ IM CUP!", plRank)))
+    end
     local bCol = (plRank == 1) and C.gold or ((plRank == 2) and C.silver or ((plRank == 3) and C.bronze or C.padCyan))
     gfx.rect_outline(52, 6, 536, 40, C.padDark, bCol)
     gfx.text(320 - math.floor(gfx.text_width(banner, 2) / 2), 11, banner, bCol, 2)
-    local sub = string.format("Du: %d/%d Pkt (%s) · %s", plPts, #G.TRACKS * 10, G.SPEED_TIERS[G.speedTier].short,
-      catOnPodium and "Katzen-Tribuene jubelt!" or "BUUUH! Keine Katze auf dem Podium!")
+    local i18n = G.ceremonyI18n()
+    local sub = string.format("Du: %d/%d Pkt (%s) · %s", plPts, G.getActiveGpCount() * G.GP_POINTS[1], G.SPEED_TIERS[G.speedTier].short,
+      catOnPodium and i18n.cheerSub or i18n.booSub)
     gfx.text(320 - math.floor(gfx.text_width(sub, 1) / 2), 32, sub, catOnPodium and C.green or C.amber, 1)
 
     drawCursorBox(164, 294, 148, 32, MP.endFocus == 1, false, C.orange, C.amber)
@@ -984,14 +1288,24 @@ return function(G)
       gfx.rect_outline(334, 34, 294, 266, C.panel, C.border)
       gfx.rect_outline(342, 42, 278, 76, C.card, C.orange)
       local bob = math.sin(now * 6) * 1.0
-      G.drawModularKart2D(1, G.selDriver, 481, 112 + bob, 0.72, 0, G.H, "front", false, 0)
       local drvNm = G.DRIVERS[G.selDriver] and G.DRIVERS[G.selDriver].name or ""
       local krtNm = G.KARTS[G.selKart] and G.KARTS[G.selKart].name or ""
       local colNm = G.KART_COLORS[G.selKartCol] and G.KART_COLORS[G.selKartCol].name or ""
       if not isHost then
-        gfx.text(350, 48, "HOST: " .. (G.TRACKS[G.trackIdx].short or ""), C.padCyan, 1)
-        gfx.text(350, 62, (G.SPEED_TIERS[G.speedTier].short or "") .. " · KI " .. (G.AI_DIFFS[G.aiDiff].short or ""), C.muted, 1)
-        gfx.text(544, 48, "WARTE...", C.green, 1)
+        local hTid = G.clamp(G.trackIdx or 1, 1, #G.TRACKS)
+        local hLabel = G.TRACKS[hTid] and G.TRACKS[hTid].short or ""
+        if G.gameMode == "gp" then
+          local cTr = G.getGpTracks(G.selGpCup)
+          hTid = cTr[1] or hTid
+          hLabel = G.getGpCup(G.selGpCup).short or G.getGpCup(G.selGpCup).name
+        end
+        drawTrackPreviewBox(hTid, 348, 49, 120, 63, C.padCyan, (hTid >= 5) and "3D" or "2D", hLabel, nil)
+        gfx.text(474, 48, "HOST: " .. (G.gameMode == "gp" and "GP" or "1x"), C.padCyan, 1)
+        gfx.text(474, 62, (G.SPEED_TIERS[G.speedTier].short or "") .. " · " .. (G.AI_DIFFS[G.aiDiff].short or ""), C.muted, 1)
+        gfx.text(474, 76, "WARTE...", C.green, 1)
+        G.drawModularKart2D(1, G.selDriver, 566, 114 + bob, 0.56, 0, G.H, "front", false, 0)
+      else
+        G.drawModularKart2D(1, G.selDriver, 481, 112 + bob, 0.72, 0, G.H, "front", false, 0)
       end
 
       local rows = {
@@ -1020,10 +1334,10 @@ return function(G)
       local tier = G.SPEED_TIERS[G.speedTier] or G.SPEED_TIERS[1]
       local diff = G.AI_DIFFS[G.aiDiff] or G.AI_DIFFS[2]
       local rm = clamp(G.res3dMode, 1, #MP.RES_NAMES)
-      local optVal = MP.RES_NAMES[rm] .. " · " .. (G.sharpFilter and "Scharf" or "Weich") .. (G.imuOn and " · IMU" or "")
+      local optVal = MP.RES_NAMES[rm] .. ((not G.pipeAvail) and (" · " .. (G.sharpFilter and "Scharf" or "Weich")) or "") .. (G.imuOn and " · IMU" or "")
 
       local items = {
-        { lbl = "MODUS",      val = isGp and ("< GRAND PRIX (" .. #G.TRACKS .. " Rennen) >") or "< EINZELRENNEN >", col = isGp and C.amber or C.padCyan },
+        { lbl = "MODUS",      val = isGp and ("< GP: " .. G.getGpCup(G.selGpCup).name .. " >") or "< EINZELRENNEN >", col = isGp and C.amber or C.padCyan },
         { lbl = "TEMPOSTUFE", val = "< " .. tier.name .. " (" .. tier.short .. ") >", col = C.amber },
         { lbl = "KI-STAERKE", val = "< " .. diff.short .. " >", col = (G.aiDiff == 3) and C.red or C.green },
         { lbl = "OPTIONEN",   val = optVal .. "   [A] Oeffnen", col = C.white },
@@ -1043,20 +1357,10 @@ return function(G)
       gfx.text(228 + math.floor((388 - gfx.text_width(nx, 1)) / 2), 269, nx, focusCol(f == 6, C.white), 1)
 
     else
-      -- Schritt 4: Strecke (Einzel) oder Lola-Cup (GP) + Start (Host)
+      -- Schritt 4: Strecke (Einzel) oder Grand-Prix-Cup-Auswahl (GP) + Start (Host)
       gfx.rect_outline(12, 34, 404, 266, C.panel, C.border)
       if G.gameMode == "gp" then
-        gfx.text(24, 46, "LOLA-CUP · ALLE " .. #G.TRACKS .. " RENNEN", C.amber, 2)
-        local rowH = (#G.TRACKS > 8) and 21 or ((#G.TRACKS > 7) and 23 or 26)
-        for tr = 1, #G.TRACKS do
-          local ry = ((#G.TRACKS > 8) and 68 or 72) + (tr - 1) * rowH
-          local is3d = (tr >= 5)
-          gfx.rect_outline(24, ry, 380, math.min(22, rowH - 1), C.card, is3d and C.padCyan or C.border)
-          local rowTy = (rowH < 23) and 6 or 7
-          gfx.text(34, ry + rowTy, tr .. ". " .. G.TRACKS[tr].name, C.white, 1)
-          gfx.text(346, ry + rowTy, is3d and "[3D]" or "[2D]", is3d and C.padCyan or C.muted, 1)
-        end
-        gfx.text(24, 268, "Alle Spieler fahren alle " .. #G.TRACKS .. " Rennen nacheinander!", C.muted, 1)
+        drawGpCupSelector(f, true)
       else
         gfx.text(20, 42, "STRECKE WAEHLEN:", C.amber, 1)
         local nTr = #G.TRACKS
@@ -1077,11 +1381,24 @@ return function(G)
       end
 
       gfx.rect_outline(424, 34, 204, 266, C.panel, C.amber)
-      gfx.text(434, 44, string.format("WLAN LOBBY: %d/6", MP.humanCount()), C.amber, 1)
-      G.drawModularKart2D(1, G.selDriver, 526, 126, 0.72, 0, G.H, "front", false, 0)
-      gfx.text(434, 134, G.DRIVERS[G.selDriver].name .. " · " .. G.KARTS[G.selKart].name, C.white, 1)
-      gfx.text(434, 148, G.SPEED_TIERS[G.speedTier].short .. " · KI " .. G.AI_DIFFS[G.aiDiff].short, C.padCyan, 1)
-      gfx.text(434, 162, (MP.RES_NAMES[G.res3dMode] or "640p"), C.muted, 1)
+      gfx.text(434, 40, string.format("WLAN LOBBY: %d/6", MP.humanCount()), C.amber, 1)
+      if G.gameMode == "gp" then
+        local selIdx = G.clamp(G.selGpCup or 1, 1, #G.GP_CUPS)
+        local pvTracks = G.getGpTracks(selIdx)
+        local pvTid, rowIdx = getActiveCupPreviewTrack(selIdx, pvTracks, now)
+        local pvTm = G.TRACKS[pvTid] or {}
+        drawTrackPreviewBox(pvTid, 434, 52, 184, 96, C.amber,
+          (pvTid >= 5) and "3D" or "2D",
+          string.format("%d/%d · %s", rowIdx, #pvTracks, pvTm.short or pvTm.name or ""), nil)
+      else
+        local showTr = (f >= 1 and f <= #G.TRACKS) and f or G.clamp(G.trackIdx or 1, 1, #G.TRACKS)
+        local pvTm = G.TRACKS[showTr] or {}
+        drawTrackPreviewBox(showTr, 434, 52, 184, 96, (showTr >= 5) and C.padCyan or C.amber,
+          (showTr >= 5) and "3D" or "2D",
+          pvTm.name or ("Strecke " .. showTr), nil)
+      end
+      gfx.text(434, 153, G.DRIVERS[G.selDriver].name .. " · " .. G.KARTS[G.selKart].name, C.white, 1)
+      gfx.text(434, 167, G.SPEED_TIERS[G.speedTier].short .. " · KI " .. G.AI_DIFFS[G.aiDiff].short .. " · " .. (MP.RES_NAMES[G.res3dMode] or "640p"), C.padCyan, 1)
 
       drawCursorBox(434, 186, 182, 34, f == MP.FOCUS_KART, false, C.card, C.border)
       gfx.text(434 + math.floor((182 - gfx.text_width("< SETUP AENDERN", 1)) / 2), 199, "< SETUP AENDERN", focusCol(f == MP.FOCUS_KART, C.white), 1)
@@ -1098,45 +1415,152 @@ return function(G)
     gfx.text(522 + math.floor((106 - gfx.text_width("OPTIONEN", 1)) / 2), 314, "OPTIONEN", C.padCyan, 1)
   end
 
-  function UI.drawPauseOverlay()
-    gfx.rect_alpha(0, 0, G.W, G.H, C.black, 175)
-    local px, py, pw, ph = 152, 22, 336, 288
-    gfx.rect_outline(px, py, pw, ph, C.panel, C.amber)
-    gfx.text(px + math.floor((pw - gfx.text_width("PAUSE", 2)) / 2), py + 10, "PAUSE", C.amber, 2)
-    local sub = G.TRACKS[G.trackIdx].name .. " · " .. G.SPEED_TIERS[G.speedTier].short
-    gfx.text(px + math.floor((pw - gfx.text_width(sub, 1)) / 2), py + 32, sub, C.muted, 1)
+  local function drawCategorizedOverlay(title, subtitle, rimCol, items)
+    gfx.rect_alpha(0, 0, G.W, G.H, C.black, 182)
+    local px, py, pw, ph = 140, 24, 360, 284
+    gfx.rect_outline(px, py, pw, ph, C.panel, rimCol)
+    gfx.text(px + math.floor((pw - gfx.text_width(title, 2)) / 2), py + 10, title, C.amber, 2)
+    if subtitle and subtitle ~= "" then
+      gfx.text(px + math.floor((pw - gfx.text_width(subtitle, 1)) / 2), py + 31, subtitle, C.muted, 1)
+    end
 
-    local items = MP.getPauseItems()
     MP.pauseFocus = clamp(MP.pauseFocus, 1, #items)
-    local bx, bw, bh, by0, step = MP.pauseLayout(#items)
+    local bx, bw, bh, by0, step = MP.overlayLayout(#items)
     for i = 1, #items do
       local it = items[i]
       local by = by0 + (i - 1) * step
       local sel = (i == MP.pauseFocus)
-      local baseF = (it.id == "exit") and gfx.rgb(88, 22, 28) or C.black
-      local baseR = (it.id == "exit") and C.red or ((it.id == "menu") and C.amber or C.border)
+      local k = it.kind or "sub"
+      local baseF, baseR = C.black, C.border
+      if k == "primary" then baseF, baseR = C.greenDk, C.green
+      elseif k == "sub" then baseF, baseR = C.card, C.padCyan
+      elseif k == "warn" then baseF, baseR = C.black, C.amber
+      elseif k == "danger" then baseF, baseR = gfx.rgb(88, 22, 28), C.red
+      elseif k == "info" then baseF, baseR = C.card, C.border
+      elseif k == "back" then baseF, baseR = C.card, C.border
+      end
       drawCursorBox(bx, by, bw, bh, sel, false, baseF, baseR)
-      gfx.text(bx + math.floor((bw - gfx.text_width(it.label, 1)) / 2), by + math.floor((bh - 8) / 2), it.label, focusCol(sel, C.white), 1)
+      local lbl = (sel and k == "cycle") and ("< " .. it.label .. " >") or it.label
+      gfx.text(bx + math.floor((bw - gfx.text_width(lbl, 1)) / 2), by + math.floor((bh - 8) / 2), lbl, focusCol(sel, C.white), 1)
     end
+    local hint = MP.hasPad and "[D-PAD] Waehlen/Aendern · [A] OK · [B] Zurueck" or "Antippen · Aussen tippen = Zurueck"
+    gfx.text(px + math.floor((pw - gfx.text_width(hint, 1)) / 2), py + ph - 14, hint, C.muted, 1)
+  end
+
+  function UI.drawPauseOverlay()
+    local title, sub = MP.getOverlayHeader(true)
+    drawCategorizedOverlay(title, sub, C.amber, MP.getPauseItems())
   end
 
   function UI.drawMenuSystemOverlay()
-    gfx.rect_alpha(0, 0, G.W, G.H, C.black, 180)
-    local px, py, pw, ph = 132, 18, 376, 296
-    gfx.rect_outline(px, py, pw, ph, C.panel, C.padCyan)
-    gfx.text(px + math.floor((pw - gfx.text_width("OPTIONEN & SPIELMENUE", 2)) / 2), py + 12, "OPTIONEN & SPIELMENUE", C.amber, 2)
+    local title, sub = MP.getOverlayHeader(false)
+    drawCategorizedOverlay(title, sub, C.padCyan, MP.getMenuOptionsItems())
+  end
 
-    local items = MP.getMenuOptionsItems()
-    MP.pauseFocus = clamp(MP.pauseFocus, 1, #items)
-    local bx, bw, bh, by0, step = MP.optionsLayout(#items)
-    for i = 1, #items do
-      local it = items[i]
-      local by = by0 + (i - 1) * step
-      local sel = (i == MP.pauseFocus)
-      local baseF = (it.id == "exit") and gfx.rgb(88, 22, 28) or C.black
-      local baseR = (it.id == "exit") and C.red or C.border
-      drawCursorBox(bx, by, bw, bh, sel, false, baseF, baseR)
-      gfx.text(bx + math.floor((bw - gfx.text_width(it.label, 1)) / 2), by + math.floor((bh - 8) / 2), it.label, focusCol(sel, C.white), 1)
+  function UI.drawCustomCupEditor()
+    gfx.rect_alpha(0, 0, G.W, G.H, C.black, 195)
+    local px, py, pw, ph = 18, 12, 604, 308
+    gfx.rect_outline(px, py, pw, ph, C.panel, C.padCyan)
+    local ttl = "EIGENEN GRAND PRIX BAUEN"
+    gfx.text(320 - math.floor(gfx.text_width(ttl, 2) / 2), py + 7, ttl, C.amber, 2)
+    local cnt = #MP.customDraft
+    local sub = string.format("Ausgewaehlt: %d / 10 Strecken (mind. 2) · Reihenfolge = Startfolge", cnt)
+    gfx.text(320 - math.floor(gfx.text_width(sub, 1) / 2), py + 27, sub, (cnt >= 2) and C.green or C.muted, 1)
+
+    local nTr = #G.TRACKS
+    local f = MP.customFocus or 1
+    for tr = 1, nTr do
+      local row = math.floor((tr - 1) / 2)
+      local col = (tr - 1) % 2
+      local bx = 28 + col * 192
+      local by = 52 + row * 38
+      local ord = MP.customDraftIndex(tr)
+      local sel = (ord ~= nil)
+      local foc = (f == tr)
+      local is3d = (tr >= 5)
+      drawCursorBox(bx, by, 184, 34, foc, sel, C.card, is3d and C.blue or C.border)
+      local badge = sel and string.format("[%d.]", ord) or "[ ]"
+      gfx.text(bx + 6, by + 13, badge, focusCol(foc, sel and C.amber or C.muted), 1)
+      local nm = G.TRACKS[tr].short or G.TRACKS[tr].name
+      if #nm > 15 then nm = string.sub(nm, 1, 14) .. "." end
+      gfx.text(bx + 34, by + 13, nm, focusCol(foc, C.white), 1)
+      gfx.text(bx + 162, by + 13, is3d and "3D" or "2D", focusCol(foc, is3d and C.padCyan or C.muted), 1)
     end
+
+    -- Rechte Live-Vorschau im Custom-Cup-Editor
+    local showTr = (f >= 1 and f <= nTr) and f or G.clamp(MP.customLastTrack or 1, 1, nTr)
+    local pvTm = G.TRACKS[showTr] or {}
+    local pvOrd = MP.customDraftIndex(showTr)
+    gfx.rect_outline(416, 52, 196, 190, C.card, pvOrd and C.green or C.border)
+    drawTrackPreviewBox(showTr, 422, 58, 184, 96, (showTr >= 5) and C.padCyan or C.amber,
+      (showTr >= 5) and "3D" or "2D",
+      pvTm.short or ("T" .. showTr), nil)
+    local pvName = pvTm.name or ("Strecke " .. showTr)
+    if #pvName > 28 then pvName = string.sub(pvName, 1, 27) .. "." end
+    gfx.text(424, 160, pvName, C.amber, 1)
+    gfx.text(424, 176, pvOrd and string.format("IM CUP: RENNEN #%d", pvOrd) or "ANTIPPEN ZUM WAEHLEN", pvOrd and C.green or C.muted, 1)
+    local ordStr = "Folge: -"
+    if #MP.customDraft > 0 then
+      local parts = {}
+      for i = 1, #MP.customDraft do parts[i] = tostring(MP.customDraft[i]) end
+      ordStr = "Folge: " .. table.concat(parts, ">")
+    end
+    gfx.text(424, 196, ordStr, C.padCyan, 1)
+    gfx.text(424, 214, (showTr >= 5) and "3D-Welt · mit Sprung/Intro" or "Retro-2D · Klassiker", C.muted, 1)
+
+    if game.time() < (MP.customWarnUntil or 0) then
+      local wTxt = "Bitte mindestens 2 Strecken waehlen!"
+      gfx.text(320 - math.floor(gfx.text_width(wTxt, 1) / 2), 247, wTxt, C.red, 1)
+    else
+      local hint = MP.hasPad and "[D-PAD] Waehlen · [A] An/Aus · [B] Abbrechen" or "Strecken antippen · Reihenfolge wird gespeichert"
+      gfx.text(320 - math.floor(gfx.text_width(hint, 1) / 2), 247, hint, C.muted, 1)
+    end
+
+    local bClearF = (f == nTr + 1)
+    local bCancelF = (f == nTr + 2)
+    local bSaveF = (f == nTr + 3)
+
+    drawCursorBox(28, 260, 120, 38, bClearF, false, C.card, C.red)
+    gfx.text(28 + math.floor((120 - gfx.text_width("LEEREN", 1)) / 2), 275, "LEEREN", focusCol(bClearF, C.white), 1)
+
+    drawCursorBox(158, 260, 146, 38, bCancelF, false, C.card, C.border)
+    gfx.text(158 + math.floor((146 - gfx.text_width("ABBRECHEN", 1)) / 2), 275, "ABBRECHEN", focusCol(bCancelF, C.white), 1)
+
+    local sFill = (cnt >= 2) and C.greenDk or C.card
+    local sRim  = (cnt >= 2) and C.green or C.border
+    local sLbl  = string.format("SPEICHERN (%d)", cnt)
+    drawCursorBox(314, 260, 298, 38, bSaveF, false, sFill, sRim)
+    gfx.text(314 + math.floor((298 - gfx.text_width(sLbl, 1)) / 2), 275, sLbl, focusCol(bSaveF, (cnt >= 2) and C.white or C.muted), 1)
+  end
+
+  function UI.drawIntroOverlay(now)
+    local tm = G.TRACKS[G.trackIdx] or {}
+    local title = string.upper(tm.name or ("STRECKE " .. tostring(G.trackIdx)))
+    local tier = G.SPEED_TIERS[G.speedTier] or G.SPEED_TIERS[1]
+    local modeTxt
+    if G.gpActive then
+      modeTxt = string.format("GRAND PRIX %d/%d · %s · %d RUNDEN", G.gpRaceIdx, G.getActiveGpCount(), tier.short or "", G.TOTAL_LAPS)
+    else
+      modeTxt = string.format("EINZELRENNEN · %s · %d RUNDEN", tier.short or "", G.TOTAL_LAPS)
+    end
+
+    -- Obere Kino-Leiste mit Streckenname
+    gfx.rect_alpha(0, 0, G.W, 34, C.padDark, 180)
+    gfx.rect(0, 34, G.W, 2, (G.trackIdx >= 5) and C.padCyan or C.amber)
+    local tsc = (gfx.text_width(title, 2) > 580) and 1 or 2
+    local tw = gfx.text_width(title, tsc)
+    local ty = (tsc == 2) and 10 or 13
+    gfx.text(math.floor((G.W - tw) * 0.5) + 1, ty + 1, title, C.black, tsc)
+    gfx.text(math.floor((G.W - tw) * 0.5), ty, title, C.amber, tsc)
+
+    -- Untere Kino-Leiste mit Modus & blinkendem Skip-Hinweis
+    gfx.rect_alpha(0, 302, G.W, 30, C.padDark, 180)
+    gfx.rect(0, 301, G.W, 1, C.border)
+    gfx.text(14, 313, modeTxt, C.padCyan, 1)
+
+    local blink = (math.floor(now * 4.0) % 2 == 0)
+    local skipTxt = MP.hasPad and "[A] UEBERSPRINGEN >>" or "TIPPEN / [A] UEBERSPRINGEN >>"
+    local sw = gfx.text_width(skipTxt, 1)
+    gfx.text(G.W - sw - 14, 313, skipTxt, blink and C.amber or C.white, 1)
   end
 end

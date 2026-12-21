@@ -9,6 +9,7 @@
 // ==============================================================================
 
 #include "AudioStreamLogic.h"
+#include "GameMem.h"
 #include "SharedData.h"
 #include <Arduino.h>
 #include <M5Unified.h>
@@ -63,6 +64,7 @@ static constexpr int      kBgmCh  = 2;
 static constexpr int      kSfxCh  = 3;
 static constexpr int      kEngCh  = 4;
 static constexpr size_t   kEngBufSamples = 1024;
+static constexpr int      kEngBufCount   = 3;      // Motorpuffer im Wechsel (M5.Speaker haelt bis zu zwei in der Schlange)
 
 struct Clip {
     int16_t* data = nullptr;
@@ -110,12 +112,15 @@ static float      s_engFbPh        = 0.0f;
 static float      s_engTurboPh     = 0.0f;
 static float      s_engLimPh       = 0.0f;
 static float      s_engLp1         = 0.0f;
-static float      s_tunBuf[kTunBufLen] = {};
+// Die beiden Puffer unten werden erst in init() angelegt (PSRAM, siehe GameMem.h):
+// als feste Felder kosteten sie 9,2 KB internes SRAM - und das doppelt, weil
+// diese Datei in zwei Uebersetzungseinheiten eingebunden ist.
+static float*     s_tunBuf         = nullptr;   // kTunBufLen Werte (Tunnel-Echo)
 static size_t     s_tunIdx         = 0;
 static float      s_bgmLevel       = 0.70f;
 static float      s_engLevel       = 0.70f;
 static float      s_sfxLevel       = 0.70f;
-static int16_t    s_engBuf[3][kEngBufSamples];
+static int16_t  (*s_engBuf)[kEngBufSamples] = nullptr;   // kEngBufCount Puffer im Wechsel
 static int        s_engFlip        = 0;
 
 static inline int16_t clamp16(float v) {
@@ -734,20 +739,40 @@ static void renderEngineSamples(int16_t* dst, size_t n) {
     }
 }
 
+// Legt Tunnel-Echo und Motorpuffer einmalig an. false, wenn kein Speicher da ist.
+static bool ensureEngineBuffers() {
+    if (!s_engBuf) {
+        // Ein Block fuer alle Puffer; der Zeiger auf die Zeilen haelt die Schreibweise s_engBuf[i].
+        s_engBuf = reinterpret_cast<int16_t (*)[kEngBufSamples]>(
+            GameMem_NewPsram<int16_t>((size_t)kEngBufCount * kEngBufSamples));
+    }
+    return GameMem_Ensure(s_tunBuf, kTunBufLen) && s_engBuf != nullptr;
+}
+
+// Tunnel-Echo leeren (bei Stopp und Kartwechsel).
+static void clearTunnelEcho() {
+    if (s_tunBuf) memset(s_tunBuf, 0, kTunBufLen * sizeof(float));
+    s_tunIdx = 0;
+}
+
 static void pumpEngineLocked(int sfxVol) {
     if (!s_engActive || sfxVol <= 0 || s_engLevel <= 0.01f) return;
+    if (!s_engBuf || !s_tunBuf) return;   // ohne Puffer kein Motorklang (init() gescheitert)
     const int engVol = max(1, (sfxVol * (int)lrintf(52.0f * s_engLevel)) / 100);
     M5.Speaker.setVolume(255);
     M5.Speaker.setChannelVolume(kEngCh, engVol);
     while (M5.Speaker.isPlaying(kEngCh) < 2) {
         int16_t* buf = s_engBuf[s_engFlip];
-        s_engFlip = (s_engFlip + 1) % 3;
+        s_engFlip = (s_engFlip + 1) % kEngBufCount;
         renderEngineSamples(buf, kEngBufSamples);
         M5.Speaker.playRaw(buf, kEngBufSamples, kRate, false, 1, kEngCh, false);
     }
 }
 
 static void init() {
+    // Vor der Einmal-Sperre: scheiterte das Anlegen beim letzten Mal, wird es
+    // beim naechsten Spielstart erneut versucht.
+    ensureEngineBuffers();
     if (s_inited) return;
     s_inited = true;
 
@@ -875,16 +900,14 @@ static void clearEngineSamples() {
             for (int b = 0; b < 4; b++) s_engBank[k][b] = EngineBand();
         }
         for (int b = 0; b < 4; b++) s_engBandPos[b] = 0.0f;
-        memset(s_tunBuf, 0, sizeof(s_tunBuf));
-        s_tunIdx = 0;
+        clearTunnelEcho();
         AudioHw_Unlock();
     } else {
         for (int k = 0; k < 4; k++) {
             for (int b = 0; b < 4; b++) s_engBank[k][b] = EngineBand();
         }
         for (int b = 0; b < 4; b++) s_engBandPos[b] = 0.0f;
-        memset(s_tunBuf, 0, sizeof(s_tunBuf));
-        s_tunIdx = 0;
+        clearTunnelEcho();
     }
 }
 
@@ -894,8 +917,7 @@ static void stopAll() {
     s_engPredRpm = s_engCurRpm;
     s_engRpmRate = 0.0f;
     s_engHasUs   = false;
-    memset(s_tunBuf, 0, sizeof(s_tunBuf));
-    s_tunIdx = 0;
+    clearTunnelEcho();
     if (!AudioHw_SpeakerUsable()) return;
     if (!AudioHw_Lock(25)) return;
     M5.Speaker.stop(kBgmCh);

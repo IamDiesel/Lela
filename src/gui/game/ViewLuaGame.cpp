@@ -6,6 +6,7 @@
 #include "LelaInput.h"
 #include "LuaRenderer3D.h"
 #include "LolaGameAssets.h"
+#include "GameMem.h"
 #include "LolaGameAudio.h"
 #include "BootAssets.h"
 #include "GuiManager.h"
@@ -155,7 +156,9 @@ static char          s_hudStatus[80]  = "";
 static bool          s_hudDirty       = false;
 static bool          s_exitRequested  = false;
 
-static SpriteSlot    s_sprites[MAX_LUA_SPRITES];
+// Sprite-Tabelle: erst beim Spielstart angelegt (PSRAM, siehe GameMem.h). Als
+// festes Feld kostete sie 9,2 KB internes SRAM, auch ohne laufendes Spiel.
+static SpriteSlot*   s_sprites        = nullptr;   // MAX_LUA_SPRITES Eintraege
 static WavSlot       s_wavs[MAX_LUA_WAVS];
 
 // Input-Zustand (Multi-Touch + A164 Tastatur)
@@ -640,6 +643,7 @@ static int l_gfx_text_width(lua_State* L) {
 }
 
 static int allocSpriteSlot() {
+    if (!s_sprites) return -1;
     for (int i = 0; i < MAX_LUA_SPRITES; i++) {
         if (!s_sprites[i].used) return i;
     }
@@ -704,6 +708,39 @@ static int l_gfx_free_sprite(lua_State* L) {
 }
 
 static int l_gfx_set_filter(lua_State*) { return 0; }
+
+static char s_pendingShotName[64] = {};
+
+static void sanitizeShotNameTab5(const char* raw, char out[64]) {
+    size_t j = 0;
+    if (raw) {
+        for (const char* p = raw; *p && j < 48; ++p) {
+            const char c = *p;
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+                out[j++] = c;
+            }
+        }
+    }
+    out[j] = '\0';
+    if (j == 0 || out[0] == '.' || strstr(out, "..") != nullptr) {
+        strcpy(out, "shot.bmp");
+        j = strlen(out);
+    }
+    if (j < 4 || strcmp(out + j - 4, ".bmp") != 0) {
+        strncat(out, ".bmp", 63 - j);
+    }
+}
+
+static int l_gfx_save_screenshot(lua_State* L) {
+    const char* raw = luaL_optstring(L, 1, "shot.bmp");
+    sanitizeShotNameTab5(raw, s_pendingShotName);
+    char rel[80];
+    snprintf(rel, sizeof(rel), "screenshots/%s", s_pendingShotName);
+    lua_pushboolean(L, 1);
+    lua_pushstring(L, rel);
+    return 2;
+}
 
 static int l_gfx_builtin_sprite(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);
@@ -1552,6 +1589,12 @@ static int l_r3d_set_res(lua_State* L) {
     return 0;
 }
 
+static int l_r3d_set_dist_scale(lua_State* L) {
+    const float mult = (float)luaL_optnumber(L, 1, 1.0);
+    LuaRenderer3D::setDistScale(mult);
+    return 0;
+}
+
 //! r3d.set_pipeline(on) -> bool: schaltet das Pipelining um (Kern 0 rastert Bild N, waehrend
 //! Lua Bild N+1 berechnet). Liefert den tatsaechlichen Zustand (false ohne Speicher/Doppelpuffer).
 static int l_r3d_set_pipeline(lua_State* L) {
@@ -2175,6 +2218,7 @@ static void registerLuaApi(lua_State* L) {
         { "load_sprite",    l_gfx_load_sprite },
         { "free_sprite",    l_gfx_free_sprite },
         { "set_filter",     l_gfx_set_filter },
+        { "save_screenshot", l_gfx_save_screenshot },
         { "builtin_sprite", l_gfx_builtin_sprite },
         { "sprite",         l_gfx_sprite },
         { "sprite_3d",      l_gfx_sprite_3d },
@@ -2270,6 +2314,7 @@ static void registerLuaApi(lua_State* L) {
         { "set_res",          l_r3d_set_res },
         { "max_res",          l_r3d_max_res },
         { "set_sky_pano",     l_r3d_set_sky_pano },
+        { "set_dist_scale",   l_r3d_set_dist_scale },
         { "set_track_spline", l_r3d_set_track_spline },
         { "eval_track",       l_r3d_eval_track },
         { "set_pipeline",     l_r3d_set_pipeline },
@@ -2423,7 +2468,10 @@ static void freeAssetsAndVm() {
         s_L = nullptr;
     }
     s_luaMemUsed = 0;
-    for (int i = 0; i < MAX_LUA_SPRITES; i++) {
+    s_pendingShotName[0] = '\0';
+    // Vor dem ersten Spielstart gibt es die Tabelle noch nicht (build() ruft
+    // zuerst onExit()).
+    for (int i = 0; s_sprites && i < MAX_LUA_SPRITES; i++) {
         if (s_sprites[i].used && s_sprites[i].kind == BuiltinKind::None) {
             GameMedia_FreePng(s_sprites[i].png);
         }
@@ -2469,6 +2517,14 @@ static bool loadAndBootLua() {
     size_t codeLen = 0;
     if (!GameStorage_ReadFile(s_target, "main.lua", &code, &codeLen, 512u * 1024u)) {
         showErrorOverlay("Datei fehlt", "main.lua konnte nicht geladen werden.");
+        return false;
+    }
+
+    // Die Lua-Funktionen greifen ohne weitere Pruefung auf die Sprite-Tabelle zu:
+    // ohne sie startet das Spiel nicht.
+    if (!GameMem_Ensure(s_sprites, MAX_LUA_SPRITES)) {
+        free(code);
+        showErrorOverlay("Speicherfehler", "Sprite-Tabelle konnte nicht angelegt werden.");
         return false;
     }
 
@@ -2773,9 +2829,10 @@ static void luaTimerCb(lv_timer_t*) {
     }
     drawVirtualControls();
 
-    // Pipeline-Takt: nur fuer Unified-Bilder im PSRAM-Doppelpuffer
+    // Pipeline-Takt: nur fuer Unified-Bilder im PSRAM-Doppelpuffer (fuer Screenshot synchron flushen)
+    const bool wantShot = (s_pendingShotName[0] != '\0');
     const bool unified = LuaRenderer3D::isUnifiedActive();
-    if (unified && LuaRenderer3D::pipelineEnabled() && s_bufs[1] && s_activeFb == s_buf &&
+    if (!wantShot && unified && LuaRenderer3D::pipelineEnabled() && s_bufs[1] && s_activeFb == s_buf &&
         esp_ptr_external_ram(s_activeFb)) {
         presentPipelined(t0, tUpd);
         return;
@@ -2789,6 +2846,45 @@ static void luaTimerCb(lv_timer_t*) {
     bool allDma = false;
     if (unified) {
         LuaRenderer3D::flushUnifiedFrame(allDma);
+    }
+    if (wantShot && s_activeFb && s_fbW > 0 && s_fbH > 0) {
+        char fname[64];
+        snprintf(fname, sizeof(fname), "%s", s_pendingShotName);
+        s_pendingShotName[0] = '\0';
+        const uint32_t rowBytes = (((uint32_t)s_fbW * 3u) + 3u) & ~3u;
+        const uint32_t imgBytes = rowBytes * (uint32_t)s_fbH;
+        const size_t fileBytes  = 54u + (size_t)imgBytes;
+        uint8_t* bmp = (uint8_t*)heap_caps_malloc(fileBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!bmp) bmp = (uint8_t*)malloc(fileBytes);
+        if (bmp) {
+            memset(bmp, 0, 54u);
+            bmp[0] = 'B'; bmp[1] = 'M';
+            bmp[2] = fileBytes & 0xFF; bmp[3] = (fileBytes >> 8) & 0xFF;
+            bmp[4] = (fileBytes >> 16) & 0xFF; bmp[5] = (fileBytes >> 24) & 0xFF;
+            bmp[10] = 54;
+            bmp[14] = 40;
+            bmp[18] = s_fbW & 0xFF; bmp[19] = (s_fbW >> 8) & 0xFF;
+            bmp[22] = s_fbH & 0xFF; bmp[23] = (s_fbH >> 8) & 0xFF;
+            bmp[26] = 1; bmp[28] = 24;
+            bmp[34] = imgBytes & 0xFF; bmp[35] = (imgBytes >> 8) & 0xFF;
+            bmp[36] = (imgBytes >> 16) & 0xFF; bmp[37] = (imgBytes >> 24) & 0xFF;
+            uint8_t* dst = bmp + 54;
+            for (int y = s_fbH - 1; y >= 0; y--) {
+                const uint16_t* src = s_activeFb + (size_t)y * (size_t)s_fbW;
+                uint8_t* drow = dst + (size_t)(s_fbH - 1 - y) * rowBytes;
+                for (int x = 0; x < s_fbW; x++) {
+                    const uint16_t c = src[x];
+                    drow[x * 3 + 0] = (uint8_t)((c & 31) * 255 / 31);
+                    drow[x * 3 + 1] = (uint8_t)(((c >> 5) & 63) * 255 / 63);
+                    drow[x * 3 + 2] = (uint8_t)(((c >> 11) & 31) * 255 / 31);
+                }
+            }
+            char rel[80];
+            snprintf(rel, sizeof(rel), "screenshots/%s", fname);
+            const bool ok = GameStorage_WriteGameFile(s_target.id, rel, bmp, fileBytes, false);
+            free(bmp);
+            Serial.printf("[LuaGame] Screenshot %s: %s (%u Bytes)\n", ok ? "gespeichert" : "FEHLER", rel, (unsigned)fileBytes);
+        }
     }
     const uint32_t tRend = micros();
 

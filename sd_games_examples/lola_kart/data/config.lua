@@ -2,6 +2,7 @@ return function(G)
   -- Voreinstellung Pipelining auf dem Tab5 (1 = an), festgelegt nach Messung am Geraet.
   -- Im Menue umschaltbar; die Wahl wird unter "pipe" gespeichert.
   G.PIPE_DEFAULT = 1
+  G.APP_VERSION = "3.0"
 
   G.TRACKS = {
     {
@@ -48,10 +49,92 @@ return function(G)
     },
   }
 
+  G.CUSTOM_GP_DEFAULT = { 5, 8, 9, 10 }
+
+  G.LANG = "de"
+  G.CEREMONY_I18N = {
+    de = {
+      catShort      = { lola = "LOLA", snuggles = "SNUGGLES", orange = "ORANGER" },
+      catDefault    = "KATZE",
+      catForeverFmt = "%s\nFOREVER!",
+      cheerPool     = {
+        "MIAU!", "SUPER!", "HURRA!", "PURR-\nFEKT!",
+        "SCHNURR!", "LECKERLI!", "MIAU-\nPOWER!", "KATZEN-\nPOWER!",
+      },
+      booShort      = {
+        "SCHIEBUNG!", "BUUUH!", "FAUCH!!", "BETRUG!",
+        "UNFAIR!", "REVANCHE!", "SKANDAL!",
+      },
+      booLong       = {
+        "GASPEDAL\nMANIPULIERT!",
+        "RENNLEITUNG\nBESTOCHEN!",
+        "DOPING MIT\nLECKERLIS!",
+        "ZU WENIG\nKATZENMINZE!",
+        "HUNDE-LOBBY\nAM WERK!",
+        "SAUGROBOTER\nWAR SCHULD!",
+        "SONNE HAT\nGEBLENDET!",
+        "WIR WOLLTEN\nEH SCHLAFEN!",
+        "TURBO WAR\nILLEGAL!",
+        "REIFEN\nGEZINKT!",
+        "PFOTEN\nWAREN KALT!",
+      },
+      cheerSub      = "Katzen-Tribuene jubelt!",
+      booSub        = "BUUUH! Keine Katze auf dem Podium!",
+      duckEnvy      = "hmm...",
+      medalGold     = "GOLD",
+      medalSilver   = "SILBER",
+      medalBronze   = "BRONZE",
+    },
+    en = {
+      catShort      = { lola = "LOLA", snuggles = "SNUGGLES", orange = "GINGER" },
+      catDefault    = "KITTY",
+      catForeverFmt = "%s\nFOREVER!",
+      cheerPool     = {
+        "MEOW!", "AWESOME!", "HOORAY!", "PURR-\nFECT!",
+        "PURRR!", "TREATS!", "MEOW-\nPOWER!", "KITTY-\nPOWER!",
+      },
+      booShort      = {
+        "RIGGED!", "BOOOO!", "HISSS!!", "CHEAT!",
+        "UNFAIR!", "REMATCH!", "SCANDAL!",
+      },
+      booLong       = {
+        "GAS PEDAL\nTAMPERED!",
+        "STEWARDS\nBRIBED!",
+        "TREATS\nDOPING!",
+        "NOT ENOUGH\nCATNIP!",
+        "DOG LOBBY\nAT WORK!",
+        "ROBO-VAC\nTO BLAME!",
+        "SUN IN\nOUR EYES!",
+        "WE WANTED\nTO NAP!",
+        "ILLEGAL\nTURBO!",
+        "RIGGED\nTIRES!",
+        "COLD\nPAWS!",
+      },
+      cheerSub      = "Cat grandstand cheers!",
+      booSub        = "BOOO! No cat on the podium!",
+      duckEnvy      = "hmph...",
+      medalGold     = "GOLD",
+      medalSilver   = "SILVER",
+      medalBronze   = "BRONZE",
+    },
+  }
+
+  function G.ceremonyI18n()
+    return G.CEREMONY_I18N[G.LANG or "de"] or G.CEREMONY_I18N.de
+  end
+
+  G.GP_CUPS = {
+    { id = "retro",   name = "Retro-Cup",       short = "Retro",     tag = "4x 2D Klassiker",          tracks = { 1, 2, 3, 4 } },
+    { id = "alltag",  name = "Abenteuer-Cup",   short = "Abenteuer", tag = "4x 3D Zuhause & Stadt",    tracks = { 5, 6, 7, 11 } },
+    { id = "spezial", name = "Traum-Cup",       short = "Traum",     tag = "3x 3D Winter, GP & Traum", tracks = { 8, 9, 10 } },
+    { id = "all",     name = "Alle Grand Prix", short = "Alle Cups", tag = "Alle 11 Rennen!",          isAll = true, tracks = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } },
+    { id = "custom",  name = "Eigener Cup",     short = "Eigener",   tag = "Frei zusammenstellbar",   isCustom = true, tracks = { 5, 8, 9, 10 } },
+  }
+
   G.SPEED_TIERS = {
-    { name = "1: Gemuetlich", short = "50cc",  maxSpd = 1820, accel = 560,  curvePush = 0.58, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.052 },
-    { name = "2: Flott",      short = "100cc", maxSpd = 2620, accel = 800,  curvePush = 0.64, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.056 },
-    { name = "3: Turbo",      short = "150cc", maxSpd = 3500, accel = 1060, curvePush = 0.70, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.059 },
+    { name = "1: Gemuetlich", short = "50cc",  maxSpd = 1820, accel = 560,  curvePush = 0.58, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.052, yarnSpd = 4400 },
+    { name = "2: Flott",      short = "100cc", maxSpd = 2620, accel = 800,  curvePush = 0.64, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.056, yarnSpd = 6100 },
+    { name = "3: Turbo",      short = "150cc", maxSpd = 3500, accel = 1060, curvePush = 0.70, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.059, yarnSpd = 8200 },
   }
 
   G.AI_DIFFS = {

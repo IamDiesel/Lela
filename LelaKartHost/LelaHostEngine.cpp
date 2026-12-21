@@ -81,6 +81,7 @@ static std::mutex  s_snapMtx;
 static std::vector<uint16_t> s_snapFb;
 static int         s_snapW = BUF_W;
 static int         s_snapH = BUF_H;
+static std::string s_pendingShotName;
 
 static std::map<std::string, int32_t> s_kvStore;
 
@@ -398,6 +399,36 @@ static int l_gfx_free_sprite(lua_State* L) {
 static int l_gfx_set_filter(lua_State* L) {
     s_smoothFilter = lua_toboolean(L, 1) != 0;
     return 0;
+}
+
+static std::string sanitizeShotName(const char* raw) {
+    std::string out;
+    if (raw) {
+        for (const char* p = raw; *p && out.size() < 48; ++p) {
+            const char c = *p;
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+                out.push_back(c);
+            }
+        }
+    }
+    if (out.empty() || out.find("..") != std::string::npos || out[0] == '.') {
+        out = "shot.bmp";
+    }
+    if (out.size() < 4 || out.compare(out.size() - 4, 4, ".bmp") != 0) {
+        out += ".bmp";
+    }
+    return out;
+}
+
+static int l_gfx_save_screenshot(lua_State* L) {
+    const char* raw = luaL_optstring(L, 1, "shot.bmp");
+    std::string clean = sanitizeShotName(raw);
+    s_pendingShotName = clean;
+    std::string rel = "screenshots/" + clean;
+    lua_pushboolean(L, 1);
+    lua_pushstring(L, rel.c_str());
+    return 2;
 }
 
 static int l_gfx_builtin_sprite(lua_State* L) {
@@ -849,6 +880,12 @@ static int l_r3d_set_res(lua_State* L) {
     return 0;
 }
 
+static int l_r3d_set_dist_scale(lua_State* L) {
+    float mult = (float)luaL_optnumber(L, 1, 1.0);
+    LuaRenderer3D::setDistScale(mult);
+    return 0;
+}
+
 static int l_r3d_render(lua_State* L) {
     applyResMode(s_resMode3d);
     if (!s_fb) return 0;
@@ -1271,6 +1308,7 @@ static void registerLuaApi(lua_State* L) {
         { "circle", l_gfx_circle }, { "line", l_gfx_line }, { "text", l_gfx_text },
         { "text_width", l_gfx_text_width }, { "load_sprite", l_gfx_load_sprite },
         { "free_sprite", l_gfx_free_sprite }, { "set_filter", l_gfx_set_filter },
+        { "save_screenshot", l_gfx_save_screenshot },
         { "builtin_sprite", l_gfx_builtin_sprite }, { "sprite", l_gfx_sprite },
         { "sprite_3d", l_gfx_sprite_3d }, { "sprite_size", l_gfx_sprite_size },
         { "recolor_paint", l_gfx_recolor_paint }, { "road_seg", l_gfx_road_seg },
@@ -1328,6 +1366,7 @@ static void registerLuaApi(lua_State* L) {
         { "sprite", l_r3d_sprite }, { "project", l_r3d_project },
         { "stats", l_r3d_stats }, { "set_fog", l_r3d_set_fog },
         { "set_res", l_r3d_set_res }, { "max_res", l_r3d_max_res },
+        { "set_dist_scale", l_r3d_set_dist_scale },
         { "set_sky_pano", l_r3d_set_sky_pano },
         { "set_track_spline", l_r3d_set_track_spline }, { "eval_track", l_r3d_eval_track },
         { nullptr, nullptr }
@@ -1347,6 +1386,7 @@ static void registerLuaApi(lua_State* L) {
 }
 
 static void freeVm() {
+    s_pendingShotName.clear();
     LelaHostNet::close();
     LelaHostAudio::stopAll();
     if (s_L) {
@@ -1675,6 +1715,27 @@ FrameOutput tickAndRender() {
         s_snapW = s_fbW;
         s_snapH = s_fbH;
         s_snapFb.assign(s_fb, s_fb + (size_t)s_fbW * (size_t)s_fbH);
+    }
+
+    if (!s_pendingShotName.empty()) {
+        std::string fname = std::move(s_pendingShotName);
+        s_pendingShotName.clear();
+        std::vector<uint8_t> bmp;
+        if (getScreenshotBmp(bmp) && !bmp.empty()) {
+            std::string dir = s_gamesRoot + "/" + s_gameId + "/screenshots";
+            mkdir(dir.c_str(), 0755);
+            std::string full = dir + "/" + fname;
+            std::string tmp = full + ".tmp";
+            FILE* f = fopen(tmp.c_str(), "wb");
+            if (f) {
+                fwrite(bmp.data(), 1, bmp.size(), f);
+                fclose(f);
+                rename(tmp.c_str(), full.c_str());
+                LELA_LOGI("[LelaHost] Saved screenshot: %s (%zu bytes)", full.c_str(), bmp.size());
+            } else {
+                LELA_LOGI("[LelaHost] Failed to save screenshot: %s", full.c_str());
+            }
+        }
     }
 
     out.rgb565 = s_fb;

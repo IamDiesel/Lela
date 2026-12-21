@@ -12,6 +12,7 @@ void clear();
 void release();
 void finalize();
 void setFog(float startDist, float slope, int minMul);
+void setDistScale(float mult); // 1.0 = normal, >1 = weiter, <=0 = unbegrenzt (kein maxDist-Culling)
 void setSkyPanorama(const DecodedPng* png, uint16_t skyTopCol, uint16_t groundCol, float horizonBias = 0.0f);
 void setResolutionMode(int mode); // 1=320..5=960, 6=1280p Hybrid, 7=1280p CB, 8=1280p Nativ, 9=1920x996
 
