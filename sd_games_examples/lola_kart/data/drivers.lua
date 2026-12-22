@@ -19,6 +19,10 @@ return function(G)
       ai = { pace = 0.982, corner = 0.95, dodge = 0.84, boostHunt = 0.74, itemFreq = 0.70, jitter = 0.05, driftBias = 0.92 } },
     { id = "peng_f",   name = "Frau Pinguin",  skinName = "Muay Thai",   drvFile = "sprites/drv_peng_f.png",   podiumFile = "sprites/podium_peng_f.png",   col = {20, 184, 166}, defKart = 2, defCol = 8,
       ai = { pace = 0.978, corner = 0.93, dodge = 0.86, boostHunt = 0.80, itemFreq = 0.72, jitter = 0.06, driftBias = 0.88 } },
+    { id = "girl",     name = "Girl",          skinName = "Kung-Fu",     drvFile = "sprites/drv_girl.png",     podiumFile = "sprites/podium_girl.png",     col = {168, 85, 247}, defKart = 2, defCol = 6,
+      ai = { pace = 0.992, corner = 0.95, dodge = 0.91, boostHunt = 0.84, itemFreq = 0.82, jitter = 0.04, driftBias = 0.86 } },
+    { id = "boy",      name = "Boy",           skinName = "Gamer",       drvFile = "sprites/drv_boy.png",      podiumFile = "sprites/podium_boy.png",      col = {56, 189, 248}, defKart = 5, defCol = 3,
+      ai = { pace = 0.986, corner = 0.87, dodge = 0.83, boostHunt = 0.93, itemFreq = 0.90, jitter = 0.08, driftBias = 0.82 } },
   }
 
   local CHAR_QUIPS = {
@@ -111,6 +115,26 @@ return function(G)
       vacOk  = "Ganz grazioes vorbei getanzt!", wall = "Huch, die Kurve kam ploetzlich!",
       win    = "Schleife, Eleganz und Sieg!", lose = "Beim naechsten Rennen glaenze ich!",
       podium = "Koenigin auf Eis und Asphalt!",
+    },
+    girl = {
+      start  = "Brille sitzt, Buch zu, Vollgas!",
+      pass   = { "Hiia! Locker vorbei!", "Die Kurve stand im Buch!", "Kung-Fu-Linie, tschuess!", "Schlau & blitzschnell!" },
+      boost  = "ZAUBERBUCH-TURBO! KAPITEL VOLLGAS!", star = "GOLDENES CHI-SCHILD!",
+      jump   = "FLIEGENDER WIRBELKICK!", puddle = "Huch! Meine Brille wird nass!",
+      stall  = "Kurz die Brille zurechtgerueckt!", vacHit = "Hey! Nicht mein Buch aufsaugen!",
+      vacOk  = "Eleganter Ausfallschritt!", wall = "Autsch! Das stand nicht im Kapitel!",
+      win    = "Erst siegen, dann schmoekern!", lose = "Ich les noch die Ideallinie nach!",
+      podium = "Meisterin im Lesen und Racen!",
+    },
+    boy = {
+      start  = "Anstoss! Bambini-Vollgas!",
+      pass   = { "TOOOOR! Vorbei gedribbelt!", "Level up! Tschuess!", "Steilpass auf die Spitze!", "Highscore-Tempo!" },
+      boost  = "PIXEL-TURBO! COMBO x10!", star = "GAMER-MODUS: UNBESIEGBAR!",
+      jump   = "FALLRUECKZIEHER IN DER LUFT!", puddle = "Platsch! Graetsche im Regen!",
+      stall  = "Oops! Baustein verloren!", vacHit = "Aah! Der frisst meine Bausteine!",
+      vacOk  = "Sauber ausgespielt!", wall = "Pfosten! Knapp daneben!",
+      win    = "TOOOOR! Champ auf Platz 1!", lose = "Nochmal! Neues Match!",
+      podium = "Pokal, Pizza & Highscore!",
     },
   }
 

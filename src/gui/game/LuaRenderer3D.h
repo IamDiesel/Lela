@@ -72,7 +72,8 @@ bool projectVisible(float wx, float wy, float wz,
 bool drawSpritePng(uint16_t* fb, int w, int h, const DecodedPng& png,
                    float wx, float wy, float wz, float worldH,
                    float shearPx, bool flipX,
-                   float& outSx, float& outSy, float& outScale);
+                   float& outSx, float& outSy, float& outScale,
+                   float rotDeg = 0.0f);
 
 struct PerfBreakdown {
     uint32_t total3dUs;
@@ -116,7 +117,8 @@ void waitIdle();
 bool queueSpritePng(const DecodedPng& png,
                     float wx, float wy, float wz, float worldH,
                     float shearPx, bool flipX,
-                    float& outSx, float& outSy, float& outScale);
+                    float& outSx, float& outSy, float& outScale,
+                    float rotDeg = 0.0f);
 
 void pushOverlayRect(int x, int y, int w, int h, uint16_t col);
 void pushOverlayRectAlpha(int x, int y, int w, int h, uint16_t col, uint8_t alpha);

@@ -89,7 +89,20 @@ return function(G)
       local fid = G.PROG.DEV_ITEM_IDS[G.PROG.devForceItem]
       if fid then r.item = fid; return end
     end
+    local drvDef = r.drv and G.DRIVERS[r.drv]
+    local dId = drvDef and drvDef.id or ""
     local roll = math.random(1, 100)
+    -- Exklusive Spezialitems nur fuer Girl, Boy und Baby!
+    if dId == "girl" and roll <= 44 then
+      r.item = (roll <= 22) and "chi_wave" or "book_turbo"
+      return
+    elseif dId == "boy" and roll <= 44 then
+      r.item = (roll <= 22) and "brick_trap" or "soccer_shot"
+      return
+    elseif dId == "baby" and roll <= 44 then
+      r.item = (roll <= 22) and "paci_wave" or "bottle_boost"
+      return
+    end
     if r.rank >= 4 then
       if roll <= 34 then r.item = "star"
       elseif roll <= 62 then r.item = "boost"
@@ -201,8 +214,98 @@ return function(G)
       G.yarns[#G.yarns + 1] = { z = yz, x = r.x, target = bestIdx, owner = rIdx, life = 5.5 }
       if isPl and G.MP.active then G.MP.sendItem("yarn", yz, r.x, bestIdx or 0) end
       if isPl then
-        sfx.play("hop")
+        sfx.play("homing_launch")
         G.showBubble("Wollknaeuel los!", 1.3, G.C.pink)
+      elseif bestIdx == G.MP.localSlot() then
+        sfx.play("homing_warn")
+      end
+    elseif it == "chi_wave" then
+      G.hornWaves[#G.hornWaves + 1] = { z = r.z, x = r.x, life = 0.50, maxLife = 0.50, col = G.C.gold }
+      r.boostTimer = math.max(r.boostTimer, 1.35)
+      r.squashY = -0.18
+      sfx.play("horn")
+      for j = 1, #G.racers do
+        if j ~= rIdx then
+          local other = G.racers[j]
+          local dz = math.abs(other.z - r.z)
+          if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
+          if dz < 620 and math.abs(other.x - r.x) < 1.45 and other.starTimer <= 0 then
+            if (other.shieldTimer or 0) > 0 then other.shieldTimer = 0; other.blinkTimer = 0.9
+            else other.spinTimer = 1.25; other.speed = other.speed * 0.45; G.spawnEmote(other, "dizzy", 1.2) end
+            if isPl and G.MP.active and other.isRemote then G.MP.sendHit(j) end
+          end
+        end
+      end
+      for yi = #G.yarns, 1, -1 do
+        local dz = math.abs(G.yarns[yi].z - r.z)
+        if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
+        if dz < 750 then table.remove(G.yarns, yi) end
+      end
+      if isPl then
+        G.camShake = math.max(G.camShake or 0, 0.22)
+        G.spawnEmote(r, "star", 1.2)
+        G.showBubble("KUNG-FU CHI-STOSS!! HIIA!", 1.6, G.C.gold)
+      end
+    elseif it == "book_turbo" then
+      r.boostTimer = math.max(r.boostTimer, 3.60)
+      r.offroadImmTimer = math.max(r.offroadImmTimer or 0, 4.20)
+      r.squashY = -0.18
+      sfx.play("boost")
+      if isPl then
+        G.spawnEmote(r, "cheer", 1.3)
+        G.showBubble("ABKUERZUNG NACHGELESEN! +TURBO", 1.7, G.C.padCyan)
+      end
+    elseif it == "brick_trap" then
+      local tz = (r.z - 145 + G.TRACK_LEN) % G.TRACK_LEN
+      local tx = G.clamp(r.x, -0.82, 0.82)
+      G.traps[#G.traps + 1] = { z = tz, x = tx, life = 22.0, kind = "bricks" }
+      if isPl and G.MP.active then G.MP.sendItem("bricks", tz, tx, 0) end
+      if isPl then
+        sfx.play("hop")
+        G.showBubble("Klemmbausteine gelegt! Autsch!", 1.6, G.C.red)
+      end
+    elseif it == "soccer_shot" then
+      local yz = (r.z + 115) % G.TRACK_LEN
+      local vx = (r.steerVis or 0) * 1.15
+      if math.abs(vx) < 0.25 then vx = (r.x > 0) and -0.55 or 0.55 end
+      G.yarns[#G.yarns + 1] = { z = yz, x = r.x, vx = vx, kind = "soccer", owner = rIdx, life = 5.2 }
+      if isPl and G.MP.active then G.MP.sendItem("soccer", yz, r.x, 0) end
+      if isPl then
+        sfx.play("stomp")
+        G.showBubble("BAMBINI-SUPERSCHUSS!!", 1.5, G.C.green)
+      end
+    elseif it == "paci_wave" then
+      G.hornWaves[#G.hornWaves + 1] = { z = r.z, x = r.x, life = 0.48, maxLife = 0.48, col = G.C.padCyan }
+      r.shieldTimer = math.max(r.shieldTimer or 0, 5.0)
+      sfx.play("shield")
+      for j = 1, #G.racers do
+        if j ~= rIdx then
+          local other = G.racers[j]
+          local dz = math.abs(other.z - r.z)
+          if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
+          if dz < 560 and math.abs(other.x - r.x) < 1.35 and other.starTimer <= 0 then
+            if (other.shieldTimer or 0) > 0 then other.shieldTimer = 0; other.blinkTimer = 0.9
+            else other.spinTimer = 1.15; other.speed = other.speed * 0.50; G.spawnEmote(other, "dizzy", 1.1) end
+            if isPl and G.MP.active and other.isRemote then G.MP.sendHit(j) end
+          end
+        end
+      end
+      for yi = #G.yarns, 1, -1 do
+        local dz = math.abs(G.yarns[yi].z - r.z)
+        if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
+        if dz < 680 then table.remove(G.yarns, yi) end
+      end
+      if isPl then
+        G.spawnEmote(r, "cheer", 1.2)
+        G.showBubble("SCHNULLER-WELLE! PLOP!", 1.6, G.C.purple)
+      end
+    elseif it == "bottle_boost" then
+      r.boostTimer = math.max(r.boostTimer, 3.60)
+      r.squashY = -0.20
+      sfx.play("boost")
+      if isPl then
+        G.spawnEmote(r, "star", 1.3)
+        G.showBubble("BREI-FLAESCHCHEN-TURBO!! DADA!", 1.6, G.C.pink)
       end
     end
   end
@@ -233,6 +336,8 @@ return function(G)
     return true
   end
 
+  local END_RAMP_FRAC = 0.89
+
   -- 3-Zonen-Beschleunigung:
   -- Zone 1 (0..72%): knackiger Antritt (1.28 -> 0.72) fuer direktes Fahrgefuehl
   -- Zone 2 (72..89%): sportlicher Durchzug (0.72 -> 0.16)
@@ -241,12 +346,12 @@ return function(G)
     if sfc < 0.72 then
       local u = G.clamp(sfc / 0.72, 0.0, 1.0)
       return 1.28 - 0.56 * (u * math.sqrt(u))
-    elseif sfc < 0.89 then
-      local u = (sfc - 0.72) / 0.17
+    elseif sfc < END_RAMP_FRAC then
+      local u = (sfc - 0.72) / (END_RAMP_FRAC - 0.72)
       local rem = 1.0 - u
       return 0.16 + 0.56 * (rem * math.sqrt(rem))
     else
-      local v = G.clamp((sfc - 0.89) / 0.11, 0.0, 1.0)
+      local v = G.clamp((sfc - END_RAMP_FRAC) / (1.0 - END_RAMP_FRAC), 0.0, 1.0)
       local rem = 1.0 - v
       return 0.022 + 0.138 * (rem * rem)
     end
@@ -321,6 +426,10 @@ return function(G)
     G.lastPassQuipAt = -10
     G.prevPlRank = 6
     G.lastZoneId = 1
+    G.homingWarnCd = 0
+    G.homingTrackCd = 0
+    G.homingWarnActive = false
+    G.homingWarnUrgency = 0
     G.startCharge = 0
     G.startFired = false
     G.startPeak = false
@@ -377,8 +486,16 @@ return function(G)
         roster = G.gpDrivers
       else
         roster = { G.selDriver }
+        local pool = {}
         for d = 1, #G.DRIVERS do
-          if d ~= G.selDriver and #roster < 6 then roster[#roster + 1] = d end
+          if d ~= G.selDriver then pool[#pool + 1] = d end
+        end
+        for i = #pool, 2, -1 do
+          local j = math.random(1, i)
+          pool[i], pool[j] = pool[j], pool[i]
+        end
+        for i = 1, math.min(5, #pool) do
+          roster[#roster + 1] = pool[i]
         end
       end
 
@@ -440,10 +557,14 @@ return function(G)
     G.introTimer = 0
     G.introDur = G.use3d and 4.2 or 3.0
     G.introTouchHeld = true
-    local plStart = G.MP.localPlayer()
-    if plStart then G.ensureEngineSamples(plStart.kartIdx or 1) end
+    -- Alle 4 Motor-Soundbaenke laden, damit auch KI-Gegner echte Samples + Doppler nutzen
+    for bk = 1, 4 do G.ensureEngineSamples(bk) end
     if G.MP.applyAudioLevels then G.MP.applyAudioLevels() end
-    sfx.bgm((G.MP.VOL_GAINS and (G.MP.VOL_GAINS[G.bgmVolIdx or 3] or 0.7) or 0.7) > 0.01)
+    if G.playBgmTheme then
+      G.playBgmTheme(G.getTrackBgmTheme(G.trackIdx), true)
+    else
+      sfx.bgm((G.MP.VOL_GAINS and (G.MP.VOL_GAINS[G.bgmVolIdx or 3] or 0.7) or 0.7) > 0.01)
+    end
     if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
     G.cdSyncReady = false
     G.cdWaitTimer = 0
@@ -734,13 +855,14 @@ return function(G)
         -- flacher Gleitphase), der Schirm ist Optik. Hoehe ueber der Bahn bleibt 0.
         G.airVy, G.airAlt = 0, 0
       elseif overGap and G.gliderTimer > 0 then
-        local lift = 5.4 + G.airPitch * 2.6 - (G.airAlt - 2.8) * 1.35
-        G.airVy = G.clamp(G.airVy + (lift - 4.8) * dt, -5.5, 8.5)
-        G.airVy = G.airVy * math.exp(-1.4 * dt)
-        G.airAlt = G.clamp(G.airAlt + G.airVy * dt, 0.35, 6.2)
+        local thermal = math.sin(now * 2.2) * 0.45
+        local lift = 5.5 + G.airPitch * 3.1 - (G.airAlt - 2.8) * 1.25 + thermal
+        G.airVy = G.clamp(G.airVy + (lift - 4.8) * dt, -5.8, 8.8)
+        G.airVy = G.airVy * math.exp(-1.35 * dt)
+        G.airAlt = G.clamp(G.airAlt + G.airVy * dt, 0.35, 6.4)
       else
-        local sinkRate = (G.airPitch > 0.15) and 2.8 or ((G.airPitch < -0.15) and 8.5 or 5.2)
-        G.airVy = G.clamp(G.airVy - sinkRate * dt, -9.0, 5.0)
+        local sinkRate = (G.airPitch > 0.15) and 2.2 or ((G.airPitch < -0.15) and 8.8 or 4.8)
+        G.airVy = G.clamp(G.airVy - sinkRate * dt, -9.2, 5.2)
         G.airAlt = G.airAlt + G.airVy * dt
       end
 
@@ -843,6 +965,7 @@ return function(G)
       if r.boostTimer > 0     then r.boostTimer     = math.max(0, r.boostTimer - dt) end
       if r.starTimer > 0      then r.starTimer      = math.max(0, r.starTimer - dt) end
       if r.shieldTimer and r.shieldTimer > 0 then r.shieldTimer = math.max(0, r.shieldTimer - dt) end
+      if r.offroadImmTimer and r.offroadImmTimer > 0 then r.offroadImmTimer = math.max(0, r.offroadImmTimer - dt) end
       if r.blinkTimer > 0     then r.blinkTimer     = math.max(0, r.blinkTimer - dt) end
       if r.rouletteTimer > 0  then r.rouletteTimer  = math.max(0, r.rouletteTimer - dt) end
       if r.wallSparkTimer and r.wallSparkTimer > 0 then r.wallSparkTimer = math.max(0, r.wallSparkTimer - dt) end
@@ -864,14 +987,30 @@ return function(G)
       if boostActive then cap = cap * 1.38 end
       if G.gliderTimer > 0 and r.isPlayer then
         if G.airPitch < -0.15 then
-          cap = cap * (1.0 + (-G.airPitch) * 0.18)
-          rAccel = rAccel * 1.4
+          cap = cap * (1.0 + (-G.airPitch) * 0.22)
+          rAccel = rAccel * 1.45
         elseif G.airPitch > 0.15 then
-          cap = cap * (1.0 - G.airPitch * 0.06)
+          cap = cap * (1.0 - G.airPitch * 0.08)
         end
       end
+      local conveyorAdd = 0
       if sg and sg.conveyorSpd and math.abs(r.x - (sg.conveyorLane or 0)) < 0.45 then
-        cap = cap + sg.conveyorSpd
+        conveyorAdd = sg.conveyorSpd
+        cap = cap + conveyorAdd
+      end
+
+      -- Merkt sich vor dem Boost die Rueckkehr-Geschwindigkeit:
+      -- unter Endrampe -> Beginn der Endrampe (89%); in Endrampe -> exaktes Tempo vor Boost.
+      -- Ketten-Boosts waehrend eines Boosts / Ausrollens behalten das urspruengliche Ziel!
+      if boostActive and not r.wasBoosting then
+        if not r.postBoostTarget then
+          local rampFloor = baseCap * END_RAMP_FRAC
+          r.postBoostTarget = G.clamp(math.max(r.speed - conveyorAdd, rampFloor), rampFloor, baseCap * 0.995)
+        end
+      end
+      r.wasBoosting = boostActive
+      if starActive or spinning then
+        r.postBoostTarget = nil
       end
 
       local playerDzStep = r.speed * dt
@@ -890,6 +1029,7 @@ return function(G)
             r.z = G.fallZ or r.z
             r.x = 0.0; r.relYaw = 0.0; r.speed = maxSpd * 0.35
             r.stallTimer = 0; r.blinkTimer = 1.2
+            r.postBoostTarget = nil; r.wasBoosting = false
             G.hopZ = 18; G.hopVz = 0
             G.cam3dReady = false
             G.releaseDrift(false)
@@ -900,8 +1040,9 @@ return function(G)
         local wallHere = (not isAirborne) and ((r.x < 0 and sg.wallL ~= nil) or (r.x > 0 and sg.wallR ~= nil))
         local absX = math.abs(r.x)
         local onCurb  = (not isAirborne) and (not wallHere) and (absX > 0.96) and (absX <= 1.20)
-        local offSoft = (not isAirborne) and (not wallHere) and (absX > 1.20) and (absX <= 1.54) and (not starActive)
-        local offHard = (not isAirborne) and (not wallHere) and (absX > 1.54) and (not starActive)
+        local offImm  = starActive or ((r.offroadImmTimer or 0) > 0)
+        local offSoft = (not isAirborne) and (not wallHere) and (absX > 1.20) and (absX <= 1.54) and (not offImm)
+        local offHard = (not isAirborne) and (not wallHere) and (absX > 1.54) and (not offImm)
         G.onCurb = onCurb and (r.speed > 140)
         if G.onCurb then
           G.camShake = math.max(G.camShake or 0, 0.06)
@@ -915,10 +1056,13 @@ return function(G)
         if spinning then
           r.speed = math.max(0, r.speed - maxSpd * 1.05 * dt)
         elseif brakeHeld then
+          r.postBoostTarget = nil
           r.speed = math.max(0, r.speed - maxSpd * 1.45 * dt)
         elseif offHard then
+          r.postBoostTarget = nil
           r.speed = math.max(0, r.speed - maxSpd * 1.15 * dt)
         elseif offSoft then
+          r.postBoostTarget = nil
           local offFloor = maxSpd * kp.offCap
           if r.speed > offFloor then r.speed = math.max(offFloor, r.speed - maxSpd * 0.90 * dt)
           else r.speed = math.min(offFloor, r.speed + rAccel * 0.95 * dt) end
@@ -934,27 +1078,36 @@ return function(G)
           if (not isAirborne) and (not starActive) and (not onJumpZone) and slopeNow < -0.04 then
             effCap = cap * math.min(1.08, 1.0 + (-slopeNow - 0.04) * 0.55)
           end
-          if (G.engShiftCut or 0) > 0.02 and (not isAirborne) then
-            r.speed = math.max(0, r.speed - maxSpd * 0.04 * dt)
+          local coastTarget = r.postBoostTarget and math.min(effCap, r.postBoostTarget + conveyorAdd) or nil
+          if coastTarget and r.speed > coastTarget + 0.5 then
+            r.speed = math.max(coastTarget, r.speed - maxSpd * 0.65 * dt)
+            if r.speed <= coastTarget + 0.5 then
+              r.postBoostTarget = nil
+            end
           else
-            local sfc = G.clamp(r.speed / math.max(effCap, 1), 0.0, 1.30)
-            local gNow = G.engGear or 1
-            local gearTorque = math.max(0.82, 1.12 - 0.10 * (gNow - 1))
-            local bandMul = 0.85 + 0.25 * math.sin(G.clamp(G.engRpm or 0.4, 0.15, 1.0) * math.pi)
-            local dragMul = G.calcDragMul(sfc)
-            if r.speed < effCap then
-              r.speed = math.min(effCap, r.speed + rAccel * gearTorque * bandMul * dragMul * dt)
+            r.postBoostTarget = nil
+            if (G.engShiftCut or 0) > 0.02 and (not isAirborne) then
+              r.speed = math.max(0, r.speed - maxSpd * 0.04 * dt)
             else
-              r.speed = math.max(effCap, r.speed - maxSpd * 0.65 * dt)
+              local sfc = G.clamp(r.speed / math.max(effCap, 1), 0.0, 1.30)
+              local gNow = G.engGear or 1
+              local gearTorque = math.max(0.82, 1.12 - 0.10 * (gNow - 1))
+              local bandMul = 0.85 + 0.25 * math.sin(G.clamp(G.engRpm or 0.4, 0.15, 1.0) * math.pi)
+              local dragMul = G.calcDragMul(sfc)
+              if r.speed < effCap then
+                r.speed = math.min(effCap, r.speed + rAccel * gearTorque * bandMul * dragMul * dt)
+              else
+                r.speed = math.max(effCap, r.speed - maxSpd * 0.65 * dt)
+              end
             end
-          end
-          -- Dezenter Steigungs- und Kurvenwiderstand (Kurven werfen leicht in den oberen Zugbereich zurueck)
-          if (not isAirborne) and (not starActive) and (not onJumpZone) then
-            if slopeNow > 0.06 then
-              r.speed = math.max(maxSpd * 0.35, r.speed - (slopeNow - 0.06) * maxSpd * 0.28 * dt)
-            end
-            if (not G.drifting) and math.abs(rawSteer) > 0.55 and r.speed > effCap * 0.90 then
-              r.speed = math.max(effCap * 0.91, r.speed - maxSpd * 0.14 * (math.abs(rawSteer) - 0.55) * dt)
+            -- Dezenter Steigungs- und Kurvenwiderstand (Kurven werfen leicht in den oberen Zugbereich zurueck)
+            if (not isAirborne) and (not starActive) and (not onJumpZone) then
+              if slopeNow > 0.06 then
+                r.speed = math.max(maxSpd * 0.35, r.speed - (slopeNow - 0.06) * maxSpd * 0.28 * dt)
+              end
+              if (not G.drifting) and math.abs(rawSteer) > 0.55 and r.speed > effCap * 0.90 then
+                r.speed = math.max(effCap * 0.91, r.speed - maxSpd * 0.14 * (math.abs(rawSteer) - 0.55) * dt)
+              end
             end
           end
         end
@@ -991,8 +1144,10 @@ return function(G)
             r.relYaw = r.relYaw * math.exp(-1.6 * dt)
           end
           if G.gliderTimer > 0 then
-            G.airRoll = G.airRoll + (steerInput - G.airRoll) * (1.0 - math.exp(-4.8 * dt))
-            local turnSpd = 0.85 * kp.hndMul
+            -- Traeges, geschmeidiges Segel-Banking: Kurven entstehen aus der Schraeglage!
+            local bankRate = (math.abs(steerInput) > 0.05) and 3.4 or 2.8
+            G.airRoll = G.airRoll + (steerInput - G.airRoll) * (1.0 - math.exp(-bankRate * dt))
+            local turnSpd = 0.78 * kp.hndMul
             r.relYaw = r.relYaw + G.airRoll * turnSpd * spdFrac * dt
           else
             G.airRoll = G.airRoll * math.exp(-8.0 * dt)
@@ -1140,7 +1295,12 @@ return function(G)
                 end
               else
                 sfx.play("lap")
-                G.showBubble(string.format("RUNDE %d / %d!", r.lap, G.TOTAL_LAPS), 1.6, G.C.amber)
+                if r.lap == G.TOTAL_LAPS then
+                  if sfx.bgm_tempo then G.curBgmTempo = 1.10; sfx.bgm_tempo(1.10) end
+                  G.showBubble("LETZTE RUNDE! TEMPO UP!", 1.8, G.C.orange)
+                else
+                  G.showBubble(string.format("RUNDE %d / %d!", r.lap, G.TOTAL_LAPS), 1.6, G.C.amber)
+                end
               end
             elseif r.lap > G.TOTAL_LAPS then
               r.finished = true; r.finishTime = G.raceTime
@@ -1330,45 +1490,75 @@ return function(G)
       if G.hornWaves[hi].life <= 0 then table.remove(G.hornWaves, hi) end
     end
 
+    local localSl = G.MP.localSlot()
+    local minWarnDist = 1e9
+    local ownerTracking = false
     local baseYarnSpd = (tier and tier.yarnSpd) or math.max(4400, maxSpd * 2.30)
     for yi = #G.yarns, 1, -1 do
       local y = G.yarns[yi]
       y.life = y.life - dt
-      local tgt = (y.target and G.racers[y.target]) or nil
-      local yarnSpd = baseYarnSpd
-      if tgt then
-        yarnSpd = math.max(baseYarnSpd, (tgt.speed or 0) + maxSpd * 0.95)
-      end
       local prevZ = y.z
-      local stepZ = yarnSpd * dt
-      y.z = (y.z + stepZ) % G.TRACK_LEN
-      if tgt then
-        local prevRel = (tgt.z - prevZ + G.TRACK_LEN) % G.TRACK_LEN
-        local latRate = (prevRel < 900) and 14.0 or 8.0
-        y.x = y.x + (tgt.x - y.x) * (1.0 - math.exp(-latRate * dt))
-        local dz = math.abs(tgt.z - y.z)
-        if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
-        if (dz < 140 or prevRel <= stepZ + 140) and math.abs(tgt.x - y.x) < 0.48 then
-          if absorbOrSpin(tgt, 2.0, 0.25, "Wollknaeuel-Volltreffer!", G.C.pink) then
-            sfx.play("spin")
-            if y.owner == G.MP.localSlot() and G.PROG then G.PROG.onYarnHit() end
-          end
-          y.life = 0
-        end
-      else
+      if y.kind == "soccer" then
+        local ballSpd = math.max(baseYarnSpd * 1.10, maxSpd * 2.1)
+        local stepZ = ballSpd * dt
+        y.z = (y.z + stepZ) % G.TRACK_LEN
+        y.x = y.x + (y.vx or 0.6) * dt
+        if y.x > 0.92 then y.x = 0.92; y.vx = -math.abs(y.vx or 0.6)
+        elseif y.x < -0.92 then y.x = -0.92; y.vx = math.abs(y.vx or 0.6) end
         for ri = 1, #G.racers do
           if ri ~= y.owner then
             local r = G.racers[ri]
             local prevRel = (r.z - prevZ + G.TRACK_LEN) % G.TRACK_LEN
             local dz = math.abs(r.z - y.z)
             if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
-            if (dz < 140 or prevRel <= stepZ + 140) and math.abs(r.x - y.x) < 0.44 then
-              if absorbOrSpin(r, 2.0, 0.25, "Wollknaeuel-Volltreffer!", G.C.pink) then
+            if (dz < 150 or prevRel <= stepZ + 150) and math.abs(r.x - y.x) < 0.46 then
+              if absorbOrSpin(r, 1.9, 0.30, "TOOOOR!! VOLLTREFFER!", G.C.green) then
                 sfx.play("spin")
-                if y.owner == G.MP.localSlot() and G.PROG then G.PROG.onYarnHit() end
+                if y.owner == localSl and G.PROG then G.PROG.onYarnHit() end
               end
-              y.life = 0
-              break
+              y.life = 0; break
+            end
+          end
+        end
+      else
+        local tgt = (y.target and G.racers[y.target]) or nil
+        local yarnSpd = baseYarnSpd
+        if tgt then
+          yarnSpd = math.max(baseYarnSpd, (tgt.speed or 0) + maxSpd * 0.95)
+          local relD = (tgt.z - y.z + G.TRACK_LEN) % G.TRACK_LEN
+          if y.target == localSl and relD < minWarnDist then minWarnDist = relD end
+          if y.owner == localSl then ownerTracking = true end
+        end
+        local stepZ = yarnSpd * dt
+        y.z = (y.z + stepZ) % G.TRACK_LEN
+        if tgt then
+          local prevRel = (tgt.z - prevZ + G.TRACK_LEN) % G.TRACK_LEN
+          local latRate = (prevRel < 900) and 14.0 or 8.0
+          y.x = y.x + (tgt.x - y.x) * (1.0 - math.exp(-latRate * dt))
+          local dz = math.abs(tgt.z - y.z)
+          if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
+          if (dz < 140 or prevRel <= stepZ + 140) and math.abs(tgt.x - y.x) < 0.48 then
+            if absorbOrSpin(tgt, 2.0, 0.25, "Wollknaeuel-Volltreffer!", G.C.pink) then
+              sfx.play("spin")
+              if y.owner == localSl and G.PROG then G.PROG.onYarnHit() end
+            end
+            y.life = 0
+          end
+        else
+          for ri = 1, #G.racers do
+            if ri ~= y.owner then
+              local r = G.racers[ri]
+              local prevRel = (r.z - prevZ + G.TRACK_LEN) % G.TRACK_LEN
+              local dz = math.abs(r.z - y.z)
+              if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
+              if (dz < 140 or prevRel <= stepZ + 140) and math.abs(r.x - y.x) < 0.44 then
+                if absorbOrSpin(r, 2.0, 0.25, "Wollknaeuel-Volltreffer!", G.C.pink) then
+                  sfx.play("spin")
+                  if y.owner == localSl and G.PROG then G.PROG.onYarnHit() end
+                end
+                y.life = 0
+                break
+              end
             end
           end
         end
@@ -1376,16 +1566,40 @@ return function(G)
       if y.life <= 0 then table.remove(G.yarns, yi) end
     end
 
-    -- 5) Futter-Fallen
+    -- Zielsucher-Audio fuer Ziel (dringliche Warnung) & Schuetzen (dezentes Tracking-Ping)
+    G.homingWarnCd = math.max(0, (G.homingWarnCd or 0) - dt)
+    G.homingTrackCd = math.max(0, (G.homingTrackCd or 0) - dt)
+    if minWarnDist < 12000 then
+      local urg = G.clamp(1.0 - (minWarnDist / 12000.0), 0.0, 1.0)
+      G.homingWarnActive = true
+      G.homingWarnUrgency = urg
+      if G.homingWarnCd <= 0 then
+        sfx.play("homing_warn")
+        G.homingWarnCd = 0.48 - 0.34 * urg
+      end
+    else
+      G.homingWarnActive = false
+      G.homingWarnUrgency = 0
+    end
+    if ownerTracking and G.homingTrackCd <= 0 and not G.homingWarnActive then
+      sfx.play("homing_track")
+      G.homingTrackCd = 0.34
+    end
+
+    -- 5) Futter- & Klemmbaustein-Fallen
     for ti = #G.traps, 1, -1 do
       local tr = G.traps[ti]
       tr.life = tr.life - dt
+      local isBrick = (tr.kind == "bricks")
+      local hitW = isBrick and 0.48 or 0.34
+      local msg = isBrick and "AUA! AUF EINEN BAUSTEIN GETRETEN!" or "Iiih, Trockenfutter!"
+      local msgC = isBrick and G.C.red or G.C.orange
       for ri = 1, #G.racers do
         local r = G.racers[ri]
         if r.spinTimer <= 0 and r.starTimer <= 0 and r.blinkTimer <= 0 then
           local dz = math.abs(r.z - tr.z)
-          if dz < 95 and math.abs(r.x - tr.x) < 0.34 then
-            if absorbOrSpin(r, 1.35, 0.42, "Iiih, Trockenfutter!", G.C.orange) then
+          if dz < (isBrick and 115 or 95) and math.abs(r.x - tr.x) < hitW then
+            if absorbOrSpin(r, isBrick and 1.65 or 1.35, isBrick and 0.34 or 0.42, msg, msgC) then
               sfx.play("spin")
             end
             tr.life = 0
@@ -1566,9 +1780,10 @@ return function(G)
         local upThr = isProp and 0.95 or 0.94
         local dnThr = isProp and (brakeHeld and 0.64 or 0.56) or (brakeHeld and 0.50 or 0.38)
         local hasOverdrive = true
+        local isAir = ((G.airAlt or 0) > 0.25 or G.gliderTimer > 0)
         local odBlock = hasOverdrive and (g == #gears - 1) and (not isBoostingNow) and (spd01 <= gears[g] * 0.97)
         local odDown  = hasOverdrive and (g == #gears) and (not isBoostingNow) and (spd01 <= (isMoped and 0.99 or (isGT and 1.10 or 1.03)))
-        if pl.spinTimer <= 0 and (not brakeHeld) and (G.engGearHold or 0) <= 0 and (not odBlock) and rawRpm > upThr and g < #gears then
+        if (not isAir) and pl.spinTimer <= 0 and (not brakeHeld) and (G.engGearHold or 0) <= 0 and (not odBlock) and rawRpm > upThr and g < #gears then
           g = g + 1
           G.engShiftCut = shiftDur
           G.engGearHold = isProp and 0.38 or 0.48
@@ -1585,7 +1800,7 @@ return function(G)
             local hi = gears[g]
             rawRpm = G.clamp(0.50 + 0.26 * ((spd01 - lo) / math.max(0.08, hi - lo)), 0.48, 0.74)
           end
-        elseif pl.spinTimer <= 0 and (G.engGearHold or 0) <= 0 and (rawRpm < dnThr or odDown) and g > 1 then
+        elseif (not isAir) and pl.spinTimer <= 0 and (G.engGearHold or 0) <= 0 and (rawRpm < dnThr or odDown) and g > 1 then
           g = g - 1
           if not odDown then G.engBlipTimer = blipDur end
           G.engGearHold = odDown and 0.35 or (isProp and 0.22 or 0.32)
@@ -1614,7 +1829,12 @@ return function(G)
           loadTgt = isProp and 0.12 or 0.10
           G.engCruiseT = 0
         elseif isAir then
-          loadTgt = 0.26
+          -- Ausgekuppeltes ruhiges Segeln (Ausnahme: Boost heult kurz auf!)
+          loadTgt = isBoostingNow and 0.65 or 0.14
+          if not isBoostingNow then
+            local coastRpm = 0.30 + 0.06 * math.max(0, -(G.airPitch or 0))
+            rawRpm = (G.engRpm or coastRpm) + (coastRpm - (G.engRpm or coastRpm)) * math.min(1.0, dt * 4.5)
+          end
           G.engCruiseT = 0
         else
           loadTgt = G.clamp((isProp and 0.62 or 0.56) + (dv / math.max(accel, 1)) * 0.36 + slope * 1.4 + boost01 * 0.30, 0.24, 1.0)
@@ -1627,7 +1847,7 @@ return function(G)
         end
 
         -- Langer asymptotischer Drehzahl-Anstieg bei Vollgas auf Geraden (alle 4 Karts, ohne Boost)
-        if isProp and (not brakeHeld) and (not isBoostingNow) and (not isAir) and pl.spinTimer <= 0 and spd01 >= (isGT and 0.96 or (isMoped and 0.91 or 0.93)) and math.abs(rawSteer) < 0.55 then
+        if isProp and (not brakeHeld) and (not isBoostingNow) and (not pl.postBoostTarget) and (not isAir) and pl.spinTimer <= 0 and spd01 >= (isGT and 0.96 or (isMoped and 0.91 or 0.93)) and math.abs(rawSteer) < 0.55 then
           G.engTopCreep = (G.engTopCreep or 0) + (1.0 - (G.engTopCreep or 0)) * math.min(1.0, dt * 0.18)
         else
           G.engTopCreep = math.max(0.0, (G.engTopCreep or 0) - dt * 1.4)
@@ -1651,14 +1871,15 @@ return function(G)
         local limiter01 = ((not brakeHeld) and ((isBoostingNow and G.engRpm >= 0.985) or G.engRpm >= 1.04)) and 1.0 or 0.0
         G.engLimiter = limiter01
         local shift01 = G.clamp((G.engShiftCut or 0) / shiftDur, 0, 1)
-        sfx.engine(kIdx, G.engRpm, G.engLoad, drift01, boost01, shift01, true, tunnel01, limiter01)
+        local air01 = isAir and G.clamp(0.45 + spd01 * 0.35 + math.max(0, -(G.airPitch or 0)) * 0.30, 0.20, 1.0) or 0.0
+        sfx.engine(kIdx, G.engRpm, G.engLoad, drift01, boost01, shift01, true, tunnel01, limiter01, air01)
 
         -- Gegner-Motoren (bis zu 2 naechste Karts: Distanz-Daempfung + Doppler)
         if sfx.engine_rival then
           local top1, top2 = nil, nil
           local pwx, pwy, pwz = 0, 0, 0
           if G.use3d then pwx, pwy, pwz = G.evalTrack3D(pl.z, pl.x) end
-          local dMax = 42.0
+          local dMax = 58.0
           for _, rv in ipairs(G.racers) do
             if rv ~= pl and not rv.finished then
               local dz = rv.z - pl.z
@@ -1676,14 +1897,14 @@ return function(G)
               end
               if dist < dMax then
                 local u = 1.0 - (dist / dMax)
-                local gain = u * u * 0.56
+                local gain = (u * math.sqrt(u)) * 0.80
                 local rvSpd = rv.speed or 0
                 local approach = 0.0
                 if math.abs(dz) > 20.0 then
                   local signZ = (dz > 0) and 1.0 or -1.0
                   approach = (pl.speed - rvSpd) * signZ / math.max(maxSpd, 1)
                 end
-                local dop = G.clamp(1.0 + approach * 0.22, 0.80, 1.24)
+                local dop = G.clamp(1.0 + approach * 0.28, 0.76, 1.30)
                 local rSpd01 = G.clamp(rvSpd / math.max(maxSpd, 1), 0, 1.35)
                 local rGears = { 0.46, 0.78, 1.08, 1.36 }
                 local rg = (rSpd01 < 0.42) and 1 or ((rSpd01 < 0.72) and 2 or ((rSpd01 < 1.02) and 3 or 4))

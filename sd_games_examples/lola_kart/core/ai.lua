@@ -38,6 +38,18 @@ return function(G)
       local bsfc = G.clamp((r.speed - refBaseCap) / math.max(cap - refBaseCap, 1), 0.0, 1.0)
       local boostMul = 1.45 - 0.55 * bsfc
       r.speed = math.min(aiCap, r.speed + rAccel * boostMul * dt)
+    elseif r.postBoostTarget then
+      local coastTarget = math.min(aiCap, r.postBoostTarget)
+      if r.speed > coastTarget + 0.5 then
+        r.speed = math.max(coastTarget, r.speed - maxSpd * 0.65 * dt)
+        if r.speed <= coastTarget + 0.5 then r.postBoostTarget = nil end
+      else
+        r.postBoostTarget = nil
+        local sfc = G.clamp(r.speed / math.max(aiCap, 1), 0.0, 1.30)
+        local gearTorque = math.max(0.82, 1.12 - 0.30 * math.min(1.0, sfc))
+        local dragMul = (G.calcDragMul and G.calcDragMul(sfc)) or math.max(0.32, 1.0 - 0.68 * (sfc * sfc))
+        r.speed = math.min(aiCap, r.speed + rAccel * gearTorque * dragMul * dt)
+      end
     elseif r.speed < aiCap then
       local sfc = G.clamp(r.speed / math.max(aiCap, 1), 0.0, 1.30)
       local gearTorque = math.max(0.82, 1.12 - 0.30 * math.min(1.0, sfc))

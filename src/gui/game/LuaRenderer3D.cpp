@@ -168,6 +168,7 @@ struct PreparedSprite3D {
     uint16_t sprZ;
     int32_t  step;
     float    shearPx, scale, invSh;
+    float    rotDeg;
     bool     flipX;
 };
 
@@ -1724,6 +1725,52 @@ IRAM_ATTR static inline void drawPreparedSprite3DToBand(
     const bool cutout = (outW >= 800);
     const int stepX = sp.flipX ? -sp.step : sp.step;
 
+    if (fabsf(sp.rotDeg) > 0.5f) {
+        const float rad = sp.rotDeg * 0.0174532925f;
+        const float ca = cosf(rad);
+        const float sa = sinf(rad);
+        const float pivotX = (float)sp.cx;
+        const float pivotY = (float)(sp.by0 + (sp.sh >> 1));
+        const float invScale = 1.0f / sp.scale;
+        const float maxR = sqrtf((float)(halfSw * halfSw + (sp.sh >> 1) * (sp.sh >> 1))) + 2.0f;
+        int rx0 = (int)floorf(pivotX - maxR);
+        int rx1 = (int)ceilf(pivotX + maxR);
+        if (rx0 < 0) rx0 = 0;
+        if (rx1 > outW) rx1 = outW;
+        if (rx0 >= rx1) return;
+        const float halfW = (float)png.w * 0.5f;
+        const float halfH = (float)png.h * 0.5f;
+        for (int dy = ys; dy < ye; dy++) {
+            const float fdy = (float)dy - pivotY;
+            const int localY = dy - outY0;
+            const int zy = (expandMode == 1) ? (localY >> 1) : localY;
+            const uint16_t* zrow = bandZ + zy * rw;
+            uint16_t* dstRow = outBand + localY * outW;
+            const uint16_t sprZ = sp.sprZ;
+            const float ux0 = ((float)rx0 - pivotX) * invScale;
+            const float uy0 = fdy * invScale;
+            float sxF = (ux0 * ca + uy0 * sa) + halfW;
+            float syF = (-ux0 * sa + uy0 * ca) + halfH;
+            const float dSx = ca * invScale;
+            const float dSy = -sa * invScale;
+            for (int dx = rx0; dx < rx1; dx++, sxF += dSx, syF += dSy) {
+                if (sprZ < zrow[zShiftX ? (dx >> 1) : dx]) continue;
+                int sx = (int)sxF;
+                int sy = (int)syF;
+                if ((unsigned)sx >= (unsigned)png.w || (unsigned)sy >= (unsigned)png.h) continue;
+                if (sp.flipX) sx = (int)png.w - 1 - sx;
+                const uint8_t a = png.alpha[sy * png.w + sx];
+                if (cutout) {
+                    if (a >= 110) dstRow[dx] = png.rgb[sy * png.w + sx];
+                } else if (a > 16) {
+                    const uint16_t fg = png.rgb[sy * png.w + sx];
+                    dstRow[dx] = (a >= 245) ? fg : GameGfx::blend565(dstRow[dx], fg, a);
+                }
+            }
+        }
+        return;
+    }
+
     for (int dy = ys; dy < ye; dy++) {
         const float u = (float)(dy - sp.by0) * sp.invSh;
         int sy = (int)(u * (float)png.h);
@@ -2238,7 +2285,8 @@ static void drainWorkerDma(int workerId) {
 static bool drawSpritePngCore(uint16_t* fb, int w, int h, const DecodedPng& png,
                               float wx, float wy, float wz, float worldH,
                               float shearPx, bool flipX,
-                              float& outSx, float& outSy, float& outScale, int yParity);
+                              float& outSx, float& outSy, float& outScale, int yParity,
+                              float rotDeg = 0.0f);
 
 static void drawStaticProps(int yParity, int yMod = 2) {
     float sx, sy, sc;
@@ -3297,7 +3345,8 @@ static bool prepareSprite3D(int outW, int outH, const DecodedPng& png,
                             float wx, float wy, float wz, float worldH,
                             float shearPx, bool flipX,
                             PreparedSprite3D& outSp,
-                            float& outSx, float& outSy, float& outScale) {
+                            float& outSx, float& outSy, float& outScale,
+                            float rotDeg = 0.0f) {
     (void)outW;
     if (!png.rgb || !png.alpha || png.w <= 0 || png.h <= 0) return false;
     float cxF = 0, byF = 0, vz = 0, scF = 0;
@@ -3320,16 +3369,25 @@ static bool prepareSprite3D(int outW, int outH, const DecodedPng& png,
     outSy = byF;
     outScale = scale;
 
-    const bool hasCrop = (png.rowX0 != nullptr && png.rowX1 != nullptr);
-    if (hasCrop) {
-        if (png.cropY0 >= png.cropY1) {
-            outSp.y0 = 0; outSp.y1 = 0;
-            return true;
+    if (fabsf(rotDeg) > 0.5f) {
+        const float pivY = (float)(by0 + (sh >> 1));
+        const float radR = sqrtf((float)((sw >> 1) * (sw >> 1) + (sh >> 1) * (sh >> 1))) + 2.0f;
+        y0 = (int)floorf(pivY - radR);
+        y1 = (int)ceilf(pivY + radR);
+        if (y0 < 0) y0 = 0;
+        if (y1 > outH) y1 = outH;
+    } else {
+        const bool hasCrop = (png.rowX0 != nullptr && png.rowX1 != nullptr);
+        if (hasCrop) {
+            if (png.cropY0 >= png.cropY1) {
+                outSp.y0 = 0; outSp.y1 = 0;
+                return true;
+            }
+            const int cy0 = by0 + (int)floorf((float)png.cropY0 * scale);
+            const int cy1 = by0 + (int)ceilf((float)png.cropY1 * scale);
+            if (cy0 > y0) y0 = cy0;
+            if (cy1 < y1) y1 = cy1;
         }
-        const int cy0 = by0 + (int)floorf((float)png.cropY0 * scale);
-        const int cy1 = by0 + (int)ceilf((float)png.cropY1 * scale);
-        if (cy0 > y0) y0 = cy0;
-        if (cy1 < y1) y1 = cy1;
     }
     if (y0 >= y1) return false;
 
@@ -3354,6 +3412,7 @@ static bool prepareSprite3D(int outW, int outH, const DecodedPng& png,
     outSp.shearPx = shearPx;
     outSp.scale   = scale;
     outSp.invSh   = 1.0f / (float)sh;
+    outSp.rotDeg  = rotDeg;
     outSp.flipX   = flipX;
     return true;
 }
@@ -3669,13 +3728,14 @@ void cancelUnifiedFrame() {
 bool queueSpritePng(const DecodedPng& png,
                     float wx, float wy, float wz, float worldH,
                     float shearPx, bool flipX,
-                    float& outSx, float& outSy, float& outScale) {
+                    float& outSx, float& outSy, float& outScale,
+                    float rotDeg) {
     if (!s_unifiedActive) {
-        return drawSpritePng(s_jobFb, s_jobW, s_jobH, png, wx, wy, wz, worldH, shearPx, flipX, outSx, outSy, outScale);
+        return drawSpritePng(s_jobFb, s_jobW, s_jobH, png, wx, wy, wz, worldH, shearPx, flipX, outSx, outSy, outScale, rotDeg);
     }
     const uint32_t t0 = micros();
     PreparedSprite3D sp;
-    if (!prepareSprite3D(s_jobW, s_jobH, png, wx, wy, wz, worldH, shearPx, flipX, sp, outSx, outSy, outScale)) {
+    if (!prepareSprite3D(s_jobW, s_jobH, png, wx, wy, wz, worldH, shearPx, flipX, sp, outSx, outSy, outScale, rotDeg)) {
         return false;
     }
     if (sp.y1 > sp.y0 && s_ovCnt < MAX_OV_CMDS && s_ovSpr3D && s_ovSpr3DCnt < MAX_OV_SPR3D) {
@@ -4160,7 +4220,8 @@ bool projectVisible(float wx, float wy, float wz,
 IRAM_ATTR static bool drawSpritePngCore(uint16_t* fb, int w, int h, const DecodedPng& png,
                                         float wx, float wy, float wz, float worldH,
                                         float shearPx, bool flipX,
-                                        float& outSx, float& outSy, float& outScale, int yParity) {
+                                        float& outSx, float& outSy, float& outScale, int yParity,
+                                        float rotDeg) {
     if (!fb || !s_zbufHalf || !png.rgb || !png.alpha || png.w <= 0 || png.h <= 0) return false;
     const uint32_t tS0 = (yParity < 0) ? micros() : 0;
     float cxF = 0, byF = 0, vz = 0, scF = 0;
@@ -4182,6 +4243,70 @@ IRAM_ATTR static bool drawSpritePngCore(uint16_t* fb, int w, int h, const Decode
     outSx = cxF;
     outSy = byF;
     outScale = scale;
+
+    if (fabsf(rotDeg) > 0.5f) {
+        const bool cutout = (w >= 800);
+        float vzBias = vz - 0.25f;
+        if (vzBias < Z_NEAR) vzBias = Z_NEAR;
+        int32_t izSpr = (int32_t)lrintf(Z_SCALE / vzBias);
+        if (izSpr < 1) izSpr = 1;
+        if (izSpr > 65535) izSpr = 65535;
+        const uint16_t sprZ = (uint16_t)izSpr;
+        const int zShX = s_zShiftX, zShY = s_zShiftY;
+        const float rad = rotDeg * 0.0174532925f;
+        const float ca = cosf(rad), sa = sinf(rad);
+        const float invScale = 1.0f / scale;
+        const float pivotX = (float)cx;
+        const float pivotY = (float)(by0 + (sh >> 1));
+        const float maxR = sqrtf((float)((sw >> 1) * (sw >> 1) + (sh >> 1) * (sh >> 1))) + 2.0f;
+        int ry0 = (int)floorf(pivotY - maxR);
+        int ry1 = (int)ceilf(pivotY + maxR);
+        if (ry0 < 0) ry0 = 0;
+        if (ry1 > h) ry1 = h;
+        int rx0 = (int)floorf(pivotX - maxR);
+        int rx1 = (int)ceilf(pivotX + maxR);
+        if (rx0 < 0) rx0 = 0;
+        if (rx1 > w) rx1 = w;
+        if (rx0 < rx1 && ry0 < ry1) {
+            const float halfW = (float)png.w * 0.5f;
+            const float halfH = (float)png.h * 0.5f;
+            const int dyStep = (yParity >= 0) ? 2 : 1;
+            int dyStart = ry0;
+            if (yParity >= 0 && ((dyStart & 1) != yParity)) dyStart++;
+            for (int dy = dyStart; dy < ry1; dy += dyStep) {
+                const float fdy = (float)dy - pivotY;
+                int hy = dy >> zShY; if (hy >= s_zh) hy = s_zh - 1;
+                const uint16_t* zrow = s_zbufHalf + hy * s_zw;
+                uint16_t* dstRow = fb + dy * w;
+                const float ux0 = ((float)rx0 - pivotX) * invScale;
+                const float uy0 = fdy * invScale;
+                float sxF = (ux0 * ca + uy0 * sa) + halfW;
+                float syF = (-ux0 * sa + uy0 * ca) + halfH;
+                const float dSx = ca * invScale;
+                const float dSy = -sa * invScale;
+                for (int dx = rx0; dx < rx1; dx++, sxF += dSx, syF += dSy) {
+                    int zCell = dx >> zShX; if (zCell >= s_zw) zCell = s_zw - 1;
+                    if (sprZ < zrow[zCell]) continue;
+                    int sx = (int)sxF;
+                    int sy = (int)syF;
+                    if ((unsigned)sx >= (unsigned)png.w || (unsigned)sy >= (unsigned)png.h) continue;
+                    if (flipX) sx = (int)png.w - 1 - sx;
+                    const uint8_t a = png.alpha[sy * png.w + sx];
+                    if (cutout) {
+                        if (a >= 110) dstRow[dx] = png.rgb[sy * png.w + sx];
+                    } else if (a > 16) {
+                        const uint16_t fg = png.rgb[sy * png.w + sx];
+                        dstRow[dx] = (a >= 245) ? fg : GameGfx::blend565(dstRow[dx], fg, a);
+                    }
+                }
+            }
+        }
+        if (yParity < 0) {
+            s_perfSpriteUs += (micros() - tS0);
+            s_perfSpriteCalls++;
+        }
+        return true;
+    }
 
     const bool hasCrop = (png.rowX0 != nullptr && png.rowX1 != nullptr);
     if (hasCrop) {
@@ -4297,8 +4422,9 @@ IRAM_ATTR static bool drawSpritePngCore(uint16_t* fb, int w, int h, const Decode
 bool drawSpritePng(uint16_t* fb, int w, int h, const DecodedPng& png,
                    float wx, float wy, float wz, float worldH,
                    float shearPx, bool flipX,
-                   float& outSx, float& outSy, float& outScale) {
-    return drawSpritePngCore(fb, w, h, png, wx, wy, wz, worldH, shearPx, flipX, outSx, outSy, outScale, -1);
+                   float& outSx, float& outSy, float& outScale,
+                   float rotDeg) {
+    return drawSpritePngCore(fb, w, h, png, wx, wy, wz, worldH, shearPx, flipX, outSx, outSy, outScale, -1, rotDeg);
 }
 
 void getStats(int& outQuads, int& outDrawnTris) {

@@ -56,6 +56,9 @@ enum class SfxId : uint8_t {
     ShiftPop,
     Bov,
     NosHit,
+    HomingLaunch,
+    HomingWarn,
+    HomingTrack,
     Count
 };
 
@@ -72,6 +75,10 @@ struct Clip {
 };
 
 static Clip     s_bgm;
+static const int16_t* s_bgmCustPcm  = nullptr;
+static size_t         s_bgmCustLen  = 0;
+static uint32_t       s_bgmCustRate = kRate;
+static float          s_bgmTempo    = 1.0f;
 static Clip     s_sfx[(size_t)SfxId::Count];
 static bool     s_inited       = false;
 static bool     s_bgmPlaying   = false;
@@ -123,6 +130,11 @@ static float      s_engCurTun      = 0.0f;
 static float      s_engTargetTun   = 0.0f;
 static float      s_engCurLim      = 0.0f;
 static float      s_engTargetLim   = 0.0f;
+static float      s_engCurAir      = 0.0f;
+static float      s_engTargetAir   = 0.0f;
+static float      s_engWindLp1     = 0.0f;
+static float      s_engWindLp2     = 0.0f;
+static uint32_t   s_engWindRng     = 0xA1B2C3D4u;
 static float      s_engFbPh        = 0.0f;
 static float      s_engTurboPh     = 0.0f;
 static float      s_engLimPh       = 0.0f;
@@ -167,20 +179,33 @@ static inline float triWave(float phaseTurns) {
     return (p < 0.25f) ? (4.0f * p) : (p < 0.75f ? (2.0f - 4.0f * p) : (-4.0f + 4.0f * p));
 }
 
-// Gemuetlicher, verspielter C-Dur Spieluhr-/Katzen-Loop (~6.4 s bei 150 BPM Achtel)
+// Warmer, abwechslungsreicher 12.8s Rhodes/Marimba-Groove als angenehmer Fallback (64 Achtel)
 static void buildBgm() {
-    // 32 Achtelnoten zu je 0.20 s = 6.40 s nahtloser Loop
     static constexpr float STEP_S = 0.20f;
-    static constexpr int   STEPS  = 32;
+    static constexpr int   STEPS  = 64;
     static constexpr float MEL[STEPS] = {
-        523.25f, 659.25f, 783.99f, 659.25f,  880.00f, 783.99f, 659.25f, 587.33f,
-        523.25f, 587.33f, 659.25f, 783.99f,  659.25f, 587.33f, 523.25f, 0.0f,
-        659.25f, 783.99f, 880.00f, 1046.50f, 880.00f, 783.99f, 659.25f, 587.33f,
-        698.46f, 659.25f, 587.33f, 659.25f,  523.25f, 0.0f,    392.00f, 0.0f,
+        523.25f, 0.0f,    659.25f, 783.99f,  659.25f, 0.0f,    587.33f, 523.25f,
+        440.00f, 0.0f,    523.25f, 659.25f,  587.33f, 523.25f, 440.00f, 0.0f,
+        349.23f, 440.00f, 523.25f, 659.25f,  523.25f, 0.0f,    440.00f, 0.0f,
+        392.00f, 493.88f, 587.33f, 659.25f,  587.33f, 0.0f,    493.88f, 0.0f,
+        659.25f, 0.0f,    783.99f, 659.25f,  587.33f, 523.25f, 493.88f, 0.0f,
+        523.25f, 659.25f, 880.00f, 783.99f,  659.25f, 0.0f,    523.25f, 0.0f,
+        587.33f, 698.46f, 880.00f, 698.46f,  659.25f, 587.33f, 523.25f, 0.0f,
+        587.33f, 0.0f,    493.88f, 587.33f,  523.25f, 0.0f,    392.00f, 0.0f,
     };
-    static constexpr float BASS[8] = {
-        130.81f, 196.00f, 164.81f, 196.00f, // C3 G3 E3 G3
-        174.61f, 196.00f, 130.81f, 196.00f, // F3 G3 C3 G3
+    static constexpr float BASS[16] = {
+        130.81f, 164.81f, 110.00f, 164.81f,
+        174.61f, 130.81f, 196.00f, 146.83f,
+        164.81f, 196.00f, 110.00f, 130.81f,
+        146.83f, 174.61f, 196.00f, 146.83f,
+    };
+    static constexpr float CHORD_ROOT[8] = {
+        261.63f, 220.00f, 174.61f, 196.00f,
+        164.81f, 220.00f, 146.83f, 196.00f,
+    };
+    static constexpr float CHORD_3RD[8] = {
+        329.63f, 261.63f, 220.00f, 246.94f,
+        196.00f, 261.63f, 174.61f, 246.94f,
     };
 
     const size_t total = (size_t)(STEPS * STEP_S * kRate);
@@ -188,40 +213,151 @@ static void buildBgm() {
     if (!buf) return;
 
     const size_t stepSam = (size_t)(STEP_S * kRate);
-    const size_t barSam  = stepSam * 4;
-    float phMel = 0.0f;
-    float phBass = 0.0f;
+    const size_t halfBar = stepSam * 4;
+    const size_t barSam  = stepSam * 8;
+    float phMel = 0.0f, phBass = 0.0f, phC1 = 0.0f, phC2 = 0.0f, lp = 0.0f;
 
     for (size_t i = 0; i < total; i++) {
-        const size_t st = i / stepSam;
-        const size_t si = i % stepSam;
-        const float  lt = (float)si / (float)kRate;
-
+        const size_t st = (i / stepSam) % STEPS;
+        const float  lt = (float)(i % stepSam) / (float)kRate;
         float out = 0.0f;
-        const float mf = (st < STEPS) ? MEL[st] : 0.0f;
+        const float mf = MEL[st];
         if (mf > 1.0f) {
-            const float env = fminf(1.0f, lt / 0.008f) * expf(-lt * 6.8f);
+            const float env = fminf(1.0f, lt / 0.014f) * expf(-lt * 6.2f);
             phMel += mf / (float)kRate;
             if (phMel >= 1.0f) phMel -= floorf(phMel);
             const float w = 6.2831853f * phMel;
-            out += 0.42f * env * (sinf(w) + 0.28f * sinf(2.0f * w) * expf(-lt * 8.0f));
-        } else {
-            phMel = 0.0f;
+            out += 0.28f * env * (sinf(w) + 0.18f * sinf(2.0f * w) * expf(-lt * 10.0f));
         }
+        const size_t bar = (i / barSam) % 8;
+        const float btBar = (float)(i % barSam) / (float)kRate;
+        const float cenv = fminf(1.0f, btBar / 0.045f) * expf(-btBar * 1.45f);
+        phC1 += CHORD_ROOT[bar] / (float)kRate; if (phC1 >= 1.0f) phC1 -= floorf(phC1);
+        phC2 += CHORD_3RD[bar]  / (float)kRate; if (phC2 >= 1.0f) phC2 -= floorf(phC2);
+        out += 0.14f * cenv * (sinf(6.2831853f * phC1) + sinf(6.2831853f * phC2));
 
-        const size_t bi = (i / barSam) % 8;
-        const float  bt = (float)(i % barSam) / (float)kRate;
-        const float  bf = BASS[bi];
-        const float  benv = fminf(1.0f, bt / 0.015f) * expf(-bt * 2.1f);
-        phBass += bf / (float)kRate;
+        const size_t bi = (i / halfBar) % 16;
+        const float  bt = (float)(i % halfBar) / (float)kRate;
+        const float  benv = fminf(1.0f, bt / 0.018f) * expf(-bt * 2.8f);
+        phBass += BASS[bi] / (float)kRate;
         if (phBass >= 1.0f) phBass -= floorf(phBass);
-        out += 0.24f * benv * triWave(phBass);
+        out += 0.22f * benv * triWave(phBass);
 
-        buf[i] = clamp16(out * 0.72f);
+        lp += 0.22f * (out - lp);
+        buf[i] = clamp16(lp * 0.85f);
     }
-    edgeFade(buf, total, 8.0f);
+    edgeFade(buf, total, 14.0f);
     s_bgm.data = buf;
     s_bgm.len  = total;
+}
+
+static void buildWarmClick() {
+    static constexpr float durS = 0.038f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    float ph = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float u = (float)i / (float)n;
+        ph += (520.0f - 180.0f * u) / (float)kRate;
+        if (ph >= 1.0f) ph -= floorf(ph);
+        const float env = fminf(1.0f, u / 0.08f) * expf(-u * 5.2f);
+        const float w = 6.2831853f * ph;
+        buf[i] = clamp16(0.42f * env * (sinf(w) + 0.22f * sinf(2.0f * w)));
+    }
+    edgeFade(buf, n, 3.0f);
+    s_sfx[(size_t)SfxId::Click] = { buf, n };
+}
+
+static void buildWarmHop() {
+    static constexpr float durS = 0.115f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    float ph1 = 0.0f, ph2 = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float u = (float)i / (float)n;
+        ph1 += (240.0f + 380.0f * (1.0f - (1.0f - u) * (1.0f - u))) / (float)kRate;
+        if (ph1 >= 1.0f) ph1 -= floorf(ph1);
+        ph2 += (120.0f - 45.0f * u) / (float)kRate;
+        if (ph2 >= 1.0f) ph2 -= floorf(ph2);
+        const float env = fminf(1.0f, u / 0.06f) * powf(1.0f - u, 0.9f);
+        const float thump = expf(-u * 9.0f) * sinf(6.2831853f * ph2) * 0.30f;
+        buf[i] = clamp16(0.58f * (env * (sinf(6.2831853f * ph1) + 0.20f * sinf(12.56637f * ph1)) + thump));
+    }
+    edgeFade(buf, n, 4.0f);
+    s_sfx[(size_t)SfxId::Hop] = { buf, n };
+}
+
+static void buildWarmBoost() {
+    static constexpr float durS = 0.30f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    uint32_t rng = 0xB0057F11u;
+    float lp = 0.0f, p1 = 0.0f, p2 = 0.0f, p3 = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float u = (float)i / (float)n;
+        const float bend = 1.0f + 0.55f * (1.0f - (1.0f - u) * (1.0f - u));
+        p1 += (392.00f * bend) / (float)kRate; if (p1 >= 1.0f) p1 -= floorf(p1);
+        p2 += (493.88f * bend) / (float)kRate; if (p2 >= 1.0f) p2 -= floorf(p2);
+        p3 += (587.33f * bend) / (float)kRate; if (p3 >= 1.0f) p3 -= floorf(p3);
+        rng = rng * 1664525u + 1013904223u;
+        const float white = ((float)((int32_t)(rng >> 16) - 32768)) / 32768.0f;
+        lp += 0.16f * (white - lp);
+        const float env = fminf(1.0f, u / 0.07f) * powf(1.0f - u, 0.85f);
+        const float chord = (sinf(6.2831853f * p1) + 0.72f * sinf(6.2831853f * p2) + 0.58f * sinf(6.2831853f * p3)) * 0.34f;
+        buf[i] = clamp16(env * (chord + 0.24f * lp) * 0.82f);
+    }
+    edgeFade(buf, n, 5.0f);
+    s_sfx[(size_t)SfxId::Boost] = { buf, n };
+}
+
+static void buildWarmSpin() {
+    static constexpr float durS = 0.34f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    float ph = 0.0f, lp = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        const float u = t / durS;
+        const float wob = sinf(6.2831853f * 13.0f * t) * 42.0f * (1.0f - 0.4f * u);
+        ph += fmaxf(90.0f, 520.0f - 330.0f * u + wob) / (float)kRate;
+        if (ph >= 1.0f) ph -= floorf(ph);
+        const float env = fminf(1.0f, u / 0.06f) * powf(1.0f - u, 0.80f);
+        const float raw = env * (sinf(6.2831853f * ph) + 0.28f * triWave(ph * 2.0f));
+        lp += 0.26f * (raw - lp);
+        buf[i] = clamp16(lp * 0.62f);
+    }
+    edgeFade(buf, n, 5.0f);
+    s_sfx[(size_t)SfxId::SpinOut] = { buf, n };
+}
+
+static void buildBrassStab(SfxId id, const float* freqs, int count, float durS, float gain = 0.62f) {
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    float ph[4] = {};
+    float lp = 0.0f;
+    const int c = (count > 4) ? 4 : count;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        const float u = t / durS;
+        const float env = fminf(1.0f, t / 0.012f) * expf(-u * 2.4f) * (1.0f - 0.15f * u);
+        float s = 0.0f;
+        for (int k = 0; k < c; k++) {
+            ph[k] += freqs[k] / (float)kRate;
+            if (ph[k] >= 1.0f) ph[k] -= floorf(ph[k]);
+            const float w = 6.2831853f * ph[k];
+            s += sinf(w) + 0.36f * sinf(2.0f * w) + 0.16f * sinf(3.0f * w);
+        }
+        s = (s / (float)c) * env * gain;
+        lp += 0.30f * (s - lp);
+        buf[i] = clamp16(lp);
+    }
+    edgeFade(buf, n, 6.0f);
+    s_sfx[(size_t)id] = { buf, n };
 }
 
 static void buildSweep(SfxId id, float f0, float f1, float durS, float trillHz = 0.0f, float gain = 0.65f) {
@@ -612,6 +748,68 @@ static void buildNosHit() {
     s_sfx[(size_t)SfxId::NosHit] = { buf, n };
 }
 
+static void buildHomingLaunch() {
+    static constexpr float durS = 0.24f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    uint32_t rng = 0x71E9A321u;
+    float lp = 0.0f, ph = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        const float u = t / durS;
+        float f = (t < 0.07f) ? 880.0f : ((t < 0.14f) ? 1175.0f : (920.0f - u * 420.0f));
+        ph += f / (float)kRate;
+        if (ph >= 1.0f) ph -= 1.0f;
+        float chirp = sinf(6.2831853f * ph) * ((t < 0.06f) ? 0.45f : ((t >= 0.07f && t < 0.135f) ? 0.55f : 0.0f));
+        rng = rng * 1664525u + 1013904223u;
+        float wh = ((float)((int32_t)(rng >> 16) - 32768)) / 32768.0f;
+        lp += (0.18f + 0.45f * (1.0f - u)) * (wh - lp);
+        float zip = lp * sinf(3.1415926f * u) * 0.60f;
+        buf[i] = clamp16((chirp + zip) * 0.72f);
+    }
+    edgeFade(buf, n, 4.0f);
+    s_sfx[(size_t)SfxId::HomingLaunch] = { buf, n };
+}
+
+static void buildHomingWarn() {
+    static constexpr float durS = 0.070f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    float ph = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        const float u = t / durS;
+        const float f = 1320.0f + 440.0f * u;
+        ph += f / (float)kRate;
+        if (ph >= 1.0f) ph -= 1.0f;
+        const float env = sinf(3.1415926f * fminf(1.0f, u / 0.15f)) * (1.0f - 0.55f * u);
+        const float tone = 0.72f * sinf(6.2831853f * ph) + 0.20f * sinf(12.5663706f * ph);
+        buf[i] = clamp16(tone * env * 0.62f);
+    }
+    edgeFade(buf, n, 3.0f);
+    s_sfx[(size_t)SfxId::HomingWarn] = { buf, n };
+}
+
+static void buildHomingTrack() {
+    static constexpr float durS = 0.048f;
+    const size_t n = (size_t)(durS * kRate);
+    int16_t* buf = allocPcm(n);
+    if (!buf) return;
+    float ph = 0.0f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / (float)kRate;
+        const float u = t / durS;
+        ph += 680.0f / (float)kRate;
+        if (ph >= 1.0f) ph -= 1.0f;
+        const float env = sinf(3.1415926f * u);
+        buf[i] = clamp16(sinf(6.2831853f * ph) * env * 0.30f);
+    }
+    edgeFade(buf, n, 2.0f);
+    s_sfx[(size_t)SfxId::HomingTrack] = { buf, n };
+}
+
 static void renderEngineSamples(int16_t* dst, size_t n) {
     constexpr float kTwoPi  = 6.2831853f;
     constexpr float kHalfPi = 1.5707963f;
@@ -731,8 +929,18 @@ static void renderEngineSamples(int16_t* dst, size_t n) {
             s_engLimPh = 0.0f;
         }
 
-        const float env = (0.64f + 0.32f * load + 0.16f * boost) * (1.0f - 0.62f * shift) * limGain;
+        s_engCurAir += (s_engTargetAir - s_engCurAir) * 0.0020f;
+        const float env = (0.64f + 0.32f * load + 0.16f * boost) * (1.0f - 0.62f * shift) * limGain * (1.0f - 0.56f * s_engCurAir);
         float out = s_engLp1 * env;
+        if (s_engCurAir > 0.01f) {
+            s_engWindRng = s_engWindRng * 1664525u + 1013904223u;
+            const float wn = ((float)((int32_t)(s_engWindRng >> 16) - 32768)) / 32768.0f;
+            const float wFc = 480.0f + s_engCurAir * 1350.0f;
+            const float wA  = (kTwoPi * wFc) / (kTwoPi * wFc + (float)kRate);
+            s_engWindLp1 += wA * (wn - s_engWindLp1);
+            s_engWindLp2 += (wA * 0.42f) * (wn - s_engWindLp2);
+            out += (s_engWindLp1 - s_engWindLp2) * (0.48f * s_engCurAir);
+        }
 
         // Alle 4 Karts nutzen echte Aufnahmen — kein synthetisches Kompressor-Brummen mehr.
         (void)s_engTurboPh;
@@ -810,13 +1018,13 @@ static void renderEngineSamples(int16_t* dst, size_t n) {
                 if (rv.fbPh >= 1.0f) rv.fbPh -= floorf(rv.fbPh);
                 rSig = sinf(kTwoPi * rv.fbPh) * 0.28f;
             }
-            const float rFc = 950.0f + rv.curGain * 4600.0f;
+            const float rFc = 1150.0f + rv.curGain * 5200.0f;
             const float rA  = (kTwoPi * rFc) / (kTwoPi * rFc + (float)kRate);
             rv.lp1 += rA * (rSig - rv.lp1);
             rivalSum += rv.lp1 * rv.curGain;
         }
         if (rivalSum != 0.0f) {
-            out = tanhf((out + rivalSum * 0.85f) * 0.96f);
+            out = tanhf((out + rivalSum * 1.15f) * 0.96f);
         }
 
         dst[i] = clamp16(out * 0.68f);
@@ -861,7 +1069,7 @@ static void init() {
     s_inited = true;
 
     buildBgm();
-    buildSweep(SfxId::Click,        920.0f, 1280.0f, 0.045f, 0.0f, 0.55f);
+    buildWarmClick();
     buildSweep(SfxId::Jump,         330.0f,  790.0f, 0.115f, 0.0f, 0.65f);
     buildMeow();
     static constexpr float kSalmonN[] = { 1046.50f, 1318.51f, 1567.98f };
@@ -887,17 +1095,20 @@ static void init() {
     buildSweep(SfxId::RopeGrab, 420.0f, 640.0f, 0.075f, 0.0f, 0.58f);
     static constexpr float kSnugN[]   = { 523.25f, 659.25f, 783.99f, 1046.50f };
     buildNotes(SfxId::Snuggles, kSnugN, 4, 0.068f, 9.0f, 0.62f);
-    buildSweep(SfxId::Countdown, 440.0f,  440.0f, 0.11f,  0.0f, 0.60f);
-    buildSweep(SfxId::Go,        880.0f, 1320.0f, 0.24f,  0.0f, 0.68f);
-    buildSweep(SfxId::Hop,       320.0f,  760.0f, 0.095f, 0.0f, 0.62f);
-    buildSweep(SfxId::Boost,     480.0f, 1480.0f, 0.28f, 28.0f, 0.68f);
-    buildSweep(SfxId::SpinOut,   680.0f,  180.0f, 0.32f, 22.0f, 0.66f);
+    static constexpr float kCdRedN[]  = { 349.23f, 523.25f };
+    static constexpr float kCdYelN[]  = { 440.00f, 659.25f };
+    static constexpr float kGoN[]     = { 523.25f, 659.25f, 783.99f };
+    buildBrassStab(SfxId::Countdown, kCdRedN, 2, 0.14f, 0.56f);
+    buildBrassStab(SfxId::Go,        kGoN,    3, 0.30f, 0.68f);
+    buildWarmHop();
+    buildWarmBoost();
+    buildWarmSpin();
     static constexpr float kLapN[]    = { 587.33f, 739.99f, 880.00f, 1174.66f };
-    buildNotes(SfxId::Lap, kLapN, 4, 0.080f, 7.5f, 0.64f);
+    buildNotes(SfxId::Lap, kLapN, 4, 0.088f, 6.2f, 0.68f);
     buildGlider();
     buildEngineBlow();
-    buildSweep(SfxId::CdRed,    370.0f, 365.0f, 0.16f, 0.0f, 0.65f);
-    buildSweep(SfxId::CdYellow, 554.37f, 550.0f, 0.16f, 0.0f, 0.65f);
+    buildBrassStab(SfxId::CdRed,    kCdRedN, 2, 0.17f, 0.60f);
+    buildBrassStab(SfxId::CdYellow, kCdYelN, 2, 0.17f, 0.62f);
     buildCheer();
     buildBoo();
     buildApplause();
@@ -905,6 +1116,9 @@ static void init() {
     buildShiftPop();
     buildBov();
     buildNosHit();
+    buildHomingLaunch();
+    buildHomingWarn();
+    buildHomingTrack();
 
     Serial.printf("[LolaAudio] Synthese fertig (BGM=%u Samples)\n", (unsigned)s_bgm.len);
 }
@@ -1000,6 +1214,8 @@ static void clearEngineSamples() {
 static void stopAll() {
     s_bgmPlaying = false;
     s_engActive  = false;
+    s_engTargetAir = 0.0f;
+    s_engCurAir = 0.0f;
     s_engPredRpm = s_engCurRpm;
     s_engRpmRate = 0.0f;
     s_engHasUs   = false;
@@ -1013,9 +1229,11 @@ static void stopAll() {
     AudioHw_Unlock();
 }
 
-static void setEngine(int kartIdx, float rpm01, float load01, float drift01, float boost01, float shiftCut01, float tunnel01, float limiter01, bool active, bool enabled) {
+static void setEngine(int kartIdx, float rpm01, float load01, float drift01, float boost01, float shiftCut01, float tunnel01, float limiter01, bool active, bool enabled, float air01 = 0.0f) {
     (void)drift01;
     if (!active || !enabled || s_engLevel <= 0.01f) {
+        s_engTargetAir = 0.0f;
+        s_engCurAir = 0.0f;
         if (!s_engActive) return;
         s_engActive  = false;
         s_engPredRpm = s_engCurRpm;
@@ -1074,6 +1292,7 @@ static void setEngine(int kartIdx, float rpm01, float load01, float drift01, flo
     s_engTargetShift = (shiftCut01 < 0.0f) ? 0.0f : ((shiftCut01 > 1.0f) ? 1.0f : shiftCut01);
     s_engTargetTun   = (tunnel01 < 0.0f) ? 0.0f : ((tunnel01 > 1.0f) ? 1.0f : tunnel01);
     s_engTargetLim   = (limiter01 < 0.0f) ? 0.0f : ((limiter01 > 1.0f) ? 1.0f : limiter01);
+    s_engTargetAir   = (air01 < 0.0f) ? 0.0f : ((air01 > 1.0f) ? 1.0f : air01);
     s_engActive      = true;
     if (!wasActive) {
         Serial.printf("[LolaAudio] Engine ON kart=%d vol=%d\n",
@@ -1096,7 +1315,7 @@ static void setRivalEngine(int slot, int kartIdx, float rpm01, float gain01, flo
     }
     const int kClamped = (kartIdx < 1) ? 1 : ((kartIdx > 4) ? 4 : kartIdx);
     const float rC = (rpm01 < 0.12f) ? 0.12f : ((rpm01 > 1.15f) ? 1.15f : rpm01);
-    const float gC = (gain01 < 0.0f) ? 0.0f : ((gain01 > 0.65f) ? 0.65f : gain01);
+    const float gC = (gain01 < 0.0f) ? 0.0f : ((gain01 > 0.85f) ? 0.85f : gain01);
     const float dC = (doppler < 0.78f) ? 0.78f : ((doppler > 1.26f) ? 1.26f : doppler);
     if (!rv.active) {
         rv.curRpm = rC;
@@ -1109,19 +1328,52 @@ static void setRivalEngine(int slot, int kartIdx, float rpm01, float gain01, flo
     rv.active  = true;
 }
 
+static void setCustomBgm(const int16_t* pcm, size_t samples, uint32_t rate) {
+    s_bgmCustPcm  = pcm;
+    s_bgmCustLen  = samples;
+    s_bgmCustRate = (rate >= 4000) ? rate : kRate;
+}
+
+static void clearCustomBgm() {
+    s_bgmCustPcm  = nullptr;
+    s_bgmCustLen  = 0;
+    s_bgmCustRate = kRate;
+}
+
+static void setBgmTempo(float tempoMul) {
+    if (tempoMul < 0.80f) tempoMul = 0.80f;
+    if (tempoMul > 1.30f) tempoMul = 1.30f;
+    const bool changed = fabsf(tempoMul - s_bgmTempo) > 0.015f;
+    s_bgmTempo = tempoMul;
+    if (changed && s_bgmPlaying) {
+        const bool useCust = (s_bgmCustPcm && s_bgmCustLen > 1);
+        const int16_t* bPcm = useCust ? s_bgmCustPcm : s_bgm.data;
+        const size_t   bLen = useCust ? s_bgmCustLen : s_bgm.len;
+        const uint32_t bRate = (uint32_t)lrintf((float)(useCust ? s_bgmCustRate : kRate) * s_bgmTempo);
+        if (bPcm && bLen > 0 && AudioHw_SpeakerUsable() && AudioHw_Lock(20)) {
+            M5.Speaker.playRaw(bPcm, bLen, bRate, false, UINT32_MAX, kBgmCh, true);
+            AudioHw_Unlock();
+        }
+    }
+}
+
 static void startBgm(bool enabled) {
     init();
     if (!enabled) {
         stopAll();
         return;
     }
+    const bool useCust = (s_bgmCustPcm && s_bgmCustLen > 1);
+    const int16_t* bPcm = useCust ? s_bgmCustPcm : s_bgm.data;
+    const size_t   bLen = useCust ? s_bgmCustLen : s_bgm.len;
+    const uint32_t bRate = (uint32_t)lrintf((float)(useCust ? s_bgmCustRate : kRate) * s_bgmTempo);
     const int sfxVol = calcSfxVol();
-    if (sfxVol <= 0 || s_bgmLevel <= 0.01f || !s_bgm.data || s_bgm.len == 0) return;
+    if (sfxVol <= 0 || s_bgmLevel <= 0.01f || !bPcm || bLen == 0) return;
     if (!AudioHw_SpeakerUsable()) return;
     if (!AudioHw_Lock(30)) return;
 
     syncMixerVolumesLocked(sfxVol);
-    M5.Speaker.playRaw(s_bgm.data, s_bgm.len, kRate, false, UINT32_MAX, kBgmCh, true);
+    M5.Speaker.playRaw(bPcm, bLen, bRate, false, UINT32_MAX, kBgmCh, true);
     AudioHw_Unlock();
 
     s_bgmPlaying  = true;
@@ -1255,6 +1507,9 @@ static inline void playByName(const char* name, bool enabled) {
     else if (strcasecmp(name, "shift_pop") == 0) play(SfxId::ShiftPop, true);
     else if (strcasecmp(name, "bov") == 0)      play(SfxId::Bov, true);
     else if (strcasecmp(name, "nos_hit") == 0)  play(SfxId::NosHit, true);
+    else if (strcasecmp(name, "homing_launch") == 0) play(SfxId::HomingLaunch, true);
+    else if (strcasecmp(name, "homing_warn") == 0)   play(SfxId::HomingWarn, true);
+    else if (strcasecmp(name, "homing_track") == 0)  play(SfxId::HomingTrack, true);
     else if (strcasecmp(name, "bump") == 0)     play(SfxId::Stomp, true);
     else if (strcasecmp(name, "horn") == 0)     play(SfxId::Meow, true);
     else if (strcasecmp(name, "shield") == 0)   play(SfxId::Milk, true);

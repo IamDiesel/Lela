@@ -144,15 +144,15 @@ return function(G)
   }
 
   G.KARTS = {
-    { id = "classic", name = "Klassik-Flitzer", tag = "Ausgewogener Allrounder",   stats = {3, 3, 3, 3}, soundBank = 1 },
-    { id = "zoomie",  name = "Zoomie-GT",       tag = "Max-Tempo & Windschatten",  stats = {5, 3, 3, 2}, soundBank = 2 },
-    { id = "karton",  name = "Karton-Racer",    tag = "Blitz-Start & Enge Kurven", stats = {2, 5, 4, 2}, soundBank = 3 },
-    { id = "buggy",   name = "Kratzbaum-Buggy", tag = "Stark im Sand & Offroad",   stats = {3, 2, 4, 5}, soundBank = 4 },
-    { id = "gokart",  name = "Turbo-Gokart",    tag = "Pures Rennkart-Feeling",    stats = {4, 4, 4, 2}, soundBank = 1 },
-    { id = "cart",    name = "Lachs-Wagen",     tag = "Supermarkt-Sprinter!",      stats = {3, 5, 3, 3}, soundBank = 3 },
-    { id = "sauger",  name = "Saug-Jet",        tag = "Drift- & Kurven-Koenig",    stats = {3, 4, 5, 3}, soundBank = 2 },
-    { id = "sled",    name = "Kufen-Express",   tag = "Stark auf Eis & Offroad",   stats = {4, 3, 4, 5}, soundBank = 4 },
-    { id = "rocket",  name = "Traum-Rakete",    tag = "Mega-Speed & Luftkontrolle",stats = {5, 4, 4, 1}, soundBank = 2 },
+    { id = "classic", name = "Klassik-Flitzer", tag = "Ausgewogener Allrounder",   stats = {3, 3, 3, 3}, soundBank = 1, exhaust = { mode = "twin",       dx = 14,  dy = 13 } },
+    { id = "zoomie",  name = "Zoomie-GT",       tag = "Max-Tempo & Windschatten",  stats = {5, 3, 3, 2}, soundBank = 2, exhaust = { mode = "twin",       dx = 12,  dy = 13 } },
+    { id = "karton",  name = "Karton-Racer",    tag = "Blitz-Start & Enge Kurven", stats = {2, 5, 4, 2}, soundBank = 3, exhaust = { mode = "single",     dx = -11, dy = 14 } },
+    { id = "buggy",   name = "Kratzbaum-Buggy", tag = "Stark im Sand & Offroad",   stats = {3, 2, 4, 5}, soundBank = 4, exhaust = { mode = "twin",       dx = 11,  dy = 15 } },
+    { id = "gokart",  name = "Turbo-Gokart",    tag = "Pures Rennkart-Feeling",    stats = {4, 4, 4, 2}, soundBank = 1, exhaust = { mode = "twin",       dx = 12,  dy = 34 } },
+    { id = "cart",    name = "Lachs-Wagen",     tag = "Supermarkt-Sprinter!",      stats = {3, 5, 3, 3}, soundBank = 3, exhaust = { mode = "twin",       dx = 11,  dy = 16 } },
+    { id = "sauger",  name = "Saug-Jet",        tag = "Drift- & Kurven-Koenig",    stats = {3, 4, 5, 3}, soundBank = 2, exhaust = { mode = "twin_jet",   dx = 10,  dy = 32 } },
+    { id = "sled",    name = "Kufen-Express",   tag = "Stark auf Eis & Offroad",   stats = {4, 3, 4, 5}, soundBank = 4, exhaust = { mode = "single",     dx = -23, dy = 66, rise = true } },
+    { id = "rocket",  name = "Traum-Rakete",    tag = "Mega-Speed & Luftkontrolle",stats = {5, 4, 4, 1}, soundBank = 2, exhaust = { mode = "center_jet", dx = 0,   dy = 22 } },
   }
 
   G.KART_COLORS = {
@@ -181,11 +181,11 @@ return function(G)
   }
 
   G.GLIDER_SKINS = {
-    { id = "cat",   name = "Katzen-Gleiter" },
-    { id = "cloud", name = "Traum-Wolke" },
-    { id = "xmas",  name = "Weihnachts-Segel" },
-    { id = "pizza", name = "Pizzakarton" },
-    { id = "gold",  name = "Gold-Fluegel" },
+    { id = "cat",   name = "Katzen-Gleiter",   sprFile = "glider_cat.png" },
+    { id = "cloud", name = "Traum-Wolke",      sprFile = "glider_cloud.png" },
+    { id = "xmas",  name = "Weihnachts-Segel", sprFile = "glider_xmas.png" },
+    { id = "pizza", name = "Pizzakarton",      sprFile = "glider_pizza.png" },
+    { id = "gold",  name = "Gold-Fluegel",     sprFile = "glider_gold.png" },
   }
 
   G.Z5_NAMES = {
@@ -293,7 +293,7 @@ return function(G)
     C.puff     = gfx.rgb(236, 242, 248)
     C.skyTop6  = gfx.rgb(22, 118, 222)
     C.lawnBot6 = gfx.rgb(74, 136, 56)
-    C.smCeilTop= gfx.rgb(248, 236, 206)
+    C.smCeilTop= gfx.rgb(228, 234, 240)
     C.smFlrBot = gfx.rgb(198, 208, 222)
 
     for _, d in ipairs(G.DRIVERS) do d.c565 = gfx.rgb(d.col[1], d.col[2], d.col[3]) end

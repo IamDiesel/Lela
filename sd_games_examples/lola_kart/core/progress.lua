@@ -19,8 +19,8 @@ return function(G)
     gliderSkin = 1,
     devUnlockAll = false,
     devForceItem = 0,
-    DEV_ITEM_IDS = { "boost", "star", "yarn", "horn", "shield", "napf" },
-    DEV_ITEM_NAMES = { "ZUFALL", "BOOST", "STERN", "KNAEUEL", "HUPE", "SCHILD", "NAPF" },
+    DEV_ITEM_IDS = { "boost", "star", "yarn", "horn", "shield", "napf", "chi_wave", "book_turbo", "brick_trap", "soccer_shot", "paci_wave", "bottle_boost" },
+    DEV_ITEM_NAMES = { "ZUFALL", "BOOST", "STERN", "KNAEUEL", "HUPE", "SCHILD", "NAPF", "CHI-STOSS", "ZAUBERBUCH", "BAUSTEINE", "FUSSBALL", "SCHNULLER", "FLAESCHCH." },
     run = {},
     toastQueue = {},
     toastTxt = "",
@@ -364,6 +364,8 @@ return function(G)
     if d == 7 then return PROG.isCareerDone(14) or (PROG.trackMissionCount(5) >= 1) end
     if d == 8 then return (PROG.stats.superDrift >= 10) or (PROG.stats.rocket >= 5) end
     if d == 9 then return (PROG.stats.wins >= 10) or (PROG.totalMissionsDone() >= 8) end
+    if d == 10 then return (PROG.totalMissionsDone() >= 4) or (PROG.totalTreatsCollected() >= 3) end
+    if d == 11 then return (PROG.stats.stunt >= 5) or (PROG.stats.wins >= 5) end
     return false
   end
 
@@ -378,6 +380,8 @@ return function(G)
       [7] = "Dobby-Sieg od. T5-Miss.",
       [8] = "10x Super-Drift od. 5x Rakete",
       [9] = "10 Siege od. 8 Missionen",
+      [10] = "4 Missionen od. 3 Leckerlis",
+      [11] = "5x Stunt od. 5 Siege",
     }
     return hints[d] or ""
   end

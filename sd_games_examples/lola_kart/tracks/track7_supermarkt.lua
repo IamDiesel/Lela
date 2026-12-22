@@ -12,11 +12,10 @@ return function(G)
     R3H.initTextures("supermarkt")
     local TEX = R3H.TEX
     R3H.props = {}
-    if r3d.set_sky_pano and R3H.spr.pano7 then
-      r3d.set_sky_pano(R3H.spr.pano7, C.smCeilTop or gfx.rgb(218,228,240), C.smFlrBot or gfx.rgb(184,196,210), 0.0)
-    elseif r3d.set_sky_pano then
+    if r3d.set_sky_pano then
       r3d.set_sky_pano(nil)
     end
+    local CEIL = 64.0
 
     local function wrapAngle(a)
       while a > math.pi do a = a - 2 * math.pi end
@@ -129,6 +128,7 @@ return function(G)
         slippery = (zId == 4),
         conveyorSpd = nil, conveyorLane = 0,
         hasBoxes = false, zone = zId, tunnel = 0,
+        camMaxY = CEIL - 9.0,
       }
     end
 
@@ -292,10 +292,10 @@ return function(G)
         local side = (s0.dYaw > 0) and -1 or 1
         local cx = s0.wx + s0.rx * (side * (hw0 + 1.8))
         local cz = s0.wz + s0.rz * (side * (hw0 + 1.8))
-        local p0x, p0z = cx - s0.rx * 1.1, cz - s0.rz * 1.1
-        local p1x, p1z = cx + s0.rx * 1.1, cz + s0.rz * 1.1
+        local p0x, p0z = cx - s0.rx * 0.45, cz - s0.rz * 0.45
+        local p1x, p1z = cx + s0.rx * 0.45, cz + s0.rz * 0.45
         local chCol = ((math.floor(i / 4)) % 2 == 0) and C.amber or C.orange
-        r3d.add_quad(p0x, y0 + 3.4, p0z, p1x, y0 + 3.4, p1z, p1x, y0 + 0.8, p1z, p0x, y0 + 0.8, p0z, chCol, 130, 2)
+        r3d.add_quad(p0x, y0 + 2.1, p0z, p1x, y0 + 2.1, p1z, p1x, y0 + 0.25, p1z, p0x, y0 + 0.25, p0z, chCol, 130, 2)
       end
 
       if (s0.boost or s0.launchBoost or s0.puddle) and not s0.gap then
@@ -315,87 +315,261 @@ return function(G)
       end
 
       if i == 2 then
-        local archY = y0 + 13.0
-        r3d.add_box(l0x - 1.1, y0, l0z - 1.1, l0x + 0.4, archY, l0z + 0.4, C.amber, shelfSd, shelfDk, shelfDk, 190, 61, 0)
-        r3d.add_box(r0x - 0.4, y0, r0z - 0.4, r0x + 1.1, archY, r0z + 1.1, C.amber, shelfSd, shelfDk, shelfDk, 190, 61, 0)
-        r3d.add_quad(l0x, archY, l0z, r0x, archY, r0z, r0x, archY - 2.6, r0z, l0x, archY - 2.6, l0z, gfx.rgb(239,68,68), 190, 3)
+        local archY = y0 + 12.2
+        r3d.add_box(l0x - 1.4, y0, l0z - 1.4, l0x + 0.5, archY + 1.0, l0z + 0.5, gfx.rgb(220,38,38), shelfSd, shelfDk, shelfDk, 220, 61, 0)
+        r3d.add_box(r0x - 0.5, y0, r0z - 0.5, r0x + 1.4, archY + 1.0, r0z + 1.4, gfx.rgb(220,38,38), shelfSd, shelfDk, shelfDk, 220, 61, 0)
+        r3d.add_box(l0x - 1.6, archY, l0z - 1.2, r0x + 1.6, archY + 5.2, r0z + 1.2, gfx.rgb(220,38,38), gfx.rgb(190,28,32), gfx.rgb(220,38,38), shelfDk, 240, 62, 0)
+        if R3H.spr.smWallStart and r3d.add_quad_sprite then
+          -- Doppel-Banner (beide Fahrtrichtungen sauber sichtbar)
+          r3d.add_quad_sprite(R3H.spr.smWallStart, l0x - 0.2, archY + 4.9, l0z - 1.5, r0x + 0.2, archY + 4.9, r0z - 1.5, r0x + 0.2, archY + 0.3, r0z - 1.5, l0x - 0.2, archY + 0.3, l0z - 1.5, 260, 0)
+          r3d.add_quad_sprite(R3H.spr.smWallStart, r0x + 0.2, archY + 4.9, r0z + 1.5, l0x - 0.2, archY + 4.9, l0z + 1.5, l0x - 0.2, archY + 0.3, l0z + 1.5, r0x + 0.2, archY + 0.3, r0z + 1.5, 260, 0)
+        else
+          r3d.add_quad(l0x, archY + 4.8, l0z - 1.45, r0x, archY + 4.8, r0z - 1.45, r0x, archY + 0.4, r0z - 1.45, l0x, archY + 0.4, l0z - 1.45, gfx.rgb(239,68,68), 220, 3)
+        end
+      end
+    end
+
+    -- =====================================================================
+    -- Vollstaendig ueberdachte Katzen-Supermarkt-Halle (X=2..358, Z=2..398, Y=0..64)
+    -- =====================================================================
+    local smRed    = gfx.rgb(220, 38, 38)
+    local smRedDk  = gfx.rgb(172, 24, 28)
+    local smAmber  = gfx.rgb(245, 158, 11)
+    local smBlue   = gfx.rgb(14, 116, 178)
+    local smIce    = gfx.rgb(186, 230, 253)
+    local smGreen  = gfx.rgb(34, 197, 94)
+    local smWarm   = gfx.rgb(244, 240, 230)
+    local wallUp   = gfx.rgb(238, 240, 242)
+    local wallMid  = gfx.rgb(226, 224, 214)
+    local wallBump = gfx.rgb(122, 134, 148)
+    local ceilGrid = gfx.rgb(228, 234, 240)
+    local trussCol = gfx.rgb(138, 152, 170)
+    local trussDk  = gfx.rgb(74, 86, 102)
+    local lightCol = gfx.rgb(255, 252, 228)
+    local lightRim = gfx.rgb(196, 204, 216)
+
+    local function isClearOfTrack(x0, z0, x1, z1, y0, y1, margin)
+      margin = margin or 1.6
+      for si = 1, G.NUM_SEGS do
+        local s = segs[si]
+        if s.wy >= (y0 - 2.5) and s.wy <= (y1 + 2.0) then
+          local pad = s.hw + margin
+          if s.wx >= (x0 - pad) and s.wx <= (x1 + pad) and s.wz >= (z0 - pad) and s.wz <= (z1 + pad) then
+            return false
+          end
+        end
+      end
+      return true
+    end
+
+    local function wallPic(img, face, a0, a1, y0, y1, d, fbCol, maxD)
+      local md = maxD or 320
+      local function q(x1, y1_, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4)
+        if img and r3d.add_quad_sprite then
+          r3d.add_quad_sprite(img, x1, y1_, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4, md, 0)
+        elseif fbCol then
+          r3d.add_quad(x1, y1_, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4, fbCol, md, 0)
+        end
+      end
+      if face == "w" then q(d, y1, a1, d, y1, a0, d, y0, a0, d, y0, a1)
+      elseif face == "e" then q(d, y1, a0, d, y1, a1, d, y0, a1, d, y0, a0)
+      elseif face == "s" then q(a0, y1, d, a1, y1, d, a1, y0, d, a0, y0, d)
+      else q(a1, y1, d, a0, y1, d, a0, y0, d, a1, y0, d) end
+    end
+
+    local function hangBannerDouble(img, x0, z0, x1, z1, y0, y1, trussY, fbCol)
+      -- Stahlseile bis zum Dachtraeger
+      r3d.add_box(x0 + 1.0, y1, z0 - 0.35, x0 + 1.8, trussY, z0 + 0.35, trussDk, trussDk, trussDk, trussDk, 260, 61, 0)
+      r3d.add_box(x1 - 1.8, y1, z1 - 0.35, x1 - 1.0, trussY, z1 + 0.35, trussDk, trussDk, trussDk, trussDk, 260, 61, 0)
+      local dx, dz = x1 - x0, z1 - z0
+      local len = math.sqrt(dx * dx + dz * dz)
+      if len < 0.01 then return end
+      local nx, nz = -dz / len * 0.45, dx / len * 0.45
+      if img and r3d.add_quad_sprite then
+        r3d.add_quad_sprite(img, x0+nx,y1,z0+nz, x1+nx,y1,z1+nz, x1+nx,y0,z1+nz, x0+nx,y0,z0+nz, 300, 0)
+        r3d.add_quad_sprite(img, x1-nx,y1,z1-nz, x0-nx,y1,z0-nz, x0-nx,y0,z0-nz, x1-nx,y0,z1-nz, 300, 0)
+      elseif fbCol then
+        r3d.add_quad(x0,y1,z0, x1,y1,z1, x1,y0,z1, x0,y0,z0, fbCol, 280, 0)
       end
     end
 
     -- Fischbecken unter dem Mega-Sprung (X=132..224, Z=20..52)
-    R3H.addQuadTex(132, 0.2, 52, 224, 0.2, 52, 224, 0.2, 20, 132, 0.2, 20, gfx.rgb(56,189,248), 210, 1, TEX.WATER, 2.5, 1.5)
-    R3H.addBoxTex(130.0, 0.0, 18.0, 226.0, 2.2, 22.0, shelfC, shelfSd, shelfSd, shelfDk, 175, 61, 0, TEX.TILES, TEX.TILES, 0.1)
+    R3H.addQuadTex(132, 0.25, 52, 224, 0.25, 52, 224, 0.25, 20, 132, 0.25, 20, gfx.rgb(56,189,248), 240, 1, TEX.WATER, 2.5, 1.5)
+    R3H.addBoxTex(130.0, 0.0, 18.0, 226.0, 2.8, 22.0, shelfC, smBlue, smBlue, shelfDk, 200, 61, 0, TEX.TILES, TEX.TILES, 0.1)
+    R3H.addBoxTex(130.0, 0.0, 50.0, 226.0, 2.4, 53.0, shelfC, smBlue, smBlue, shelfDk, 200, 61, 0, TEX.TILES, TEX.TILES, 0.1)
+    hangBannerDouble(R3H.spr.smWallPromo, 148.0, 36.0, 212.0, 36.0, 41.0, 55.0, CEIL - 2.0, smRed)
 
-    -- Schachbrett-Supermarktboden (8x9 Kacheln)
-    for ix = 0, 8 do
-      local x0, x1 = ix * 40.0, (ix + 1) * 40.0
-      for iz = 0, 9 do
-        local z0, z1 = iz * 40.0, (iz + 1) * 40.0
-        local fc = ((ix + iz) % 2 == 0) and flrA or flrB
-        R3H.addQuadTex(x0, 0, z1, x1, 0, z1, x1, 0, z0, x0, 0, z0, fc, 230, 0, TEX.TILES, 2.0, 2.0)
+    -- Terrazzo-Supermarktboden & vollgeschlossene Akustikdecke (6x7 Kacheln, 0 blauer Himmel!)
+    for ix = 0, 5 do
+      local x0, x1 = 2.0 + ix * 59.333, 2.0 + (ix + 1) * 59.333
+      for iz = 0, 6 do
+        local z0, z1 = 2.0 + iz * 56.571, 2.0 + (iz + 1) * 56.571
+        local fc = ((ix + iz) % 2 == 0) and smWarm or gfx.rgb(232, 228, 218)
+        R3H.addQuadTex(x0, 0, z1, x1, 0, z1, x1, 0, z0, x0, 0, z0, fc, 0, 0, TEX.ASPHALT, 2.2, 2.2)
+        -- Decke (Normale nach unten -> lueckenloses Hallendach!)
+        R3H.addQuadTex(x0, CEIL, z0, x1, CEIL, z0, x1, CEIL, z1, x0, CEIL, z1, ceilGrid, 0, 0, TEX.LAWN, 2.0, 2.0)
       end
     end
 
-    -- Subdivided Hallenwaende (verhindert Near-Plane-Artefakte) & bunte Supermarkt-Regale ohne Fenster-Fassade
-    local wallLt, wallSd = gfx.rgb(232,238,244), gfx.rgb(202,212,224)
-    local bayCols = { gfx.rgb(239,68,68), gfx.rgb(245,158,11), gfx.rgb(34,197,94), gfx.rgb(59,130,246) }
-    for b = 0, 3 do
-      local a0, a1 = b * 90.0, (b + 1) * 90.0
-      local z0, z1 = b * 100.0, (b + 1) * 100.0
+    -- Dachtraeger aus Stahl (6 Ost-West-Binder + 2 Nord-Sued-Laengstraeger)
+    for _, tz in ipairs({ 60.0, 120.0, 180.0, 240.0, 300.0, 360.0 }) do
+      r3d.add_box(2.0, CEIL - 4.4, tz - 1.8, 358.0, CEIL - 0.1, tz + 1.8, trussCol, trussCol, trussCol, trussDk, 0, 62, 0)
+    end
+    for _, tx in ipairs({ 120.0, 240.0 }) do
+      r3d.add_box(tx - 1.4, CEIL - 3.0, 2.0, tx + 1.4, CEIL - 0.1, 398.0, trussCol, trussCol, trussCol, trussDk, 0, 62, 0)
+    end
+
+    -- 16 Helle Supermarkt-Leuchtstoffroehren in 4 Gang-Reihen unter der Decke
+    for _, lx in ipairs({ 66.0, 148.0, 224.0, 300.0 }) do
+      for _, lz in ipairs({ 84.0, 174.0, 264.0, 344.0 }) do
+        r3d.add_box(lx - 4.2, CEIL - 7.0, lz - 20.0, lx + 4.2, CEIL - 5.4, lz + 20.0, lightRim, lightRim, lightRim, lightCol, 0, 62, 0)
+        -- Kurze Aufhaengungen zur Decke
+        r3d.add_box(lx - 0.4, CEIL - 5.4, lz - 13.0, lx + 0.4, CEIL - 0.1, lz - 12.2, trussDk, trussDk, trussDk, trussDk, 240, 60, 0)
+        r3d.add_box(lx - 0.4, CEIL - 5.4, lz + 12.2, lx + 0.4, CEIL - 0.1, lz + 13.0, trussDk, trussDk, trussDk, trussDk, 240, 60, 0)
+      end
+    end
+
+    -- Vollhohe Hallenwaende (0..64) mit Edelstahl-Rammschutz, Lambris & Abteilungsfries
+    local bayCols = { smRed, smAmber, smGreen, smBlue, smRed, smAmber }
+    for b = 0, 5 do
+      local x0, x1 = 2.0 + b * 59.333, 2.0 + (b + 1) * 59.333
+      local z0, z1 = 2.0 + b * 66.0, 2.0 + (b + 1) * 66.0
       local bc = bayCols[b + 1]
-      -- West-/Ost- & Nord-/Suedwand (Hoehe 34 -> volle Sicht auf 360-Grad Decken-Panorama!)
-      r3d.add_quad(2.0,34,z0, 2.0,34,z1, 2.0,0,z1, 2.0,0,z0, wallLt, 0, 0)
-      r3d.add_quad(358.0,34,z1, 358.0,34,z0, 358.0,0,z0, 358.0,0,z1, wallLt, 0, 0)
-      r3d.add_quad(a0,34,398.0, a1,34,398.0, a1,0,398.0, a0,0,398.0, wallSd, 0, 0)
-      r3d.add_quad(a1,34,2.0, a0,34,2.0, a0,0,2.0, a1,0,2.0, wallSd, 0, 0)
-      -- Farbstreifen an Hallenwaenden
-      r3d.add_quad(2.5,24,z0, 2.5,24,z1, 2.5,18,z1, 2.5,18,z0, bc, 240, 0)
-      r3d.add_quad(357.5,24,z1, 357.5,24,z0, 357.5,18,z0, 357.5,18,z1, bc, 240, 0)
-      r3d.add_quad(a0,24,397.5, a1,24,397.5, a1,18,397.5, a0,18,397.5, bc, 240, 0)
+      -- Westwand (x=2.0)
+      r3d.add_quad(2.0,2.5,z0,  2.0,2.5,z1,  2.0,0,z1,    2.0,0,z0,    wallBump, 0, 0)
+      r3d.add_quad(2.0,14,z0,   2.0,14,z1,   2.0,2.5,z1,  2.0,2.5,z0,  wallMid,  0, 0)
+      r3d.add_quad(2.0,52,z0,   2.0,52,z1,   2.0,14,z1,   2.0,14,z0,   wallUp,   0, 0)
+      r3d.add_quad(2.0,CEIL,z0, 2.0,CEIL,z1, 2.0,52,z1,   2.0,52,z0,   smAmber,  0, 0)
+      -- Ostwand (x=358.0)
+      r3d.add_quad(358.0,2.5,z1,  358.0,2.5,z0,  358.0,0,z0,   358.0,0,z1,   wallBump, 0, 0)
+      r3d.add_quad(358.0,14,z1,   358.0,14,z0,   358.0,2.5,z0, 358.0,2.5,z1, smIce,    0, 0)
+      r3d.add_quad(358.0,52,z1,   358.0,52,z0,   358.0,14,z0,  358.0,14,z1,  wallUp,   0, 0)
+      r3d.add_quad(358.0,CEIL,z1, 358.0,CEIL,z0, 358.0,52,z0,  358.0,52,z1,  smBlue,   0, 0)
+      -- Nordwand (z=398.0)
+      r3d.add_quad(x0,2.5,398.0,  x1,2.5,398.0,  x1,0,398.0,   x0,0,398.0,   wallBump, 0, 0)
+      r3d.add_quad(x0,14,398.0,   x1,14,398.0,   x1,2.5,398.0, x0,2.5,398.0, smIce,    0, 0)
+      r3d.add_quad(x0,52,398.0,   x1,52,398.0,   x1,14,398.0,  x0,14,398.0,  wallUp,   0, 0)
+      r3d.add_quad(x0,CEIL,398.0, x1,CEIL,398.0, x1,52,398.0,  x0,52,398.0,  bc,       0, 0)
+      -- Suedwand (z=2.0)
+      r3d.add_quad(x1,2.5,2.0,  x0,2.5,2.0,  x0,0,2.0,   x1,0,2.0,   wallBump, 0, 0)
+      r3d.add_quad(x1,14,2.0,   x0,14,2.0,   x0,2.5,2.0, x1,2.5,2.0, wallMid,  0, 0)
+      r3d.add_quad(x1,52,2.0,   x0,52,2.0,   x0,14,2.0,  x1,14,2.0,  wallUp,   0, 0)
+      r3d.add_quad(x1,CEIL,2.0, x0,CEIL,2.0, x0,52,2.0,  x1,52,2.0,  smRed,    0, 0)
     end
 
-    -- Bunte Supermarkt-Warenregale in der Hallenmitte (3 Ebenen Warenfarben)
-    local function addGroceryShelf(x0, z0, x1, z1, topY)
-      r3d.add_box(x0, 0.0, z0, x1, topY, z1, shelfC, shelfC, shelfC, shelfDk, 220, 61, 0)
-      r3d.add_box(x0 - 0.3, topY - 2.5, z0 - 0.3, x1 + 0.3, topY, z1 + 0.3, gfx.rgb(239,68,68), gfx.rgb(220,38,38), gfx.rgb(239,68,68), shelfDk, 200, 61, 0)
-      r3d.add_box(x0 - 0.2, 6.0, z0 - 0.2, x1 + 0.2, 10.5, z1 + 0.2, gfx.rgb(245,158,11), gfx.rgb(245,158,11), gfx.rgb(250,204,21), shelfDk, 180, 60, 0)
-      r3d.add_box(x0 - 0.2, 13.0, z0 - 0.2, x1 + 0.2, 17.5, z1 + 0.2, gfx.rgb(34,197,94), gfx.rgb(59,130,246), gfx.rgb(34,197,94), shelfDk, 180, 60, 0)
-    end
-    addGroceryShelf(198.0, 128.0, 224.0, 242.0, 22.0)
-    addGroceryShelf(296.0, 152.0, 312.0, 290.0, 22.0)
-    addGroceryShelf(140.0, 286.0, 210.0, 326.0, 21.0)
+    -- Automatische Supermarkt-Eingangstuer an der Suedwand (z=3.8, sauber abgesetzt gegen Z-Fighting!)
+    wallPic(R3H.spr.smWallEntrance, "n", 142.0, 218.0, 0.0, 42.0, 3.8, smRed, 340)
+    -- Abteilungs-Wandbanner & witzige Lola-Poster (abgesetzt >= 1.5u gegen 16-bit Z-Fighting!)
+    wallPic(R3H.spr.smWallFish, "w", 168.0, 256.0, 29.0, 52.0, 356.2, smBlue, 320)
+    wallPic(R3H.spr.smWallMilk, "s", 122.0, 238.0, 28.0, 51.0, 396.0, smIce, 320)
+    wallPic(R3H.spr.smWallPoster, "w", 72.0, 122.0, 18.0, 46.0, 356.2, smAmber, 280)
+    wallPic(R3H.spr.smWallPoster, "s", 268.0, 318.0, 20.0, 48.0, 396.0, smAmber, 280)
+    wallPic(R3H.spr.smWallPoster, "e", 264.0, 314.0, 22.0, 50.0, 3.8, smAmber, 280)
 
-    -- Kassen-Theken unter den gruenen Ampeln am Start
-    if R3H.spr.smCheckout then
-      for _, p in ipairs({ {166, 126}, {194, 126}, {166, 174}, {194, 174}, {166, 212}, {194, 212} }) do
-        r3d.add_box(p[1] - 3.2, 0.0, p[2] - 4.5, p[1] + 3.2, 3.0, p[2] + 4.5, shelfC, shelfSd, gfx.rgb(239,68,68), shelfDk, 145, 61, 0)
-        R3H.addProp(R3H.spr.smCheckout, p[1], 3.0, p[2], 5.5, 130.0, (p[1] > 180))
+    -- Zone 2: Reichhaltige, gefuellte Supermarkt-Warenregale (TEX.FACADE = tex_sm_shelf.png!)
+    local function addGroceryShelf(x0, z0, x1, z1, topY, headerCol)
+      if not isClearOfTrack(x0, z0, x1, z1, 0.0, topY, 1.8) then return false end
+      R3H.addBoxTex(x0, 0.0, z0, x1, topY, z1, shelfC, shelfC, shelfC, shelfDk, 260, 61, 0, 0, TEX.FACADE, 0.085)
+      -- Farbige Kopfblende & dunkler Sockel
+      r3d.add_box(x0 - 0.35, topY - 2.6, z0 - 0.35, x1 + 0.35, topY + 0.3, z1 + 0.35, headerCol or smRed, headerCol or smRed, headerCol or smRed, shelfDk, 220, 61, 0)
+      r3d.add_box(x0 - 0.15, 0.0, z0 - 0.15, x1 + 0.15, 1.8, z1 + 0.15, trussDk, trussDk, trussDk, trussDk, 180, 60, 0)
+      return true
+    end
+    -- Zentrale Snack-Gaenge (ersetzen die alten einfarbigen Streifenkloetze!)
+    addGroceryShelf(202.0, 128.0, 220.0, 240.0, 22.0, smRed)
+    addGroceryShelf(296.0, 152.0, 312.0, 290.0, 22.0, smAmber)
+    addGroceryShelf(140.0, 286.0, 212.0, 322.0, 21.0, smGreen)
+    -- West-Mitte vorher komplett leer -> jetzt echte Supermarkt-Inselgaenge!
+    addGroceryShelf( 76.0, 166.0,  94.0, 288.0, 22.0, smRed)
+    addGroceryShelf(108.0, 166.0, 126.0, 288.0, 22.0, smBlue)
+    addGroceryShelf(140.0, 148.0, 156.0, 250.0, 21.0, smAmber)
+    addGroceryShelf(246.0, 304.0, 286.0, 324.0, 20.0, smRed)
+    addGroceryShelf(242.0, 152.0, 258.0, 164.0, 18.0, smGreen)
+    -- Haengendes Gang-Schild ueber den Snack-Kurven
+    hangBannerDouble(R3H.spr.smWallSnacks, 216.0, 232.0, 272.0, 232.0, 37.0, 49.0, CEIL - 2.0, smAmber)
+
+    -- Zone 3: Ost-Frischfisch- & Feinkosttheke (X=344..357) mit klar lesbarer gestreifter Markise
+    R3H.addBoxTex(344.5, 0.0, 118.0, 357.2, 7.2, 312.0, smIce, shelfC, shelfC, shelfDk, 260, 61, 0, TEX.TILES, TEX.TILES, 0.08)
+    -- Niedrige gekuehlte Auslage vorne (X=344.5..349.0), damit die Fischverkaeufer dahinter voll sichtbar sind!
+    r3d.add_box(344.8, 7.2, 118.0, 349.2, 10.0, 312.0, smIce, gfx.rgb(152,216,246), smIce, shelfDk, 240, 61, 0)
+    -- Gestreifte Fischtheken-Markise mit senkrechter Vorderkante (Volant)
+    R3H.addQuadTex(340.0, 20.5, 116.0, 340.0, 20.5, 314.0, 357.0, 26.8, 314.0, 357.0, 26.8, 116.0, C.white, 260, 0, TEX.ROOF_RED, 1.0, 6.0)
+    R3H.addQuadTex(340.0, 20.5, 314.0, 340.0, 20.5, 116.0, 357.0, 26.8, 116.0, 357.0, 26.8, 314.0, gfx.rgb(210,224,238), 260, 0, TEX.ROOF_RED, 1.0, 6.0)
+    R3H.addQuadTex(340.0, 20.6, 314.0, 340.0, 20.6, 116.0, 340.0, 17.6, 116.0, 340.0, 17.6, 314.0, C.white, 260, 0, TEX.ROOF_RED, 6.0, 0.5)
+
+    -- Zone 4: Nord-Milchkuehlwand (Z=378..396.5) mit Glas-Kuehlregalen
+    R3H.addBoxTex(60.0, 0.0, 380.0, 304.0, 23.5, 396.8, shelfC, shelfC, shelfC, shelfDk, 260, 61, 0, 0, TEX.ROOF_BRN, 0.055)
+    r3d.add_box(58.5, 23.5, 377.5, 305.5, 27.0, 396.8, smBlue, smIce, smBlue, lightCol, 260, 61, 0)
+
+    -- Zone 5 & 6: West-Hochregallager (Paletten-Regale an der Westwand + Schild ueber Empore)
+    local function addPalletRack(x0, z0, x1, z1, topY)
+      if not isClearOfTrack(x0, z0, x1, z1, 0.0, topY, 1.6) then return end
+      R3H.addBoxTex(x0, 0.0, z0, x1, topY, z1, gfx.rgb(202,150,92), shelfC, shelfC, trussDk, 260, 61, 0, 0, TEX.HEDGE, 0.065)
+    end
+    addPalletRack(3.2, 160.0, 17.5, 292.0, 38.0)
+    addPalletRack(3.2,  52.0, 17.5, 148.0, 36.0)
+    -- Palettenregal-Saeulen auch unter der Hochlager-Empore, wo Platz ist
+    addPalletRack(62.0,  62.0, 86.0,  94.0, 18.0)
+    hangBannerDouble(R3H.spr.smWallLager, 52.0, 118.0, 110.0, 118.0, 42.0, 53.0, CEIL - 2.0, smAmber)
+
+    -- Zone 1: Kassen-Theken mit Kassier-Katzen, gruenen Kassenampeln & Obststaenden
+    for _, p in ipairs({ {163, 122}, {197, 122}, {163, 166}, {197, 166}, {163, 210}, {197, 210} }) do
+      local flipSide = (p[1] > 180)
+      r3d.add_box(p[1] - 3.6, 0.0, p[2] - 5.2, p[1] + 3.6, 3.6, p[2] + 5.2, trussDk, smRed, shelfC, shelfDk, 180, 61, 0)
+      r3d.add_box(p[1] - 3.8, 3.6, p[2] - 5.4, p[1] + 3.8, 4.1, p[2] + 5.4, wallBump, wallBump, wallBump, shelfDk, 160, 61, 0)
+      if R3H.spr.smCheckout then
+        R3H.addProp(R3H.spr.smCheckout, p[1], 4.1, p[2] + 2.8, 5.2, 135.0, flipSide)
+      end
+      if R3H.spr.smCashier then
+        R3H.addProp(R3H.spr.smCashier, p[1] + (flipSide and 1.2 or -1.2), 3.6, p[2] - 1.8, 6.2, 135.0, flipSide)
       end
     end
+    -- Frisches Obst & Gemuese an den Gang-Koepfen & beim Eingang
+    if R3H.spr.smFruit then
+      for _, p in ipairs({ {148, 92}, {212, 92}, {132, 266}, {164, 266}, {86, 152}, {118, 152} }) do
+        R3H.addProp(R3H.spr.smFruit, p[1], 0.0, p[2], 7.4, 145.0, (p[1] > 180))
+      end
+    end
+    -- Einkaufende Katzen-Kunden an den Regalen
+    if R3H.spr.smShopper then
+      for _, p in ipairs({ {154, 140}, {228, 250}, {101, 224}, {133, 212}, {244, 344}, {336, 200} }) do
+        R3H.addProp(R3H.spr.smShopper, p[1], 0.0, p[2], 6.4, 135.0, ((p[1] + p[2]) % 2 == 0))
+      end
+    end
+    -- Dosen-Pyramiden (Snack-Endcaps & Empore)
     if R3H.spr.smCans then
-      for _, p in ipairs({ {212, 262}, {254, 246}, {262, 212}, {262, 152}, {102, 86}, {74, 62} }) do
-        local py = (p[1] < 130) and 24.0 or 0.0
-        R3H.addProp(R3H.spr.smCans, p[1], py, p[2], 8.2, 120.0, false)
+      for _, p in ipairs({ {212, 262}, {254, 246}, {262, 212}, {262, 152}, {102, 86}, {74, 62}, {198, 118}, {148, 276} }) do
+        local py = (p[1] < 130 and p[2] < 110) and 24.0 or 0.0
+        R3H.addProp(R3H.spr.smCans, p[1], py, p[2], 8.2, 135.0, false)
       end
     end
+    -- Fisch-Eiskisten oben auf der Auslage & stolze Fisch-Verkaeuferkatzen frei dahinter
     if R3H.spr.smFish then
-      for _, p in ipairs({ {316, 160}, {316, 208}, {316, 256}, {162, 34}, {196, 34} }) do
-        R3H.addProp(R3H.spr.smFish, p[1], 0.0, p[2], 7.4, 135.0, (p[1] > 280))
+      for _, p in ipairs({ {346.8, 144}, {346.8, 192}, {346.8, 240}, {346.8, 288}, {162, 34}, {196, 34} }) do
+        local py = (p[1] > 320) and 10.0 or 0.0
+        R3H.addProp(R3H.spr.smFish, p[1], py, p[2], 6.4, 150.0, (p[1] > 280))
       end
     end
+    if R3H.spr.smFishmonger then
+      for _, p in ipairs({ {352.2, 168}, {352.2, 224}, {352.2, 272} }) do
+        R3H.addProp(R3H.spr.smFishmonger, p[1], 7.2, p[2], 9.8, 165.0, true)
+      end
+    end
+    -- Einzelne Kuehlregal-Aufsteller in der Nordkurve
     if R3H.spr.smFridge then
-      for _, p in ipairs({ {242, 372}, {194, 372}, {144, 372}, {94, 362}, {52, 336} }) do
-        R3H.addProp(R3H.spr.smFridge, p[1], 0.0, p[2], 9.2, 145.0, false)
+      for _, p in ipairs({ {242, 374}, {194, 374}, {144, 374}, {94, 366}, {52, 336} }) do
+        R3H.addProp(R3H.spr.smFridge, p[1], 0.0, p[2], 9.2, 150.0, false)
       end
     end
+    -- Kartonstapel an der Karton-Rampe & im Lager
     if R3H.spr.smBoxes then
-      for _, p in ipairs({ {22, 264}, {50, 246}, {24, 212}, {52, 192}, {26, 164} }) do
-        R3H.addProp(R3H.spr.smBoxes, p[1], 0.0, p[2], 8.5, 130.0, false)
+      for _, p in ipairs({ {20, 264}, {52, 246}, {22, 212}, {52, 192}, {24, 164}, {20, 118}, {68, 140} }) do
+        R3H.addProp(R3H.spr.smBoxes, p[1], 0.0, p[2], 8.5, 140.0, false)
       end
     end
     if R3H.spr.smCone then
       for _, p in ipairs({ {262, 54}, {252, 92}, {214, 78}, {168, 66} }) do
-        R3H.addProp(R3H.spr.smCone, p[1], 0.0, p[2], 4.2, 105.0, false)
+        R3H.addProp(R3H.spr.smCone, p[1], 0.0, p[2], 4.2, 115.0, false)
       end
     end
 

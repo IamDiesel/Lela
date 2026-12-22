@@ -26,7 +26,12 @@ local G = {
   devCheerCatIdx = 0,
   sprBody = {}, sprBodySoft = {}, sprBodyTurn = {}, sprBodyDrift = {}, sprBodySide = {}, sprBodyFrontTurn = {}, sprBodyFront = {},
   sprBodyLip = {}, sprBodySoftLip = {}, sprBodyTurnLip = {}, sprBodyDriftLip = {}, sprBodySideLip = {}, sprBodyFrontTurnLip = {}, sprBodyFrontLip = {},
+  sprGliders = {},
   racerKartSpr = {},
+  homingWarnCd = 0,
+  homingTrackCd = 0,
+  homingWarnActive = false,
+  homingWarnUrgency = 0,
   sprBg = {},
   sprTrackPrev = {},
   sprTrackPrevOrder = {},
@@ -52,6 +57,18 @@ local G = {
   engVolIdx = 3,    -- 1=AUS, 2=LEISE, 3=NORMAL, 4=LAUT
   bgmVolIdx = 3,    -- 1=AUS, 2=LEISE, 3=NORMAL, 4=LAUT
   sfxVolIdx = 3,    -- 1=AUS, 2=LEISE, 3=NORMAL, 4=LAUT
+  curBgmTheme = nil,
+  curBgmLoaded = false,
+  curBgmTempo = 1.0,
+  BGM_THEMES = {
+    menu   = "audio/bgm_menu.wav",
+    podium = "audio/bgm_podium.wav",
+    retro  = "audio/bgm_retro.wav",  -- Strecken 1..4
+    home   = "audio/bgm_home.wav",   -- Strecken 5..6
+    shop   = "audio/bgm_shop.wav",   -- Strecken 7, 11
+    xmas   = "audio/bgm_xmas.wav",   -- Strecke 8
+    gp     = "audio/bgm_gp.wav",     -- Strecken 9..10
+  },
   engGear = 1,
   engMaxGear = 5,
   engRpm = 0.14,
@@ -193,6 +210,38 @@ function G.clamp(v, lo, hi)
   return v
 end
 
+function G.getTrackBgmTheme(tr)
+  if tr == 8 then return "xmas"
+  elseif tr == 9 or tr == 10 then return "gp"
+  elseif tr == 7 or tr == 11 then return "shop"
+  elseif tr == 5 or tr == 6 then return "home"
+  else return "retro" end
+end
+
+function G.playBgmTheme(themeKey, startNow)
+  if not (sfx and sfx.bgm) then return end
+  if themeKey ~= G.curBgmTheme then
+    G.curBgmTheme = themeKey
+    local loaded = false
+    if sfx.bgm_load then
+      local path = G.BGM_THEMES and G.BGM_THEMES[themeKey]
+      if path then loaded = (sfx.bgm_load(path) == true) end
+      if (not loaded) and themeKey == "podium" and G.BGM_THEMES and G.BGM_THEMES.menu then
+        loaded = (sfx.bgm_load(G.BGM_THEMES.menu) == true)
+      end
+    end
+    G.curBgmLoaded = loaded
+  end
+  G.curBgmTempo = 1.0
+  if sfx.bgm_tempo then sfx.bgm_tempo(1.0) end
+  local bgGain = (G.MP and G.MP.VOL_GAINS and G.MP.VOL_GAINS[G.bgmVolIdx or 3]) or 0.70
+  local allowStart = startNow and (bgGain > 0.01)
+  if allowStart and (themeKey == "menu" or themeKey == "podium") and (not G.curBgmLoaded) then
+    allowStart = false
+  end
+  sfx.bgm(allowStart)
+end
+
 function G.hitRect(r, tx, ty)
   return tx >= r.x and tx <= r.x + r.w and ty >= r.y and ty <= r.y + r.h
 end
@@ -228,6 +277,55 @@ function G.getKartPerf(kIdx)
     hndMul = 1.0 + (st[3] - 3) * 0.07,
     offCap = 0.38 + (st[4] - 3) * 0.06,
   }
+end
+
+function G.getRacerKartId(r)
+  if r then
+    local ks = G.racerKartSpr and G.racerKartSpr[r.kartSlot or 1]
+    if ks and ks.kartIdx then return ks.kartIdx end
+    if r.isPlayer and G.selKart then return G.selKart end
+    if r.kart then return r.kart end
+  end
+  return G.selKart or 1
+end
+
+local GLIDER_ANG_SUF = {
+  rear       = "",
+  soft       = "_soft",
+  turn       = "_turn",
+  drift      = "_drift",
+  side       = "_side",
+  front_turn = "_front_turn",
+  front      = "_front",
+}
+
+function G.ensureGliderAngle(idx, angleKey)
+  local n = (G.GLIDER_SKINS and #G.GLIDER_SKINS) or 5
+  local gi = G.clamp(math.floor(idx or 1), 1, n)
+  local ak = (angleKey and GLIDER_ANG_SUF[angleKey] ~= nil) and angleKey or "rear"
+  local bucket = G.sprGliders[gi]
+  if type(bucket) ~= "table" then
+    bucket = {}
+    G.sprGliders[gi] = bucket
+  end
+  if bucket[ak] then return bucket[ak] end
+  local def = G.GLIDER_SKINS and G.GLIDER_SKINS[gi]
+  local baseFile = (def and def.sprFile) or "glider_cat.png"
+  local stem = string.gsub(baseFile, "%.png$", "")
+  local suf = GLIDER_ANG_SUF[ak] or ""
+  local sp = gfx.load_sprite("sprites/" .. stem .. suf .. ".png")
+  if not sp and ak ~= "rear" then
+    sp = bucket.rear or gfx.load_sprite("sprites/" .. stem .. ".png")
+  end
+  if not sp then
+    sp = (G.R3H and G.R3H.spr and G.R3H.spr.glider) or gfx.load_sprite("sprites/prop_glider.png")
+  end
+  bucket[ak] = sp
+  return sp
+end
+
+function G.ensureGliderSprite(idx)
+  return G.ensureGliderAngle(idx, "rear")
 end
 
 local KART_SLOT_ANGS = {
@@ -900,6 +998,18 @@ function G.unloadUnusedTrackAssets(nextIdx)
       spr.smCheckout = freeSprSlot(spr.smCheckout)
       spr.smCans = freeSprSlot(spr.smCans)
       spr.smCone = freeSprSlot(spr.smCone)
+      spr.smCashier = freeSprSlot(spr.smCashier)
+      spr.smFruit = freeSprSlot(spr.smFruit)
+      spr.smFishmonger = freeSprSlot(spr.smFishmonger)
+      spr.smShopper = freeSprSlot(spr.smShopper)
+      spr.smWallEntrance = freeSprSlot(spr.smWallEntrance)
+      spr.smWallStart = freeSprSlot(spr.smWallStart)
+      spr.smWallSnacks = freeSprSlot(spr.smWallSnacks)
+      spr.smWallFish = freeSprSlot(spr.smWallFish)
+      spr.smWallMilk = freeSprSlot(spr.smWallMilk)
+      spr.smWallLager = freeSprSlot(spr.smWallLager)
+      spr.smWallPromo = freeSprSlot(spr.smWallPromo)
+      spr.smWallPoster = freeSprSlot(spr.smWallPoster)
     end
   end
   if collectgarbage then collectgarbage("collect") end
@@ -964,17 +1074,29 @@ function G.ensureTrackAssets(tIdx)
   end
 
   if r3d ~= nil and tIdx == 7 and not G.R3H.spr.smReady then
-    G.R3H.spr.smReady     = true
-    G.R3H.spr.pano7       = gfx.load_sprite("sprites/pano_track7.png")
-    G.R3H.spr.glider      = G.R3H.spr.glider or gfx.load_sprite("sprites/prop_glider.png")
-    G.R3H.spr.smCart      = gfx.load_sprite("sprites/prop_sm_cart.png")
-    G.R3H.spr.smCleaner   = gfx.load_sprite("sprites/prop_sm_cleaner.png")
-    G.R3H.spr.smFish      = gfx.load_sprite("sprites/prop_sm_fish.png")
-    G.R3H.spr.smFridge    = gfx.load_sprite("sprites/prop_sm_fridge.png")
-    G.R3H.spr.smBoxes     = gfx.load_sprite("sprites/prop_sm_boxes.png")
-    G.R3H.spr.smCheckout  = gfx.load_sprite("sprites/prop_sm_checkout.png")
-    G.R3H.spr.smCans      = gfx.load_sprite("sprites/prop_sm_cans.png")
-    G.R3H.spr.smCone      = gfx.load_sprite("sprites/prop_sm_cone.png")
+    G.R3H.spr.smReady        = true
+    G.R3H.spr.pano7          = nil
+    G.R3H.spr.glider         = G.R3H.spr.glider or gfx.load_sprite("sprites/prop_glider.png")
+    G.R3H.spr.smCart         = gfx.load_sprite("sprites/prop_sm_cart.png")
+    G.R3H.spr.smCleaner      = gfx.load_sprite("sprites/prop_sm_cleaner.png")
+    G.R3H.spr.smFish         = gfx.load_sprite("sprites/prop_sm_fish.png")
+    G.R3H.spr.smFridge       = gfx.load_sprite("sprites/prop_sm_fridge.png")
+    G.R3H.spr.smBoxes        = gfx.load_sprite("sprites/prop_sm_boxes.png")
+    G.R3H.spr.smCheckout     = gfx.load_sprite("sprites/prop_sm_checkout.png")
+    G.R3H.spr.smCans         = gfx.load_sprite("sprites/prop_sm_cans.png")
+    G.R3H.spr.smCone         = gfx.load_sprite("sprites/prop_sm_cone.png")
+    G.R3H.spr.smCashier      = gfx.load_sprite("sprites/prop_sm_cashier.png")
+    G.R3H.spr.smFruit        = gfx.load_sprite("sprites/prop_sm_fruit.png")
+    G.R3H.spr.smFishmonger   = gfx.load_sprite("sprites/prop_sm_fishmonger.png")
+    G.R3H.spr.smShopper      = gfx.load_sprite("sprites/prop_sm_shopper.png")
+    G.R3H.spr.smWallEntrance = gfx.load_sprite("sprites/wall_sm_entrance.png")
+    G.R3H.spr.smWallStart    = gfx.load_sprite("sprites/wall_sm_banner_start.png")
+    G.R3H.spr.smWallSnacks   = gfx.load_sprite("sprites/wall_sm_sign_snacks.png")
+    G.R3H.spr.smWallFish     = gfx.load_sprite("sprites/wall_sm_sign_fish.png")
+    G.R3H.spr.smWallMilk     = gfx.load_sprite("sprites/wall_sm_sign_milk.png")
+    G.R3H.spr.smWallLager    = gfx.load_sprite("sprites/wall_sm_sign_lager.png")
+    G.R3H.spr.smWallPromo    = gfx.load_sprite("sprites/wall_sm_sign_promo.png")
+    G.R3H.spr.smWallPoster   = gfx.load_sprite("sprites/wall_sm_poster_ad.png")
   end
 end
 
@@ -1102,16 +1224,21 @@ function R3H.initTextures(mode)
   if not (r3d and r3d.gen_tex) then return end
   local TEX = R3H.TEX
   if mode == "supermarkt" then
-    r3d.gen_tex(TEX.ASPHALT,  "tiles",         gfx.rgb(226,232,240), gfx.rgb(198,210,224))
-    r3d.gen_tex(TEX.LAWN,     "tiles",         gfx.rgb(246,242,232), gfx.rgb(226,218,204))
+    local function loadTex(slot, path, preset, cA, cB)
+      if not (r3d.load_tex and r3d.load_tex(slot, path)) then
+        r3d.gen_tex(slot, preset, cA, cB)
+      end
+    end
+    loadTex(TEX.ASPHALT,  "sprites/tex_sm_floor.png",  "tiles",    gfx.rgb(236,232,222), gfx.rgb(224,218,208))
+    loadTex(TEX.LAWN,     "sprites/tex_sm_ceil.png",   "tiles",    gfx.rgb(232,236,242), gfx.rgb(214,220,228))
     r3d.gen_tex(TEX.SAND,     "tiles",         gfx.rgb(212,236,246), gfx.rgb(174,218,238))
     r3d.gen_tex(TEX.WATER,    "water_ripple",  gfx.rgb(24,104,214),  gfx.rgb(112,216,255))
     r3d.gen_tex(TEX.WOOD,     "wood",          gfx.rgb(188,136,80),  gfx.rgb(148,102,54))
-    r3d.gen_tex(TEX.FACADE,   "facade",        gfx.rgb(238,242,248), gfx.rgb(74,116,164))
-    r3d.gen_tex(TEX.ROOF_BRN, "wood",          gfx.rgb(196,150,94),  gfx.rgb(156,112,62))
-    r3d.gen_tex(TEX.ROOF_RED, "checker",       gfx.rgb(239,68,68),   gfx.rgb(254,242,242))
+    loadTex(TEX.FACADE,   "sprites/tex_sm_shelf.png",  "facade",   gfx.rgb(238,242,248), gfx.rgb(74,116,164))
+    loadTex(TEX.ROOF_BRN, "sprites/tex_sm_fridge.png", "tiles",    gfx.rgb(186,230,253), gfx.rgb(120,168,198))
+    loadTex(TEX.ROOF_RED, "sprites/tex_sm_awning.png", "checker",  gfx.rgb(14,142,206),  gfx.rgb(246,250,255))
     r3d.gen_tex(TEX.CONCRETE, "concrete",      gfx.rgb(86,96,110),   gfx.rgb(68,78,90))
-    r3d.gen_tex(TEX.HEDGE,    "checker",       gfx.rgb(34,197,94),   gfx.rgb(250,204,21))
+    loadTex(TEX.HEDGE,    "sprites/tex_sm_pallet.png", "wood",     gfx.rgb(202,150,92),  gfx.rgb(240,114,24))
     r3d.gen_tex(TEX.PARQUET,  "parquet",       gfx.rgb(214,180,134), gfx.rgb(194,158,112))
     r3d.gen_tex(TEX.PUDDLE,   "water_ripple",  gfx.rgb(24,104,214),  gfx.rgb(125,222,255))
     r3d.gen_tex(TEX.CONVEYOR, "conveyor",      gfx.rgb(38,44,56),    gfx.rgb(250,204,21))

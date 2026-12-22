@@ -158,14 +158,22 @@ return function(G)
       local tooEarly = revving and G.startRevAt and (G.startRevAt < 1.55)
       local spC = tooEarly and C.red or ((inSweet or burnout) and C.gold or C.orange)
       local nSp = (burnout or inSweet) and 4 or 3
-      for side = -1, 1, 2 do
-        local ex = math.floor(kx + side * 14 * sc)
-        local ey = math.floor(ky - 6 * sc)
+      local lp = G.MP and G.MP.localPlayer and G.MP.localPlayer() or nil
+      local exDef, nozzles = FX.getExhaustNozzles(lp, kx, ky, sc)
+      for ni = 1, #nozzles do
+        local ex = nozzles[ni].x
+        local ey = nozzles[ni].y
+        local sDir = (exDef.mode == "center_jet") and 0 or ((nozzles[ni].dx < 0) and -1 or 1)
+        if exDef.mode == "center_jet" and (inSweet or burnout) then
+          gfx.circle(ex, ey + math.floor(3 * sc), math.max(3, math.floor(5.5 * sc)), spC)
+          gfx.circle(ex, ey + math.floor(2 * sc), math.max(2, math.floor(3.0 * sc)), C.white)
+        end
         for j = 1, nSp do
-          local ph = (now * (14 + j * 3) + j * 0.41 + (side > 0 and 0.5 or 0)) % 1.0
+          local ph = (now * (14 + j * 3) + j * 0.41 + ni * 0.33) % 1.0
           local len = (8 + ph * 18) * sc
-          local sx2 = ex + math.floor(side * (len * 0.65 + (j - 2) * 3))
-          local sy2 = ey + math.floor((ph * 12 - 6) * sc)
+          local spread = (exDef.mode == "center_jet") and (((j % 2 == 0) and 1 or -1) * (2 + ph * 10) * sc) or (sDir * (len * 0.65 + (j - 2) * 3))
+          local sx2 = ex + math.floor(spread)
+          local sy2 = ey + math.floor(((exDef.mode == "center_jet") and (4 + ph * 14) or (ph * 12 - 6)) * sc)
           gfx.line(ex, ey, sx2, sy2, (j % 2 == 0) and C.white or spC)
           if ph > 0.45 then gfx.circle(sx2, sy2, 2, spC) end
         end
@@ -199,13 +207,140 @@ return function(G)
     end
   end
 
+  function FX.getKartExhaust(r, forceKartIdx)
+    local kid = forceKartIdx or (G.getRacerKartId and G.getRacerKartId(r)) or G.selKart or 1
+    local krt = G.KARTS and G.KARTS[kid]
+    return (krt and krt.exhaust) or { mode = "twin", dx = 11, dy = 15 }
+  end
+
+  function FX.getExhaustNozzles(r, sx, sy, sc, forceKartIdx, forceSteer)
+    local ex = FX.getKartExhaust(r, forceKartIdx)
+    local mode = ex.mode or "twin"
+    local sv = (forceSteer ~= nil) and forceSteer or ((r and r.steerVis) or 0)
+    -- Slight horizontal shift so exhaust stays aligned with rear nozzles in turns
+    local shiftX = (mode == "center_jet" or mode == "twin_jet" or (ex.dy or 0) >= 30) and (-sv * 5.0 * sc) or 0
+    local dx = ex.dx or 11
+    local dy = ex.dy or 15
+    local list = {}
+    if mode == "center_jet" then
+      list[1] = { x = math.floor(sx + shiftX), y = math.floor(sy - dy * sc), dx = 0 }
+    elseif mode == "single" then
+      list[1] = { x = math.floor(sx + dx * sc + shiftX), y = math.floor(sy - dy * sc), dx = dx }
+    else
+      list[1] = { x = math.floor(sx - dx * sc + shiftX), y = math.floor(sy - dy * sc), dx = -dx }
+      list[2] = { x = math.floor(sx + dx * sc + shiftX), y = math.floor(sy - dy * sc), dx = dx }
+    end
+    return ex, list
+  end
+
+  function FX.drawKartExhaust(r, sx, sy, sc, now, puffCol, forceKartIdx)
+    local ex, nozzles = FX.getExhaustNozzles(r, sx, sy, sc, forceKartIdx)
+    local boost = r and (r.boostTimer or 0) > 0
+    local prBase = boost and 4.2 or 3.0
+    local pr = math.max(2, math.floor(prBase * clamp(sc, 0.55, 1.35)))
+    if ex.mode == "center_jet" then
+      local nx, ny = nozzles[1].x, nozzles[1].y
+      for i = 0, 1 do
+        local pf = (now * 12 + i * 0.5) % 1.0
+        local wob = math.sin(now * 22 + i * 2.1) * 2.0 * sc
+        local r2 = math.max(2, math.floor(pr * (1.15 - pf * 0.45)))
+        gfx.circle(math.floor(nx + wob), math.floor(ny + (2 + pf * 10) * sc), r2, puffCol)
+      end
+    elseif ex.mode == "single" then
+      local nx, ny = nozzles[1].x, nozzles[1].y
+      for i = 0, 1 do
+        local pf = (now * 10 + i * 0.5) % 1.0
+        if ex.rise then
+          local r2 = math.max(2, math.floor(pr * (1.1 - pf * 0.4)))
+          gfx.circle(math.floor(nx - pf * 4 * sc), math.floor(ny - (2 + pf * 14) * sc), r2, puffCol)
+        else
+          gfx.circle(math.floor(nx - pf * 3 * sc), math.floor(ny - pf * 8 * sc), pr, puffCol)
+        end
+      end
+    else
+      for ni = 1, #nozzles do
+        local pf = (now * 11 + (ni - 1) * 0.5) % 1.0
+        local side = (nozzles[ni].dx < 0) and -1 or 1
+        local dyOff = (ex.mode == "twin_jet") and (pf * 6 * sc) or (-pf * 8 * sc)
+        gfx.circle(math.floor(nozzles[ni].x + side * pf * 3 * sc), math.floor(nozzles[ni].y + dyOff), pr, puffCol)
+      end
+    end
+  end
+
+  function FX.drawBoostFlames(r, sx, sy, sc, now, forceFxId, forceKartIdx, forceSteer)
+    local ex, nozzles = FX.getExhaustNozzles(r, sx, sy, sc, forceKartIdx, forceSteer)
+    local fxId = forceFxId or ((r and r.isPlayer and G.PROG and G.PROG.fxSkin) or 1)
+    local cOut, cIn = C.orange, C.gold
+    if fxId == 2 then cOut, cIn = C.purple, C.gold
+    elseif fxId == 3 then cOut, cIn = C.padCyan, C.white
+    elseif fxId == 4 then
+      local rb = { C.red, C.amber, C.green, C.padCyan, C.pink }
+      cOut = rb[(math.floor(now * 18) % #rb) + 1]
+      cIn = rb[(math.floor(now * 18 + 2) % #rb) + 1]
+    elseif fxId == 5 then cOut, cIn = C.pink, C.white end
+
+    local flick = math.sin(now * 52) * 0.22 + math.sin(now * 31) * 0.12
+    local flMul = 1.0 + flick
+    if ex.mode == "center_jet" then
+      -- Dramatic central rocket thruster jet cone!
+      local nx, ny = nozzles[1].x, nozzles[1].y
+      local r0 = math.max(4, math.floor(8.0 * sc))
+      local r1 = math.max(3, math.floor(6.4 * sc * flMul))
+      local r2 = math.max(2, math.floor(4.2 * sc * flMul))
+      gfx.circle(nx, ny + math.floor(2 * sc), r0, cOut)
+      gfx.circle(nx, ny + math.floor(8 * sc * flMul), r1, cOut)
+      gfx.circle(nx, ny + math.floor(14 * sc * flMul), r2, cOut)
+      gfx.circle(nx, ny + math.floor(4 * sc), math.max(3, math.floor(5.4 * sc)), cIn)
+      gfx.circle(nx, ny + math.floor(10 * sc * flMul), math.max(2, math.floor(3.3 * sc)), cIn)
+      gfx.circle(nx, ny + math.floor(2 * sc), math.max(2, math.floor(3.2 * sc)), C.white)
+      -- Trailing glowing sparks streaming straight from the rocket nozzle
+      for si = 1, 3 do
+        local ph = (now * 14 + si * 0.37) % 1.0
+        local spX = nx + math.floor(math.sin(now * 24 + si * 2.2) * (2.5 + ph * 6.0) * sc)
+        local spY = ny + math.floor((6 + ph * 18) * sc)
+        gfx.circle(spX, spY, (ph < 0.5) and 2 or 1, (si == 2) and C.white or cIn)
+      end
+    elseif ex.mode == "twin_jet" then
+      -- Crisp twin rear turbine jet cones (Saug-Jet)
+      for ni = 1, #nozzles do
+        local nx, ny = nozzles[ni].x, nozzles[ni].y
+        local ph = math.sin(now * 48 + ni * 1.9) * 0.18
+        local lm = 1.0 + ph
+        gfx.circle(nx, ny + math.floor(2 * sc), math.max(3, math.floor(5.2 * sc)), cOut)
+        gfx.circle(nx, ny + math.floor(8 * sc * lm), math.max(2, math.floor(3.8 * sc * lm)), cOut)
+        gfx.circle(nx, ny + math.floor(4 * sc), math.max(2, math.floor(3.4 * sc)), cIn)
+        gfx.circle(nx, ny + math.floor(2 * sc), math.max(1, math.floor(2.0 * sc)), C.white)
+      end
+    elseif ex.mode == "single" then
+      local nx, ny = nozzles[1].x, nozzles[1].y
+      if ex.rise then
+        -- Cozy chimney flame/sparks rising upward from sled stove-pipe
+        gfx.circle(nx, ny - math.floor(2 * sc), math.max(2, math.floor(4.5 * sc)), cOut)
+        gfx.circle(nx - math.floor(1 * sc), ny - math.floor(7 * sc * flMul), math.max(2, math.floor(3.2 * sc)), cIn)
+        gfx.circle(nx, ny - math.floor(2 * sc), math.max(1, math.floor(1.8 * sc)), C.white)
+      else
+        gfx.circle(nx, ny + math.floor(3 * sc), math.max(3, math.floor(5.0 * sc)), cOut)
+        gfx.circle(nx, ny + math.floor(7 * sc * flMul), math.max(2, math.floor(3.2 * sc)), cIn)
+        gfx.circle(nx, ny + math.floor(2 * sc), math.max(1, math.floor(1.8 * sc)), C.white)
+      end
+    else
+      local fl = math.floor((8 + math.sin(now * 45) * 3) * sc)
+      for ni = 1, #nozzles do
+        local nx, ny = nozzles[ni].x, nozzles[ni].y
+        gfx.circle(nx, ny + math.floor(fl * 0.3), math.max(2, math.floor(4.2 * sc)), cOut)
+        gfx.circle(nx, ny + math.floor(fl * 0.55), math.max(1, math.floor(2.6 * sc)), cIn)
+        gfx.circle(nx, ny + math.floor(fl * 0.2), math.max(1, math.floor(1.4 * sc)), C.white)
+      end
+    end
+  end
+
   function FX.drawKartExtras(r, sx, sy, sc, now, clipY)
     local limitY = clipY or G.H
     if sy > limitY + 12 then return end
     -- Super-Karton-Schild Blase (transparenter Ring statt gelbem Vollkreis)
     if (r.shieldTimer or 0) > 0 then
-      local sr = clamp(math.floor(34 * sc), 10, 44)
-      local cx, cy = math.floor(sx), math.floor(sy - 24 * sc)
+      local sr = clamp(math.floor(30 * sc), 10, 44)
+      local cx, cy = math.floor(sx), math.floor(sy - 26 * sc)
       local ringCol = ((math.floor(now * 8) % 2) == 0) and C.amber or C.gold
       FX.drawRing(cx, cy, sr, ringCol, 2)
       FX.drawRing(cx, cy, math.max(6, sr - 3), C.white, 1)
@@ -222,30 +357,15 @@ return function(G)
         gfx.line(wx, wy, wx + dx, wy + dy, (s % 2 == 0) and C.amber or C.white)
       end
     end
-    -- Auspuff-Boost-Flamme (inkl. Effekt-Skins!)
+    -- Auspuff-Boost-Flamme (kart-spezifisch inkl. Effekt-Skins!)
     if (r.boostTimer or 0) > 0 and r.speed > 120 then
-      local fl = math.floor((10 + math.sin(now * 45) * 4) * sc)
-      local fxId = (r.isPlayer and G.PROG and G.PROG.fxSkin) or 1
-      local cOut, cIn = C.orange, C.gold
-      if fxId == 2 then cOut, cIn = C.purple, C.gold
-      elseif fxId == 3 then cOut, cIn = C.padCyan, C.white
-      elseif fxId == 4 then
-        local rb = { C.red, C.amber, C.green, C.padCyan, C.pink }
-        cOut = rb[(math.floor(now * 18) % #rb) + 1]
-        cIn = rb[(math.floor(now * 18 + 2) % #rb) + 1]
-      elseif fxId == 5 then cOut, cIn = C.pink, C.white end
-      for side = -1, 1, 2 do
-        local ex = math.floor(sx + side * 10 * sc)
-        local ey = math.floor(sy - 6 * sc)
-        gfx.circle(ex, ey + math.floor(fl * 0.3), math.max(2, math.floor(4 * sc)), cOut)
-        gfx.circle(ex, ey + math.floor(fl * 0.5), math.max(1, math.floor(2.5 * sc)), cIn)
-      end
+      FX.drawBoostFlames(r, sx, sy, sc, now)
     end
     -- Schwebendes Emoji-Reaktions-Icon ueber dem Fahrer
     if r.emoteKind and (r.emoteUntil or 0) > now and G.sprEmotes and G.sprEmotes[r.emoteKind] then
-      local es = clamp(sc * 0.65, 0.22, 1.0)
+      local es = clamp(sc * 0.56, 0.20, 0.95)
       local bobY = math.sin(now * 10.0) * 3.0 * sc
-      gfx.sprite_3d(G.sprEmotes[r.emoteKind], math.floor(sx), math.floor(sy - 56 * sc + bobY), es, 0, G.H, false)
+      gfx.sprite_3d(G.sprEmotes[r.emoteKind], math.floor(sx), math.floor(sy - 62 * sc + bobY), es, 0, G.H, false)
     end
   end
 
@@ -259,49 +379,31 @@ return function(G)
         if vis and sc > 4 then
           local u = 1.0 - (hw.life / (hw.maxLife or 0.45))
           local rad = clamp(math.floor((1.6 + u * 2.4) * sc), 6, 46)
-          FX.drawRing(math.floor(sx), math.floor(sy - math.floor(rad * 0.4)), rad, C.gold, 2)
+          FX.drawRing(math.floor(sx), math.floor(sy - math.floor(rad * 0.4)), rad, hw.col or C.gold, 2)
           FX.drawRing(math.floor(sx), math.floor(sy - math.floor(rad * 0.4)), math.max(3, math.floor(rad * 0.68)), C.amber, 1)
         end
       end
     end
   end
 
-  function FX.drawCatGlider(sx, sy, sc, now, steerVis, isPlayer)
-    local gs = (isPlayer and G.PROG and G.PROG.gliderSkin) or 1
-    local w = math.max(20, math.floor(44 * sc))
-    local h = math.max(7, math.floor(14 * sc))
-    local bob = math.sin(now * 8.0) * 2.5 * sc
-    local cx = math.floor(sx + (steerVis or 0) * 7 * sc)
-    local cy = math.floor(sy - math.floor(48 * sc) + bob)
-    gfx.line(cx - math.floor(w * 0.45), cy + math.floor(h * 0.6), math.floor(sx - 8 * sc), math.floor(sy - 14 * sc), (gs == 5) and C.gold or C.silver)
-    gfx.line(cx + math.floor(w * 0.45), cy + math.floor(h * 0.6), math.floor(sx + 8 * sc), math.floor(sy - 14 * sc), (gs == 5) and C.gold or C.silver)
-    if gs == 2 then -- Traum-Wolke
-      local r = math.max(8, math.floor(16 * sc))
-      gfx.circle(cx - math.floor(w * 0.5), cy + math.floor(h * 0.4), r, C.white)
-      gfx.circle(cx + math.floor(w * 0.5), cy + math.floor(h * 0.4), r, C.white)
-      gfx.circle(cx, cy + math.floor(h * 0.2), math.floor(r * 1.25), C.white)
-      gfx.circle(cx, cy + math.floor(h * 0.5), math.floor(r * 0.8), C.padCyan)
-    elseif gs == 3 then -- Weihnachts-Segel
-      gfx.rect_outline(cx - w, cy, w * 2, h, C.red, C.gold)
-      gfx.rect(cx - math.floor(w * 0.55), cy + 1, math.floor(w * 1.1), math.max(3, h - 2), C.greenDk)
-      for li = -2, 2 do gfx.circle(cx + li * math.floor(w * 0.36), cy + h, math.max(1, math.floor(2.2 * sc)), (li % 2 == 0) and C.gold or C.white) end
-    elseif gs == 4 then -- Pizzakarton
-      gfx.rect_outline(cx - w, cy, w * 2, h, C.bronze, C.amber)
-      gfx.rect(cx - math.floor(w * 0.85), cy + 2, math.floor(w * 1.7), math.max(3, h - 4), C.amber)
-      for pi = -2, 2 do gfx.circle(cx + pi * math.floor(w * 0.32), cy + math.floor(h * 0.5), math.max(2, math.floor(3 * sc)), C.red) end
-    elseif gs == 5 then -- Gold-Fluegel
-      gfx.rect_outline(cx - w, cy, w * 2, h, C.goldDk, C.white)
-      gfx.rect(cx - math.floor(w * 0.85), cy + 1, math.floor(w * 1.7), math.max(3, h - 2), C.gold)
-      gfx.circle(cx, cy + math.floor(h * 0.5), math.max(2, math.floor(4 * sc)), C.white)
-    else -- Standard Katzen-Gleiter
-      gfx.rect_outline(cx - w, cy, w * 2, h, C.pink, C.amber)
-      gfx.rect(cx - math.floor(w * 0.45), cy + 1, math.floor(w * 0.9), math.max(3, h - 2), C.padCyan)
-      local ew = math.max(4, math.floor(9 * sc))
-      local eh = math.max(4, math.floor(8 * sc))
-      gfx.rect_outline(cx - math.floor(w * 0.7), cy - eh, ew, eh, C.pink, C.amber)
-      gfx.rect_outline(cx + math.floor(w * 0.7) - ew, cy - eh, ew, eh, C.pink, C.amber)
+  function FX.drawCatGlider(sx, sy, sc, now, steerVis, isPlayer, forceGliderIdx, drawWind)
+    local gs = forceGliderIdx or ((isPlayer and G.PROG and G.PROG.gliderSkin) or 1)
+    local bob = math.sin(now * 6.5) * 2.2 * sc
+    local cx = math.floor(sx + (steerVis or 0) * 5 * sc)
+    local cy = math.floor(sy - math.floor(66 * sc) + bob)
+    local strutCol = (gs == 5) and C.gold or C.silver
+    local gSpr = G.ensureGliderSprite and G.ensureGliderSprite(gs) or nil
+    gfx.line(cx - math.floor(18 * sc), cy - math.floor(12 * sc), math.floor(sx - 11 * sc), math.floor(sy - 36 * sc), strutCol)
+    gfx.line(cx + math.floor(18 * sc), cy - math.floor(12 * sc), math.floor(sx + 11 * sc), math.floor(sy - 36 * sc), strutCol)
+    if gSpr then
+      local lean = (steerVis or 0) * 2.5 + math.sin(now * 5.0) * 1.4
+      gfx.sprite_3d(gSpr, cx, cy, sc * 0.96, lean, G.H, false)
+    else
+      local w = math.max(20, math.floor(44 * sc))
+      local h = math.max(7, math.floor(14 * sc))
+      gfx.rect_outline(cx - w, cy - h, w * 2, h, C.pink, C.amber)
     end
-    if isPlayer then
+    if isPlayer and (drawWind ~= false) then
       local wp = math.floor(now * 32) % 20
       for i = 0, 2 do
         local yL = 70 + i * 54 + wp
@@ -390,11 +492,8 @@ return function(G)
     end
 
     if r.isPlayer and r.speed > 180 and yDraw < clipY then
-      local pf = (now * 11) % 1.0
       local puffCol = (r.boostTimer > 0) and bTint or C.puff
-      local pr = (r.boostTimer > 0) and 4 or 3
-      gfx.circle(drawX - 12 - pf * 3, yDraw - 6 - pf * 8, pr, puffCol)
-      gfx.circle(drawX + 12 + pf * 3, yDraw - 8 - ((pf + 0.5) % 1.0) * 8, pr, puffCol)
+      FX.drawKartExhaust(r, drawX, yDraw, scale, now, puffCol)
     end
     if r.isPlayer and yDraw < clipY then
       FX.drawDriftSkidMarks(drawX, yDraw, scale, now)
@@ -616,9 +715,18 @@ return function(G)
         for _, tr in ipairs(G.traps) do
           local tIdx = (math.floor(tr.z / G.SEG_LEN) % G.NUM_SEGS) + 1
           if tIdx == sIdx then
-            local rad = math.max(2, math.floor(14 * p.scale))
-            gfx.circle(p.sx + tr.x * p.rw, p.sy - rad, rad, C.kibble)
-            gfx.circle(p.sx + tr.x * p.rw, p.sy - rad, math.max(1, math.floor(rad * 0.5)), C.amber)
+            if tr.kind == "bricks" then
+              local bw = math.max(3, math.floor(14 * p.scale))
+              local bh = math.max(2, math.floor(9 * p.scale))
+              local tx = p.sx + tr.x * p.rw
+              gfx.rect(tx - bw * 1.4, p.sy - bh, bw, bh, C.red)
+              gfx.rect(tx - bw * 0.2, p.sy - bh, bw, bh, C.gold)
+              gfx.rect(tx + bw * 0.6, p.sy - bh * 1.2, bw, bh, C.blue)
+            else
+              local rad = math.max(2, math.floor(14 * p.scale))
+              gfx.circle(p.sx + tr.x * p.rw, p.sy - rad, rad, C.kibble)
+              gfx.circle(p.sx + tr.x * p.rw, p.sy - rad, math.max(1, math.floor(rad * 0.5)), C.amber)
+            end
           end
         end
       end
@@ -627,11 +735,20 @@ return function(G)
         for _, y in ipairs(G.yarns) do
           local yIdx = (math.floor(y.z / G.SEG_LEN) % G.NUM_SEGS) + 1
           if yIdx == sIdx then
-            local rad = math.max(3, math.floor(20 * p.scale))
-            local cx = p.sx + y.x * p.rw
-            local cy = p.sy - rad - 3 * p.scale
-            gfx.circle(cx, cy, rad, C.pink)
-            gfx.circle(cx, cy, math.max(1, math.floor(rad * 0.5)), C.white)
+            if y.kind == "soccer" then
+              local rad = math.max(3, math.floor(22 * p.scale))
+              local bnc = math.abs(math.sin(now * 10.0)) * 18 * p.scale
+              local cx = p.sx + y.x * p.rw
+              local cy = p.sy - rad - bnc
+              gfx.circle(cx, cy, rad, C.white)
+              gfx.circle(cx, cy, math.max(1, math.floor(rad * 0.45)), C.black)
+            else
+              local rad = math.max(3, math.floor(20 * p.scale))
+              local cx = p.sx + y.x * p.rw
+              local cy = p.sy - rad - 3 * p.scale
+              gfx.circle(cx, cy, rad, C.pink)
+              gfx.circle(cx, cy, math.max(1, math.floor(rad * 0.5)), C.white)
+            end
           end
         end
       end
@@ -642,7 +759,7 @@ return function(G)
           if hIdx == sIdx then
             local u = 1.0 - (hw.life / (hw.maxLife or 0.45))
             local rad = math.max(6, math.floor((22 + u * 65) * p.scale))
-            gfx.circle(math.floor(p.sx + hw.x * p.rw), math.floor(p.sy - rad * 0.4), rad, C.gold)
+            gfx.circle(math.floor(p.sx + hw.x * p.rw), math.floor(p.sy - rad * 0.4), rad, hw.col or C.gold)
           end
         end
       end

@@ -80,8 +80,10 @@ return function(G)
     local eg = MP.VOL_GAINS[G.clamp(G.engVolIdx or 3, 1, 4)] or 0.70
     local sg = MP.VOL_GAINS[G.clamp(G.sfxVolIdx or 3, 1, 4)] or 0.70
     if sfx.set_levels then sfx.set_levels(bg, eg, sg) end
-    if (G.state == "race" or G.state == "countdown") and sfx.bgm then
+    if (G.state == "race" or G.state == "countdown" or G.state == "intro") and sfx.bgm then
       sfx.bgm(bg > 0.01)
+    elseif (G.state == "menu" or G.state == "podium" or G.state == "finish") and sfx.bgm then
+      sfx.bgm(G.curBgmLoaded and (bg > 0.01) or false)
     end
   end
 
@@ -609,7 +611,13 @@ return function(G)
           if srcSlot ~= MP.localSlot() then
             local kind, iz, ix, itgt = f[4], tonumber(f[5]) or 0, tonumber(f[6]) or 0, tonumber(f[7]) or 0
             if kind == "napf" then G.traps[#G.traps + 1] = { z = iz, x = ix, life = 18.0 }
-            elseif kind == "yarn" then G.yarns[#G.yarns + 1] = { z = iz, x = ix, target = (itgt >= 1 and itgt <= 6) and itgt or nil, owner = srcSlot, life = 5.5 } end
+            elseif kind == "bricks" then G.traps[#G.traps + 1] = { z = iz, x = ix, life = 22.0, kind = "bricks" }
+            elseif kind == "soccer" then G.yarns[#G.yarns + 1] = { z = iz, x = ix, vx = (ix > 0) and -0.55 or 0.55, kind = "soccer", owner = srcSlot, life = 5.2 }
+            elseif kind == "yarn" then
+              local tSl = (itgt >= 1 and itgt <= 6) and itgt or nil
+              G.yarns[#G.yarns + 1] = { z = iz, x = ix, target = tSl, owner = srcSlot, life = 5.5 }
+              if tSl == MP.localSlot() then sfx.play("homing_warn") end
+            end
             if MP.role == "host" and srcSlot then
               for s = 2, 6 do if s ~= srcSlot and MP.peers[s] then net.send(MP.peers[s].ip, MP.peers[s].port, msg) end end
             end
@@ -931,6 +939,7 @@ return function(G)
     MP.verTapCount = 0; G.devPreview = false
     if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
     sfx.bgm(false); sfx.stop(); G.gpActive = false
+    if G.playBgmTheme then G.playBgmTheme("menu", true) end
     MP.resetToSingle()
     if G.prepareMenuSprites then G.prepareMenuSprites() end
     G.state = "menu"; G.menuTouchDown = true; G.touchCooldown = 0.24
@@ -1441,20 +1450,29 @@ return function(G)
       end
 
     elseif step == 2 then
-      local gx0, gy0, cw, ch, gap = 12, 36, 124, 84, 6
-      for i = 1, #G.DRIVERS do
-        local r = math.floor((i - 1) / 3); local c = (i - 1) % 3
+      local gx0, gy0, cw, ch, gap = 12, 36, 92, 84, 6
+      for i = 1, 12 do
+        local r = math.floor((i - 1) / 4); local c = (i - 1) % 4
         local x = gx0 + c * (cw + gap); local y = gy0 + r * (ch + gap)
         if tx >= x and tx <= x + cw and ty >= y and ty <= y + ch then
-          local wasSame = (G.selDriver == i)
-          G.selDriver = i; MP.menuFocus = i; game.save_kv("drv", G.selDriver)
-          G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
-          G.pruneDriverSprites({ [G.selDriver] = true })
-          if wasSame then MP.setMenuStep(3) else sfx.play("click") end
+          if i <= #G.DRIVERS then
+            local wasSame = (G.selDriver == i)
+            G.selDriver = i; MP.menuFocus = i; game.save_kv("drv", G.selDriver)
+            G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
+            G.pruneDriverSprites({ [G.selDriver] = true })
+            if wasSame then MP.setMenuStep(3) else sfx.play("click") end
+          else
+            local pick = math.random(1, #G.DRIVERS)
+            G.selDriver = pick; MP.menuFocus = pick; game.save_kv("drv", pick)
+            G.ensureDriverSprites(pick, G.getDriverSkinActive(pick))
+            G.pruneDriverSprites({ [pick] = true })
+            sfx.play("victory")
+          end
           return
         end
       end
       if tx >= 418 and tx <= 618 and ty >= 216 and ty <= 248 then
+        MP.menuFocus = 13
         if G.PROG and G.PROG.toggleDriverSkin(G.selDriver) then
           G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
           sfx.play("victory")
@@ -1472,8 +1490,8 @@ return function(G)
       -- 3x3 Kart-Raster (alle 9 Karts)
       for k = 1, #G.KARTS do
         local row = math.floor((k - 1) / 3); local colI = (k - 1) % 3
-        local bx = 282 + colI * 114; local by = 56 + row * 31
-        if tx >= bx and tx <= bx + 110 and ty >= by and ty <= by + 28 then
+        local bx = 282 + colI * 114; local by = 55 + row * 28
+        if tx >= bx and tx <= bx + 110 and ty >= by and ty <= by + 25 then
           MP.menuFocus = k
           if (not G.PROG) or G.PROG.isKartUnlocked(k) then
             G.selKart = k; game.save_kv("kart", G.selKart)
@@ -1485,8 +1503,8 @@ return function(G)
       -- 2x7 Lackfarben (14 Farben)
       for cI = 1, #G.KART_COLORS do
         local r = math.floor((cI - 1) / 7); local c = (cI - 1) % 7
-        local bx = 282 + c * 48; local by = 166 + r * 22
-        if tx >= bx and tx <= bx + 44 and ty >= by and ty <= by + 19 then
+        local bx = 282 + c * 48; local by = 154 + r * 20
+        if tx >= bx and tx <= bx + 44 and ty >= by and ty <= by + 18 then
           MP.menuFocus = 9 + cI
           if (not G.PROG) or G.PROG.isColorUnlocked(cI) then
             G.selKartCol = cI; game.save_kv("kcol", G.selKartCol)
@@ -1495,15 +1513,15 @@ return function(G)
           sfx.play("click"); return
         end
       end
-      -- Effekt- & Gleiter-Skins
-      if ty >= 216 and ty <= 244 then
-        if tx >= 282 and tx <= 448 then
+      -- Boost-Effekt- & Gleitschirm-Auswahl (linke Pfeilzone = zurueck, Rest = weiter)
+      if ty >= 212 and ty <= 242 then
+        if tx >= 282 and tx <= 442 then
           MP.menuFocus = 24
-          if G.PROG then G.PROG.cycleEffectSkin(1) end
+          if G.PROG then G.PROG.cycleEffectSkin((tx < 330) and -1 or 1) end
           sfx.play("click"); return
-        elseif tx >= 454 and tx <= 620 then
+        elseif tx >= 458 and tx <= 620 then
           MP.menuFocus = 25
-          if G.PROG then G.PROG.cycleGliderSkin(1) end
+          if G.PROG then G.PROG.cycleGliderSkin((tx < 508) and -1 or 1) end
           sfx.play("click"); return
         end
       end
@@ -1575,43 +1593,70 @@ return function(G)
     end
   end
 
-  -- 4-Schritt-Menue-Navigation fuer Gamepad / Steuerkreuz
+  -- 4-Schritt-Menue-Navigation fuer Gamepad / Steuerkreuz (100% Touch-frei!)
+  -- Fokus-IDs: 101..104 = obere Tabs | 201 = AUFGABEN (Step 1) | 202 = OPTIONEN (alle Steps)
   function MP.handleMenuPad(dt, confEdge, backEdge)
     local mvL, mvR, mvU, mvD = MP.pollMenuNav(dt)
     local step = G.menuStep or 1
     local f = MP.menuFocus or 1
 
     if mvL or mvR or mvU or mvD then
-      if step == 1 then
+      -- Obere Schritt-Tabs (101..104)
+      if f >= 101 and f <= 104 then
+        if mvL and f > 101 then f = f - 1
+        elseif mvR and f < 104 then f = f + 1
+        elseif mvD then
+          if step == 1 then f = 1
+          elseif step == 2 then f = G.clamp(G.selDriver or 1, 1, 12)
+          elseif step == 3 then f = G.clamp(G.selKart or 1, 1, #G.KARTS)
+          else f = (G.gameMode == "gp") and G.clamp(G.selGpCup or 1, 1, #G.GP_CUPS) or G.clamp(G.trackIdx or 1, 1, #G.TRACKS) end
+        end
+      -- Fusszeilen-Buttons (201 = AUFGABEN, 202 = OPTIONEN)
+      elseif f == 201 or f == 202 then
+        if step == 1 and mvL and f == 202 then f = 201
+        elseif step == 1 and mvR and f == 201 then f = 202
+        elseif mvU then
+          if step == 1 then f = 7
+          elseif step == 2 then f = 14
+          elseif step == 3 then f = #G.KARTS + #G.KART_COLORS + 4
+          else f = MP.FOCUS_START end
+        end
+      elseif step == 1 then
         if f <= 3 then
           if mvL and f > 1 then f = f - 1
           elseif mvR and f < 3 then f = f + 1
+          elseif mvU then f = 100 + step
           elseif mvD then f = f + 3 end
         elseif f <= 6 then
-          if f == 4 and mvL then
-            G.speedTier = ((G.speedTier - 2) % #G.SPEED_TIERS) + 1; game.save_kv("tier", G.speedTier)
-          elseif f == 4 and mvR then
-            G.speedTier = (G.speedTier % #G.SPEED_TIERS) + 1; game.save_kv("tier", G.speedTier)
-          elseif f == 5 and mvL then
-            G.aiDiff = ((G.aiDiff - 2) % #G.AI_DIFFS) + 1; game.save_kv("aidiff", G.aiDiff)
-          elseif f == 5 and mvR then
-            G.aiDiff = (G.aiDiff % #G.AI_DIFFS) + 1; game.save_kv("aidiff", G.aiDiff)
-          elseif mvL and f > 4 then f = f - 1
+          -- D-Pad bewegt nur den Cursor (kein Blockieren von Links/Rechts!) — [A] wechselt Werte.
+          if mvL and f > 4 then f = f - 1
           elseif mvR and f < 6 then f = f + 1
           elseif mvU then f = f - 3
           elseif mvD then f = 7 end
         else
-          if mvU then f = 4 end
+          if mvU then f = 4
+          elseif mvD then f = 201 end
         end
       elseif step == 2 then
-        if f <= 9 then
-          local r = math.floor((f - 1) / 3); local c = (f - 1) % 3
+        if f <= 12 then
+          local r = math.floor((f - 1) / 4); local c = (f - 1) % 4
           if mvL and c > 0 then f = f - 1
-          elseif mvR then f = (c < 2) and (f + 1) or 10
-          elseif mvU and r > 0 then f = f - 3
-          elseif mvD and r < 2 then f = f + 3 end
-        else
-          if mvL then f = G.clamp(G.selDriver or 3, 1, 9) end
+          elseif mvR then
+            if c < 3 then f = f + 1
+            else f = (r <= 1) and 13 or 14 end
+          elseif mvU then
+            if r > 0 then f = f - 4 else f = 100 + step end
+          elseif mvD then
+            if r < 2 then f = f + 4 else f = 202 end
+          end
+        elseif f == 13 then
+          if mvL then f = G.clamp(G.selDriver or 4, 1, 8)
+          elseif mvU then f = 100 + step
+          elseif mvD then f = 14 end
+        else -- f == 14
+          if mvL then f = 12
+          elseif mvU then f = 13
+          elseif mvD then f = 202 end
         end
       elseif step == 3 then
         local nK = #G.KARTS
@@ -1622,7 +1667,7 @@ return function(G)
           local r = math.floor((f - 1) / 3); local c = (f - 1) % 3
           if mvL and c > 0 then f = f - 1
           elseif mvR and c < 2 then f = f + 1
-          elseif mvU and r > 0 then f = f - 3
+          elseif mvU then if r > 0 then f = f - 3 else f = 100 + step end
           elseif mvD then f = (r < 2) and math.min(nK, f + 3) or (cBase + G.clamp(G.selKartCol or 1, 1, nC)) end
         elseif f <= cBase + nC then
           local ci = f - cBase
@@ -1645,7 +1690,8 @@ return function(G)
         else
           if mvL and f == nxF then f = bkF
           elseif mvR and f == bkF then f = nxF
-          elseif mvU then f = (f == bkF) and fxF or glF end
+          elseif mvU then f = (f == bkF) and fxF or glF
+          elseif mvD then f = 202 end
         end
       else -- step == 4
         local FE, FK, FS = MP.FOCUS_EDIT, MP.FOCUS_KART, MP.FOCUS_START
@@ -1653,32 +1699,43 @@ return function(G)
         if G.gameMode == "gp" then
           local nCups = #G.GP_CUPS
           if f >= 1 and f <= nCups then
-            if mvU and f > 1 then f = f - 1; G.selGpCup = f; MP.gpPreviewPinIdx = nil; MP.gpPreviewPinCup = 0; game.save_kv("gpcup", f); game.set_hud("4/4: " .. G.getGpCup(f).name .. " gewaehlt!")
-            elseif mvD and f < nCups then f = f + 1; G.selGpCup = f; MP.gpPreviewPinIdx = nil; MP.gpPreviewPinCup = 0; game.save_kv("gpcup", f); game.set_hud("4/4: " .. G.getGpCup(f).name .. " gewaehlt!")
+            if mvU then
+              if f > 1 then f = f - 1; G.selGpCup = f; MP.gpPreviewPinIdx = nil; MP.gpPreviewPinCup = 0; game.save_kv("gpcup", f); game.set_hud("4/4: " .. G.getGpCup(f).name .. " gewaehlt!")
+              else f = 100 + step end
+            elseif mvD then
+              if f < nCups then f = f + 1; G.selGpCup = f; MP.gpPreviewPinIdx = nil; MP.gpPreviewPinCup = 0; game.save_kv("gpcup", f); game.set_hud("4/4: " .. G.getGpCup(f).name .. " gewaehlt!")
+              else f = 202 end
             elseif mvR then f = (G.selGpCup == 5) and FE or FS end
           elseif f == FE then
             if mvL or mvU then f = 5
             elseif mvR or mvD then f = FS end
+          elseif f == FK then
+            if mvL then f = G.clamp(G.selGpCup or 1, 1, nCups)
+            elseif mvU then f = 100 + step
+            elseif mvD then f = FS end
           else
             if mvL then f = (G.selGpCup == 5) and FE or G.clamp(G.selGpCup or 1, 1, nCups)
             elseif mvU then f = FK
-            elseif mvD then f = FS end
+            elseif mvD then f = 202 end
           end
         else
           if f <= nTr then
-            -- 2-spaltiges Raster; bei ungerader Anzahl ist die letzte Strecke breit
             local r = math.floor((f - 1) / 2); local c = (f - 1) % 2
             local lastRow = math.floor((nTr - 1) / 2)
             local wide = (f == nTr) and (nTr % 2 == 1)
             if mvL and c == 1 then f = f - 1
             elseif mvR then f = (c == 0 and not wide and f < nTr) and (f + 1) or FS
-            elseif mvU and r > 0 then f = f - 2
-            elseif mvD and r < lastRow then f = math.min(nTr, f + 2) end
+            elseif mvU then if r > 0 then f = f - 2 else f = 100 + step end
+            elseif mvD then if r < lastRow then f = math.min(nTr, f + 2) else f = 202 end end
             if f <= nTr then G.trackIdx = f; game.save_kv("track", G.trackIdx) end
+          elseif f == FK then
+            if mvL then f = G.clamp(G.trackIdx or 2, 1, nTr)
+            elseif mvU then f = 100 + step
+            elseif mvD then f = FS end
           else
             if mvL then f = G.clamp(G.trackIdx or 2, 1, nTr)
             elseif mvU then f = FK
-            elseif mvD then f = FS end
+            elseif mvD then f = 202 end
           end
         end
       end
@@ -1687,7 +1744,13 @@ return function(G)
     end
 
     if confEdge then
-      if step == 1 then
+      if f >= 101 and f <= 104 then
+        MP.setMenuStep(f - 100); sfx.play("click")
+      elseif f == 201 then
+        MP.openProgressModal(1)
+      elseif f == 202 then
+        MP.openOptionsOverlay(); sfx.play("click")
+      elseif step == 1 then
         if f == 1 then G.gameMode = "gp"; game.save_kv("mode", 1); MP.setMenuStep(2)
         elseif f == 2 then G.gameMode = "single"; game.save_kv("mode", 2); MP.setMenuStep(2)
         elseif f == 3 then sfx.play("click"); MP.enterLobby()
@@ -1696,10 +1759,25 @@ return function(G)
         elseif f == 6 then MP.openOptionsOverlay(); sfx.play("click")
         else MP.setMenuStep(2) end
       elseif step == 2 then
-        if f >= 1 and f <= 9 then
+        if f >= 1 and f <= #G.DRIVERS then
           G.selDriver = f; game.save_kv("drv", G.selDriver)
+          MP.setMenuStep(3)
+        elseif f == 12 then
+          local pick = math.random(1, #G.DRIVERS)
+          G.selDriver = pick; MP.menuFocus = pick; game.save_kv("drv", pick)
+          G.ensureDriverSprites(pick, G.getDriverSkinActive(pick))
+          G.pruneDriverSprites({ [pick] = true })
+          sfx.play("victory")
+        elseif f == 13 then
+          if G.PROG and G.PROG.toggleDriverSkin(G.selDriver) then
+            G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
+            sfx.play("victory")
+          else
+            sfx.play("click")
+          end
+        else
+          MP.setMenuStep(3)
         end
-        MP.setMenuStep(3)
       elseif step == 3 then
         local nK = #G.KARTS
         local nC = #G.KART_COLORS

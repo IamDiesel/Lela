@@ -12,6 +12,7 @@ And two visual QA contact sheets in artifact scratch/:
 """
 
 import argparse
+from collections import deque
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
@@ -229,17 +230,164 @@ def despill_glass_helmet_green(im: Image.Image) -> Image.Image:
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
 
 
+def _dilate_mask(mask: np.ndarray, iters: int = 1) -> np.ndarray:
+    m = mask.copy()
+    for _ in range(iters):
+        p = np.pad(m, 1, mode="constant", constant_values=False)
+        m = (
+            p[:-2, :-2] | p[:-2, 1:-1] | p[:-2, 2:] |
+            p[1:-1, :-2] | p[1:-1, 1:-1] | p[1:-1, 2:] |
+            p[2:, :-2] | p[2:, 1:-1] | p[2:, 2:]
+        )
+    return m
+
+
+def _erode4(mask: np.ndarray) -> np.ndarray:
+    p = np.pad(mask, 1, mode="constant", constant_values=False)
+    return p[1:-1, 1:-1] & p[:-2, 1:-1] & p[2:, 1:-1] & p[1:-1, :-2] & p[1:-1, 2:]
+
+
+def clean_kart_cutout(cell_img: Image.Image) -> Image.Image:
+    """Paint-safe magenta & dark-purple chroma extraction for all 5 new kart sheets.
+
+    Protects crimson paint (r - b >> 55) while aggressively clearing dark-purple
+    anti-aliasing around charcoal tires and inner magenta pockets (wire basket,
+    tubular frame, wheel wells, sled runners).
+    """
+    rgb = np.array(cell_img.convert("RGB"), dtype=np.int16)
+    h, w, _ = rgb.shape
+    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+
+    bg_score = 0.5 * (r + b) - g
+    rb_diff = r - b
+
+    # Flood-fill candidate from outer edges (catches dark-purple tire AA)
+    flood_cand = (
+        (bg_score > 44) & (r > 56) & (b > 56)
+        & (b > g + 24) & (rb_diff < 55)
+    )
+    bg = np.zeros((h, w), dtype=bool)
+    q = deque()
+    for x in range(w):
+        if flood_cand[0, x] and not bg[0, x]:
+            bg[0, x] = True; q.append((0, x))
+        if flood_cand[h - 1, x] and not bg[h - 1, x]:
+            bg[h - 1, x] = True; q.append((h - 1, x))
+    for y in range(h):
+        if flood_cand[y, 0] and not bg[y, 0]:
+            bg[y, 0] = True; q.append((y, 0))
+        if flood_cand[y, w - 1] and not bg[y, w - 1]:
+            bg[y, w - 1] = True; q.append((y, w - 1))
+    while q:
+        cy, cx = q.popleft()
+        if cy > 0 and flood_cand[cy - 1, cx] and not bg[cy - 1, cx]:
+            bg[cy - 1, cx] = True; q.append((cy - 1, cx))
+        if cy + 1 < h and flood_cand[cy + 1, cx] and not bg[cy + 1, cx]:
+            bg[cy + 1, cx] = True; q.append((cy + 1, cx))
+        if cx > 0 and flood_cand[cy, cx - 1] and not bg[cy, cx - 1]:
+            bg[cy, cx - 1] = True; q.append((cy, cx - 1))
+        if cx + 1 < w and flood_cand[cy, cx + 1] and not bg[cy, cx + 1]:
+            bg[cy, cx + 1] = True; q.append((cy, cx + 1))
+
+    # Interior magenta pocket removal (wire baskets, wheel struts, runners)
+    inner_mag = (
+        (bg_score > 50) & (r > 64) & (b > 64)
+        & (b > g + 30) & (np.abs(rb_diff) < 58)
+    )
+    bg |= inner_mag
+
+    # Flood one more step from newly-opened interior pockets into dark-purple AA
+    inner_aa = (
+        (bg_score > 38) & (r > 52) & (b > 52)
+        & (b > g + 22) & (rb_diff < 52)
+    )
+    p_bg = np.pad(bg, 1, mode="constant", constant_values=False)
+    adj_bg = p_bg[:-2, 1:-1] | p_bg[2:, 1:-1] | p_bg[1:-1, :-2] | p_bg[1:-1, 2:]
+    bg |= (adj_bg & inner_aa)
+
+    # Erode 1px on outer border pixels that still carry a magenta/purple cast
+    fg = ~bg
+    border1 = fg & (~_erode4(fg))
+    purple_cast = (b > g + 14) & (r > g + 14) & (rb_diff < 50)
+    bg |= (border1 & purple_cast)
+
+    alpha = np.where(bg, 0, 255).astype(np.uint8)
+
+    # 3-pixel border despill at high-res: neutralize purple fringes on dark tires
+    near_bg = (~bg) & _dilate_mask(bg, iters=3)
+    despill = near_bg & (b > g + 10) & (r > g + 10) & (rb_diff < 48)
+    neutral_cap = np.minimum(np.minimum(r, b), g + 8)
+    r_out = np.where(despill, np.minimum(r, neutral_cap), r)
+    g_out = g
+    b_out = np.where(despill, np.minimum(b, neutral_cap), b)
+
+    rgba = np.stack([r_out, g_out, b_out, alpha], axis=-1).astype(np.uint8)
+    cut = Image.fromarray(rgba, "RGBA")
+    bbox = cut.getbbox()
+    if bbox:
+        pad = 2
+        cut = cut.crop((
+            max(0, bbox[0] - pad),
+            max(0, bbox[1] - pad),
+            min(cut.width, bbox[2] + pad),
+            min(cut.height, bbox[3] + pad),
+        ))
+    return cut
+
+
+def slice_kart_grid(sheet_path: Path, rows: int = 2, cols: int = 4) -> list[list[Image.Image]]:
+    sheet = Image.open(sheet_path).convert("RGB")
+    cw = sheet.width / cols
+    ch = sheet.height / rows
+    mx = max(10, int(round(cw * 0.02)))
+    my = max(10, int(round(ch * 0.015)))
+    grid = []
+    for r in range(rows):
+        row_items = []
+        for c in range(cols):
+            x0 = int(round(c * cw)) + (mx if c > 0 else 4)
+            x1 = int(round((c + 1) * cw)) - (mx if c + 1 < cols else 4)
+            y0 = int(round(r * ch)) + (my if r > 0 else 4)
+            y1 = int(round((r + 1) * ch)) - (my if r + 1 < rows else 4)
+            cell = sheet.crop((x0, y0, x1, y1))
+            row_items.append(clean_kart_cutout(cell))
+        grid.append(row_items)
+    return grid
+
+
+def finalize_binary_alpha_and_despill(im: Image.Image, alpha_thresh: int = 120) -> Image.Image:
+    """Crisp binary alpha matching the engine's a>16 cutoff + 1px neutral edge despill."""
+    arr = np.array(im.convert("RGBA"), dtype=np.int16)
+    r, g, b, a = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3]
+    keep = a >= alpha_thresh
+    a_out = np.where(keep, 255, 0)
+    bg = ~keep
+    touch_bg = keep & _dilate_mask(bg, iters=1)
+    edge_purple = touch_bg & (b > g + 10) & (r > g + 10) & ((r - b) < 45)
+    b_out = np.where(edge_purple, np.minimum(b, g + 6), b)
+    is_dark_neutral = np.maximum(np.maximum(r, g), b) < 140
+    r_out = np.where(edge_purple & is_dark_neutral, np.minimum(r, g + 8), r)
+    out = np.stack([
+        np.where(keep, r_out, 0),
+        np.where(keep, g, 0),
+        np.where(keep, b_out, 0),
+        a_out,
+    ], axis=-1)
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA")
+
+
 def build_karts() -> dict[str, dict[str, tuple[Image.Image, Image.Image]]]:
     out = {}
     for kid, path in KART_SHEETS.items():
         if not path.exists():
             raise FileNotFoundError(f"Missing kart sheet: {path}")
-        grid = split_grid(path, 2, 4, "magenta", inner_thresh=115)
+        grid = slice_kart_grid(path, 2, 4)
         out[kid] = {}
         for ang, suf, r, c in ANGLES:
             cut = grid[r][c]
             mw, mh, cx, by = kart_fit_spec(kid, ang)
-            body = fit_place(cut, mw, mh, anchor_cx=cx, anchor_by=by, contact_shadow=True)
+            body = fit_place(cut, mw, mh, anchor_cx=cx, anchor_by=by, contact_shadow=False)
+            body = finalize_binary_alpha_and_despill(body, alpha_thresh=120)
             mask = build_new_lip_mask(kid, ang)
             arr_b = np.array(body, dtype=np.uint8)
             lip = Image.fromarray(np.where(mask[:, :, None], arr_b, 0).astype(np.uint8), "RGBA")
@@ -288,6 +436,7 @@ def build_karts() -> dict[str, dict[str, tuple[Image.Image, Image.Image]]]:
                                          mode=ang)
                 wh.alpha_composite(lip)
                 lip = wh
+            lip = finalize_binary_alpha_and_despill(lip, alpha_thresh=120)
             body.save(SPR_DIR / f"body_{kid}{suf}.png", "PNG")
             lip.save(SPR_DIR / f"body_{kid}{suf}_lip.png", "PNG")
             out[kid][ang] = (body, lip)

@@ -30,7 +30,7 @@ return function(G)
     local limXMax = (G.trackIdx == 6) and 376.0 or ((G.trackIdx == 7) and 354.0 or 314.0)
     local limZMax = (G.trackIdx == 6) and 416.0 or ((G.trackIdx == 7) and 394.0 or 354.0)
     local limYMin = (G.trackIdx == 6) and -12.0 or 3.0
-    local limYMax = (G.trackIdx == 6) and 95.0 or ((G.trackIdx == 7) and 60.0 or 134.0)
+    local limYMax = (G.trackIdx == 6) and 95.0 or ((G.trackIdx == 7) and 54.0 or 134.0)
     if tMeta.camLim then
       limXMax, limZMax = tMeta.camLim.xMax, tMeta.camLim.zMax
       limYMin, limYMax = tMeta.camLim.yMin, tMeta.camLim.yMax
@@ -349,16 +349,21 @@ return function(G)
           if r.isPlayer and G.trickTimer > 0 then
             lean = lean + sin((G.trickTimer / 0.55) * math.pi * 2.0) * 15.0
           end
+          local isGliding = (r.isPlayer and G.gliderTimer > 0) or ((not r.isPlayer) and rSg and rSg.glide)
+          local rollDeg = 0
+          if isGliding then
+            rollDeg = r.isPlayer and ((G.airRoll or 0) * 22.0) or (clamp(r.steerVis or 0, -1, 1) * 14.0)
+          end
           local wyMod = it.wy + 0.42 + bounce - sq * 0.35
           local kH = 2.95 * (1.0 - sq * 0.22)
-          local vis, sx, sy, sc = r3d.sprite(spB, it.wx, wyMod, it.wz, kH, lean, flip)
+          local vis, sx, sy, sc = r3d.sprite(spB, it.wx, wyMod, it.wz, kH, lean, flip, rollDeg)
           if vis then
             if r.isPlayer and isLocalFocus then
               FX.drawDriftSkidMarks(sx, sy, 1.0, now)
               FX.drawStartRevEffects(sx, sy, 1.0, now)
             end
-            if spD then r3d.sprite(spD, it.wx, wyMod + drvDy, it.wz, kH, lean + drvLeanExtra, flip) end
-            if spL then r3d.sprite(spL, it.wx, wyMod, it.wz, kH, lean, flip) end
+            if spD then r3d.sprite(spD, it.wx, wyMod + drvDy, it.wz, kH, lean + drvLeanExtra, flip, rollDeg) end
+            if spL then r3d.sprite(spL, it.wx, wyMod, it.wz, kH, lean, flip, rollDeg) end
             if r.isPlayer and isLocalFocus then
               lastPlX, lastPlY = sx, sy
               if falling and (G.fallTimer or 0) < 0.24 then
@@ -372,11 +377,8 @@ return function(G)
                 gfx.circle(floor(cxSp), floor(cySp), 2, (floor(now * 20) % 2 == 0) and C.amber or C.white)
               end
               if r.speed > 180 and not falling and G.gliderTimer <= 0 then
-                local pf = (now * 11) % 1.0
                 local pCol = (r.boostTimer > 0) and C.t3Pad or C.puff
-                local pr = (r.boostTimer > 0) and 4 or 3
-                gfx.circle(sx - 12 - pf * 3, sy - 6 - pf * 8, pr, pCol)
-                gfx.circle(sx + 12 + pf * 3, sy - 8 - ((pf + 0.5) % 1.0) * 8, pr, pCol)
+                FX.drawKartExhaust(r, sx, sy, sc, now, pCol)
               end
               FX.drawDriftSparksAndBar(sx, sy, 1.0, now)
             end
@@ -388,23 +390,31 @@ return function(G)
               local br = clamp(floor(14 * sc), 4, 22)
               FX.drawRing(floor(sx), floor(sy - floor(8 * sc)), br, C.padCyan, 1)
             end
-            FX.drawKartExtras(r, sx, sy, max(0.35, sc * 0.65), now, G.H)
-            if (r.isPlayer and G.gliderTimer > 0) or ((not r.isPlayer) and rSg and rSg.glide) then
+            FX.drawKartExtras(r, sx, sy, max(0.30, sc), now, G.H)
+            if isGliding then
               local openT = r.isPlayer and (G.gliderOpen or 1.0) or 1.0
               local openSc = (openT < 0.7) and (openT / 0.7 * 1.16) or (1.16 - (openT - 0.7) / 0.3 * 0.16)
-              local gLean = lean * 1.15 + sin(now * 6.5 + r.drv) * 2.4
-              local gY = wyMod + 2.05 + (r.isPlayer and (airPit * 0.28) or 0)
-              if R3H.spr.glider then
-                r3d.sprite(R3H.spr.glider, it.wx, gY, it.wz, 2.35 * openSc, gLean, flip)
+              local gLean = lean * 1.10 + sin(now * 6.5 + r.drv) * 2.0
+              local rollRad = rollDeg * 0.01745329
+              local gY = wyMod + 2.05 * cos(rollRad) + (r.isPlayer and (airPit * 0.28) or 0)
+              local gWx = it.wx + (rx or 0) * sin(rollRad) * 0.52
+              local gWz = it.wz + (rz or 0) * sin(rollRad) * 0.52
+              local glIdx = (r.isPlayer and G.PROG and G.PROG.gliderSkin) or 1
+              local gSpr = (G.ensureGliderAngle and G.ensureGliderAngle(glIdx, angKey)) or (G.ensureGliderSprite and G.ensureGliderSprite(glIdx)) or R3H.spr.glider
+              if gSpr then
+                r3d.sprite(gSpr, gWx, gY, gWz, 2.35 * openSc, gLean, flip, rollDeg)
                 if r.isPlayer then
-                  -- Fluegelspitzen-Kondensstreifen & radiale Stroemungslinien
+                  -- Rotierte Fluegelspitzen-Kondensstreifen & radiale Stroemungslinien
                   local tipDx = 34 * openSc
                   local tipDy = -46 * sc + (airPit * 6)
+                  local cR, sR = cos(rollRad), sin(rollRad)
                   for wi = 0, 1 do
                     local pf = (now * 9.0 + wi * 0.5) % 1.0
                     local pr = max(1, floor(4.5 * (1.0 - pf)))
-                    gfx.circle(floor(sx - tipDx - pf * 14 + lean * 0.6), floor(sy + tipDy + pf * 14), pr, C.white)
-                    gfx.circle(floor(sx + tipDx + pf * 14 + lean * 0.6), floor(sy + tipDy + pf * 14), pr, C.white)
+                    local lx = -tipDx - pf * 12
+                    local rx2 = tipDx + pf * 12
+                    gfx.circle(floor(sx + lx * cR + lean * 0.5), floor(sy + tipDy + lx * sR + pf * 14), pr, C.white)
+                    gfx.circle(floor(sx + rx2 * cR + lean * 0.5), floor(sy + tipDy + rx2 * sR + pf * 14), pr, C.white)
                   end
                   local spdM = (airPit < -0.2) and 1.55 or 1.0
                   local wp = (now * 16.0 * spdM) % 1.0
@@ -485,9 +495,18 @@ return function(G)
       if dx3 * dx3 + dz3 * dz3 < 4900 and math.abs(ty3 - py) < 10.0 then
         local vis, sx, sy, sc = r3d.project(tx3, ty3 + 0.45, tz3, true)
         if vis and sc > 8 then
-          local rad = clamp(math.floor(0.24 * sc), 2, 12)
-          gfx.circle(math.floor(sx), math.floor(sy) - rad, rad, C.kibble)
-          gfx.circle(math.floor(sx), math.floor(sy) - rad, math.max(1, math.floor(rad * 0.5)), C.amber)
+          if tr.kind == "bricks" then
+            local bw = clamp(math.floor(0.26 * sc), 4, 14)
+            local bh = clamp(math.floor(0.16 * sc), 3, 9)
+            gfx.rect(math.floor(sx - bw * 1.4), math.floor(sy - bh), bw, bh, C.red)
+            gfx.rect(math.floor(sx - bw * 0.2), math.floor(sy - bh), bw, bh, C.gold)
+            gfx.rect(math.floor(sx + bw * 0.6), math.floor(sy - bh * 1.3), bw, bh, C.blue)
+            gfx.rect(math.floor(sx - bw * 0.8), math.floor(sy - bh * 1.8), bw, bh, C.green)
+          else
+            local rad = clamp(math.floor(0.24 * sc), 2, 12)
+            gfx.circle(math.floor(sx), math.floor(sy) - rad, rad, C.kibble)
+            gfx.circle(math.floor(sx), math.floor(sy) - rad, math.max(1, math.floor(rad * 0.5)), C.amber)
+          end
         end
       end
     end
@@ -495,11 +514,18 @@ return function(G)
       local yx3, yy3, yz3 = G.evalTrack3D(y.z, y.x)
       local dx3, dz3 = yx3 - G.cam3dX, yz3 - G.cam3dZ
       if dx3 * dx3 + dz3 * dz3 < 4900 and math.abs(yy3 - py) < 10.0 then
-        local vis, sx, sy, sc = r3d.project(yx3, yy3 + 0.50, yz3, true)
+        local bounce = (y.kind == "soccer") and math.abs(math.sin(now * 10.0)) * 0.55 or 0
+        local vis, sx, sy, sc = r3d.project(yx3, yy3 + 0.50 + bounce, yz3, true)
         if vis and sc > 8 then
-          local rad = clamp(math.floor(0.30 * sc), 2, 14)
-          gfx.circle(math.floor(sx), math.floor(sy) - rad, rad, C.pink)
-          gfx.circle(math.floor(sx), math.floor(sy) - rad, math.max(1, math.floor(rad * 0.5)), C.white)
+          if y.kind == "soccer" then
+            local rad = clamp(math.floor(0.36 * sc), 4, 18)
+            gfx.circle(math.floor(sx), math.floor(sy) - rad, rad, C.white)
+            gfx.circle(math.floor(sx), math.floor(sy) - rad, math.max(2, math.floor(rad * 0.45)), C.black)
+          else
+            local rad = clamp(math.floor(0.30 * sc), 2, 14)
+            gfx.circle(math.floor(sx), math.floor(sy) - rad, rad, C.pink)
+            gfx.circle(math.floor(sx), math.floor(sy) - rad, math.max(1, math.floor(rad * 0.5)), C.white)
+          end
         end
       end
     end

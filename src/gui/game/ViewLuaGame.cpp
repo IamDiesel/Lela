@@ -160,6 +160,7 @@ static bool          s_exitRequested  = false;
 // festes Feld kostete sie 9,2 KB internes SRAM, auch ohne laufendes Spiel.
 static SpriteSlot*   s_sprites        = nullptr;   // MAX_LUA_SPRITES Eintraege
 static WavSlot       s_wavs[MAX_LUA_WAVS];
+static WavSlot       s_bgmWav;
 
 // Input-Zustand (Multi-Touch + A164 Tastatur)
 static CtrlScheme    s_ctrlScheme     = CtrlScheme::Platformer;
@@ -1125,22 +1126,33 @@ static int l_gfx_recolor_paint(lua_State* L) {
         }
         dstPng.w = w;
         dstPng.h = h;
-        if (src.png.rowX0 && src.png.rowX1) {
+        dstPng.rowX0 = nullptr;
+        dstPng.rowX1 = nullptr;
+        dstPng.cropY0 = 0;
+        dstPng.cropY1 = h;
+    }
+    if (src.png.rowX0 && src.png.rowX1) {
+        if (!dstPng.rowX0 || !dstPng.rowX1) {
             uint16_t* spans = (uint16_t*)heap_caps_malloc((size_t)h * 2 * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
             if (!spans) spans = (uint16_t*)malloc((size_t)h * 2 * sizeof(uint16_t));
             if (spans) {
-                memcpy(spans, src.png.rowX0, (size_t)h * 2 * sizeof(uint16_t));
                 dstPng.rowX0 = spans;
                 dstPng.rowX1 = spans + h;
-                dstPng.cropY0 = src.png.cropY0;
-                dstPng.cropY1 = src.png.cropY1;
-            } else {
-                dstPng.cropY0 = 0;
-                dstPng.cropY1 = h;
-                dstPng.rowX0 = nullptr;
-                dstPng.rowX1 = nullptr;
             }
         }
+        if (dstPng.rowX0 && dstPng.rowX1) {
+            memcpy(dstPng.rowX0, src.png.rowX0, (size_t)h * 2 * sizeof(uint16_t));
+            dstPng.cropY0 = src.png.cropY0;
+            dstPng.cropY1 = src.png.cropY1;
+        }
+    } else {
+        if (dstPng.rowX0) {
+            free(dstPng.rowX0);
+            dstPng.rowX0 = nullptr;
+            dstPng.rowX1 = nullptr;
+        }
+        dstPng.cropY0 = 0;
+        dstPng.cropY1 = h;
     }
 
     memcpy(dstPng.alpha, src.png.alpha, nPix);
@@ -1524,15 +1536,16 @@ static int l_r3d_sprite(lua_State* L) {
     const float worldH  = (float)luaL_checknumber(L, 5);
     const float shearPx = (float)luaL_optnumber(L, 6, 0.0) * ((float)s_fbW / (float)BUF_W);
     const bool  flipX   = lua_toboolean(L, 7) != 0;
+    const float rotDeg  = (float)luaL_optnumber(L, 8, 0.0);
     float sx = 0, sy = 0, sc = 0;
     bool vis = false;
     if (LuaRenderer3D::isUnifiedActive()) {
-        vis = LuaRenderer3D::queueSpritePng(sl.png, wx, wy, wz, worldH, shearPx, flipX, sx, sy, sc);
+        vis = LuaRenderer3D::queueSpritePng(sl.png, wx, wy, wz, worldH, shearPx, flipX, sx, sy, sc, rotDeg);
     } else {
         prepareCpuFbWrite();
         vis = LuaRenderer3D::drawSpritePng(s_activeFb, s_fbW, s_fbH, sl.png,
                                            wx, wy, wz, worldH, shearPx, flipX,
-                                           sx, sy, sc);
+                                           sx, sy, sc, rotDeg);
     }
     const float invX = (float)BUF_W / (float)s_fbW;
     const float invY = (float)BUF_H / (float)s_fbH;
@@ -1745,6 +1758,36 @@ static int l_sfx_bgm(lua_State* L) {
     return 0;
 }
 
+static int l_sfx_bgm_load(lua_State* L) {
+    const char* rel = lua_isnil(L, 1) ? nullptr : luaL_checkstring(L, 1);
+    LolaAudio::clearCustomBgm();
+    if (s_bgmWav.used) {
+        GameMedia_FreeWav(s_bgmWav.wav);
+        s_bgmWav = WavSlot();
+    }
+    if (!rel || rel[0] == '\0') { lua_pushboolean(L, 0); return 1; }
+    uint8_t* raw = nullptr;
+    size_t sz = 0;
+    if (!GameStorage_ReadFile(s_target, rel, &raw, &sz, 3u * 1024u * 1024u)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    DecodedWav wav;
+    const bool ok = GameMedia_DecodeWav(raw, sz, wav);
+    free(raw);
+    if (!ok) { lua_pushboolean(L, 0); return 1; }
+    s_bgmWav.used = true;
+    s_bgmWav.wav  = wav;
+    LolaAudio::setCustomBgm(wav.pcm, wav.samples, wav.rate);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+static int l_sfx_bgm_tempo(lua_State* L) {
+    LolaAudio::setBgmTempo((float)luaL_optnumber(L, 1, 1.0));
+    return 0;
+}
+
 static int l_sfx_tone(lua_State* L) {
     const int freq = (int)luaL_checkinteger(L, 1);
     const int ms   = (int)constrain((int)luaL_checkinteger(L, 2), 10, 1500);
@@ -1807,7 +1850,8 @@ static int l_sfx_engine(lua_State* L) {
         tunnel01   = (float)luaL_optnumber(L, 8, 0.0);
         limiter01  = (float)luaL_optnumber(L, 9, 0.0);
     }
-    LolaAudio::setEngine(kartIdx, rpm01, load01, drift01, boost01, shiftCut01, tunnel01, limiter01, active, s_sfxEnabled);
+    const float air01 = (float)luaL_optnumber(L, 10, 0.0);
+    LolaAudio::setEngine(kartIdx, rpm01, load01, drift01, boost01, shiftCut01, tunnel01, limiter01, active, s_sfxEnabled, air01);
     return 0;
 }
 
@@ -2271,6 +2315,8 @@ static void registerLuaApi(lua_State* L) {
     static const luaL_Reg sfxLib[] = {
         { "play",     l_sfx_play },
         { "bgm",      l_sfx_bgm },
+        { "bgm_load", l_sfx_bgm_load },
+        { "bgm_tempo", l_sfx_bgm_tempo },
         { "tone",     l_sfx_tone },
         { "load_wav", l_sfx_load_wav },
         { "play_wav", l_sfx_play_wav },
@@ -2489,6 +2535,8 @@ static void freeAssetsAndVm() {
         }
         s_sprites[i] = SpriteSlot();
     }
+    LolaAudio::clearCustomBgm();
+    if (s_bgmWav.used) { GameMedia_FreeWav(s_bgmWav.wav); s_bgmWav = WavSlot(); }
     LolaAudio::clearEngineSamples();
     for (int i = 0; i < MAX_LUA_WAVS; i++) {
         if (s_wavs[i].used) GameMedia_FreeWav(s_wavs[i].wav);

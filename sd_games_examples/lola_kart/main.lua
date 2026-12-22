@@ -104,7 +104,7 @@ function on_init()
   G.buildTrack()
   G.state = "menu"
   MP.setMenuStep(1)
-  sfx.bgm(false)
+  if G.playBgmTheme then G.playBgmTheme("menu", true) else sfx.bgm(false) end
   if G.DEVSHOT and G.DEVSHOT.tryAutoStart then G.DEVSHOT.tryAutoStart() end
 end
 
