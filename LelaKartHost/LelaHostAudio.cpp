@@ -45,11 +45,22 @@ static const int16_t* s_sfxPtr = nullptr;
 static size_t         s_sfxLen = 0;
 static size_t         s_sfxPos = 0;
 
+// Geraeusche der Mitspieler, siehe playOther()
+struct OtherSfx {
+    const int16_t* pcm  = nullptr;
+    size_t         len  = 0;
+    size_t         pos  = 0;
+    float          gain = 0.0f;
+};
+static OtherSfx s_others[4];
+
 static const int16_t* s_wavPtr = nullptr;
 static size_t         s_wavLen = 0;
 static double         s_wavPos = 0.0;
 static double         s_wavStep = 1.0;
 static bool           s_wavLoop = false;
+static float          s_wavGain = 1.0f;     // siehe levelGain()
+static float          s_fxShare = 1.0f;     // mehrere Geraeusche zugleich: zusammen kaum lauter als eines
 
 static float  s_toneFreq = 0.0f;
 static size_t s_toneRem  = 0;
@@ -63,7 +74,7 @@ struct EngineBand {
     float          baseRpm = 0.5f;
 };
 static constexpr size_t kTunBufLen = 768; // ~35 ms slapback echo @ 22050 Hz
-static constexpr int    kMaxRivals = 2;
+static constexpr int    kMaxRivals = 8;   // normal klingen zwei, im geteilten Bild je Platz eine (core/tv_sound.lua)
 struct RivalVoice {
     bool  active     = false;
     int   kart       = 1;
@@ -78,7 +89,11 @@ struct RivalVoice {
     float lp1        = 0.0f;
 };
 static RivalVoice s_rivals[kMaxRivals];
-static EngineBand s_engBank[4][4];
+static constexpr int kMaxEngBanks = 11;
+// Kaiserwanne: Der Motor ist eine Entenstimme. Die Schaltpause schliesst den Schnabel (fast stumm und dumpf), beim
+// Oeffnen entsteht das "Qu-a". Alle Baender laufen im selben Takt, sonst klaenge das Ueberblenden nach zwei Enten.
+static constexpr int kDuckBank = 9;
+static EngineBand s_engBank[kMaxEngBanks][4];
 static float      s_engBandPos[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
 static bool       s_engActive      = false;
 static int        s_engKart        = 1;
@@ -100,6 +115,18 @@ static float      s_engCurLim      = 0.0f;
 static float      s_engTargetLim   = 0.0f;
 static float      s_engCurAir      = 0.0f;
 static float      s_engTargetAir   = 0.0f;
+static constexpr float RAIN_GAIN      = 2300.0f; // Regen: liegt unter Motor und Musik
+static float      s_rainTarget     = 0.0f;
+static float      s_rainRoof       = 0.0f;
+static int        s_rainHold       = 0;       // Samples, bis der Regen ohne neuen Aufruf ausklingt
+static float      s_rainCur        = 0.0f;
+static float      s_rainRoofCur    = 0.0f;
+static float      s_rainLp         = 0.0f;
+static float      s_rainBody       = 0.0f;
+static float      s_rainDrop       = 0.0f;
+static uint32_t   s_rainRng        = 0x5EED1234u;
+static constexpr float WIND_GAIN      = 0.28f;  // Fahrtwind im Flug: hoerbar, aber leiser als der Motor
+static constexpr float AIR_ENGINE_CUT = 0.35f;  // so viel leiser wird der eigene Motor im Flug
 static float      s_engWindLp1     = 0.0f;
 static float      s_engWindLp2     = 0.0f;
 static uint32_t   s_engWindRng     = 0xA1B2C3D4u;
@@ -109,6 +136,8 @@ static float      s_engLimPh       = 0.0f;
 static float      s_engLp1         = 0.0f;
 static float      s_tunBuf[kTunBufLen] = {};
 static size_t     s_tunIdx         = 0;
+static float      s_engMix         = 1.0f;    // Anteil des eigenen Motors, siehe setEngineMix()
+static float      s_engMixTarget   = 1.0f;
 static float      s_bgmLevel       = 0.70f;
 static float      s_engLevel       = 0.70f;
 static float      s_sfxLevel       = 0.70f;
@@ -755,6 +784,52 @@ static void buildNosHit() {
     s_sfx[(size_t)SfxId::NosHit] = { buf, n };
 }
 
+// ===== Einheitliche Lautstaerke =====
+// Motor, Rennklaenge und Fanfaren stehen in festem Verhaeltnis: Rennklaenge knapp ueber dem Motor, Fanfaren etwas darueber.
+// Gemessen wird die lauteste Stelle (50 ms), so bewertet, wie das Ohr sie hoert (hohe Toene zaehlen mehr als tiefe).
+static constexpr float kEngineAmp   = 19500.0f;   // Motor bei voller Lautstaerke, entspricht im Rennen etwa 0,10 in loudest()
+static constexpr float kLoudRace    = 0.150f;     // Turbo, Boost, Treffer, Items
+static constexpr float kLoudFanfare = 0.190f;     // Ziel, Runde, Start, Jubel
+
+static float loudest(const int16_t* pcm, size_t n, uint32_t rate) {
+    const size_t win = (size_t)(rate / 20u);
+    const float  aLow = 1.0f / (1.0f + 6.2831853f * 60.0f / (float)rate), aHigh = 1.0f / (1.0f + 6.2831853f * 1500.0f / (float)rate);
+    float prev = 0.0f, low = 0.0f, high = 0.0f, best = 0.0f, sum = 0.0f;
+    size_t cnt = 0;
+    for (size_t i = 0; i < n; i++) {
+        const float x = (float)pcm[i] / 32768.0f;
+        low  = aLow  * (low  + x - prev);
+        high = aHigh * (high + x - prev);
+        prev = x;
+        const float y = low + 0.58f * high;
+        sum += y * y;
+        if (++cnt == win || i + 1 == n) {
+            best = fmaxf(best, sum / (float)win);
+            sum = 0.0f;
+            cnt = 0;
+        }
+    }
+    return sqrtf(best);
+}
+
+//! Faktor, der einen Klang auf die Lautstaerke `target` senkt. Leisere bleiben, wie sie sind (Fehlzuendung, Schaltknall).
+static float levelGain(const int16_t* pcm, size_t n, uint32_t rate, float target) {
+    const float loud = loudest(pcm, n, rate);
+    return (loud > target) ? target / loud : 1.0f;
+}
+
+static void levelSfx() {
+    for (size_t i = 0; i < (size_t)SfxId::Count; i++) {
+        const SfxId id = (SfxId)i;
+        Clip& c = s_sfx[i];
+        if (!c.data || id == SfxId::Click) continue;      // der Menueklick bleibt dezent
+        const bool fanfare = id == SfxId::LevelClear || id == SfxId::Victory || id == SfxId::Go || id == SfxId::Lap || id == SfxId::Countdown ||
+                             id == SfxId::CdRed || id == SfxId::CdYellow || id == SfxId::Cheer || id == SfxId::Boo || id == SfxId::Applause;
+        const float g = levelGain(c.data, c.len, kRate, fanfare ? kLoudFanfare : kLoudRace);
+        for (size_t k = 0; k < c.len; k++) c.data[k] = clamp16((float)c.data[k] / 32768.0f * g);
+    }
+}
+
 void init() {
     std::lock_guard<std::mutex> lk(s_mtx);
     if (s_inited) return;
@@ -811,6 +886,7 @@ void init() {
     buildHomingLaunch();
     buildHomingWarn();
     buildHomingTrack();
+    levelSfx();
 }
 
 void shutdown() {
@@ -888,13 +964,14 @@ void setLevels(float bgmGain, float engGain, float sfxGain) {
     }
     if (s_sfxLevel <= 0.01f) {
         s_sfxPtr = nullptr;
+        for (OtherSfx& o : s_others) o.pcm = nullptr;
         s_wavPtr = nullptr;
         s_toneRem = 0;
     }
 }
 
 void setEngineSample(int kartIdx, int bandIdx, const int16_t* pcm, size_t samples, uint32_t rate, float baseRpm01) {
-    if (kartIdx < 1 || kartIdx > 4 || bandIdx < 1 || bandIdx > 4) return;
+    if (kartIdx < 1 || kartIdx > kMaxEngBanks || bandIdx < 1 || bandIdx > 4) return;
     std::lock_guard<std::mutex> lk(s_mtx);
     EngineBand& b = s_engBank[kartIdx - 1][bandIdx - 1];
     b.pcm     = pcm;
@@ -911,7 +988,7 @@ void clearEngineSamples() {
     s_engPredRpm = s_engCurRpm;
     s_engRpmRate = 0.0f;
     s_engHasTp = false;
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < kMaxEngBanks; k++) {
         for (int b = 0; b < 4; b++) {
             s_engBank[k][b] = EngineBand();
         }
@@ -963,7 +1040,7 @@ void setEngine(int kartIdx, float rpm01, float load01, float drift01, float boos
         }
     }
 
-    s_engKart        = (kartIdx < 1) ? 1 : ((kartIdx > 4) ? 4 : kartIdx);
+    s_engKart        = (kartIdx < 1) ? 1 : ((kartIdx > kMaxEngBanks) ? kMaxEngBanks : kartIdx);
     s_engTargetRpm   = newTgt;
     s_engTargetLoad  = (load01 < 0.0f) ? 0.0f : ((load01 > 1.0f) ? 1.0f : load01);
     s_engTargetBoost = (boost01 < 0.0f) ? 0.0f : ((boost01 > 1.0f) ? 1.0f : boost01);
@@ -983,7 +1060,7 @@ void setRivalEngine(int slot, int kartIdx, float rpm01, float gain01, float dopp
         rv.tgtGain = 0.0f;
         return;
     }
-    const int kClamped = (kartIdx < 1) ? 1 : ((kartIdx > 4) ? 4 : kartIdx);
+    const int kClamped = (kartIdx < 1) ? 1 : ((kartIdx > kMaxEngBanks) ? kMaxEngBanks : kartIdx);
     const float rC = (rpm01 < 0.12f) ? 0.12f : ((rpm01 > 1.15f) ? 1.15f : rpm01);
     const float gC = (gain01 < 0.0f) ? 0.0f : ((gain01 > 0.85f) ? 0.85f : gain01);
     const float dC = (doppler < 0.78f) ? 0.78f : ((doppler > 1.26f) ? 1.26f : doppler);
@@ -998,10 +1075,40 @@ void setRivalEngine(int slot, int kartIdx, float rpm01, float gain01, float dopp
     rv.active  = true;
 }
 
+void setEngineMix(float ownGain) {
+    std::lock_guard<std::mutex> lk(s_mtx);
+    s_engMixTarget = (ownGain < 0.0f) ? 0.0f : ((ownGain > 1.0f) ? 1.0f : ownGain);
+}
+
+void setRain(float level01, float roof01) {
+    std::lock_guard<std::mutex> lock(s_mtx);
+    s_rainTarget = fminf(fmaxf(level01, 0.0f), 1.0f);
+    s_rainRoof   = fminf(fmaxf(roof01, 0.0f), 1.0f);
+    s_rainHold   = (int)kRate / 2;
+}
+
+// Ein Sample Regen: gleichmaessiges Rauschen ohne Baesse, dazu das Prasseln einzelner Tropfen
+static float rainSample() {
+    const float goal = (s_rainHold > 0) ? s_rainTarget : 0.0f;
+    if (s_rainHold > 0) s_rainHold--;
+    s_rainCur     += (goal - s_rainCur) * 0.00008f;                   // rund eine halbe Sekunde
+    s_rainRoofCur += (s_rainRoof - s_rainRoofCur) * 0.00025f;
+    if (s_rainCur < 0.003f) return 0.0f;
+    s_rainRng = s_rainRng * 1664525u + 1013904223u;
+    const float white = (float)((int32_t)(s_rainRng >> 16) - 32768) * (1.0f / 32768.0f);
+    if ((s_rainRng >> 8) % (uint32_t)kRate < 70u) s_rainDrop = 1.0f;  // etwa 70 Tropfen je Sekunde
+    s_rainDrop *= 0.988f;
+    s_rainLp   += (0.42f - 0.32f * s_rainRoofCur) * (white * (1.0f + 1.6f * s_rainDrop) - s_rainLp);
+    s_rainBody += 0.09f * (s_rainLp - s_rainBody);
+    const float open = s_rainLp - s_rainBody * 0.8f;
+    return (open + (s_rainLp - open) * s_rainRoofCur) * s_rainCur * (1.0f - 0.35f * s_rainRoofCur) * RAIN_GAIN * s_sfxLevel;
+}
+
 void stopAll() {
     std::lock_guard<std::mutex> lk(s_mtx);
     s_bgmOn = false;
     s_sfxPtr = nullptr;
+    for (OtherSfx& o : s_others) o.pcm = nullptr;
     s_wavPtr = nullptr;
     s_toneRem = 0;
     s_engActive = false;
@@ -1015,8 +1122,7 @@ void stopAll() {
     s_tunIdx = 0;
 }
 
-void playByName(const char* name) {
-    if (!name) return;
+static SfxId sfxByName(const char* name) {
     SfxId id = SfxId::Count;
     if (strcasecmp(name, "click") == 0)            id = SfxId::Click;
     else if (strcasecmp(name, "jump") == 0)        id = SfxId::Jump;
@@ -1060,6 +1166,26 @@ void playByName(const char* name) {
     else if (strcasecmp(name, "horn") == 0)        id = SfxId::Meow;
     else if (strcasecmp(name, "shield") == 0)      id = SfxId::Milk;
     else if (strcasecmp(name, "trick") == 0)       id = SfxId::Purr;
+    return id;
+}
+
+void playOther(const char* name, float gain) {
+    const SfxId id = name ? sfxByName(name) : SfxId::Count;
+    if (id == SfxId::Count) return;
+    std::lock_guard<std::mutex> lk(s_mtx);
+    const Clip& cl = s_sfx[(size_t)id];
+    if (!s_enabled || s_sfxLevel <= 0.01f || !cl.data || cl.len == 0) return;
+    OtherSfx* slot = &s_others[0];
+    for (OtherSfx& o : s_others) {
+        if (!o.pcm) { slot = &o; break; }
+        if (o.len - o.pos < slot->len - slot->pos) slot = &o;      // alles belegt: das am weitesten abgespielte weicht
+    }
+    *slot = { cl.data, cl.len, 0, (gain < 0.0f) ? 0.0f : ((gain > 1.0f) ? 1.0f : gain) };
+}
+
+void playByName(const char* name) {
+    if (!name) return;
+    const SfxId id = sfxByName(name);
     if (id == SfxId::Count) return;
 
     std::lock_guard<std::mutex> lk(s_mtx);
@@ -1095,6 +1221,7 @@ void playRawPcm(const int16_t* data, size_t samples, uint32_t rate, bool loop) {
     s_wavPos  = 0.0;
     s_wavStep = (double)rate / (double)kRate;
     s_wavLoop = loop;
+    s_wavGain = levelGain(data, samples, rate, kLoudRace);
 }
 
 void mix(int16_t* out, size_t numSamples) {
@@ -1126,18 +1253,23 @@ void mix(int16_t* out, size_t numSamples) {
                 while (s_bgmPosF >= (double)bLen) s_bgmPosF -= (double)bLen;
             }
         }
+        int fxCount = (s_sfxPtr ? 1 : 0) + (s_wavPtr ? 1 : 0);
+        for (const OtherSfx& o : s_others) if (o.pcm) fxCount++;
+        s_fxShare += (((fxCount > 1) ? 1.0f / sqrtf((float)fxCount) : 1.0f) - s_fxShare) * 0.004f;
+        const float fxAmp = 0.95f * s_sfxLevel * s_fxShare;
         if (s_sfxPtr) {
-            if (s_sfxLevel > 0.01f) {
-                acc += (int32_t)(s_sfxPtr[s_sfxPos] * (int32_t)lrintf(95.0f * s_sfxLevel)) / 100;
-            }
+            acc += (int32_t)lrintf((float)s_sfxPtr[s_sfxPos] * fxAmp);
             if (++s_sfxPos >= s_sfxLen) s_sfxPtr = nullptr;
+        }
+        for (OtherSfx& o : s_others) {
+            if (!o.pcm) continue;
+            acc += (int32_t)lrintf((float)o.pcm[o.pos] * (fxAmp * o.gain));
+            if (++o.pos >= o.len) o.pcm = nullptr;
         }
         if (s_wavPtr) {
             const size_t wi = (size_t)s_wavPos;
             if (wi < s_wavLen) {
-                if (s_sfxLevel > 0.01f) {
-                    acc += (int32_t)(s_wavPtr[wi] * (int32_t)lrintf(95.0f * s_sfxLevel)) / 100;
-                }
+                acc += (int32_t)lrintf((float)s_wavPtr[wi] * (fxAmp * s_wavGain));
                 s_wavPos += s_wavStep;
             }
             if ((size_t)s_wavPos >= s_wavLen) {
@@ -1151,10 +1283,11 @@ void mix(int16_t* out, size_t numSamples) {
             acc += (int32_t)lrintf(sinf(6.2831853f * s_tonePh) * (9000.0f * s_sfxLevel));
             s_toneRem--;
         }
+        if (s_rainHold > 0 || s_rainCur > 0.003f) acc += (int32_t)lrintf(rainSample());
         if (s_engActive && s_engLevel > 0.01f) {
             constexpr float kTwoPi  = 6.2831853f;
             constexpr float kHalfPi = 1.5707963f;
-            const int k = (s_engKart < 1) ? 0 : ((s_engKart > 4) ? 3 : (s_engKart - 1));
+            const int k = (s_engKart < 1) ? 0 : ((s_engKart > kMaxEngBanks) ? (kMaxEngBanks - 1) : (s_engKart - 1));
             s_engPredRpm += s_engRpmRate;
             const float pMin = fmaxf(0.08f, s_engTargetRpm - 0.08f);
             const float pMax = fminf(1.16f, s_engTargetRpm + 0.09f);
@@ -1167,7 +1300,8 @@ void mix(int16_t* out, size_t numSamples) {
             s_engCurRpm   += (s_engPredRpm   - s_engCurRpm)   * rpmSlew;
             s_engCurLoad  += (s_engTargetLoad  - s_engCurLoad)  * 0.0045f;
             s_engCurBoost += (s_engTargetBoost - s_engCurBoost) * 0.0035f;
-            s_engCurShift += (s_engTargetShift - s_engCurShift) * ((k == 0) ? 0.0220f : 0.0180f);
+            s_engCurShift += (s_engTargetShift - s_engCurShift) * ((k == 0) ? 0.0220f
+                             : ((k == kDuckBank && s_engTargetShift < s_engCurShift) ? 0.0010f : 0.0180f));   // Ente: Schnabel oeffnet sanft
             s_engCurTun   += (s_engTargetTun   - s_engCurTun)   * 0.0018f;
             s_engCurLim   += (s_engTargetLim   - s_engCurLim)   * 0.0200f;
             float rpm = s_engCurRpm;
@@ -1234,6 +1368,12 @@ void mix(int16_t* out, size_t numSamples) {
                             s_engBandPos[b] = p;
                         }
                     }
+                    if (k == kDuckBank) {
+                        int lead = 0;
+                        for (int b = 1; b < 4; b++) if (w[b] > w[lead]) lead = b;
+                        const float phase = s_engBandPos[lead] / (float)bank[lead].len;
+                        for (int b = 0; b < 4; b++) if (w[b] * invW <= 0.001f) s_engBandPos[b] = phase * (float)bank[b].len;
+                    }
                 }
                 const float drv = (k == 0 || k == 1) ? (0.94f + 0.25f * load + 0.15f * boost)
                                 : (k == 3)           ? (0.96f + 0.28f * load + 0.16f * boost)
@@ -1253,8 +1393,10 @@ void mix(int16_t* out, size_t numSamples) {
                                : (k == 3) ? (1400.0f + rpm * 3600.0f + load * 4200.0f + boost * 1400.0f)
                                           : (1500.0f + rpm * 3700.0f + load * 4200.0f + boost * 1300.0f);
             const float fcMax  = (k == 0) ? 10500.0f : ((k == 1) ? 10200.0f : ((k == 3) ? 9800.0f : 10000.0f));
-            float fc = fcBase * (1.0f - 0.56f * shift);
-            if (fc < 650.0f) fc = 650.0f;
+            const bool  duck  = (k == kDuckBank);
+            const float fcMin = duck ? 260.0f : 650.0f;
+            float fc = fcBase * (1.0f - (duck ? 0.96f : 0.56f) * shift);
+            if (fc < fcMin) fc = fcMin;
             if (fc > fcMax)  fc = fcMax;
             const float a = (kTwoPi * fc) / (kTwoPi * fc + (float)kRate);
             s_engLp1 += a * (sig - s_engLp1);
@@ -1270,19 +1412,18 @@ void mix(int16_t* out, size_t numSamples) {
             }
 
             s_engCurAir += (s_engTargetAir - s_engCurAir) * 0.0020f;
-            const float env = (0.64f + 0.32f * load + 0.16f * boost) * (1.0f - 0.62f * shift) * limGain * (1.0f - 0.56f * s_engCurAir);
+            const float env = (0.64f + 0.32f * load + 0.16f * boost) * (1.0f - (duck ? 0.96f : 0.62f) * shift) * limGain * (1.0f - AIR_ENGINE_CUT * s_engCurAir);
             float out = s_engLp1 * env;
 
-            // Dynamisches Fahrtwind- & Segelrauschen im Gleitflug (staerker im Sturzflug)
+            // Fahrtwind im Flug, staerker im Sturzflug. Zwei Tiefpaesse nacheinander: ein tiefes Wehen, kein Zischen wie Regen
             if (s_engCurAir > 0.01f) {
                 s_engWindRng = s_engWindRng * 1664525u + 1013904223u;
                 const float wn = ((float)((int32_t)(s_engWindRng >> 16) - 32768)) / 32768.0f;
-                const float wFc = 480.0f + s_engCurAir * 1350.0f;
+                const float wFc = 260.0f + s_engCurAir * 420.0f;
                 const float wA  = (kTwoPi * wFc) / (kTwoPi * wFc + (float)kRate);
                 s_engWindLp1 += wA * (wn - s_engWindLp1);
-                s_engWindLp2 += (wA * 0.42f) * (wn - s_engWindLp2);
-                const float windBp = s_engWindLp1 - s_engWindLp2;
-                out += windBp * (0.48f * s_engCurAir);
+                s_engWindLp2 += wA * (s_engWindLp1 - s_engWindLp2);
+                out += s_engWindLp2 * (WIND_GAIN * s_engCurAir);
             }
 
             // Alle 4 Karts nutzen echte Aufnahmen — kein synthetisches Kompressor-Brummen mehr.
@@ -1301,7 +1442,10 @@ void mix(int16_t* out, size_t numSamples) {
             }
             if (++s_tunIdx >= kTunBufLen) s_tunIdx = 0;
 
-            const float engAmp = 14800.0f * s_engLevel;
+            s_engMix += (s_engMixTarget - s_engMix) * 0.0035f;
+            out *= s_engMix;
+
+            const float engAmp = kEngineAmp * s_engLevel;
             float rivalSum = 0.0f;
             for (int ri = 0; ri < kMaxRivals; ri++) {
                 RivalVoice& rv = s_rivals[ri];
@@ -1310,7 +1454,7 @@ void mix(int16_t* out, size_t numSamples) {
                 rv.curGain += (rv.tgtGain - rv.curGain) * 0.0035f;
                 rv.curDop  += (rv.tgtDop  - rv.curDop)  * 0.0035f;
                 if (rv.curGain < 0.002f) continue;
-                const int rk = (rv.kart < 1) ? 0 : ((rv.kart > 4) ? 3 : (rv.kart - 1));
+                const int rk = (rv.kart < 1) ? 0 : ((rv.kart > kMaxEngBanks) ? (kMaxEngBanks - 1) : (rv.kart - 1));
                 const EngineBand* rbank = s_engBank[rk];
                 const bool rHas = (rbank[0].pcm && rbank[0].len > 1) ||
                                   (rbank[1].pcm && rbank[1].len > 1) ||

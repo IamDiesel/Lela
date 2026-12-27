@@ -11,6 +11,7 @@
 #include "SharedData.h"
 #include "UiTheme.h"
 #include "Tab5Keyboard.h"
+#include "DisplayOrientation.h"
 
 #include <ArduinoJson.h>
 #include <LittleFS.h>
@@ -393,6 +394,12 @@ static void waitPpaIdle() {
     while (!s_ppa->available() && (int32_t)(millis() - dl) < 0) {
         delayMicroseconds(100);
     }
+}
+
+// PPASrm merkt sich die Drehung des Displays beim Anlegen.
+static void createPpa() {
+    s_ppa = new lgfx::PPASrm(&M5.Display, true, false);
+    if (s_ppa) s_ppa->setByteSwap(false);
 }
 
 static void setPlayReserved(bool on) {
@@ -1653,8 +1660,9 @@ static void blitPlayfield(uint32_t* outSyncUs, uint32_t* outPpaUs) {
     esp_cache_msync(s_buf, s_bufAllocBytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
     const uint32_t t1 = micros();
     waitPpaIdle();
-    const int ppaY = SCREEN_H - HUD_H - PLAY_H;
-    s_ppa->pushImageSRM(0, ppaY, 0, 0, 0, 2.0f, 2.0f, BUF_W, BUF_H, s_buf);
+    int ppaX = 0, ppaY = 0;
+    DisplayOrientation_PpaPos(0, HUD_H, SCREEN_W, PLAY_H, &ppaX, &ppaY);
+    s_ppa->pushImageSRM(ppaX, ppaY, 0, 0, 0, 2.0f, 2.0f, BUF_W, BUF_H, s_buf);
     const uint32_t t2 = micros();
     s_curBuf = (uint8_t)(1u - s_curBuf);
     if (s_bufs[s_curBuf]) s_buf = s_bufs[s_curBuf];
@@ -2858,6 +2866,13 @@ static lv_obj_t* buildOutOfMemoryScreen() {
 
 } // namespace
 
+void ViewLolaGame::onDisplayTurned() {
+    if (!s_ppa) return;
+    waitPpaIdle();
+    delete s_ppa;
+    createPpa();
+}
+
 void ViewLolaGame::onExit() {
     Tab5Keyboard_SetRemoteCallback(nullptr);
     waitPpaIdle();
@@ -2901,8 +2916,7 @@ lv_obj_t* ViewLolaGame::build() {
     }
     s_curBuf = 0;
     s_buf = s_bufs[0];
-    s_ppa = new lgfx::PPASrm(&M5.Display, true, false);
-    if (s_ppa) s_ppa->setByteSwap(false);
+    createPpa();
 
     s_scr = lv_obj_create(nullptr);
     lv_obj_set_size(s_scr, SCREEN_W, SCREEN_H);

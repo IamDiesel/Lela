@@ -35,6 +35,13 @@
 #define GCSWEEPMAX	100
 
 /*
+** (Lela) Work units charged for one sweep step. Freeing an object costs much
+** more than visiting one, and fresh garbage sits in one block at the front of
+** the list: with the original weight a single frame freed all of it at once.
+*/
+#define GCSWEEPWORK	400
+
+/*
 ** Maximum number of finalizers to call in each single step.
 */
 #define GCFINMAX	10
@@ -1572,7 +1579,7 @@ static int sweepstep (lua_State *L, global_State *g,
     int count;
     g->sweepgc = sweeplist(L, g->sweepgc, GCSWEEPMAX, &count);
     g->GCestimate += g->GCdebt - olddebt;  /* update estimate */
-    return count;
+    return count * GCSWEEPWORK / GCSWEEPMAX;
   }
   else {  /* enter next state */
     g->gcstate = nextstate;

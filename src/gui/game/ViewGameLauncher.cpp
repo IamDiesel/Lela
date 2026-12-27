@@ -72,6 +72,7 @@ static void imuModalTimerCb(lv_timer_t*) {
     float ax = 0, ay = 0, az = 0;
     M5.Imu.update();
     M5.Imu.getAccelData(&ax, &ay, &az);
+    DisplayOrientation_ImuToScreen(&ax, &ay);
     float rawSteer = 0.0f, pitchBack = 0.0f;
     GameImuCal::evalTilt(ax, ay, az, s_calG0, s_calUBack, rawSteer, pitchBack);
     const float gameSteer = -rawSteer; // gleiche Vorzeichen-Konvention wie Lola-Kart (main.lua: -s)

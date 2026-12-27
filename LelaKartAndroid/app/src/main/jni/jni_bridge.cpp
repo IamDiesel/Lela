@@ -17,6 +17,8 @@ Java_de_lela_kart_MainActivity_nativeInit(JNIEnv* env, jobject,
     const char* cRoot = env->GetStringUTFChars(gamesRoot, nullptr);
     const char* cId   = env->GetStringUTFChars(gameId, nullptr);
     const char* cDev  = env->GetStringUTFChars(deviceName, nullptr);
+    LelaHostEngine::enableHostMenu();
+    LelaHostEngine::enableAudioOut();
     bool ok = LelaHostEngine::init(cRoot ? cRoot : "", cId ? cId : "lola_kart",
                                    cDev ? cDev : "RG353V", (uint16_t)webPort);
     if (cRoot) env->ReleaseStringUTFChars(gamesRoot, cRoot);
@@ -77,7 +79,7 @@ Java_de_lela_kart_MainActivity_nativeSetInput(JNIEnv* env, jobject,
                                               jboolean drift, jboolean brake, jboolean item,
                                               jboolean confirm, jboolean back,
                                               jboolean start,
-                                              jfloat steerAxis, jboolean hasGamepad,
+                                              jfloat steerAxis, jboolean hasGamepad, jint padBits, jintArray morePads,
                                               jint source, jint touchCount, jintArray touchesXY) {
     LelaHostEngine::InputState st;
     st.left       = (left == JNI_TRUE);
@@ -94,6 +96,11 @@ Java_de_lela_kart_MainActivity_nativeSetInput(JNIEnv* env, jobject,
     st.start      = (start == JNI_TRUE);
     st.steerAxis  = steerAxis;
     st.hasGamepad = (hasGamepad == JNI_TRUE);
+    st.pad        = (uint32_t)padBits;
+    if (morePads && env->GetArrayLength(morePads) >= LelaHostEngine::InputState::MORE_PADS) {
+        static_assert(sizeof(jint) == sizeof(uint32_t), "Controller-Bits passen nicht");
+        env->GetIntArrayRegion(morePads, 0, LelaHostEngine::InputState::MORE_PADS, (jint*)st.morePads);
+    }
     st.source     = (uint8_t)source;
     int tc = (touchCount < 0) ? 0 : (touchCount > 4 ? 4 : touchCount);
     if (tc > 0 && touchesXY) {
@@ -112,7 +119,8 @@ Java_de_lela_kart_MainActivity_nativeSetInput(JNIEnv* env, jobject,
 }
 
 JNIEXPORT jintArray JNICALL
-Java_de_lela_kart_MainActivity_nativeTickRender(JNIEnv* env, jobject, jobject bmp) {
+Java_de_lela_kart_MainActivity_nativeTickRender(JNIEnv* env, jobject, jobject bmp, jdouble stepSec) {
+    LelaHostEngine::setFrameStep(stepSec);
     LelaHostEngine::FrameOutput fr = LelaHostEngine::tickAndRender();
     if (bmp && fr.rgb565 && fr.width > 0 && fr.height > 0) {
         AndroidBitmapInfo info{};
@@ -132,28 +140,39 @@ Java_de_lela_kart_MainActivity_nativeTickRender(JNIEnv* env, jobject, jobject bm
             AndroidBitmap_unlockPixels(env, bmp);
         }
     }
-    jint ret[5] = {
+    jint ret[7] = {
         fr.width,
         fr.height,
         (jint)(fr.fps * 10.0f),
         fr.exitRequested ? 1 : 0,
-        fr.smoothFilter ? 1 : 0
+        fr.smoothFilter ? 1 : 0,
+        LelaHostEngine::takeHostMenu() ? 1 : 0,
+        LelaHostEngine::takePacketCount()
     };
-    jintArray arr = env->NewIntArray(5);
-    if (arr) env->SetIntArrayRegion(arr, 0, 5, ret);
+    jintArray arr = env->NewIntArray(7);
+    if (arr) env->SetIntArrayRegion(arr, 0, 7, ret);
     return arr;
 }
 
-JNIEXPORT jstring JNICALL
-Java_de_lela_kart_MainActivity_nativeGetHud(JNIEnv* env, jobject) {
-    std::string hud = LelaHostEngine::getHudText();
-    return env->NewStringUTF(hud.c_str());
+JNIEXPORT void JNICALL
+Java_de_lela_kart_MainActivity_nativeSetScreenAspect(JNIEnv*, jobject, jfloat aspect) {
+    LelaHostEngine::setScreenAspect(aspect);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_de_lela_kart_MainActivity_nativeMayRest(JNIEnv*, jobject) {
+    return LelaHostEngine::mayRest() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jstring JNICALL
 Java_de_lela_kart_MainActivity_nativeGetLocalIp(JNIEnv* env, jobject) {
     std::string ip = LelaHostNet::getLocalIp();
     return env->NewStringUTF(ip.c_str());
+}
+
+JNIEXPORT jint JNICALL
+Java_de_lela_kart_MainActivity_nativeSyncAudioOut(JNIEnv*, jobject, jint available, jint actual) {
+    return LelaHostEngine::syncAudioOut(available, actual);
 }
 
 JNIEXPORT void JNICALL

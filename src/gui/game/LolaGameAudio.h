@@ -66,6 +66,7 @@ static constexpr uint32_t kRate   = 22050;
 static constexpr int      kBgmCh  = 2;
 static constexpr int      kSfxCh  = 3;
 static constexpr int      kEngCh  = 4;
+static constexpr float    ENG_CH_VOL = 66.0f;   // Anteil des Motorkanals an der Gesamtlautstaerke (%)
 static constexpr size_t   kEngBufSamples = 1024;
 static constexpr int      kEngBufCount   = 3;      // Motorpuffer im Wechsel (M5.Speaker haelt bis zu zwei in der Schlange)
 
@@ -93,6 +94,7 @@ struct EngineBand {
     size_t         len     = 0;
     uint32_t       rate    = 22050;
     float          baseRpm = 0.5f;
+    float          gain    = 1.0f;   // gleicht die Lautheit an (loudnessGain)
 };
 static constexpr size_t kTunBufLen = 768; // ~35 ms slapback echo @ 22050 Hz
 static constexpr int    kMaxRivals = 2;
@@ -110,7 +112,11 @@ struct RivalVoice {
     float lp1        = 0.0f;
 };
 static RivalVoice s_rivals[kMaxRivals];
-static EngineBand s_engBank[4][4];
+static constexpr int kMaxEngBanks = 11;
+// Kaiserwanne: Der Motor ist eine Entenstimme. Die Schaltpause schliesst den Schnabel (fast stumm und dumpf), beim
+// Oeffnen entsteht das "Qu-a". Alle Baender laufen im selben Takt, sonst klaenge das Ueberblenden nach zwei Enten.
+static constexpr int kDuckBank = 9;
+static EngineBand s_engBank[kMaxEngBanks][4];
 static float      s_engBandPos[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
 static bool       s_engActive      = false;
 static int        s_engKart        = 1;
@@ -810,224 +816,278 @@ static void buildHomingTrack() {
     s_sfx[(size_t)SfxId::HomingTrack] = { buf, n };
 }
 
-static void renderEngineSamples(int16_t* dst, size_t n) {
-    constexpr float kTwoPi  = 6.2831853f;
-    constexpr float kHalfPi = 1.5707963f;
-    const int k = (s_engKart < 1) ? 0 : ((s_engKart > 4) ? 3 : (s_engKart - 1));
-    const EngineBand* bank = s_engBank[k];
-    const bool hasSamples = (bank[0].pcm && bank[0].len > 1) ||
-                            (bank[1].pcm && bank[1].len > 1) ||
-                            (bank[2].pcm && bank[2].len > 1) ||
-                            (bank[3].pcm && bank[3].len > 1);
+// ------------------------------------------------------------------------------
+// Motorklang. Alles, was sich nur langsam aendert (Drehzahl, Mischung der Aufnahmen,
+// Filter, Huellkurven), wird je Block von 16 Werten (0,7 ms) einmal berechnet; pro Wert
+// bleiben nur Auslesen, Mischen und Filtern. Vorher liefen dort je Wert sechs
+// Winkelfunktionen und zwei tanh: 8 ms Rechenzeit je Puffer auf dem Tab5.
+// ------------------------------------------------------------------------------
+static constexpr size_t kCtl = 16;
+
+// Glaettungsfaktor je Wert -> Faktor je Block: 1 - (1 - k)^16, fuer kleine k ausreichend genau
+static constexpr float ctlSlew(float k) {
+    return (float)kCtl * k * (1.0f - 7.5f * k * (1.0f - 4.67f * k));
+}
+
+static inline float clampf(float v, float lo, float hi) { return (v < lo) ? lo : ((v > hi) ? hi : v); }
+
+// Weiche Begrenzung, sehr nah an tanh, ohne Bibliotheksaufruf
+static inline float softClip(float x) {
+    if (x > 3.0f) return 1.0f;
+    if (x < -3.0f) return -1.0f;
+    const float x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
+static inline float lowpassCoef(float fc) {
+    const float w = 6.2831853f * fc;
+    return w / (w + (float)kRate);
+}
+
+// ------------------------------------------------------------------------------
+// Gleiche Lautheit fuer alle Motoraufnahmen
+// ------------------------------------------------------------------------------
+// Die Dateien haben denselben Gesamtpegel, aber ganz verschiedene Klangfarben: der Buggy brummt,
+// der Klassik-Flitzer und der Saug-Jet kreischen. Ohr und kleiner Lautsprecher geben Baesse kaum
+// weiter, deshalb klangen die hellen Motoren bis zu 15 dB lauter. Gemessen wird darum nur, was
+// oberhalb von etwa 500 Hz liegt (zwei Hochpaesse), und auf LOUD_TARGET gebracht.
+static constexpr float LOUD_TARGET   = 0.050f;
+static constexpr float RIVAL_MIX     = 0.50f;  // direkt neben uns bleibt ein Gegner rund 7 dB unter dem eigenen Motor
+static constexpr float WIND_GAIN     = 0.15f;  // Fahrtwind im Flug: hoerbar, aber leiser als der Motor
+static constexpr float AIR_ENGINE_CUT = 0.35f; // so viel leiser wird der eigene Motor im Flug
+
+static float loudnessGain(const int16_t* pcm, size_t n, uint32_t rate) {
+    if (!pcm || n < 64 || rate == 0) return 1.0f;
+    const float a1 = 1.0f - expf(-6.2831853f * 500.0f / (float)rate);
+    const float a2 = 1.0f - expf(-6.2831853f * 600.0f / (float)rate);
+    float l1 = 0.0f, l2 = 0.0f, sum = 0.0f;
     for (size_t i = 0; i < n; i++) {
-        s_engPredRpm += s_engRpmRate;
-        const float pMin = fmaxf(0.08f, s_engTargetRpm - 0.08f);
-        const float pMax = fminf(1.16f, s_engTargetRpm + 0.09f);
-        if (s_engPredRpm < pMin) s_engPredRpm = pMin;
-        else if (s_engPredRpm > pMax) s_engPredRpm = pMax;
-        s_engRpmRate *= 0.9996f;
+        const float x = (float)pcm[i] * (1.0f / 32768.0f);
+        l1 += a1 * (x - l1);
+        const float y = x - l1;
+        l2 += a2 * (y - l2);
+        sum += (y - l2) * (y - l2);
+    }
+    const float rms  = sqrtf(sum / (float)n);
+    const float gain = LOUD_TARGET / ((rms > 0.001f) ? rms : 0.001f);
+    return (gain < 0.25f) ? 0.25f : ((gain > 1.30f) ? 1.30f : gain);
+}
+
+static bool bankHasSamples(const EngineBand* bank) {
+    for (int b = 0; b < 4; b++) if (bank[b].pcm && bank[b].len > 1) return true;
+    return false;
+}
+
+// Addiert eine Aufnahme in Endlosschleife, Lautstaerke laeuft linear von g0 nach g1
+static void addLoop(float* acc, size_t n, const EngineBand& eb, float& pos, float step, float g0, float g1) {
+    const float len = (float)eb.len;
+    float p = pos;
+    if (!(p >= 0.0f && p < len)) p = 0.0f;
+    const float dg = (g1 - g0) / (float)n;
+    float g = g0;
+    const int16_t* pcm = eb.pcm;
+    for (size_t i = 0; i < n; i++) {
+        const size_t i0 = (size_t)p;
+        const size_t i1 = (i0 + 1 < eb.len) ? (i0 + 1) : 0;
+        const float s0 = (float)pcm[i0];
+        acc[i] += g * (s0 + ((float)pcm[i1] - s0) * (p - (float)i0));
+        g += dg;
+        p += step;
+        if (p >= len) p -= len;
+    }
+    pos = p;
+}
+
+// Anteile der vier Aufnahmen bei dieser Drehzahl (gleiche Leistung beim Ueberblenden)
+static void engineWeights(const EngineBand* bank, float rpm, float w[4]) {
+    constexpr float kHalfPi = 1.5707963f;
+    static constexpr float kDefBase[4] = { 0.18f, 0.44f, 0.72f, 1.00f };
+    float base[4], u[3];
+    for (int b = 0; b < 4; b++) base[b] = (bank[b].len > 1) ? bank[b].baseRpm : kDefBase[b];
+    for (int b = 0; b < 3; b++) {
+        const float span = base[b + 1] - base[b];
+        const float width = fmaxf(0.04f, 0.70f * span);
+        u[b] = clampf((rpm - (base[b] + 0.15f * span)) / width, 0.0f, 1.0f) * kHalfPi;
+    }
+    w[0] = cosf(u[0]);
+    w[1] = sinf(u[0]) * cosf(u[1]);
+    w[2] = sinf(u[1]) * cosf(u[2]);
+    w[3] = sinf(u[2]);
+    float sum = 0.0f;
+    for (int b = 0; b < 4; b++) {
+        if (!bank[b].pcm || bank[b].len < 2) w[b] = 0.0f;
+        sum += w[b];
+    }
+    const float inv = (sum > 0.0001f) ? 1.0f / sum : 0.0f;
+    for (int b = 0; b < 4; b++) w[b] *= inv;
+}
+
+// Ein Gegnermotor (Distanz-Daempfung + Doppler, nutzt dieselben Aufnahmen)
+static void addRival(RivalVoice& rv, float* sum, size_t n) {
+    if (!rv.active && rv.curGain < 0.002f) return;
+    rv.curRpm  += (rv.tgtRpm  - rv.curRpm)  * ctlSlew(0.0040f);
+    rv.curGain += (rv.tgtGain - rv.curGain) * ctlSlew(0.0035f);
+    rv.curDop  += (rv.tgtDop  - rv.curDop)  * ctlSlew(0.0035f);
+    if (rv.curGain < 0.002f) return;
+    const int rk = (rv.kart < 1) ? 0 : ((rv.kart > kMaxEngBanks) ? (kMaxEngBanks - 1) : (rv.kart - 1));
+    const EngineBand* bank = s_engBank[rk];
+    const float rpm = clampf(rv.curRpm, 0.12f, 1.15f);
+    float sig[kCtl] = {};
+    if (bankHasSamples(bank)) {
+        // Nur die zwei naechstgelegenen Aufnahmen
+        int bestA = -1, bestB = -1;
+        float dA = 9.0f, dB = 9.0f;
+        for (int b = 0; b < 4; b++) {
+            if (!bank[b].pcm || bank[b].len < 2) continue;
+            const float d = fabsf(rpm - bank[b].baseRpm);
+            if (d < dA)      { bestB = bestA; dB = dA; bestA = b; dA = d; }
+            else if (d < dB) { bestB = b; dB = d; }
+        }
+        const float wA = (bestB >= 0) ? (dB / fmaxf(0.001f, dA + dB)) : 1.0f;
+        const int   idx[2] = { bestA, bestB };
+        const float ws[2]  = { wA, 1.0f - wA };
+        for (int h = 0; h < 2; h++) {
+            if (idx[h] < 0 || ws[h] < 0.02f) continue;
+            const EngineBand& eb = bank[idx[h]];
+            const float ratio = clampf((rpm / eb.baseRpm) * rv.curDop, 0.28f, 2.05f);
+            const float g = ws[h] * eb.gain / 32768.0f;
+            addLoop(sig, n, eb, rv.bandPos[idx[h]], ratio * ((float)eb.rate / (float)kRate), g, g);
+        }
+    } else {
+        const float inc = (46.0f + rpm * 106.0f) * rv.curDop / (float)kRate;
+        for (size_t i = 0; i < n; i++) {
+            rv.fbPh += inc;
+            if (rv.fbPh >= 1.0f) rv.fbPh -= 1.0f;
+            sig[i] = sinf(6.2831853f * rv.fbPh) * 0.28f;
+        }
+    }
+    const float a = lowpassCoef(1150.0f + rv.curGain * 5200.0f);
+    for (size_t i = 0; i < n; i++) {
+        rv.lp1 += a * (sig[i] - rv.lp1);
+        sum[i] += rv.lp1 * rv.curGain;
+    }
+}
+
+static void renderEngineSamples(int16_t* dst, size_t total) {
+    const int k = (s_engKart < 1) ? 0 : ((s_engKart > kMaxEngBanks) ? (kMaxEngBanks - 1) : (s_engKart - 1));
+    const EngineBand* bank = s_engBank[k];
+    const bool hasSamples = bankHasSamples(bank);
+    static float s_w[4]    = {};      // Anteile und Pegel des vorigen Blocks: Uebergaenge ohne Knacken
+    static float s_env     = 0.0f;
+    for (size_t at = 0; at < total; at += kCtl) {
+        const size_t n = (total - at < kCtl) ? (total - at) : kCtl;
+
+        // --- 1) Langsame Groessen nachfuehren ---
+        s_engPredRpm = clampf(s_engPredRpm + s_engRpmRate * (float)n,
+                              fmaxf(0.08f, s_engTargetRpm - 0.08f), fminf(1.16f, s_engTargetRpm + 0.09f));
+        s_engRpmRate *= 1.0f - ctlSlew(0.0004f);
         const bool isShiftJump = (s_engCurShift > 0.15f) || (fabsf(s_engPredRpm - s_engCurRpm) > 0.09f);
-        const float rpmSlew = isShiftJump ? ((k == 0) ? 0.0065f : 0.0055f)
-                                          : ((k == 0) ? 0.0020f : 0.0018f);
-        s_engCurRpm   += (s_engPredRpm   - s_engCurRpm)   * rpmSlew;
-        s_engCurLoad  += (s_engTargetLoad  - s_engCurLoad)  * 0.0045f;
-        s_engCurBoost += (s_engTargetBoost - s_engCurBoost) * 0.0035f;
-        s_engCurShift += (s_engTargetShift - s_engCurShift) * ((k == 0) ? 0.0220f : 0.0180f);
-        s_engCurTun   += (s_engTargetTun   - s_engCurTun)   * 0.0018f;
-        s_engCurLim   += (s_engTargetLim   - s_engCurLim)   * 0.0200f;
+        const float rpmSlew = isShiftJump ? ((k == 0) ? ctlSlew(0.0065f) : ctlSlew(0.0055f))
+                                          : ((k == 0) ? ctlSlew(0.0020f) : ctlSlew(0.0018f));
+        s_engCurRpm   += (s_engPredRpm     - s_engCurRpm)   * rpmSlew;
+        s_engCurLoad  += (s_engTargetLoad  - s_engCurLoad)  * ctlSlew(0.0045f);
+        s_engCurBoost += (s_engTargetBoost - s_engCurBoost) * ctlSlew(0.0035f);
+        s_engCurShift += (s_engTargetShift - s_engCurShift) * ((k == 0) ? ctlSlew(0.0220f)
+                         : ((k == kDuckBank && s_engTargetShift < s_engCurShift) ? ctlSlew(0.0010f) : ctlSlew(0.0180f)));   // Ente: Schnabel oeffnet sanft
+        s_engCurTun   += (s_engTargetTun   - s_engCurTun)   * ctlSlew(0.0018f);
+        s_engCurLim   += (s_engTargetLim   - s_engCurLim)   * ctlSlew(0.0200f);
+        s_engCurAir   += (s_engTargetAir   - s_engCurAir)   * ctlSlew(0.0020f);
 
-        float rpm = s_engCurRpm;
-        if (rpm < 0.08f) rpm = 0.08f;
-        if (rpm > 1.16f) rpm = 1.16f;
-        const float load  = (s_engCurLoad  < 0.0f) ? 0.0f : ((s_engCurLoad  > 1.0f) ? 1.0f : s_engCurLoad);
-        const float boost = (s_engCurBoost < 0.0f) ? 0.0f : ((s_engCurBoost > 1.0f) ? 1.0f : s_engCurBoost);
-        const float shift = (s_engCurShift < 0.0f) ? 0.0f : ((s_engCurShift > 1.0f) ? 1.0f : s_engCurShift);
-        const float tun   = (s_engCurTun   < 0.0f) ? 0.0f : ((s_engCurTun   > 1.0f) ? 1.0f : s_engCurTun);
-        const float lim   = (s_engCurLim   < 0.0f) ? 0.0f : ((s_engCurLim   > 1.0f) ? 1.0f : s_engCurLim);
+        const float rpm   = clampf(s_engCurRpm,   0.08f, 1.16f);
+        const float load  = clampf(s_engCurLoad,  0.0f, 1.0f);
+        const float boost = clampf(s_engCurBoost, 0.0f, 1.0f);
+        const float shift = clampf(s_engCurShift, 0.0f, 1.0f);
+        const float tun   = clampf(s_engCurTun,   0.0f, 1.0f);
+        const float lim   = clampf(s_engCurLim,   0.0f, 1.0f);
 
-        float sig = 0.0f;
+        // --- 2) Aufnahmen mischen (ohne Aufnahmen: einfacher Ersatzton) ---
+        float sig[kCtl] = {};
         if (hasSamples) {
-            const float b0 = (bank[0].len > 1) ? bank[0].baseRpm : 0.18f;
-            const float b1 = (bank[1].len > 1) ? bank[1].baseRpm : 0.44f;
-            const float b2 = (bank[2].len > 1) ? bank[2].baseRpm : 0.72f;
-            const float b3 = (bank[3].len > 1) ? bank[3].baseRpm : 1.00f;
-            const float s01 = b0 + 0.15f * (b1 - b0), e01 = b1 - 0.15f * (b1 - b0);
-            const float s12 = b1 + 0.15f * (b2 - b1), e12 = b2 - 0.15f * (b2 - b1);
-            const float s23 = b2 + 0.15f * (b3 - b2), e23 = b3 - 0.15f * (b3 - b2);
-            float d01 = e01 - s01; if (d01 < 0.04f) d01 = 0.04f;
-            float d12 = e12 - s12; if (d12 < 0.04f) d12 = 0.04f;
-            float d23 = e23 - s23; if (d23 < 0.04f) d23 = 0.04f;
-            float u01 = (rpm - s01) / d01; if (u01 < 0.0f) u01 = 0.0f; else if (u01 > 1.0f) u01 = 1.0f;
-            float u12 = (rpm - s12) / d12; if (u12 < 0.0f) u12 = 0.0f; else if (u12 > 1.0f) u12 = 1.0f;
-            float u23 = (rpm - s23) / d23; if (u23 < 0.0f) u23 = 0.0f; else if (u23 > 1.0f) u23 = 1.0f;
-            float w[4] = {
-                cosf(u01 * kHalfPi),
-                sinf(u01 * kHalfPi) * cosf(u12 * kHalfPi),
-                sinf(u12 * kHalfPi) * cosf(u23 * kHalfPi),
-                sinf(u23 * kHalfPi)
-            };
-            float wSum = 0.0f;
-            for (int b = 0; b < 4; b++) {
-                if (!bank[b].pcm || bank[b].len < 2) w[b] = 0.0f;
-                wSum += w[b];
-            }
-            if (wSum > 0.0001f) {
-                const float invW = 1.0f / wSum;
-                for (int b = 0; b < 4; b++) {
-                    const float wb = w[b] * invW;
-                    if (wb > 0.001f) {
-                        const EngineBand& eb = bank[b];
-                        float ratio = rpm / eb.baseRpm;
-                        if (ratio < 0.32f) ratio = 0.32f;
-                        else if (ratio > 1.85f) ratio = 1.85f;
-                        const float step = ratio * ((float)eb.rate / (float)kRate);
-                        float p = s_engBandPos[b];
-                        if (p >= (float)eb.len || p < 0.0f) p = fmodf(p, (float)eb.len);
-                        if (p < 0.0f) p += (float)eb.len;
-                        const size_t i0 = (size_t)p;
-                        const size_t i1 = (i0 + 1 < eb.len) ? (i0 + 1) : 0;
-                        const float frac = p - (float)i0;
-                        const float samp = ((float)eb.pcm[i0] * (1.0f - frac) + (float)eb.pcm[i1] * frac) / 32768.0f;
-                        sig += wb * samp;
-                        p += step;
-                        if (p >= (float)eb.len) p -= (float)eb.len;
-                        s_engBandPos[b] = p;
-                    }
-                }
-            }
             const float drv = (k == 0 || k == 1) ? (0.94f + 0.25f * load + 0.15f * boost)
                             : (k == 3)           ? (0.96f + 0.28f * load + 0.16f * boost)
                                                  : (0.95f + 0.26f * load + 0.16f * boost);
-            sig = tanhf(sig * drv);
+            float w[4];
+            engineWeights(bank, rpm, w);
+            for (int b = 0; b < 4; b++) {
+                w[b] *= drv * bank[b].gain / 32768.0f;
+                if (w[b] > 1e-8f || s_w[b] > 1e-8f) {
+                    if (bank[b].pcm && bank[b].len > 1) {
+                        const float ratio = clampf(rpm / bank[b].baseRpm, 0.32f, 1.85f);
+                        addLoop(sig, n, bank[b], s_engBandPos[b], ratio * ((float)bank[b].rate / (float)kRate), s_w[b], w[b]);
+                    }
+                }
+                s_w[b] = w[b];
+            }
+            if (k == kDuckBank) {
+                int lead = 0;
+                for (int b = 1; b < 4; b++) if (w[b] > w[lead]) lead = b;
+                const float phase = (bank[lead].len > 0) ? s_engBandPos[lead] / (float)bank[lead].len : 0.0f;
+                for (int b = 0; b < 4; b++) if (w[b] <= 1e-8f) s_engBandPos[b] = phase * (float)bank[b].len;
+            }
+            for (size_t i = 0; i < n; i++) sig[i] = softClip(sig[i]);
         } else {
-            const float f = 48.0f + rpm * 110.0f;
-            s_engFbPh += f / (float)kRate;
-            if (s_engFbPh >= 1.0f) s_engFbPh -= floorf(s_engFbPh);
-            const float ww = kTwoPi * s_engFbPh;
-            sig = tanhf((0.35f * sinf(ww) + 0.18f * sinf(2.0f * ww)) * (0.9f + 0.5f * load)) * 0.45f;
+            const float inc = (48.0f + rpm * 110.0f) / (float)kRate;
+            for (size_t i = 0; i < n; i++) {
+                s_engFbPh += inc;
+                if (s_engFbPh >= 1.0f) s_engFbPh -= 1.0f;
+                const float ww = 6.2831853f * s_engFbPh;
+                sig[i] = softClip((0.35f * sinf(ww) + 0.18f * sinf(2.0f * ww)) * (0.9f + 0.5f * load)) * 0.45f;
+            }
         }
 
-        // Offener 1-Pol-Filter (F1 V10 10500 Hz, GT 6-Zyl 10200 Hz, Karton-Moped 10000 Hz, Buggy V8 9800 Hz)
+        // --- 3) Offener 1-Pol-Filter (F1 V10 10500 Hz, GT 6-Zyl 10200 Hz, Karton-Moped 10000 Hz, Buggy V8 9800 Hz) ---
         const float fcBase = (k == 0) ? (1800.0f + rpm * 4200.0f + load * 4500.0f + boost * 1200.0f)
                            : (k == 1) ? (1600.0f + rpm * 3800.0f + load * 4400.0f + boost * 1200.0f)
                            : (k == 3) ? (1400.0f + rpm * 3600.0f + load * 4200.0f + boost * 1400.0f)
                                       : (1500.0f + rpm * 3700.0f + load * 4200.0f + boost * 1300.0f);
         const float fcMax  = (k == 0) ? 10500.0f : ((k == 1) ? 10200.0f : ((k == 3) ? 9800.0f : 10000.0f));
-        float fc = fcBase * (1.0f - 0.56f * shift);
-        if (fc < 650.0f) fc = 650.0f;
-        if (fc > fcMax)  fc = fcMax;
-        const float a = (kTwoPi * fc) / (kTwoPi * fc + (float)kRate);
-        s_engLp1 += a * (sig - s_engLp1);
+        const bool  duck = (k == kDuckBank);
+        const float a = lowpassCoef(clampf(fcBase * (1.0f - (duck ? 0.96f : 0.56f) * shift), duck ? 260.0f : 650.0f, fcMax));
 
-        // Drehzahlbegrenzer (15.5 Hz Rat-tat-tat)
+        // --- 4) Drehzahlbegrenzer (15.5 Hz Rat-tat-tat) und Huellkurve ---
         float limGain = 1.0f;
         if (lim > 0.05f) {
-            s_engLimPh += 15.5f / (float)kRate;
+            s_engLimPh += 15.5f * (float)n / (float)kRate;
             if (s_engLimPh >= 1.0f) s_engLimPh -= 1.0f;
-            limGain = 1.0f - lim * ((s_engLimPh < 0.38f) ? 0.72f : 0.0f);
+            if (s_engLimPh < 0.38f) limGain = 1.0f - lim * 0.72f;
         } else {
             s_engLimPh = 0.0f;
         }
+        const float env = (0.64f + 0.32f * load + 0.16f * boost) * (1.0f - (duck ? 0.96f : 0.62f) * shift) * limGain * (1.0f - AIR_ENGINE_CUT * s_engCurAir);
+        const float dEnv = (env - s_env) / (float)n;
 
-        s_engCurAir += (s_engTargetAir - s_engCurAir) * 0.0020f;
-        const float env = (0.64f + 0.32f * load + 0.16f * boost) * (1.0f - 0.62f * shift) * limGain * (1.0f - 0.56f * s_engCurAir);
-        float out = s_engLp1 * env;
-        if (s_engCurAir > 0.01f) {
-            s_engWindRng = s_engWindRng * 1664525u + 1013904223u;
-            const float wn = ((float)((int32_t)(s_engWindRng >> 16) - 32768)) / 32768.0f;
-            const float wFc = 480.0f + s_engCurAir * 1350.0f;
-            const float wA  = (kTwoPi * wFc) / (kTwoPi * wFc + (float)kRate);
-            s_engWindLp1 += wA * (wn - s_engWindLp1);
-            s_engWindLp2 += (wA * 0.42f) * (wn - s_engWindLp2);
-            out += (s_engWindLp1 - s_engWindLp2) * (0.48f * s_engCurAir);
-        }
+        // --- 5) Gegner ---
+        float rivals[kCtl] = {};
+        for (int ri = 0; ri < kMaxRivals; ri++) addRival(s_rivals[ri], rivals, n);
 
-        // Alle 4 Karts nutzen echte Aufnahmen — kein synthetisches Kompressor-Brummen mehr.
-        (void)s_engTurboPh;
-
-        // Tunnel-Slapback-Echo (~35 ms)
-        const float delayed = s_tunBuf[s_tunIdx];
-        if (tun > 0.01f) {
-            const float sMix = out + delayed * (0.34f * tun);
-            float fb = out + delayed * 0.22f;
-            if (fb > 0.95f) fb = 0.95f; else if (fb < -0.95f) fb = -0.95f;
-            s_tunBuf[s_tunIdx] = fb;
-            out = sMix;
-        } else {
-            s_tunBuf[s_tunIdx] = 0.0f;
-        }
-        if (++s_tunIdx >= kTunBufLen) s_tunIdx = 0;
-
-        // Gegner-Motoren (Distanz-Daempfung + Doppler, teilt vorhandene Sample-Bank -> 0 KB extra SRAM)
-        float rivalSum = 0.0f;
-        for (int ri = 0; ri < kMaxRivals; ri++) {
-            RivalVoice& rv = s_rivals[ri];
-            if (!rv.active && rv.curGain < 0.002f) continue;
-            rv.curRpm  += (rv.tgtRpm  - rv.curRpm)  * 0.0040f;
-            rv.curGain += (rv.tgtGain - rv.curGain) * 0.0035f;
-            rv.curDop  += (rv.tgtDop  - rv.curDop)  * 0.0035f;
-            if (rv.curGain < 0.002f) continue;
-            const int rk = (rv.kart < 1) ? 0 : ((rv.kart > 4) ? 3 : (rv.kart - 1));
-            const EngineBand* rbank = s_engBank[rk];
-            const bool rHas = (rbank[0].pcm && rbank[0].len > 1) ||
-                              (rbank[1].pcm && rbank[1].len > 1) ||
-                              (rbank[2].pcm && rbank[2].len > 1) ||
-                              (rbank[3].pcm && rbank[3].len > 1);
-            float rRpm = rv.curRpm;
-            if (rRpm < 0.12f) rRpm = 0.12f;
-            if (rRpm > 1.15f) rRpm = 1.15f;
-            float rSig = 0.0f;
-            if (rHas) {
-                int bestA = -1, bestB = -1;
-                float dA = 9.0f, dB = 9.0f;
-                for (int b = 0; b < 4; b++) {
-                    if (!rbank[b].pcm || rbank[b].len < 2) continue;
-                    const float db = fabsf(rRpm - rbank[b].baseRpm);
-                    if (db < dA) { bestB = bestA; dB = dA; bestA = b; dA = db; }
-                    else if (db < dB) { bestB = b; dB = db; }
-                }
-                if (bestA >= 0) {
-                    const float wA = (bestB >= 0) ? (dB / fmaxf(0.001f, dA + dB)) : 1.0f;
-                    const float wB = (bestB >= 0) ? (1.0f - wA) : 0.0f;
-                    const int idxs[2] = { bestA, bestB };
-                    const float ws[2] = { wA, wB };
-                    for (int h = 0; h < 2; h++) {
-                        const int b = idxs[h];
-                        if (b < 0 || ws[h] < 0.02f) continue;
-                        const EngineBand& eb = rbank[b];
-                        float ratio = (rRpm / eb.baseRpm) * rv.curDop;
-                        if (ratio < 0.28f) ratio = 0.28f;
-                        else if (ratio > 2.05f) ratio = 2.05f;
-                        const float step = ratio * ((float)eb.rate / (float)kRate);
-                        float p = rv.bandPos[b];
-                        if (p >= (float)eb.len || p < 0.0f) p = fmodf(p, (float)eb.len);
-                        if (p < 0.0f) p += (float)eb.len;
-                        const size_t i0 = (size_t)p;
-                        const size_t i1 = (i0 + 1 < eb.len) ? (i0 + 1) : 0;
-                        const float frac = p - (float)i0;
-                        const float samp = ((float)eb.pcm[i0] * (1.0f - frac) + (float)eb.pcm[i1] * frac) / 32768.0f;
-                        rSig += ws[h] * samp;
-                        p += step;
-                        if (p >= (float)eb.len) p -= (float)eb.len;
-                        rv.bandPos[b] = p;
-                    }
-                }
-            } else {
-                const float f = (46.0f + rRpm * 106.0f) * rv.curDop;
-                rv.fbPh += f / (float)kRate;
-                if (rv.fbPh >= 1.0f) rv.fbPh -= floorf(rv.fbPh);
-                rSig = sinf(kTwoPi * rv.fbPh) * 0.28f;
+        // --- 6) Ausgabe: Filter, Fahrtwind im Flug, Tunnel-Echo (~35 ms), Gegner dazu ---
+        const bool  wind  = s_engCurAir > 0.01f;
+        const float windA = wind ? lowpassCoef(480.0f + s_engCurAir * 1350.0f) : 0.0f;
+        const float windG = WIND_GAIN * s_engCurAir;
+        const float echo  = 0.34f * tun;
+        for (size_t i = 0; i < n; i++) {
+            s_engLp1 += a * (sig[i] - s_engLp1);
+            s_env += dEnv;
+            float out = s_engLp1 * s_env;
+            if (wind) {
+                s_engWindRng = s_engWindRng * 1664525u + 1013904223u;
+                const float wn = (float)((int32_t)(s_engWindRng >> 16) - 32768) * (1.0f / 32768.0f);
+                s_engWindLp1 += windA * (wn - s_engWindLp1);
+                s_engWindLp2 += (windA * 0.42f) * (wn - s_engWindLp2);
+                out += (s_engWindLp1 - s_engWindLp2) * windG;
             }
-            const float rFc = 1150.0f + rv.curGain * 5200.0f;
-            const float rA  = (kTwoPi * rFc) / (kTwoPi * rFc + (float)kRate);
-            rv.lp1 += rA * (rSig - rv.lp1);
-            rivalSum += rv.lp1 * rv.curGain;
+            if (tun > 0.01f) {
+                const float delayed = s_tunBuf[s_tunIdx];
+                s_tunBuf[s_tunIdx] = clampf(out + delayed * 0.22f, -0.95f, 0.95f);
+                out += delayed * echo;
+            } else {
+                s_tunBuf[s_tunIdx] = 0.0f;
+            }
+            if (++s_tunIdx >= kTunBufLen) s_tunIdx = 0;
+            if (rivals[i] != 0.0f) out = softClip((out + rivals[i] * RIVAL_MIX) * 0.96f);
+            dst[at + i] = clamp16(out * 0.68f);
         }
-        if (rivalSum != 0.0f) {
-            out = tanhf((out + rivalSum * 1.15f) * 0.96f);
-        }
-
-        dst[i] = clamp16(out * 0.68f);
+        s_env = env;
     }
 }
 
@@ -1047,18 +1107,56 @@ static void clearTunnelEcho() {
     s_tunIdx = 0;
 }
 
+// Messwerte fuer das Ruckler-Protokoll: Rechenzeit des Motorklangs und leergelaufene Warteschlangen
+static uint32_t s_engRenderUs  = 0;
+static uint32_t s_engUnderruns = 0;
+static bool     s_engWasFed    = false;
+static uint32_t takeEngineUs()  { const uint32_t v = s_engRenderUs;  s_engRenderUs  = 0; return v; }
+static uint32_t takeUnderruns() { const uint32_t v = s_engUnderruns; s_engUnderruns = 0; return v; }
+
 static void pumpEngineLocked(int sfxVol) {
     if (!s_engActive || sfxVol <= 0 || s_engLevel <= 0.01f) return;
     if (!s_engBuf || !s_tunBuf) return;   // ohne Puffer kein Motorklang (init() gescheitert)
-    const int engVol = max(1, (sfxVol * (int)lrintf(52.0f * s_engLevel)) / 100);
+    const int engVol = max(1, (sfxVol * (int)lrintf(ENG_CH_VOL * s_engLevel)) / 100);
     M5.Speaker.setVolume(255);
     M5.Speaker.setChannelVolume(kEngCh, engVol);
+    if (M5.Speaker.isPlaying(kEngCh) == 0 && s_engWasFed) s_engUnderruns++;
     while (M5.Speaker.isPlaying(kEngCh) < 2) {
+        s_engWasFed = true;
         int16_t* buf = s_engBuf[s_engFlip];
         s_engFlip = (s_engFlip + 1) % kEngBufCount;
+        const uint32_t t0 = micros();
         renderEngineSamples(buf, kEngBufSamples);
+        s_engRenderUs += micros() - t0;
         M5.Speaker.playRaw(buf, kEngBufSamples, kRate, false, 1, kEngCh, false);
     }
+}
+
+// Eigene Aufgabe fuer den Motorklang: haengt nicht mehr an der Bildrate. Frueher fuellte die
+// Spielschleife die Puffer nach; dauerte ein Bild laenger als rund 90 ms, riss der Ton ab.
+static TaskHandle_t  s_engTask     = nullptr;
+static volatile bool s_engTaskStop = false;
+static int calcSfxVol();
+
+static void engineTask(void*) {
+    while (!s_engTaskStop) {
+        // Ohne laufenden Motor schlafen, bis setEngine() weckt
+        ulTaskNotifyTake(pdTRUE, s_engActive ? pdMS_TO_TICKS(12) : portMAX_DELAY);
+        if (!s_engActive || !AudioHw_SpeakerUsable()) { s_engWasFed = false; continue; }
+        const int sfxVol = calcSfxVol();
+        if (AudioHw_Lock(10)) {
+            if (s_engActive) pumpEngineLocked(sfxVol);
+            AudioHw_Unlock();
+        }
+    }
+    s_engTask = nullptr;
+    vTaskDelete(nullptr);
+}
+
+static void ensureEngineTask() {
+    // Kern 0, ueber der Rasterung (Prioritaet 1), unter WLAN und Tontreiber
+    s_engTaskStop = false;
+    if (!s_engTask) xTaskCreatePinnedToCore(engineTask, "LolaEngine", 3584, nullptr, 3, &s_engTask, 0);
 }
 
 static void init() {
@@ -1141,7 +1239,7 @@ static int calcSfxChVol(int masterSfxVol) {
 
 static void syncMixerVolumesLocked(int sfxVol) {
     const int bgmVol = (sfxVol > 0 && s_bgmLevel > 0.01f) ? max(1, (sfxVol * (int)lrintf(34.0f * s_bgmLevel)) / 100) : 0;
-    const int engVol = (sfxVol > 0 && s_engLevel > 0.01f) ? max(1, (sfxVol * (int)lrintf(52.0f * s_engLevel)) / 100) : 0;
+    const int engVol = (sfxVol > 0 && s_engLevel > 0.01f) ? max(1, (sfxVol * (int)lrintf(ENG_CH_VOL * s_engLevel)) / 100) : 0;
     const int chSfxVol = calcSfxChVol(sfxVol);
     M5.Speaker.setVolume(255);
     M5.Speaker.setChannelVolume(kBgmCh, bgmVol);
@@ -1170,11 +1268,13 @@ static void setLevels(float bgmGain, float engGain, float sfxGain = 1.0f) {
 }
 
 static void setEngineSample(int kartIdx, int bandIdx, const int16_t* pcm, size_t samples, uint32_t rate, float baseRpm01) {
-    if (kartIdx < 1 || kartIdx > 4 || bandIdx < 1 || bandIdx > 4) return;
+    if (kartIdx < 1 || kartIdx > kMaxEngBanks || bandIdx < 1 || bandIdx > 4) return;
+    const float gain = loudnessGain(pcm, samples, (rate >= 4000) ? rate : kRate);
     if (AudioHw_SpeakerUsable() && AudioHw_Lock(20)) {
         EngineBand& b = s_engBank[kartIdx - 1][bandIdx - 1];
         b.pcm     = pcm;
         b.len     = samples;
+        b.gain    = gain;
         b.rate    = (rate >= 4000) ? rate : kRate;
         b.baseRpm = (baseRpm01 < 0.10f) ? 0.10f : ((baseRpm01 > 1.20f) ? 1.20f : baseRpm01);
         AudioHw_Unlock();
@@ -1182,6 +1282,7 @@ static void setEngineSample(int kartIdx, int bandIdx, const int16_t* pcm, size_t
         EngineBand& b = s_engBank[kartIdx - 1][bandIdx - 1];
         b.pcm     = pcm;
         b.len     = samples;
+        b.gain    = gain;
         b.rate    = (rate >= 4000) ? rate : kRate;
         b.baseRpm = (baseRpm01 < 0.10f) ? 0.10f : ((baseRpm01 > 1.20f) ? 1.20f : baseRpm01);
     }
@@ -1194,7 +1295,7 @@ static void clearEngineSamples() {
     s_engHasUs = false;
     if (AudioHw_SpeakerUsable() && AudioHw_Lock(25)) {
         M5.Speaker.stop(kEngCh);
-        for (int k = 0; k < 4; k++) {
+        for (int k = 0; k < kMaxEngBanks; k++) {
             for (int b = 0; b < 4; b++) s_engBank[k][b] = EngineBand();
         }
         for (int b = 0; b < 4; b++) s_engBandPos[b] = 0.0f;
@@ -1202,7 +1303,7 @@ static void clearEngineSamples() {
         clearTunnelEcho();
         AudioHw_Unlock();
     } else {
-        for (int k = 0; k < 4; k++) {
+        for (int k = 0; k < kMaxEngBanks; k++) {
             for (int b = 0; b < 4; b++) s_engBank[k][b] = EngineBand();
         }
         for (int b = 0; b < 4; b++) s_engBandPos[b] = 0.0f;
@@ -1285,7 +1386,7 @@ static void setEngine(int kartIdx, float rpm01, float load01, float drift01, flo
         }
     }
 
-    s_engKart        = (kartIdx < 1) ? 1 : ((kartIdx > 4) ? 4 : kartIdx);
+    s_engKart        = (kartIdx < 1) ? 1 : ((kartIdx > kMaxEngBanks) ? kMaxEngBanks : kartIdx);
     s_engTargetRpm   = newTgt;
     s_engTargetLoad  = (load01 < 0.0f) ? 0.0f : ((load01 > 1.0f) ? 1.0f : load01);
     s_engTargetBoost = (boost01 < 0.0f) ? 0.0f : ((boost01 > 1.0f) ? 1.0f : boost01);
@@ -1296,13 +1397,10 @@ static void setEngine(int kartIdx, float rpm01, float load01, float drift01, flo
     s_engActive      = true;
     if (!wasActive) {
         Serial.printf("[LolaAudio] Engine ON kart=%d vol=%d\n",
-                      s_engKart, max(1, (sfxVol * (int)lrintf(52.0f * s_engLevel)) / 100));
+                      s_engKart, max(1, (sfxVol * (int)lrintf(ENG_CH_VOL * s_engLevel)) / 100));
     }
-    if (!AudioHw_SpeakerUsable()) return;
-    if (AudioHw_Lock(10)) {
-        pumpEngineLocked(sfxVol);
-        AudioHw_Unlock();
-    }
+    ensureEngineTask();
+    if (!wasActive && s_engTask) xTaskNotifyGive(s_engTask);
 }
 
 static void setRivalEngine(int slot, int kartIdx, float rpm01, float gain01, float doppler, bool active, bool enabled) {
@@ -1313,7 +1411,7 @@ static void setRivalEngine(int slot, int kartIdx, float rpm01, float gain01, flo
         rv.tgtGain = 0.0f;
         return;
     }
-    const int kClamped = (kartIdx < 1) ? 1 : ((kartIdx > 4) ? 4 : kartIdx);
+    const int kClamped = (kartIdx < 1) ? 1 : ((kartIdx > kMaxEngBanks) ? kMaxEngBanks : kartIdx);
     const float rC = (rpm01 < 0.12f) ? 0.12f : ((rpm01 > 1.15f) ? 1.15f : rpm01);
     const float gC = (gain01 < 0.0f) ? 0.0f : ((gain01 > 0.85f) ? 0.85f : gain01);
     const float dC = (doppler < 0.78f) ? 0.78f : ((doppler > 1.26f) ? 1.26f : doppler);
@@ -1326,6 +1424,29 @@ static void setRivalEngine(int slot, int kartIdx, float rpm01, float gain01, flo
     rv.tgtGain = gC;
     rv.tgtDop  = dC;
     rv.active  = true;
+}
+
+//! Beim Verlassen des Spiels: Ton aus, Motor-Task beenden, alle Klaenge und Puffer zurueckgeben.
+//! init() baut sie beim naechsten Start neu.
+static void release() {
+    // Der Klick der Zurueck-Taste darf noch ausklingen
+    const uint32_t clickEnd = millis() + 120;
+    while (AudioHw_SpeakerUsable() && M5.Speaker.isPlaying(kSfxCh) && (int32_t)(millis() - clickEnd) < 0) delay(2);
+    stopAll();
+    if (s_engTask) {
+        s_engTaskStop = true;
+        xTaskNotifyGive(s_engTask);
+        const uint32_t dl = millis() + 300;
+        while (s_engTask && (int32_t)(millis() - dl) < 0) delay(2);
+        if (s_engTask) return;   // haengt noch: lieber Speicher behalten als unter ihm wegnehmen
+    }
+    delay(20);   // der Lautsprecher-Task kann noch den letzten Block mischen
+    for (Clip& c : s_sfx) { if (c.data) heap_caps_free(c.data); c = Clip(); }
+    if (s_bgm.data) heap_caps_free(s_bgm.data);
+    s_bgm = Clip();
+    if (s_engBuf) { heap_caps_free(s_engBuf); s_engBuf = nullptr; }
+    if (s_tunBuf) { heap_caps_free(s_tunBuf); s_tunBuf = nullptr; }
+    s_inited = false;
 }
 
 static void setCustomBgm(const int16_t* pcm, size_t samples, uint32_t rate) {
@@ -1437,12 +1558,8 @@ static void update(bool playing, bool enabled) {
         s_lastEnabled = enabled;
         if (AudioHw_SpeakerUsable() && AudioHw_Lock(10)) {
             syncMixerVolumesLocked(sfxVol);
-            if (s_engActive) pumpEngineLocked(sfxVol);
             AudioHw_Unlock();
         }
-    } else if (s_engActive && AudioHw_SpeakerUsable() && AudioHw_Lock(5)) {
-        pumpEngineLocked(sfxVol);
-        AudioHw_Unlock();
     }
 }
 

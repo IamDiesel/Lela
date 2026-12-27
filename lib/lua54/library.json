@@ -9,7 +9,11 @@
     "srcDir": "src",
     "includeDir": "src",
     "flags": [
-      "-O3"
+      "-O3",
+      "-fjump-tables",
+      "-ftree-switch-conversion",
+      "-fno-stack-protector",
+      "-fno-math-errno"
     ],
     "unflags": [
       "-Og",

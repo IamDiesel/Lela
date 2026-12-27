@@ -21,10 +21,18 @@ struct InputState {
     bool    start   = false;
     float   steerAxis  = 0.0f; // -1.0 .. +1.0 analog stick
     bool    hasGamepad = false;
+    uint32_t pad       = 0;    // Einzelne Controller-Tasten, siehe PadBit (fuer eigene Belegung im Spiel)
+    static constexpr int MORE_PADS = 5;
+    uint32_t morePads[MORE_PADS] = {};   // weitere Controller am selben Geraet, siehe input.pad2(n)
     uint8_t source     = 0;    // LelaInputSource (0=Touch,1=Imu,2=Gamepad,3=Keyboard)
     struct TouchPt { int x, y; };
     TouchPt touches[4] = {};
     int     touchCount = 0;
+};
+
+// Bits fuer InputState::pad bzw. input.pad() in Lua. Gleiche Werte in MainActivity.java.
+enum PadBit : uint32_t {
+    PAD_A = 1, PAD_B = 2, PAD_X = 4, PAD_Y = 8, PAD_L1 = 16, PAD_R1 = 32, PAD_L2 = 64, PAD_R2 = 128
 };
 
 struct GameInfo {
@@ -50,11 +58,27 @@ bool switchGame(const std::string& gameId);
 std::vector<GameInfo> listGames();
 
 void setInputState(const InputState& in);
+//! Seitenverhaeltnis der Anzeigeflaeche; das Rennbild wird dann so breit gezeichnet.
+void setScreenAspect(float aspect);
+//! Vor init(): Die App hat ein eigenes Menue, das Spiel darf es per game.app_menu() oeffnen.
+void enableHostMenu();
+bool takeHostMenu();
+//! Vor init(): Die App kann waehlen, wo der Ton herauskommt. Das Spiel bekommt dann game.audio_out().
+void enableAudioOut();
+//! Je Bild: available = Bits (1 << Ziel) der angeschlossenen Ziele, actual = Ziel, das gerade spielt. Zurueck: der Wunsch
+//! des Spiels. Ziele: 0 automatisch, 1 Fernseher, 2 Kopfhoerer, 3 Geraet (AudioOut.java).
+int syncAudioOut(int available, int actual);
 void setImuState(bool available, float steer, float pitchBack, bool tapEdge);
 void recenterImu();
 void injectRemoteInput(int x, int y, const std::string& btn, int durationMs);
 
+//! Zeitschritt des naechsten Bildes in Sekunden, wenn die App den Bildtakt vorgibt; 0 = seit dem letzten Bild messen.
+void setFrameStep(double sec);
 FrameOutput tickAndRender();
+int takePacketCount();              // Netzpakete seit der letzten Abfrage
+//! Die App liegt im Hintergrund: Darf sie das Spiel anhalten? Das entscheidet on_background() im Spiel (true = ja).
+//! Spiele ohne diese Funktion laufen weiter. Nur vom Zeichenthread rufen.
+bool mayRest();
 
 std::string getHudText();
 std::string getLastError();

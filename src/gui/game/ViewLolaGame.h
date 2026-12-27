@@ -12,4 +12,5 @@
 namespace ViewLolaGame {
     lv_obj_t* build();
     void      onExit();
+    void      onDisplayTurned();   // PPA-Ausgabe auf die neue Lage des Displays einstellen
 }

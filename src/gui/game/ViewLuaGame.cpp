@@ -1,10 +1,13 @@
-#pragma GCC optimize ("O3")
+// Der uebrige Bau laeuft im Debug-Modus (-Og); der Spielkern braucht volle Optimierung.
+#pragma GCC optimize ("O3", "jump-tables", "tree-switch-conversion", "no-stack-protector")
 #include "ViewLuaGame.h"
 #include "GameImuCal.h"
 #include "GameMediaDecode.h"
 #include "GamePixelFont.h"
+#include "GameUiKit.h"
 #include "LelaInput.h"
 #include "LuaRenderer3D.h"
+#include "SdReadCache.h"
 #include "LolaGameAssets.h"
 #include "GameMem.h"
 #include "LolaGameAudio.h"
@@ -16,9 +19,12 @@
 #include "UiTheme.h"
 #include "Tab5Keyboard.h"
 #include "DiagRemote.h"
+#include <esp_memory_utils.h>
+#include <esp_timer.h>
 
 #include <M5Unified.h>
 #include <LGFX_PPA.hpp>
+#include "DisplayOrientation.h"
 #include <Preferences.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
@@ -26,6 +32,11 @@
 #include <esp_heap_caps.h>
 #include <esp_memory_utils.h>
 #include <lua.hpp>
+extern "C" {
+#include <lfast.h>
+}
+#include "LuaR3dMeshBindings.h"
+#include <algorithm>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -41,9 +52,10 @@ static constexpr int BUF_W    = PLAY_W / 2;         // 640
 static constexpr int BUF_H    = PLAY_H / 2;         // 332 (exakt 2.0x Hardware-PPA)
 static const lv_area_t kPlayArea = { 0, HUD_H, SCREEN_W - 1, SCREEN_H - 1 };
 
-static constexpr size_t LUA_MEM_LIMIT   = 4u * 1024u * 1024u;
-static constexpr int    MAX_LUA_SPRITES = 256;
-static constexpr int    MAX_LUA_WAVS    = 32;
+// Lola Kart belegt mit Partymodus und Fahrzeugmods rund 3,9 MB; beim Streckenwechsel kommt kurz die alte Strecke dazu.
+static constexpr size_t LUA_MEM_LIMIT   = 5u * 1024u * 1024u;
+static constexpr int    MAX_LUA_SPRITES = 512;
+static constexpr int    MAX_LUA_WAVS    = 64;
 
 enum class CtrlScheme : uint8_t { Platformer = 0, Dpad, Tap, None };
 
@@ -146,7 +158,8 @@ static uint8_t       s_waitClearFrames = 0;
 // Lua VM
 static lua_State*    s_L              = nullptr;
 static size_t        s_luaMemUsed     = 0;
-static int           s_luaHookTicks   = 0;
+static volatile bool     s_luaInCall  = false;  // laeuft gerade ein Aufruf in die VM?
+static volatile uint32_t s_luaCallMs  = 0;      // Beginn des laufenden Lua-Aufrufs (Schutz vor Endlosschleifen)
 static bool          s_running        = false;
 static bool          s_sfxEnabled     = true;
 static uint32_t      s_startMs        = 0;
@@ -154,12 +167,13 @@ static uint32_t      s_lastTickUs     = 0;
 static int           s_highScore      = 0;
 static char          s_hudStatus[80]  = "";
 static bool          s_hudDirty       = false;
+static bool          s_fpsDirty       = false;
 static bool          s_exitRequested  = false;
 
 // Sprite-Tabelle: erst beim Spielstart angelegt (PSRAM, siehe GameMem.h). Als
 // festes Feld kostete sie 9,2 KB internes SRAM, auch ohne laufendes Spiel.
 static SpriteSlot*   s_sprites        = nullptr;   // MAX_LUA_SPRITES Eintraege
-static WavSlot       s_wavs[MAX_LUA_WAVS];
+static WavSlot*      s_wavs           = nullptr;   // MAX_LUA_WAVS Eintraege, wie s_sprites
 static WavSlot       s_bgmWav;
 
 // Input-Zustand (Multi-Touch + A164 Tastatur)
@@ -184,8 +198,21 @@ static volatile bool s_startPulse = false;
 static bool s_edgeStart = false;
 static uint8_t s_inSource = (uint8_t)LelaInputSource::Touch;
 
-static uint32_t s_kbL = 0, s_kbR = 0, s_kbU = 0, s_kbD = 0, s_kbJump = 0, s_kbAction = 0;
-static bool s_kbJumpEdge = false, s_kbActEdge = false;
+// Tastatur (A164), HID-Codes je Spielaktion; 0 = frei. Zwei Haltungen: Pfeile rechts mit
+// Strg/Alt links, oder WASD links mit Leertaste/Enter rechts.
+enum KbAction : uint8_t { KB_LEFT, KB_RIGHT, KB_UP, KB_DOWN, KB_JUMP, KB_ACTION, KB_START, KB_BACK, KB_COUNT };
+static constexpr uint8_t kKbKeys[KB_COUNT][4] = {
+    { 0x50, 0x04 },               // Pfeil links, A
+    { 0x4F, 0x07 },               // Pfeil rechts, D
+    { 0x52, 0x1A },               // Pfeil hoch, W
+    { 0x51, 0x16 },               // Pfeil runter, S
+    { 0x2C, 0xE0 },               // Leertaste, Strg
+    { 0x28, 0x10, 0x08, 0xE2 },   // Enter, M, E, Alt
+    { 0x29, 0x13 },               // Esc, P
+    { 0x2A, 0x4C },               // Ruecktaste, Entf
+};
+static uint16_t s_kbTap = 0;      // seit dem letzten Bild gedrueckt (Bit je KbAction), auch wenn schon losgelassen
+static bool     s_edgeBack = false;
 static char s_lastKeyName[16] = "";
 static uint32_t s_lastKeyUntilMs = 0;
 
@@ -259,30 +286,153 @@ static void setPlayReserved(bool on) {
 // ==============================================================================
 // Lua Allocator (PSRAM) & Watchdog Hook
 // ==============================================================================
+// Kleine Bloecke (bis 128 Byte: Tabellen, Zeichenketten, Funktionen) kommen aus eigenen Seiten mit
+// Freiliste je Groesse. Der allgemeine Heap braucht dafuer jedes Mal eine Sperre und eine Suche im
+// PSRAM; das Aufraeumen tausender kleiner Objekte war deshalb als Ruckler sichtbar.
+// Seiten werden erst freigegeben, wenn die VM geschlossen ist (luaPoolReset).
+static constexpr size_t LUA_POOL_MAX   = 128;
+static constexpr size_t LUA_POOL_GRAIN = 8;
+static constexpr size_t LUA_POOL_PAGE  = 16u * 1024u;
+struct LuaPoolNode { LuaPoolNode* next; };
+static LuaPoolNode* s_poolFree[LUA_POOL_MAX / LUA_POOL_GRAIN + 1] = {};
+static LuaPoolNode* s_poolPages = nullptr;   // jede Seite beginnt mit dem Zeiger auf die naechste
+static uint8_t*     s_poolCur   = nullptr;
+static size_t       s_poolLeft  = 0;
+
+static void* luaPoolAlloc(size_t size) {
+    const size_t cls = (size + LUA_POOL_GRAIN - 1) / LUA_POOL_GRAIN;
+    if (LuaPoolNode* n = s_poolFree[cls]) {
+        s_poolFree[cls] = n->next;
+        return n;
+    }
+    const size_t bytes = cls * LUA_POOL_GRAIN;
+    if (s_poolLeft < bytes) {
+        uint8_t* page = (uint8_t*)heap_caps_malloc(LUA_POOL_PAGE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!page) return nullptr;
+        ((LuaPoolNode*)page)->next = s_poolPages;
+        s_poolPages = (LuaPoolNode*)page;
+        s_poolCur   = page + LUA_POOL_GRAIN;
+        s_poolLeft  = LUA_POOL_PAGE - LUA_POOL_GRAIN;
+    }
+    void* p = s_poolCur;
+    s_poolCur  += bytes;
+    s_poolLeft -= bytes;
+    return p;
+}
+
+static void luaPoolFree(void* p, size_t size) {
+    const size_t cls = (size + LUA_POOL_GRAIN - 1) / LUA_POOL_GRAIN;
+    ((LuaPoolNode*)p)->next = s_poolFree[cls];
+    s_poolFree[cls] = (LuaPoolNode*)p;
+}
+
+//! Gibt alle Seiten zurueck. Nur nach lua_close().
+static void luaPoolReset() {
+    while (s_poolPages) {
+        LuaPoolNode* next = s_poolPages->next;
+        heap_caps_free(s_poolPages);
+        s_poolPages = next;
+    }
+    memset(s_poolFree, 0, sizeof(s_poolFree));
+    s_poolCur  = nullptr;
+    s_poolLeft = 0;
+}
+
+//! Meldet, warum Lua keinen Speicher bekam. Lua raeumt danach auf und versucht es noch einmal; bricht das Spiel
+//! trotzdem mit "not enough memory" ab, steht hier der Grund. Hoechstens eine Zeile je Sekunde.
+static void logLuaAllocFail(const char* why, size_t size) {
+    static uint32_t lastMs = 0;
+    if (lastMs && millis() - lastMs < 1000) return;
+    lastMs = millis();
+    Serial.printf("[LuaMem] kein Platz fuer %u B (%s): Lua %u KB, PSRAM frei %u KB, groesster Block %u KB\n",
+                  (unsigned)size, why, (unsigned)(s_luaMemUsed / 1024),
+                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                  (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+}
+
 static void* luaAllocPsram(void*, void* ptr, size_t osize, size_t nsize) {
     const size_t prev = ptr ? osize : 0;
     if (nsize == 0) {
         if (ptr) {
             if (s_luaMemUsed >= prev) s_luaMemUsed -= prev;
             else s_luaMemUsed = 0;
-            free(ptr);
+            if (osize <= LUA_POOL_MAX) luaPoolFree(ptr, osize);
+            else free(ptr);
         }
         return nullptr;
     }
     if (s_luaMemUsed - prev + nsize > LUA_MEM_LIMIT) {
+        logLuaAllocFail("Obergrenze", nsize);
         return nullptr;
+    }
+    const bool wasPool = ptr && osize <= LUA_POOL_MAX;
+    if (nsize <= LUA_POOL_MAX || wasPool) {
+        // Mindestens eine Seite liegt im Pool: neu holen und umkopieren
+        if (wasPool && nsize <= LUA_POOL_MAX &&
+            (osize + LUA_POOL_GRAIN - 1) / LUA_POOL_GRAIN == (nsize + LUA_POOL_GRAIN - 1) / LUA_POOL_GRAIN) {
+            s_luaMemUsed = s_luaMemUsed - prev + nsize;
+            return ptr;
+        }
+        void* np = (nsize <= LUA_POOL_MAX) ? luaPoolAlloc(nsize)
+                                           : heap_caps_malloc(nsize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!np) { logLuaAllocFail("PSRAM", nsize); return nullptr; }
+        if (ptr) {
+            memcpy(np, ptr, osize < nsize ? osize : nsize);
+            if (wasPool) luaPoolFree(ptr, osize);
+            else free(ptr);
+        }
+        s_luaMemUsed = s_luaMemUsed - prev + nsize;
+        return np;
     }
     void* p = ptr ? heap_caps_realloc(ptr, nsize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
                   : heap_caps_malloc(nsize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!p) p = realloc(ptr, nsize);
+    if (!p) logLuaAllocFail("PSRAM", nsize);
     if (p) s_luaMemUsed = s_luaMemUsed - prev + nsize;
     return p;
 }
 
-static void luaWatchdogHook(lua_State* L, lua_Debug*) {
-    if (++s_luaHookTicks > 60) {
-        luaL_error(L, "Zeitlimit (3M Instruktionen/Frame) ueberschritten");
+static constexpr uint32_t LUA_CALL_MAX_MS = 30000;
+
+// Schutz vor Endlosschleifen (der Aufbau einer Strecke darf dauern, deshalb so viel Zeit).
+// Der Hook wird erst gesetzt, WENN die Zeit abgelaufen ist: Solange ein Hook gesetzt ist, geht Lua vor
+// jeder einzelnen Instruktion durch luaG_traceexec() und laeuft nur mit einem Bruchteil des Tempos.
+// lua_sethook() darf laut Handbuch von aussen in eine laufende VM greifen.
+static esp_timer_handle_t s_luaWatchdog = nullptr;
+
+static void luaAbortHook(lua_State* L, lua_Debug*) {
+    lua_sethook(L, nullptr, 0, 0);
+    luaL_error(L, "Zeitlimit (30 s in einem Aufruf) ueberschritten");
+}
+
+static void luaWatchdogTick(void*) {
+    if (s_L && s_luaInCall && millis() - s_luaCallMs > LUA_CALL_MAX_MS) {
+        lua_sethook(s_L, luaAbortHook, LUA_MASKCOUNT, 1);
     }
+}
+
+static void luaWatchdogStart() {
+    if (s_luaWatchdog) return;
+    esp_timer_create_args_t args = {};
+    args.callback = luaWatchdogTick;
+    args.name     = "luaWatchdog";
+    if (esp_timer_create(&args, &s_luaWatchdog) == ESP_OK) esp_timer_start_periodic(s_luaWatchdog, 1000 * 1000);
+}
+
+static void luaWatchdogStop() {
+    if (!s_luaWatchdog) return;
+    esp_timer_stop(s_luaWatchdog);
+    esp_timer_delete(s_luaWatchdog);
+    s_luaWatchdog = nullptr;
+}
+
+//! lua_pcall unter Aufsicht der Zeitsperre
+static int timedPcall(int nargs) {
+    s_luaCallMs = millis();
+    s_luaInCall = true;
+    const int rc = lua_pcall(s_L, nargs, 0, 0);
+    s_luaInCall = false;
+    return rc;
 }
 
 static bool callLuaGlobal(const char* fnName, int nargs) {
@@ -293,8 +443,7 @@ static bool callLuaGlobal(const char* fnName, int nargs) {
         return true; // Optionale Callback-Funktion darf fehlen
     }
     if (nargs > 0) lua_insert(s_L, -(nargs + 1));
-    s_luaHookTicks = 0;
-    if (lua_pcall(s_L, nargs, 0, 0) != LUA_OK) {
+    if (timedPcall(nargs) != LUA_OK) {
         const char* err = lua_tostring(s_L, -1);
         char buf[260];
         snprintf(buf, sizeof(buf), "%s", err ? err : "Unbekannter Lua-Fehler");
@@ -305,6 +454,8 @@ static bool callLuaGlobal(const char* fnName, int nargs) {
         showErrorOverlay("Lua-Laufzeitfehler", buf);
         return false;
     }
+    const uint32_t callMs = millis() - s_luaCallMs;
+    if (callMs > 1000) Serial.printf("[LuaGame] %s dauerte %u ms\n", fnName, (unsigned)callMs);
     return true;
 }
 
@@ -444,6 +595,36 @@ static int l_gfx_rgb(lua_State* L) {
                                      (uint8_t)constrain(g, 0, 255),
                                      (uint8_t)constrain(b, 0, 255)));
     return 1;
+}
+
+static bool s_uiFrame = false;   // dieses Bild ist ein Menue aus Overlay-Befehlen (gfx.begin_ui)
+
+//! gfx.begin_ui([farbe]): am Anfang eines Menuebilds aufrufen. Alle folgenden gfx-Befehle werden gesammelt
+//! und von beiden Kernen im SRAM gezeichnet. Ohne den Aufruf (oder ohne Speicher) geht es direkt in den PSRAM.
+static int l_gfx_begin_ui(lua_State* L) {
+    const uint16_t col = (uint16_t)luaL_optinteger(L, 1, 0);
+    if (!s_activeFb || LuaRenderer3D::isUnifiedActive()) return 0;
+    const int idx = (s_activeFb == s_bufs[1]) ? 1 : 0;
+    if (esp_ptr_external_ram(s_activeFb) && s_fbCpuDirty[idx]) {
+        esp_cache_msync(s_activeFb, s_bufAllocBytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
+        s_fbCpuDirty[idx] = false;
+    }
+    if (s_pend.valid || !s_bufs[1]) waitPpaIdle();   // sonst zeigt die PPA den anderen Puffer an
+    s_uiFrame = LuaRenderer3D::beginOverlayFrame(s_activeFb, s_fbW, s_fbH, col);
+    return 0;
+}
+
+//! Vor dem Freigeben oder Umfaerben von Sprites: gesammelte Befehle zeigen noch auf sie. Ein Menuebild wird
+//! bis hierher gezeichnet (der Rest laeuft direkt), ein 3D-Bild verworfen.
+static void settleUnifiedFrame() {
+    if (s_uiFrame && LuaRenderer3D::isUnifiedActive()) {
+        bool allDma = false;
+        LuaRenderer3D::flushUnifiedFrame(allDma);
+        if (allDma) s_fbDmaWritten[(s_activeFb == s_bufs[1]) ? 1 : 0] = true;
+    } else {
+        LuaRenderer3D::cancelUnifiedFrame();
+    }
+    LuaRenderer3D::waitIdle();
 }
 
 static int l_gfx_clear(lua_State* L) {
@@ -696,8 +877,7 @@ static int l_gfx_load_sprite(lua_State* L) {
 }
 
 static int l_gfx_free_sprite(lua_State* L) {
-    LuaRenderer3D::cancelUnifiedFrame();
-    LuaRenderer3D::waitIdle(); // das Pipeline-Bild kann den Sprite noch als Overlay zeichnen
+    settleUnifiedFrame(); // gesammelte Befehle oder das Pipeline-Bild koennen den Sprite noch zeichnen
     const int id = (int)luaL_optinteger(L, 1, 0) - 1;
     if (id >= 0 && id < MAX_LUA_SPRITES && s_sprites[id].used) {
         if (s_sprites[id].kind == BuiltinKind::None) {
@@ -832,6 +1012,85 @@ static int l_gfx_sprite(lua_State* L) {
     } else if (sl.png.rgb) {
         drawPngBuf(sl.png, x, y, flip, sc);
     }
+    return 0;
+}
+
+// ---------- Menue- und HUD-Bausteine (GameUiKit.h) ----------
+// Innerhalb eines gesammelten Bildes wandert alles in die Overlay-Liste, sonst direkt in den Puffer.
+struct UiSink {
+    const bool unified = LuaRenderer3D::isUnifiedActive();
+    UiSink() { if (!unified) prepareCpuFbWrite(); }
+    void rect(int x, int y, int w, int h, uint16_t col, uint8_t alpha) {
+        if (unified)           LuaRenderer3D::pushOverlayRectAlpha(x, y, w, h, col, alpha);
+        else if (alpha >= 250) GameGfx::fillRect32(s_activeFb, s_fbW, s_fbH, x, y, w, h, col);
+        else                   GameGfx::blendRect(s_activeFb, s_fbW, s_fbH, x, y, w, h, col, alpha);
+    }
+    void mask(int x, int y, int w, int h, const uint8_t* a, uint16_t col, uint8_t alpha) {
+        if (unified) LuaRenderer3D::pushOverlayMask(a, x, y, w, h, col, alpha);
+        else         GameUiKit::blendMask(s_activeFb, s_fbW, 0, s_fbH, x, y, w, h, a, col, alpha);
+    }
+};
+
+static inline float uiScale() { return (float)s_fbW / (float)BUF_W; }
+
+//! Der Zeichenspeicher darf nur geleert werden, wenn kein Bild mehr daraus liest.
+static inline void trimUiMasks() {
+    if (!GameUiKit::cacheFull() || LuaRenderer3D::isUnifiedActive()) return;
+    LuaRenderer3D::waitIdle();
+    GameUiKit::clearMasks();
+}
+
+//! gfx.font(datei) -> Nummer oder nil
+static int l_gfx_font(lua_State* L) {
+    const char* rel = luaL_checkstring(L, 1);
+    int id = GameUiKit::findFont(rel);
+    if (!id) {
+        uint8_t* raw = nullptr;
+        size_t   sz  = 0;
+        if (GameStorage_ReadFile(s_target, rel, &raw, &sz, 512u * 1024u)) {
+            id = GameUiKit::addFont(rel, raw, sz);
+            free(raw);
+        }
+    }
+    if (id) lua_pushinteger(L, id); else lua_pushnil(L);
+    return 1;
+}
+
+//! gfx.ftext(schrift, x, y, text, versalhoehe, farbe[, konturfarbe])
+static int l_gfx_ftext(lua_State* L) {
+    if (!s_activeFb) return 0;
+    trimUiMasks();
+    const float k = uiScale();
+    UiSink out;
+    GameUiKit::drawText(out, (int)luaL_checkinteger(L, 1), (float)luaL_checknumber(L, 2) * k,
+                        (float)luaL_checknumber(L, 3) * k, luaL_checkstring(L, 4),
+                        (int)lrintf((float)luaL_checknumber(L, 5) * k), (uint16_t)luaL_checkinteger(L, 6),
+                        lua_isnoneornil(L, 7) ? -1 : (int)luaL_checkinteger(L, 7));
+    return 0;
+}
+
+//! gfx.ftext_width(schrift, text, versalhoehe) -> logische Breite
+static int l_gfx_ftext_width(lua_State* L) {
+    const GameUiKit::Font* f = GameUiKit::fontById((int)luaL_checkinteger(L, 1));
+    const float k = uiScale();      // genau so gerundet wie beim Zeichnen
+    const int px = (int)lrintf((float)luaL_checknumber(L, 3) * k);
+    lua_pushnumber(L, f ? GameUiKit::textWidth(*f, luaL_checkstring(L, 2), px) / k : 0.0f);
+    return 1;
+}
+
+//! gfx.round(x, y, w, h, radius, farbe[, alpha])
+static int l_gfx_round(lua_State* L) {
+    if (!s_activeFb) return 0;
+    trimUiMasks();
+    const float k = uiScale();
+    const float x = (float)luaL_checknumber(L, 1), y = (float)luaL_checknumber(L, 2);
+    const int px = (int)lrintf(x * k), py = (int)lrintf(y * k);
+    int alpha = (int)luaL_optinteger(L, 7, 255);
+    if (alpha < 0) alpha = 0; if (alpha > 255) alpha = 255;
+    UiSink out;
+    GameUiKit::drawRound(out, px, py, (int)lrintf((x + (float)luaL_checknumber(L, 3)) * k) - px,
+                         (int)lrintf((y + (float)luaL_checknumber(L, 4)) * k) - py,
+                         (int)lrintf((float)luaL_checknumber(L, 5) * k), (uint16_t)luaL_checkinteger(L, 6), (uint8_t)alpha);
     return 0;
 }
 
@@ -982,7 +1241,8 @@ static int l_gfx_sprite_3d(lua_State* L) {
     else if (sl.png.rgb && sl.png.alpha) { srcW = sl.png.w; srcH = sl.png.h; }
     if (srcW <= 0 || srcH <= 0) return 0;
 
-    const int sw = max(1, (int)lrintf((float)srcW * scale));
+    const float scaleX = scale * (float)luaL_optnumber(L, 8, 1.0);
+    const int sw = max(1, (int)lrintf((float)srcW * scaleX));
     const int sh = max(1, (int)lrintf((float)srcH * scale));
     const int by0 = bottomY - sh;
     const int yClipEnd = (clipY > 0 && clipY < s_fbH) ? clipY : s_fbH;
@@ -990,7 +1250,7 @@ static int l_gfx_sprite_3d(lua_State* L) {
     const int y1 = min(yClipEnd, bottomY);
     if (y0 >= y1) return 0;
 
-    const int step = max(1, (int)(65536.0f / scale));
+    const int step = max(1, (int)(65536.0f / scaleX));
     if (LuaRenderer3D::isUnifiedActive()) {
         if (sl.kind == BuiltinKind::None) {
             LuaRenderer3D::pushOverlaySpritePng(&sl.png, cx, by0, sw, sh, y0, y1, step, shearPx, flipX, true);
@@ -1076,6 +1336,43 @@ static int l_gfx_sprite_size(lua_State* L) {
     return 2;
 }
 
+//! Bild hinter einem Lua-Handle, nullptr wenn es keines gibt (oder keins mit eigenen Pixeln)
+static DecodedPng* spritePng(lua_State* L, int arg) {
+    const int id = (int)luaL_checkinteger(L, arg) - 1;
+    const bool ok = id >= 0 && id < MAX_LUA_SPRITES && s_sprites[id].used && s_sprites[id].kind == BuiltinKind::None;
+    return ok ? &s_sprites[id].png : nullptr;
+}
+
+//! gfx.cut(sprite, x, y, w, h) -> neues Bild mit diesem Ausschnitt, nil wenn es nicht geht
+static int l_gfx_cut(lua_State* L) {
+    const DecodedPng* src = spritePng(L, 1);
+    const int idx = allocSpriteSlot();
+    DecodedPng out;
+    if (!src || idx < 0 ||
+        !GameMedia_Cut(*src, (int)luaL_checkinteger(L, 2), (int)luaL_checkinteger(L, 3),
+                       (int)luaL_checkinteger(L, 4), (int)luaL_checkinteger(L, 5), out)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    s_sprites[idx].used = true;
+    s_sprites[idx].kind = BuiltinKind::None;
+    s_sprites[idx].png = out;
+    HangGuard_UiAlive();
+    lua_pushinteger(L, idx + 1);
+    return 1;
+}
+
+//! gfx.stamp(ziel, bogen, x, y [, nur_wo_ziel_deckt]): Ausschnitt des Bogens fest auf das Ziel legen. Nur fuer Bilder,
+//! die noch nicht gezeichnet wurden, sonst sieht ein laufendes Bild die Aenderung.
+static int l_gfx_stamp(lua_State* L) {
+    DecodedPng* dst = spritePng(L, 1);
+    const DecodedPng* src = spritePng(L, 2);
+    const bool ok = dst && src && dst != src &&
+                    GameMedia_Stamp(*dst, *src, (int)luaL_checkinteger(L, 3), (int)luaL_checkinteger(L, 4), lua_toboolean(L, 5) != 0);
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
 static int l_gfx_recolor_paint(lua_State* L) {
     const int srcIdx = (int)luaL_checkinteger(L, 1) - 1;
     const int tgtR = constrain((int)luaL_checkinteger(L, 2), 0, 255);
@@ -1102,6 +1399,7 @@ static int l_gfx_recolor_paint(lua_State* L) {
     if (optDst >= 0 && optDst < MAX_LUA_SPRITES && optDst != srcIdx && s_sprites[optDst].used &&
         s_sprites[optDst].kind == BuiltinKind::None) {
         dstIdx = optDst;
+        if (s_uiFrame) settleUnifiedFrame();
         if (s_sprites[optDst].png.rgb && s_sprites[optDst].png.alpha &&
             s_sprites[optDst].png.w == w && s_sprites[optDst].png.h == h) {
             reuse = true;
@@ -1268,6 +1566,39 @@ static int l_r3d_gen_tex(lua_State* L) {
     return 0;
 }
 
+// Kleine Texturdateien bleiben nach dem ersten Lesen im PSRAM. Manche Strecken tauschen Texturen im
+// Rennen aus (z. B. Laufbaender je Runde); von der SD-Karte dauerte das je Datei rund 85 ms.
+static constexpr int    TEX_FILE_MAX   = 32;
+static constexpr size_t TEX_FILE_BYTES = 24u * 1024u;
+struct TexFile { char rel[56]; uint8_t* raw; size_t size; };
+static TexFile* s_texFiles = nullptr;
+static int      s_texFileCount = 0;
+
+static void freeTexFiles() {
+    for (int i = 0; i < s_texFileCount; i++) free(s_texFiles[i].raw);
+    s_texFileCount = 0;
+}
+
+//! Liefert die Datei aus dem Speicher oder von der Karte. owned: der Aufrufer muss raw freigeben.
+static bool readTexFile(const char* rel, uint8_t*& raw, size_t& size, bool& owned) {
+    for (int i = 0; i < s_texFileCount; i++) {
+        if (strcmp(s_texFiles[i].rel, rel) == 0) {
+            raw = s_texFiles[i].raw; size = s_texFiles[i].size; owned = false;
+            return true;
+        }
+    }
+    owned = true;
+    if (!GameStorage_ReadFile(s_target, rel, &raw, &size, 256u * 1024u)) return false;
+    if (!s_texFiles) s_texFiles = (TexFile*)heap_caps_calloc(TEX_FILE_MAX, sizeof(TexFile), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_texFiles && s_texFileCount < TEX_FILE_MAX && size <= TEX_FILE_BYTES && strlen(rel) < sizeof(s_texFiles[0].rel)) {
+        TexFile& f = s_texFiles[s_texFileCount++];
+        snprintf(f.rel, sizeof(f.rel), "%s", rel);
+        f.raw = raw; f.size = size;
+        owned = false;
+    }
+    return true;
+}
+
 static int l_r3d_load_tex(lua_State* L) {
     const int slot = (int)luaL_checkinteger(L, 1);
     if (lua_isinteger(L, 2)) {
@@ -1285,13 +1616,14 @@ static int l_r3d_load_tex(lua_State* L) {
     bool ok = false;
     HangGuard_UiAlive();
     HangGuard_LoopAlive();
-    if (GameStorage_ReadFile(s_target, rel, &raw, &sz, 256u * 1024u)) {
+    bool owned = false;
+    if (readTexFile(rel, raw, sz, owned)) {
         DecodedPng png;
         if (GameMedia_DecodePng(raw, sz, png)) {
             ok = LuaRenderer3D::setTexFromPng(slot, png);
             GameMedia_FreePng(png);
         }
-        free(raw);
+        if (owned) free(raw);
     }
     HangGuard_UiAlive();
     HangGuard_LoopAlive();
@@ -1419,6 +1751,17 @@ static int l_r3d_add_quad_sprite(lua_State* L) {
     return 0;
 }
 
+// ok = r3d.swap_quad_sprite(alt, neu): Wandbild waehrend des Rennens austauschen
+static int l_r3d_swap_quad_sprite(lua_State* L) {
+    const int a = (int)luaL_checkinteger(L, 1) - 1, b = (int)luaL_checkinteger(L, 2) - 1;
+    const bool ok = a >= 0 && a < MAX_LUA_SPRITES && b >= 0 && b < MAX_LUA_SPRITES &&
+                    s_sprites[a].used && s_sprites[a].kind == BuiltinKind::None &&
+                    s_sprites[b].used && s_sprites[b].kind == BuiltinKind::None &&
+                    LuaRenderer3D::swapQuadSprite(&s_sprites[a].png, &s_sprites[b].png);
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
 static int l_r3d_add_prop(lua_State* L) {
     const int id = (int)luaL_checkinteger(L, 1) - 1;
     if (id < 0 || id >= MAX_LUA_SPRITES || !s_sprites[id].used) return 0;
@@ -1434,11 +1777,10 @@ static int l_r3d_add_prop(lua_State* L) {
     return 0;
 }
 
-static void ensurePsramFbCap(int w, int h) {
-    const size_t need = (size_t)w * (size_t)h * sizeof(uint16_t);
-    if (s_bufs[0] && s_bufAllocBytes >= need) return;
-    waitRenderIdle();
-    dropPendingPresent();
+//! So viel PSRAM bleibt neben den Bildpuffern frei (Lua, Texturen, WLAN).
+static constexpr size_t FB_PSRAM_RESERVE = 1536u * 1024u;
+
+static void freePsramFbs() {
     for (int i = 0; i < 2; i++) {
         if (s_bufs[i]) {
             heap_caps_free(s_bufs[i]);
@@ -1446,11 +1788,41 @@ static void ensurePsramFbCap(int w, int h) {
         }
     }
     s_bufAllocBytes = 0;
-    s_bufs[0] = (uint16_t*)lgfx::heap_alloc_ppa(need, &s_bufAllocBytes);
-    const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (largest > need + 4u * 1024u * 1024u) {
-        size_t b2 = 0;
-        s_bufs[1] = (uint16_t*)lgfx::heap_alloc_ppa(need, &b2);
+}
+
+//! Legt beide Bildpuffer an (ganz oder gar nicht): nur mit zweien laeuft die Pipeline.
+static bool allocPsramFbs(size_t need, size_t reserve) {
+    size_t got[2] = { 0, 0 };
+    for (int i = 0; i < 2; i++) s_bufs[i] = (uint16_t*)lgfx::heap_alloc_ppa(need, &got[i]);
+    if (!s_bufs[0] || !s_bufs[1] || heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) < reserve) {
+        freePsramFbs();
+        return false;
+    }
+    s_bufAllocBytes = got[0];
+    return true;
+}
+
+//! Sorgt fuer Bildpuffer in der gewuenschten Groesse. Reicht der Speicher nicht, bleibt die bisherige
+//! Groesse erhalten und die Antwort ist false. Frueher stand danach gar kein Puffer mehr da und das
+//! Spiel blieb stehen (Wechsel auf 960p mitten im Rennen).
+static bool ensurePsramFbCap(int w, int h) {
+    // Menues und 2D-Strecken zeichnen immer in Grundgroesse: kleiner werden die Puffer nie
+    const size_t minimum = (size_t)BUF_W * (size_t)BUF_H * sizeof(uint16_t);
+    const size_t wanted  = (size_t)w * (size_t)h * sizeof(uint16_t);
+    const size_t need    = (wanted > minimum) ? wanted : minimum;
+    // Passt schon. Viel zu grosse Puffer (nach dem Herunterschalten) werden aber zurueckgegeben.
+    if (s_bufs[0] && s_bufAllocBytes >= need && s_bufAllocBytes <= need + need / 2) return true;
+    waitRenderIdle();
+    dropPendingPresent();
+    const size_t before = s_bufAllocBytes;
+    freePsramFbs();
+    bool ok = allocPsramFbs(need, FB_PSRAM_RESERVE);
+    if (!ok) {
+        if (!allocPsramFbs(before > minimum ? before : minimum, 0) && !allocPsramFbs(minimum, 0)) {
+            // Nur noch ein Puffer: langsamer (ohne Pipeline), aber es geht weiter
+            s_bufs[0] = (uint16_t*)lgfx::heap_alloc_ppa(minimum, &s_bufAllocBytes);
+        }
+        Serial.printf("[LuaGame] Aufloesung %dx%d passt nicht in den Speicher\n", w, h);
     }
     s_curBuf = 0;
     s_buf = s_bufs[0];
@@ -1458,6 +1830,17 @@ static void ensurePsramFbCap(int w, int h) {
     s_fbCpuDirty[1]   = false;
     s_fbDmaWritten[0] = false;
     s_fbDmaWritten[1] = false;
+    return ok;
+}
+
+//! Bildgroesse eines 3D-Modus (Modus 1 liegt im SRAM und braucht keinen grossen Puffer)
+static void resModeSize(int mode, int& w, int& h) {
+    if (mode == 2)                   { w = 512;  h = 264; }
+    else if (mode == 4)              { w = 800;  h = 412; }
+    else if (mode == 5)              { w = 960;  h = 496; }
+    else if (mode >= 6 && mode <= 8) { w = 1280; h = 664; }
+    else if (mode == 9)              { w = 1856; h = 960; }
+    else                             { w = BUF_W; h = BUF_H; }
 }
 
 static void applyResModeTab5(int mode) {
@@ -1472,25 +1855,16 @@ static void applyResModeTab5(int mode) {
         return;
     }
     freeSramFb();
-    if (mode == 2)      { s_fbW = 512;  s_fbH = 264; }
-    else if (mode == 4) { s_fbW = 800;  s_fbH = 412; }
-    else if (mode == 5) { s_fbW = 960;  s_fbH = 496; }
-    else if (mode >= 6 && mode <= 8) { s_fbW = 1280; s_fbH = 664; }
-    else if (mode == 9) { s_fbW = 1856; s_fbH = 960; }
-    else                { s_fbW = BUF_W; s_fbH = BUF_H; }
-    ensurePsramFbCap(s_fbW, s_fbH);
-    if (!s_buf && mode == 9) {
-        s_fbW = 1280; s_fbH = 664;
-        ensurePsramFbCap(s_fbW, s_fbH);
-        s_ppaScaleX = 1.0f;
-        s_ppaScaleY = 1.0f;
-    } else if (mode == 9) {
-        s_ppaScaleX = 11.0f / 16.0f;
-        s_ppaScaleY = 11.0f / 16.0f;
-    } else {
-        s_ppaScaleX = 1280.0f / (float)s_fbW;
-        s_ppaScaleY = 664.0f / (float)s_fbH;
+    resModeSize(mode, s_fbW, s_fbH);
+    if (!ensurePsramFbCap(s_fbW, s_fbH)) {
+        // Sollte l_r3d_set_res schon abgefangen haben: auf die Grundgroesse zurueck
+        s_resMode3d = 3;
+        LuaRenderer3D::setResolutionMode(3);
+        resModeSize(3, s_fbW, s_fbH);
     }
+    // Alles auf 1280x664 bringen (1856x960 wird verkleinert)
+    s_ppaScaleX = (mode == 9 && s_resMode3d == 9) ? 11.0f / 16.0f : 1280.0f / (float)s_fbW;
+    s_ppaScaleY = (mode == 9 && s_resMode3d == 9) ? 11.0f / 16.0f : 664.0f / (float)s_fbH;
     s_activeFb = s_buf;
 }
 
@@ -1537,15 +1911,16 @@ static int l_r3d_sprite(lua_State* L) {
     const float shearPx = (float)luaL_optnumber(L, 6, 0.0) * ((float)s_fbW / (float)BUF_W);
     const bool  flipX   = lua_toboolean(L, 7) != 0;
     const float rotDeg  = (float)luaL_optnumber(L, 8, 0.0);
+    const float wide    = (float)luaL_optnumber(L, 9, 1.0);
     float sx = 0, sy = 0, sc = 0;
     bool vis = false;
     if (LuaRenderer3D::isUnifiedActive()) {
-        vis = LuaRenderer3D::queueSpritePng(sl.png, wx, wy, wz, worldH, shearPx, flipX, sx, sy, sc, rotDeg);
+        vis = LuaRenderer3D::queueSpritePng(sl.png, wx, wy, wz, worldH, shearPx, flipX, sx, sy, sc, rotDeg, wide);
     } else {
         prepareCpuFbWrite();
         vis = LuaRenderer3D::drawSpritePng(s_activeFb, s_fbW, s_fbH, sl.png,
                                            wx, wy, wz, worldH, shearPx, flipX,
-                                           sx, sy, sc, rotDeg);
+                                           sx, sy, sc, rotDeg, wide);
     }
     const float invX = (float)BUF_W / (float)s_fbW;
     const float invY = (float)BUF_H / (float)s_fbH;
@@ -1594,12 +1969,23 @@ static int l_r3d_max_res(lua_State* L) {
     return 1;
 }
 
+//! r3d.set_res(mode) -> mode: liefert den Modus, der wirklich gilt. Fehlt der Speicher fuer den
+//! gewuenschten, bleibt der bisherige bestehen.
 static int l_r3d_set_res(lua_State* L) {
-    const int mode = constrain((int)luaL_checkinteger(L, 1), 1, 9);
+    int mode = constrain((int)luaL_checkinteger(L, 1), 1, 9);
+    if (mode != 1) {
+        freeSramFb();
+        int w = 0, h = 0;
+        resModeSize(mode, w, h);
+        if (!ensurePsramFbCap(w, h)) {
+            resModeSize(s_resMode3d, w, h);
+            mode = (s_resMode3d == 1 || s_bufAllocBytes >= (size_t)w * (size_t)h * sizeof(uint16_t)) ? s_resMode3d : 3;
+        }
+    }
     s_resMode3d = mode;
-    if (mode != 1) freeSramFb();
     LuaRenderer3D::setResolutionMode(mode);
-    return 0;
+    lua_pushinteger(L, mode);
+    return 1;
 }
 
 static int l_r3d_set_dist_scale(lua_State* L) {
@@ -1722,8 +2108,8 @@ static int l_in_item_pressed(lua_State* L)   { lua_pushboolean(L, s_edgeItem); r
 static int l_in_source(lua_State* L)         { lua_pushstring(L, lelaInputSourceName(s_inSource)); return 1; }
 static int l_in_steer_axis(lua_State* L)     { lua_pushnumber(L, 0.0); return 1; }
 static int l_in_has_gamepad(lua_State* L)     { lua_pushboolean(L, 0); return 1; }
-static int l_in_back_pressed(lua_State* L)    { lua_pushboolean(L, 0); return 1; }
-static int l_in_confirm_pressed(lua_State* L) { lua_pushboolean(L, (s_edgeJump || s_edgeAction) ? 1 : 0); return 1; }
+static int l_in_back_pressed(lua_State* L)    { lua_pushboolean(L, s_edgeBack ? 1 : 0); return 1; }
+static int l_in_confirm_pressed(lua_State* L) { lua_pushboolean(L, (s_edgeDrift || s_edgeAction) ? 1 : 0); return 1; }   // Hoch springt, waehlt aber nichts aus
 static int l_in_start_pressed(lua_State* L)   { lua_pushboolean(L, s_edgeStart ? 1 : 0); return 1; }
 
 static int l_in_touches(lua_State* L) {
@@ -1798,7 +2184,7 @@ static int l_sfx_tone(lua_State* L) {
 static int l_sfx_load_wav(lua_State* L) {
     const char* rel = luaL_checkstring(L, 1);
     int slot = -1;
-    for (int i = 0; i < MAX_LUA_WAVS; i++) {
+    for (int i = 0; s_wavs && i < MAX_LUA_WAVS; i++) {
         if (!s_wavs[i].used) { slot = i; break; }
     }
     if (slot < 0) { lua_pushnil(L); return 1; }
@@ -1879,11 +2265,38 @@ static int l_sfx_set_engine_sample(lua_State* L) {
     const int bandIdx   = (int)luaL_checkinteger(L, 2);
     const int wavId     = (int)luaL_checkinteger(L, 3) - 1;
     const float baseRpm = (float)luaL_optnumber(L, 4, 0.50);
-    if (kartIdx < 1 || kartIdx > 4 || bandIdx < 1 || bandIdx > 4) return 0;
+    if (bandIdx < 1 || bandIdx > 4) return 0;   // kartIdx prueft setEngineSample (kMaxEngBanks)
     if (wavId < 0 || wavId >= MAX_LUA_WAVS || !s_wavs[wavId].used) return 0;
     const DecodedWav& w = s_wavs[wavId].wav;
     LolaAudio::setEngineSample(kartIdx, bandIdx, w.pcm, w.samples, w.rate, baseRpm);
     return 0;
+}
+
+// game.fast(...): Tabellen und Funktionen, die in jedem Bild gebraucht werden, in das interne SRAM legen
+// (ein Zugriff ins PSRAM haelt den Prozessor rund 50-mal so lange auf). Rueckgabe: umgezogene KB.
+// Der Speicher gehoert weiter der VM und wird mit ihr freigegeben, also spaetestens beim Verlassen.
+// Gezaehlt wird nur DMA-faehiger Speicher: Der Rest des internen Speichers sieht frei aus, hilft aber weder
+// WLAN noch Bildkopie. Bei zu wenig Reserve stuerzte der WLAN-Treiber ab (25.12.2026).
+static constexpr size_t LUA_FAST_KEEP = 44u * 1024u;   // so viel bleibt fuer WLAN, Ton und Bildkopie frei
+static size_t s_luaFastBytes = 0;
+
+static void* moveToSram(void* block, size_t size) {
+    // kleine Bloecke gehoeren dem Pool und bleiben, wo sie sind
+    if (!block || size <= LUA_POOL_MAX || !esp_ptr_external_ram(block)) return block;
+    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < size + LUA_FAST_KEEP) return block;
+    void* fast = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!fast) return block;
+    memcpy(fast, block, size);
+    free(block);
+    s_luaFastBytes += size;
+    return fast;
+}
+
+static int l_game_fast(lua_State* L) {
+    s_luaFastBytes = 0;
+    for (int i = 1; i <= lua_gettop(L); i++) lua_movefast(L, i, moveToSram);
+    lua_pushnumber(L, s_luaFastBytes / 1024.0f);
+    return 1;
 }
 
 static int l_game_time(lua_State* L)       { lua_pushnumber(L, (double)(millis() - s_startMs) / 1000.0); return 1; }
@@ -1903,9 +2316,37 @@ static int l_game_save_score(lua_State* L) {
 
 static int l_game_set_hud(lua_State* L) {
     const char* s = luaL_checkstring(L, 1);
+    if (strncmp(s_hudStatus, s, sizeof(s_hudStatus) - 1) == 0) return 0;   // unveraendert: nicht neu zeichnen
     snprintf(s_hudStatus, sizeof(s_hudStatus), "%s", s);
     s_hudDirty = true;
     return 0;
+}
+
+//! game.keyboard_mode(-1 wie Lela OS | 0 aus | 1 an) -> true, wenn die Tab5-Tastatur steckt.
+//! Gilt nur, solange das Spiel laeuft.
+static int l_game_keyboard_mode(lua_State* L) {
+    const int mode = (int)luaL_optinteger(L, 1, -1);
+    if (mode < 0) Tab5Keyboard_ClearOverride();
+    else          Tab5Keyboard_SetOverride(mode != 0);
+    lua_pushboolean(L, Tab5Keyboard_IsConnected() ? 1 : 0);
+    return 1;
+}
+
+// Gewuenschte Bildlage; angewendet im Timer (applyScreenTurn), nie mitten in einem Lua-Aufruf.
+static int s_wantTurn = -1, s_haveTurn = -1;
+
+//! game.screen_turn(-1 wie Lela OS | 0 automatisch | 1 normal | 2 gedreht), nur im Spiel.
+static int l_game_screen_turn(lua_State* L) {
+    s_wantTurn = (int)luaL_optinteger(L, 1, -1);
+    return 0;
+}
+
+static void applyScreenTurn() {
+    if (s_wantTurn == s_haveTurn) return;
+    s_haveTurn = s_wantTurn;
+    if (s_haveTurn < 0) DisplayOrientation_ClearOverride();
+    else                DisplayOrientation_SetOverride(s_haveTurn == 1 ? DisplayTurn::Normal :
+                                                       s_haveTurn == 2 ? DisplayTurn::Flipped : DisplayTurn::Auto);
 }
 
 static int l_game_exit(lua_State*) {
@@ -1954,6 +2395,7 @@ static int l_game_load_module(lua_State* L) {
     if (rc != LUA_OK) {
         return lua_error(L);
     }
+    lua_droplocalnames(L, -1);   // spart rund 300 KB, siehe lfast.h
     lua_call(L, 0, 1);
     if (lua_isnil(L, -1)) {
         lua_pop(L, 1);
@@ -2068,6 +2510,7 @@ static void calibrateLuaImu(bool forceLiveRecenter = false) {
     float ax = 0, ay = 0, az = 0;
     M5.Imu.update();
     M5.Imu.getAccelData(&ax, &ay, &az);
+    DisplayOrientation_ImuToScreen(&ax, &ay);
     s_imu.lpAcc[0] = ax; s_imu.lpAcc[1] = ay; s_imu.lpAcc[2] = az;
     s_imu.prevAcc[0] = ax; s_imu.prevAcc[1] = ay; s_imu.prevAcc[2] = az;
     s_imu.filterInit = true;
@@ -2080,7 +2523,8 @@ static int l_imu_available(lua_State* L) {
 }
 
 static int l_imu_calibrate(lua_State* L) {
-    calibrateLuaImu(false);
+    // calibrate(true): der Spieler hat selbst genullt, die jetzige Haltung gilt statt der gespeicherten
+    calibrateLuaImu(lua_toboolean(L, 1));
     lua_pushboolean(L, s_imu.cal ? 1 : 0);
     return 1;
 }
@@ -2103,6 +2547,7 @@ static int l_imu_read(lua_State* L) {
     float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
     M5.Imu.update();
     M5.Imu.getAccelData(&ax, &ay, &az);
+    DisplayOrientation_ImuToScreen(&ax, &ay);
     M5.Imu.getGyroData(&gx, &gy, &gz);
 
     if (!s_imu.filterInit) {
@@ -2261,6 +2706,7 @@ static void registerLuaApi(lua_State* L) {
         { "width",          l_gfx_width },
         { "height",         l_gfx_height },
         { "rgb",            l_gfx_rgb },
+        { "begin_ui",       l_gfx_begin_ui },
         { "clear",          l_gfx_clear },
         { "gradient",       l_gfx_gradient },
         { "rect",           l_gfx_rect },
@@ -2279,8 +2725,15 @@ static void registerLuaApi(lua_State* L) {
         { "sprite_3d",      l_gfx_sprite_3d },
         { "sprite_size",    l_gfx_sprite_size },
         { "recolor_paint",  l_gfx_recolor_paint },
+        { "cut",            l_gfx_cut },
+        { "stamp",          l_gfx_stamp },
         { "road_seg",       l_gfx_road_seg },
         { "bg_scroll",      l_gfx_bg_scroll },
+        { "font",           l_gfx_font },
+        { "ftext",          l_gfx_ftext },
+        { "ftext_width",    l_gfx_ftext_width },
+        { "round",          l_gfx_round },
+        { "sprite_smooth",  l_gfx_sprite },      // in Tab5-Aufloesung bringt weiches Skalieren nichts
         { nullptr, nullptr }
     };
     luaL_newlib(L, gfxLib); lua_setglobal(L, "gfx");
@@ -2331,6 +2784,7 @@ static void registerLuaApi(lua_State* L) {
 
     static const luaL_Reg gameLib[] = {
         { "time",       l_game_time },
+        { "fast",       l_game_fast },
         { "fps",        l_game_fps },
         { "high_score", l_game_high_score },
         { "save_score", l_game_save_score },
@@ -2338,6 +2792,8 @@ static void registerLuaApi(lua_State* L) {
         { "save_kv",    l_game_save_kv },
         { "set_hud",     l_game_set_hud },
         { "exit",        l_game_exit },
+        { "keyboard_mode", l_game_keyboard_mode },
+        { "screen_turn",  l_game_screen_turn },
         { "load_module", l_game_load_module },
         { nullptr, nullptr }
     };
@@ -2361,6 +2817,7 @@ static void registerLuaApi(lua_State* L) {
         { "add_quad",       l_r3d_add_quad },
         { "add_quad_tex",    l_r3d_add_quad_tex },
         { "add_quad_sprite", l_r3d_add_quad_sprite },
+        { "swap_quad_sprite", l_r3d_swap_quad_sprite },
         { "add_box",         l_r3d_add_box },
         { "add_box_tex",    l_r3d_add_box_tex },
         { "add_prop",       l_r3d_add_prop },
@@ -2379,7 +2836,7 @@ static void registerLuaApi(lua_State* L) {
         { "get_pipeline",     l_r3d_get_pipeline },
         { nullptr, nullptr }
     };
-    luaL_newlib(L, r3dLib); lua_setglobal(L, "r3d");
+    luaL_newlib(L, r3dLib); LuaR3dMesh::registerInto(L); lua_setglobal(L, "r3d");
 
     static const luaL_Reg netLib[] = {
         { "open",        l_net_open },
@@ -2473,20 +2930,24 @@ static void applyTouchPoint(int16_t tx, int16_t ty) {
     }
 }
 
+static bool kbHeld(KbAction action) {
+    if (s_kbTap & (1u << action)) return true;
+    for (uint8_t key : kKbKeys[action]) if (key && Tab5Keyboard_IsDown(key)) return true;
+    return false;
+}
+
 static void collectInput() {
-    const uint32_t nowMs = millis();
-    s_inLeft   = ((int32_t)(s_kbL - nowMs) > 0);
-    s_inRight  = ((int32_t)(s_kbR - nowMs) > 0);
-    s_inUp     = ((int32_t)(s_kbU - nowMs) > 0);
-    s_inDown   = ((int32_t)(s_kbD - nowMs) > 0);
-    const bool kbJump   = ((int32_t)(s_kbJump - nowMs) > 0);
-    const bool kbAction = ((int32_t)(s_kbAction - nowMs) > 0);
-    s_inJump   = s_inUp || kbJump;
-    s_inAction = kbAction;
-    s_inBrake  = s_inDown;
+    s_inLeft   = kbHeld(KB_LEFT);
+    s_inRight  = kbHeld(KB_RIGHT);
+    s_inUp     = kbHeld(KB_UP);
+    s_inDown   = kbHeld(KB_DOWN);
+    s_inJump   = kbHeld(KB_JUMP);
+    s_inAction = kbHeld(KB_ACTION);
+    const bool kbUp = s_inUp;
     s_touchCount = 0;
 
-    const bool kbActive = s_inLeft || s_inRight || s_inUp || s_inDown || kbJump || kbAction;
+    s_inBrake = s_inDown;
+    const bool kbActive = s_inLeft || s_inRight || s_inUp || s_inDown || s_inJump || s_inAction;
     if (kbActive) s_inSource = (uint8_t)LelaInputSource::Keyboard;
 
     const int tc = M5.Touch.getCount();
@@ -2494,25 +2955,29 @@ static void collectInput() {
         const auto d = M5.Touch.getDetail(i);
         if (d.isPressed()) applyTouchPoint((int16_t)d.x, (int16_t)d.y);
     }
+    // Den Tipp hat schon der Touch-Chip gemeldet: sonst kaeme er nach dem Loslassen ein zweites Mal
+    if (s_touchCount > 0) s_lvTouchLatched = false;
     if (s_touchCount == 0 && (s_lvTouchDown || s_lvTouchLatched)) {
         s_lvTouchLatched = false;
         applyTouchPoint(s_lvTouchX, s_lvTouchY);
     }
     if (s_touchCount > 0) s_inSource = (uint8_t)LelaInputSource::Touch;
 
+    // "Hoch" ist in Huepfspielen Springen, im Kart aber nicht Driften
     s_inDrift      = s_inJump;
+    s_inJump       = s_inJump || kbUp;
     s_inItem       = s_inAction;
-    s_edgeJump     = (s_inJump && !s_prevJump) || s_kbJumpEdge;
-    s_edgeAction   = (s_inAction && !s_prevAction) || s_kbActEdge;
-    s_edgeDrift    = (s_inDrift && !s_prevDrift) || s_kbJumpEdge;
+    s_edgeJump     = (s_inJump && !s_prevJump) || (s_kbTap & ((1u << KB_JUMP) | (1u << KB_UP)));
+    s_edgeAction   = (s_inAction && !s_prevAction) || (s_kbTap & (1u << KB_ACTION));
+    s_edgeDrift    = (s_inDrift && !s_prevDrift) || (s_kbTap & (1u << KB_JUMP));
     s_edgeDriftRel = (!s_inDrift && s_prevDrift);
-    s_edgeItem     = (s_inItem && !s_prevItem) || s_kbActEdge;
+    s_edgeItem     = s_edgeAction;
+    s_edgeBack     = (s_kbTap & (1u << KB_BACK)) != 0;
     s_prevJump     = s_inJump;
     s_prevAction   = s_inAction;
     s_prevDrift    = s_inDrift;
     s_prevItem     = s_inItem;
-    s_kbJumpEdge   = false;
-    s_kbActEdge    = false;
+    s_kbTap        = 0;
     s_edgeStart    = s_startPulse;
     s_startPulse   = false;
 }
@@ -2521,10 +2986,13 @@ static void freeAssetsAndVm() {
     LuaRenderer3D::cancelUnifiedFrame();
     LuaRenderer3D::waitIdle(); // laufendes Pipeline-Bild liest noch Sprites/Texturen
     netCloseInternal();
+    luaWatchdogStop();
     if (s_L) {
         lua_close(s_L);
         s_L = nullptr;
     }
+    luaPoolReset();
+    freeTexFiles();
     s_luaMemUsed = 0;
     s_pendingShotName[0] = '\0';
     // Vor dem ersten Spielstart gibt es die Tabelle noch nicht (build() ruft
@@ -2535,10 +3003,11 @@ static void freeAssetsAndVm() {
         }
         s_sprites[i] = SpriteSlot();
     }
+    GameUiKit::release();
     LolaAudio::clearCustomBgm();
     if (s_bgmWav.used) { GameMedia_FreeWav(s_bgmWav.wav); s_bgmWav = WavSlot(); }
     LolaAudio::clearEngineSamples();
-    for (int i = 0; i < MAX_LUA_WAVS; i++) {
+    for (int i = 0; s_wavs && i < MAX_LUA_WAVS; i++) {
         if (s_wavs[i].used) GameMedia_FreeWav(s_wavs[i].wav);
         s_wavs[i] = WavSlot();
     }
@@ -2582,12 +3051,13 @@ static bool loadAndBootLua() {
 
     // Die Lua-Funktionen greifen ohne weitere Pruefung auf die Sprite-Tabelle zu:
     // ohne sie startet das Spiel nicht.
-    if (!GameMem_Ensure(s_sprites, MAX_LUA_SPRITES)) {
+    if (!GameMem_Ensure(s_sprites, MAX_LUA_SPRITES) || !GameMem_Ensure(s_wavs, MAX_LUA_WAVS)) {
         free(code);
         showErrorOverlay("Speicherfehler", "Sprite-Tabelle konnte nicht angelegt werden.");
         return false;
     }
 
+    SdReadCache::begin();   // bis freeRunBuffers()
     s_L = lua_newstate(luaAllocPsram, nullptr);
     if (!s_L) {
         free(code);
@@ -2605,8 +3075,13 @@ static bool loadAndBootLua() {
     luaL_requiref(s_L, LUA_UTF8LIBNAME, luaopen_utf8, 1);   lua_pop(s_L, 1);
     luaL_requiref(s_L, LUA_COLIBNAME,   luaopen_coroutine, 1); lua_pop(s_L, 1);
 
+    // Speicherbereinigung in vielen winzigen Schritten. Mit den Vorgaben von Lua raeumt ein einziger
+    // Schritt den halben Speicher auf: das waren Aussetzer von 200 bis 280 ms mitten im Rennen.
+    // Pause 116: frueh anfangen, damit nie die Notbereinigung an LUA_MEM_LIMIT zuschlaegt.
+    lua_gc(s_L, LUA_GCINC, 116, 4, 9);
+
     registerLuaApi(s_L);
-    lua_sethook(s_L, luaWatchdogHook, LUA_MASKCOUNT, 50000);
+    luaWatchdogStart();
 
     const int loadRc = luaL_loadbuffer(s_L, (const char*)code, codeLen, "main.lua");
     free(code);
@@ -2618,8 +3093,8 @@ static bool loadAndBootLua() {
         return false;
     }
 
-    s_luaHookTicks = 0;
-    if (lua_pcall(s_L, 0, 0, 0) != LUA_OK) {
+    lua_droplocalnames(s_L, -1);
+    if (timedPcall(0) != LUA_OK) {
         char err[260];
         snprintf(err, sizeof(err), "%s", lua_tostring(s_L, -1) ? lua_tostring(s_L, -1) : "Startfehler");
         lua_pop(s_L, 1);
@@ -2635,10 +3110,11 @@ static bool loadAndBootLua() {
     s_perfFrames = 0;
     s_curFps = 0.0f;
 
+    const uint32_t initMs = millis();
     if (!callLuaGlobal("on_init", 0)) return false;
     s_running = true;
-    Serial.printf("[LuaGame] Gestartet: '%s' (%s, %u KB Lua-RAM)\n",
-                  s_target.id, s_target.controls, (unsigned)(s_luaMemUsed / 1024));
+    Serial.printf("[LuaGame] Gestartet: '%s' (%s, %u KB Lua-RAM, geladen in %u ms)\n",
+                  s_target.id, s_target.controls, (unsigned)(s_luaMemUsed / 1024), (unsigned)(millis() - initMs));
     return true;
 }
 
@@ -2711,6 +3187,86 @@ static void showErrorOverlay(const char* title, const char* msg) {
     }, LV_EVENT_CLICKED, nullptr);
 }
 
+// ==============================================================================
+// Ruckler-Protokoll: haelt jedes einzelne Bild fest. Mittelwerte ([LuaPerf]) zeigen
+// Mikroruckler nicht, deshalb hier Verteilung und die schlimmsten Bilder ([LuaSpike]).
+// ==============================================================================
+struct FrameRec {
+    uint32_t dt;      // Abstand zum vorigen Bild
+    uint32_t gap;     // davon ausserhalb des Spiels (LVGL, andere Aufgaben)
+    uint32_t aud;     // Tonausgabe vor dem Spielschritt
+    uint32_t upd;     // on_update
+    uint32_t draw;    // on_draw
+    uint32_t show;    // Warten auf Rasterung und PPA
+    uint32_t eng;     // Motorklang berechnen (irgendwo im Bild)
+    int32_t  memKb;   // Aenderung des Lua-Speichers
+};
+static constexpr int kSpikeFrames = 256;
+static FrameRec* s_recs      = nullptr;
+static int       s_recCount  = 0;
+static FrameRec  s_rec       = {};
+static uint32_t  s_recT0     = 0;   // Beginn des laufenden Bildes
+static uint32_t  s_recEnd    = 0;   // Ende des vorigen Bildes
+static uint32_t  s_recMem    = 0;
+static uint32_t  s_recLogMs  = 0;
+
+static void spikeReport() {
+    if (!s_recs || s_recCount < 30 || !Serial || Serial.availableForWrite() < 160) return;
+    uint32_t* const sorted = reinterpret_cast<uint32_t*>(s_recs + kSpikeFrames);   // liegt hinter den Messwerten
+    const int n = s_recCount;
+    int jumps = 0;   // Bilder, die mehr als 12 ms vom vorigen abweichen: das sieht man
+    for (int i = 0; i < n; i++) {
+        sorted[i] = s_recs[i].dt;
+        if (i && abs((int32_t)(s_recs[i].dt - s_recs[i - 1].dt)) > 12000) jumps++;
+    }
+    const unsigned gaps = (unsigned)LolaAudio::takeUnderruns();
+    if (jumps == 0 && gaps == 0) return;   // alles ruhig: nichts melden
+    std::sort(sorted, sorted + n);
+    Serial.printf("[LuaSpike] n=%d dt p50=%.1f p90=%.1f p99=%.1f max=%.1f ms, spruenge=%d, tonluecken=%u, lua=%u KB\n", n,
+                  sorted[n / 2] / 1000.0f, sorted[n * 9 / 10] / 1000.0f, sorted[n * 99 / 100] / 1000.0f,
+                  sorted[n - 1] / 1000.0f, jumps, gaps, (unsigned)(s_luaMemUsed / 1024));
+    for (int k = 0; k < 4 && k < n; k++) {
+        int w = 0;
+        for (int i = 1; i < n; i++) if (s_recs[i].dt > s_recs[w].dt) w = i;
+        const FrameRec& f = s_recs[w];
+        Serial.printf("[LuaSpike]  #%d dt=%.1f gap=%.1f aud=%.1f upd=%.1f draw=%.1f show=%.1f eng=%.1f mem=%+dKB\n", w,
+                      f.dt / 1000.0f, f.gap / 1000.0f, f.aud / 1000.0f, f.upd / 1000.0f, f.draw / 1000.0f,
+                      f.show / 1000.0f, f.eng / 1000.0f, (int)f.memKb);
+        s_recs[w].dt = 0;
+    }
+}
+
+//! Schliesst das laufende Bild ab und beginnt das naechste. Aufruf ganz am Anfang des Takts.
+static void spikeFrameBegin(uint32_t now) {
+    if (!s_recs) s_recs = (FrameRec*)heap_caps_malloc(kSpikeFrames * (sizeof(FrameRec) + sizeof(uint32_t)), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_recs && s_recT0 != 0 && s_recCount < kSpikeFrames) {
+        s_rec.dt    = now - s_recT0;
+        s_rec.gap   = now - s_recEnd;
+        s_rec.memKb = ((int32_t)s_luaMemUsed - (int32_t)s_recMem) / 1024;
+        s_rec.eng   = LolaAudio::takeEngineUs();
+        s_recs[s_recCount++] = s_rec;
+    }
+    s_rec = FrameRec{};
+    s_recT0 = now;
+    s_recMem = (uint32_t)s_luaMemUsed;
+    if (millis() - s_recLogMs >= 6000) {
+        spikeReport();
+        s_recLogMs = millis();
+        s_recCount = 0;
+        s_recT0 = 0;   // das Bild mit der Ausgabe selbst zaehlt nicht
+    }
+}
+
+//! Gibt alles zurueck, was nur ein laufendes Spiel braucht (Sprite-Tabelle, Messpuffer).
+static void freeRunBuffers() {
+    SdReadCache::end();
+    if (s_sprites) { heap_caps_free(s_sprites); s_sprites = nullptr; }
+    if (s_wavs)    { heap_caps_free(s_wavs);    s_wavs = nullptr; }
+    if (s_recs)    { heap_caps_free(s_recs);    s_recs = nullptr; }
+    s_recCount = 0;
+    s_recT0 = 0;
+}
+
 static void recordPerf(uint32_t updUs, uint32_t renderUs, uint32_t syncUs, uint32_t ppaUs, uint32_t totalUs) {
     const uint32_t nowMs = millis();
     if (s_fpsWinStartMs == 0) {
@@ -2740,7 +3296,13 @@ static void recordPerf(uint32_t updUs, uint32_t renderUs, uint32_t syncUs, uint3
         s_curFps = (float)s_fpsFrames * 1000.0f / (float)win;
         s_fpsFrames = 0;
         s_fpsWinStartMs = nowMs;
-        if (s_lblFps) lv_label_set_text_fmt(s_lblFps, "%d FPS", (int)lrintf(s_curFps));
+        // Nur bei neuem Wert: jedes Setzen zeichnet die Kopfzeile neu
+        static int s_shownFps = -1;
+        const int fpsNow = (int)lrintf(s_curFps);
+        if (fpsNow != s_shownFps) {
+            s_shownFps = fpsNow;
+            s_fpsDirty = true;   // Beschriftung setzt der naechste Takt (siehe refreshHudWhileIdle)
+        }
     }
     if (nowMs - s_lastPerfLogMs >= 2000 && s_perfFrames > 0) {
         const float n = (float)s_perfFrames;
@@ -2786,6 +3348,13 @@ static void markFbWritten(int idx, uint16_t* fb, size_t usedBytes, bool allDma) 
     }
 }
 
+//! Zeichnet geaenderte LVGL-Teile (Kopfzeile) sofort. Aufruf nur in der Luecke, in der die PPA ruht:
+//! laeuft sie, muesste der Panel-Zugriff bis zu 43 ms auf sie warten - bei jeder Aenderung ein Ruckler.
+static void refreshHudWhileIdle() {
+    lv_disp_t* disp = lv_disp_get_default();
+    if (disp && disp->inv_p > 0) lv_refr_now(disp);
+}
+
 //! Pipeline-Takt (Bild N+1 ist aufgenommen):
 //!  1. Bild N fertigstellen (Kern 1 rastert die restlichen Baender mit),
 //!  2. warten, bis die PPA den Puffer von Bild N+1 nicht mehr liest,
@@ -2804,6 +3373,7 @@ static void presentPipelined(uint32_t t0, uint32_t tUpd) {
     const uint32_t tSync = micros();
 
     waitPpaIdle();
+    refreshHudWhileIdle();
     PendingPresent cur;
     cur.valid  = LuaRenderer3D::kickUnifiedFrame();
     cur.fb     = s_activeFb;
@@ -2813,8 +3383,9 @@ static void presentPipelined(uint32_t t0, uint32_t tUpd) {
     cur.scaleY = s_ppaScaleY;
 
     if (prevReady) {
-        const int ppaY = SCREEN_H - HUD_H - PLAY_H; // 0
-        s_ppa->pushImageSRM(0, ppaY, 0, 0, 0, s_pend.scaleX, s_pend.scaleY, s_pend.w, s_pend.h, s_pend.fb);
+        int ppaX = 0, ppaY = 0;
+        DisplayOrientation_PpaPos(0, HUD_H, SCREEN_W, PLAY_H, &ppaX, &ppaY);
+        s_ppa->pushImageSRM(ppaX, ppaY, 0, 0, 0, s_pend.scaleX, s_pend.scaleY, s_pend.w, s_pend.h, s_pend.fb);
     }
     s_pend = cur;
     const uint32_t tPpa = micros();
@@ -2828,12 +3399,17 @@ static void presentPipelined(uint32_t t0, uint32_t tUpd) {
 
 static void luaTimerCb(lv_timer_t*) {
     if (!s_scr || !s_buf) return;
+    applyScreenTurn();
     if (s_exitRequested) {
         s_exitRequested = false;
         gui.switchScreen(SCREEN_GAME_LAUNCHER, LV_SCR_LOAD_ANIM_NONE);
         return;
     }
 
+    if (s_fpsDirty && s_lblFps) {
+        s_fpsDirty = false;
+        lv_label_set_text_fmt(s_lblFps, "%d FPS", (int)lrintf(s_curFps));
+    }
     if (s_hudDirty && s_lblStatus) {
         s_hudDirty = false;
         lv_label_set_text(s_lblStatus, s_hudStatus);
@@ -2849,7 +3425,10 @@ static void luaTimerCb(lv_timer_t*) {
         return;
     }
 
+    spikeFrameBegin(micros());
+    const uint32_t tAud = micros();
     LolaAudio::update(true, s_sfxEnabled);
+    s_rec.aud = micros() - tAud;
 
     if (s_waitClearFrames > 0) {
         s_waitClearFrames--;
@@ -2883,18 +3462,25 @@ static void luaTimerCb(lv_timer_t*) {
     }
     if (!s_activeFb) return;
     LuaRenderer3D::cancelUnifiedFrame();
+    s_uiFrame = false;
     if (!callLuaGlobal("on_draw", 0)) {
         LuaRenderer3D::cancelUnifiedFrame();
         return;
     }
     drawVirtualControls();
+    const uint32_t tDraw = micros();
+    s_rec.upd  = tUpd - t0;
+    s_rec.draw = tDraw - tUpd;
 
     // Pipeline-Takt: nur fuer Unified-Bilder im PSRAM-Doppelpuffer (fuer Screenshot synchron flushen)
     const bool wantShot = (s_pendingShotName[0] != '\0');
     const bool unified = LuaRenderer3D::isUnifiedActive();
-    if (!wantShot && unified && LuaRenderer3D::pipelineEnabled() && s_bufs[1] && s_activeFb == s_buf &&
+    // Menuebilder laufen nicht durch die Pipeline: sie sind schnell genug, und jeder Tipp soll sofort zu sehen sein
+    if (!wantShot && unified && !s_uiFrame && LuaRenderer3D::pipelineEnabled() && s_bufs[1] && s_activeFb == s_buf &&
         esp_ptr_external_ram(s_activeFb)) {
         presentPipelined(t0, tUpd);
+        s_recEnd = micros();
+        s_rec.show = s_recEnd - tDraw;
         return;
     }
     if (s_pend.valid || LuaRenderer3D::pipelineInFlight()) {
@@ -2955,8 +3541,10 @@ static void luaTimerCb(lv_timer_t*) {
     }
     const uint32_t tSync = micros();
     waitPpaIdle();
-    const int ppaY = SCREEN_H - HUD_H - PLAY_H; // 0
-    s_ppa->pushImageSRM(0, ppaY, 0, 0, 0, s_ppaScaleX, s_ppaScaleY, s_fbW, s_fbH, s_activeFb);
+    refreshHudWhileIdle();
+    int ppaX = 0, ppaY = 0;
+    DisplayOrientation_PpaPos(0, HUD_H, SCREEN_W, PLAY_H, &ppaX, &ppaY);
+    s_ppa->pushImageSRM(ppaX, ppaY, 0, 0, 0, s_ppaScaleX, s_ppaScaleY, s_fbW, s_fbH, s_activeFb);
     const uint32_t tPpa = micros();
 
     if (s_activeFb == s_buf) {
@@ -2966,28 +3554,28 @@ static void luaTimerCb(lv_timer_t*) {
     }
 
     recordPerf(tUpd - t0, tRend - tUpd, tSync - tRend, tPpa - tSync, tPpa - t0);
+    s_recEnd = micros();
+    s_rec.show = s_recEnd - tDraw;
 }
 
+// Jeder Tastendruck der Tab5-Tastatur; gehaltene Tasten fragt kbHeld() ab.
 static bool onHwLuaKey(uint8_t, uint8_t hidKey, const char* utf8) {
     if (!s_scr) return false;
-    const uint32_t hold = millis() + 240;
     if (utf8 && *utf8) {
-        snprintf(s_lastKeyName, sizeof(s_lastKeyName), "%s", utf8);
-        s_lastKeyUntilMs = hold;
+        snprintf(s_lastKeyName, sizeof(s_lastKeyName), "%s", hidKey == 0x2C ? "space" : utf8);
+        s_lastKeyUntilMs = millis() + 240;
     }
-    switch (hidKey) {
-        case 0x50: case 0x04: s_kbL = hold; return true;
-        case 0x4F: case 0x07: s_kbR = hold; return true;
-        case 0x52: case 0x1A: s_kbU = hold; s_kbJumpEdge = true; return true;
-        case 0x51: case 0x16: s_kbD = hold; return true;
-        case 0x2C:            s_kbJump = hold; s_kbJumpEdge = true; snprintf(s_lastKeyName, sizeof(s_lastKeyName), "space"); s_lastKeyUntilMs = hold; return true;
-        case 0x10: case 0x28: s_kbAction = hold; s_kbActEdge = true; return true;
-        case 0x13:
-        case 0x29:
-            s_startPulse = true;
-            return true;
-        default: return false;
+    for (uint8_t a = 0; a < KB_COUNT; a++) {
+        for (uint8_t key : kKbKeys[a]) if (key == hidKey) s_kbTap |= (uint16_t)(1u << a);
     }
+    if (s_kbTap & (1u << KB_START)) s_startPulse = true;
+    return true;
+}
+
+// PPASrm merkt sich die Drehung des Displays beim Anlegen.
+static void createPpa() {
+    s_ppa = new lgfx::PPASrm(&M5.Display, true, false);
+    if (s_ppa) s_ppa->setByteSwap(false);
 }
 
 } // namespace
@@ -3001,24 +3589,43 @@ void ViewLuaGame::waitIdle() {
     waitRenderIdle();
 }
 
+void ViewLuaGame::waitPanelIdle() {
+    waitPpaIdle();
+}
+
+void ViewLuaGame::onDisplayTurned() {
+    s_imu.filterInit = false;   // die Achsen haben ihr Vorzeichen gewechselt
+    if (!s_ppa) return;
+    waitRenderIdle();
+    delete s_ppa;
+    createPpa();
+}
+
 void ViewLuaGame::onExit() {
     Tab5Keyboard_SetRemoteCallback(nullptr);
+    Tab5Keyboard_SetGameMode(false);
+    Tab5Keyboard_ClearOverride();
     waitRenderIdle();
     dropPendingPresent();
     setPlayReserved(false);
     LolaAudio::stopAll();
     s_running = false;
+    s_kbTap = 0;
     if (s_timer) {
         lv_timer_del(s_timer);
         s_timer = nullptr;
     }
     freeAssetsAndVm();
+    LolaAudio::release();
+    freeRunBuffers();
     freeSramFb();
     s_activeFb = nullptr;
     if (s_ppa) {
         delete s_ppa;
         s_ppa = nullptr;
     }
+    s_wantTurn = -1;
+    applyScreenTurn();   // zurueck zur Einstellung von Lela OS
     for (int i = 0; i < 2; i++) {
         if (s_bufs[i]) {
             heap_caps_free(s_bufs[i]);
@@ -3058,8 +3665,7 @@ lv_obj_t* ViewLuaGame::build() {
     s_fbH = BUF_H;
     s_ppaScaleX = 2.0f;
     s_ppaScaleY = 2.0f;
-    s_ppa = new lgfx::PPASrm(&M5.Display, true, false);
-    if (s_ppa) s_ppa->setByteSwap(false);
+    createPpa();
 
     s_scr = lv_obj_create(nullptr);
     lv_obj_set_size(s_scr, SCREEN_W, SCREEN_H);
@@ -3209,6 +3815,7 @@ lv_obj_t* ViewLuaGame::build() {
     }, LV_EVENT_CLICKED, nullptr);
 
     Tab5Keyboard_SetRemoteCallback(onHwLuaKey);
+    Tab5Keyboard_SetGameMode(true);
     loadAndBootLua();
     s_timer = lv_timer_create(luaTimerCb, 4, nullptr);
     return s_scr;

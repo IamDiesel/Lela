@@ -1,4 +1,5 @@
 #include "GameStorage.h"
+#include "SdReadCache.h"
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -287,6 +288,7 @@ bool GameStorage_MountSD() {
 
         const esp_err_t err = esp_vfs_fat_sdmmc_mount(SD_MOUNT_POINT, &host, &slot, &mountCfg, &s_card);
         if (err == ESP_OK) {
+            SdReadCache::install(s_card);
             s_mounted = true;
             ensurePosixDir(SD_GAMES_DIR);
             s_sdTot = (uint64_t)s_card->csd.capacity * s_card->csd.sector_size;

@@ -10,43 +10,42 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.hardware.input.InputManager;
-import android.media.AudioAttributes;
-import android.media.AudioFormat;
-import android.media.AudioTrack;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.TextUtils;
-import android.util.DisplayMetrics;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
+import android.util.TypedValue;
 import android.view.Display;
-import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-import android.view.RoundedCorner;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
-import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.LinearLayout;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 public class MainActivity extends Activity implements SurfaceHolder.Callback,
-        InputManager.InputDeviceListener, SensorEventListener {
+        InputManager.InputDeviceListener, SensorEventListener, TvScreen.Listener {
 
     static {
         System.loadLibrary("lolakart");
@@ -62,17 +61,19 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
     private native void nativeSetInput(boolean left, boolean right, boolean up, boolean down,
                                        boolean jump, boolean action, boolean drift, boolean brake, boolean item,
                                        boolean confirm, boolean back, boolean start,
-                                       float steerAxis, boolean hasGamepad, int source,
+                                       float steerAxis, boolean hasGamepad, int padBits, int[] morePads, int source,
                                        int touchCount, int[] touchesXY);
-    private native int[] nativeTickRender(Bitmap bmp);
-    private native String nativeGetHud();
+    private native int[] nativeTickRender(Bitmap bmp, double stepSec);
+    private native void nativeSetScreenAspect(float aspect);
+    private native boolean nativeMayRest();
     private native String nativeGetLocalIp();
     private native void nativeFillAudio(short[] pcmBuf, int numSamples);
+    private native int nativeSyncAudioOut(int available, int actual);
 
     private static final int CANVAS_W = 640;
     private static final int CANVAS_H = 332;
-    private static final int MAX_BMP_W = 1920;
-    private static final int MAX_BMP_H = 996;
+    private static final int MAX_BMP_W = 2048;
+    private static final int MAX_BMP_H = 1080;
     private static final int WEB_PORT = 8080;
 
     private static final int SRC_TOUCH    = 0;
@@ -82,14 +83,28 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
 
     private SurfaceView mSurface;
     private SurfaceHolder mHolder;
-    private TextView mTvHud;
-    private TextView mTvNet;
+    private TextView mMenuButton;              // kleiner Knopf im Spielbild, fuer Geraete ohne Controller
+    private AlertDialog mAppMenu;
+    private AlertDialog mTvDialog;
+    private TvScreen mTv;                      // eigenes Bild fuer einen angeschlossenen Fernseher
+    private boolean mAskTv = false;            // neuer Fernseher: nach dem Rand fragen, sobald dort ein Bild steht
+    private volatile float mPhoneAspect = 0.0f;
+    private volatile float mFps = 0.0f;
+    private volatile long mLastTouchMs = 0;
     private Bitmap mBitmap;
     private volatile boolean mRunning = false;
+    // Verlaesst jemand das Spiel, nimmt Android die Flaeche weg. Wird dann noch ein Bild fertig, stuerzt die App ab.
+    // Deshalb malt der Zeichenthread nur zwischen onResume und onPause und haelt die Flaeche dabei mit der Sperre fest.
+    private volatile boolean mInFront = false;
+    // Liegt die App ganz im Hintergrund (onStop bis onStart), steht das Spiel still, ausser andere Geraete spielen mit.
+    private final Object mAwayLock = new Object();
+    private volatile boolean mAway = false;
+    private final Object mSurfaceLock = new Object();
     private volatile boolean mSurfaceReady = false;
     private Thread mRenderThread;
-    private Thread mAudioThread;
+    private AudioOut mAudio;                   // Ton: Fernseher, Kopfhoerer oder Lautsprecher
     private WifiManager.MulticastLock mMulticastLock;
+    private WifiManager.WifiLock mWifiLock;          // haelt das WLAN wach, sonst kommen Pakete der Mitspieler schubweise
     private InputManager mInputMgr;
     private SensorManager mSensorMgr;
     private Sensor mGravitySensor;
@@ -99,6 +114,79 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
     private boolean mDpadL, mDpadR, mDpadU, mDpadD;
     private boolean mLatL, mLatR, mLatU, mLatD, mLatConfirm, mLatBack, mLatStart, mLatJump, mLatAction;
     private boolean mBtnJump, mBtnAction, mBtnDrift, mBtnBrake, mBtnItem;
+    // Einzelne Controller-Tasten fuer input.pad() im Spiel. Gleiche Werte wie PadBit in LelaHostEngine.h.
+    private static final int PAD_A = 1, PAD_B = 2, PAD_X = 4, PAD_Y = 8, PAD_L1 = 16, PAD_R1 = 32, PAD_L2 = 64, PAD_R2 = 128;
+    private int mPadBits;  // gerade gehalten
+    private int mPadLat;   // seit dem letzten Bild kurz angetippt (geht sonst bei schnellem Druck verloren)
+
+    // Weitere Controller (input.pad2(n) im Spiel). Der zuerst benutzte steuert alles wie bisher, jeder andere wird ein
+    // eigener Fahrer. Bits: 0-7 wie PAD_*, dann links/rechts/hoch/runter, Start, Select, angemeldet, Lenkachse (8 Bit)
+    private static final int P2_L = 1 << 8, P2_R = 1 << 9, P2_U = 1 << 10, P2_D = 1 << 11;
+    private static final int P2_START = 1 << 12, P2_BACK = 1 << 13, P2_PRESENT = 1 << 14, P2_AXIS_SHIFT = 15;
+    private static final int MORE_PADS = 5;      // wie InputState::MORE_PADS
+
+    private static final class ExtraPad {
+        int id = -1, keys, lat, stick;
+        float x;
+
+        void clear() { id = -1; keys = lat = stick = 0; x = 0.0f; }
+
+        /** Zustand als Bits; kurz angetippte Tasten gehen dabei genau einmal mit. */
+        int take() {
+            if (id < 0) return 0;
+            int axis = Math.round((Math.max(-1.0f, Math.min(1.0f, x)) + 1.0f) * 127.0f);
+            int bits = keys | lat | stick | P2_PRESENT | (axis << P2_AXIS_SHIFT);
+            lat = 0;
+            return bits;
+        }
+    }
+
+    private int mPad1Id = -1;
+    private final ExtraPad[] mPads = new ExtraPad[MORE_PADS];
+    private final int[] mPadStates = new int[MORE_PADS];
+    { for (int i = 0; i < MORE_PADS; i++) mPads[i] = new ExtraPad(); }
+
+    /** Welcher weitere Controller schickt das Ereignis? null = Fahrer 1. Neue bekommen den naechsten freien Platz. */
+    private ExtraPad extraPad(InputDevice dev) {
+        if (!isRealGamepad(dev)) return null;
+        int id = dev.getId();
+        if (id == mPad1Id) return null;
+        for (ExtraPad p : mPads) if (p.id == id) return p;
+        // Eingebaute Tasten sind immer Fahrer 1. Ein Handheld wie der RG meldet sie als zwei Geraete.
+        if (Build.VERSION.SDK_INT >= 29 && !dev.isExternal()) {
+            if (mPad1Id < 0) mPad1Id = id;
+            return null;
+        }
+        if (mPad1Id < 0) { mPad1Id = id; return null; }
+        for (ExtraPad p : mPads) if (p.id < 0) { p.id = id; return p; }
+        return null;
+    }
+
+    private static int extraBit(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_LEFT:     return P2_L;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:    return P2_R;
+            case KeyEvent.KEYCODE_DPAD_UP:       return P2_U;
+            case KeyEvent.KEYCODE_DPAD_DOWN:     return P2_D;
+            case KeyEvent.KEYCODE_BUTTON_START:  return P2_START;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return P2_BACK;
+            default: return padBit(keyCode);
+        }
+    }
+
+    private static int padBit(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BUTTON_A:  return PAD_A;
+            case KeyEvent.KEYCODE_BUTTON_B:  return PAD_B;
+            case KeyEvent.KEYCODE_BUTTON_X:  return PAD_X;
+            case KeyEvent.KEYCODE_BUTTON_Y:  return PAD_Y;
+            case KeyEvent.KEYCODE_BUTTON_L1: return PAD_L1;
+            case KeyEvent.KEYCODE_BUTTON_R1: return PAD_R1;
+            case KeyEvent.KEYCODE_BUTTON_L2: return PAD_L2;
+            case KeyEvent.KEYCODE_BUTTON_R2: return PAD_R2;
+            default: return 0;
+        }
+    }
     private boolean mBtnConfirm, mBtnBack, mBtnStart, mUiStartPulse, mTrigL2, mTrigR2;
     private float mAxisX = 0.0f;
     private float mAxisY = 0.0f;
@@ -128,162 +216,24 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         }
         hideSystemUi();
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#0F172A"));
-
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackgroundColor(Color.parseColor("#0F172A"));
-        topBar.setPadding(12, 2, 12, 2);
-
-        final DisplayMetrics dm = getResources().getDisplayMetrics();
-        final float aspect = (float) Math.max(dm.widthPixels, dm.heightPixels) / Math.max(1f, Math.min(dm.widthPixels, dm.heightPixels));
-        final boolean isWidePhone = (aspect > 1.75f);
-        final int btnPadV   = isWidePhone ? Math.round(8f * dm.density) : 4;
-        final int btnPadH   = isWidePhone ? Math.round(11f * dm.density) : 10;
-        final int btnMinH   = isWidePhone ? Math.round(34f * dm.density) : 0;
-        final int btnMargin = isWidePhone ? Math.round(6f * dm.density) : 4;
-        final float btnTxt  = isWidePhone ? 12f : 10f;
-        final int barPadV   = isWidePhone ? Math.round(4f * dm.density) : 2;
-        final int minEdgePad = isWidePhone ? Math.round(30f * dm.density) : 12;
-
-        mTvHud = new TextView(this);
-        mTvHud.setTextColor(Color.parseColor("#FACC15"));
-        mTvHud.setTextSize(isWidePhone ? 13f : 12f);
-        mTvHud.setSingleLine(true);
-        mTvHud.setEllipsize(TextUtils.TruncateAt.END);
-        mTvHud.setText("Lola-Kart 3D wird geladen...");
-        LinearLayout.LayoutParams lpHud = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
-        topBar.addView(mTvHud, lpHud);
-
-        mTvNet = new TextView(this);
-        mTvNet.setTextColor(Color.parseColor("#38BDF8"));
-        mTvNet.setTextSize(isWidePhone ? 11.5f : 11f);
-        mTvNet.setPadding(6, 0, isWidePhone ? 8 : 6, 0);
-        mTvNet.setSingleLine(true);
-        topBar.addView(mTvNet);
-
         mSensorMgr = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         if (mSensorMgr != null) {
             mGravitySensor = mSensorMgr.getDefaultSensor(Sensor.TYPE_GRAVITY);
-            if (mGravitySensor == null) {
-                mGravitySensor = mSensorMgr.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-            }
+            if (mGravitySensor == null) mGravitySensor = mSensorMgr.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         }
 
-        if (mGravitySensor != null) {
-            Button btnImu0 = new Button(this);
-            btnImu0.setText("IMU 0");
-            btnImu0.setTextSize(btnTxt);
-            btnImu0.setMinimumHeight(btnMinH);
-            btnImu0.setMinHeight(btnMinH);
-            btnImu0.setMinimumWidth(0);
-            btnImu0.setMinWidth(0);
-            btnImu0.setTextColor(Color.parseColor("#38BDF8"));
-            btnImu0.setBackgroundColor(Color.parseColor("#1E293B"));
-            btnImu0.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
-            btnImu0.setFocusable(false);
-            btnImu0.setOnClickListener(v -> {
-                nativeRecenterImu();
-                mTvHud.setText("IMU zentriert!");
-            });
-            LinearLayout.LayoutParams lpImu = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lpImu.rightMargin = btnMargin;
-            topBar.addView(btnImu0, lpImu);
-        }
-
-        Button btnGames = new Button(this);
-        btnGames.setText("Spiele");
-        btnGames.setTextSize(btnTxt);
-        btnGames.setMinimumHeight(btnMinH);
-        btnGames.setMinHeight(btnMinH);
-        btnGames.setMinimumWidth(0);
-        btnGames.setMinWidth(0);
-        btnGames.setTextColor(Color.parseColor("#4ADE80"));
-        btnGames.setBackgroundColor(Color.parseColor("#1E293B"));
-        btnGames.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
-        btnGames.setFocusable(false);
-        btnGames.setOnClickListener(v -> showGameSwitcherDialog());
-        LinearLayout.LayoutParams lpGames = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lpGames.rightMargin = btnMargin;
-        topBar.addView(btnGames, lpGames);
-
-        Button btnMenu = new Button(this);
-        btnMenu.setText("Menue");
-        btnMenu.setTextSize(btnTxt);
-        btnMenu.setMinimumHeight(btnMinH);
-        btnMenu.setMinHeight(btnMinH);
-        btnMenu.setMinimumWidth(0);
-        btnMenu.setMinWidth(0);
-        btnMenu.setTextColor(Color.parseColor("#FACC15"));
-        btnMenu.setBackgroundColor(Color.parseColor("#1E293B"));
-        btnMenu.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
-        btnMenu.setFocusable(false);
-        btnMenu.setOnClickListener(v -> {
-            synchronized (mInLock) {
-                mUiStartPulse = true;
-            }
-        });
-        LinearLayout.LayoutParams lpMenu = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lpMenu.rightMargin = btnMargin;
-        topBar.addView(btnMenu, lpMenu);
-
-        Button btnReload = new Button(this);
-        btnReload.setText("Reload");
-        btnReload.setTextSize(btnTxt);
-        btnReload.setMinimumHeight(btnMinH);
-        btnReload.setMinHeight(btnMinH);
-        btnReload.setMinimumWidth(0);
-        btnReload.setMinWidth(0);
-        btnReload.setTextColor(Color.WHITE);
-        btnReload.setBackgroundColor(Color.parseColor("#1E293B"));
-        btnReload.setPadding(btnPadH, btnPadV, btnPadH, btnPadV);
-        btnReload.setFocusable(false);
-        btnReload.setOnClickListener(v -> new Thread(this::nativeReload).start());
-        topBar.addView(btnReload);
-
-        topBar.setPadding(minEdgePad, barPadV, minEdgePad, barPadV);
-        if (Build.VERSION.SDK_INT >= 28) {
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                int cutMax = 0;
-                int padT = barPadV;
-                DisplayCutout dc = insets.getDisplayCutout();
-                if (dc != null) {
-                    cutMax = Math.max(dc.getSafeInsetLeft(), dc.getSafeInsetRight());
-                    padT = Math.max(padT, dc.getSafeInsetTop());
-                }
-                int rcPad = 0;
-                if (Build.VERSION.SDK_INT >= 31) {
-                    RoundedCorner rcTL = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT);
-                    RoundedCorner rcTR = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT);
-                    int rL = (rcTL != null) ? rcTL.getRadius() : 0;
-                    int rR = (rcTR != null) ? rcTR.getRadius() : 0;
-                    rcPad = Math.max(rL, rR);
-                }
-                // Symmetrisches Padding verhindert Abschneiden an runden Pixel-Ecken rechts!
-                int padH = Math.max(minEdgePad, Math.max(cutMax + 8, rcPad));
-                topBar.setPadding(padH, padT, padH, barPadV);
-                return insets;
-            });
-        }
-
-        root.addView(topBar, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
+        // Das Spiel fuellt den ganzen Schirm; darueber liegt nur der kleine Menueknopf.
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
         mSurface = new SurfaceView(this);
         mSurface.getHolder().addCallback(this);
         mSurface.setFocusable(true);
         mSurface.setFocusableInTouchMode(true);
         mSurface.requestFocus();
         mSurface.setOnTouchListener((v, ev) -> handleSurfaceTouch(ev));
-        root.addView(mSurface, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
-
+        root.addView(mSurface, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        addMenuButton(root);
         setContentView(root);
 
         mBitmap = Bitmap.createBitmap(MAX_BMP_W, MAX_BMP_H, Bitmap.Config.RGB_565);
@@ -307,7 +257,134 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         mInputMgr = (InputManager) getSystemService(Context.INPUT_SERVICE);
 
         detectGamepads();
+        mTv = new TvScreen(this, this);
+        mAudio = new AudioOut(this, this::nativeFillAudio);
         startLoops(gamesRoot.getAbsolutePath(), dev);
+    }
+
+    /** Tippen = Start-Taste (Pause, Optionen), lange druecken = App-Menue. */
+    private void addMenuButton(FrameLayout root) {
+        final float dp = getResources().getDisplayMetrics().density;
+        final int size = Math.round(46f * dp);   // passt auf breiten Handys neben die Karte
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadius(12f * dp);
+        shape.setColor(Color.argb(215, 27, 31, 68));
+        shape.setStroke(Math.round(1.5f * dp), Color.argb(230, 255, 255, 255));
+        mMenuButton = new TextView(this);
+        SpannableString label = new SpannableString("\u2261\nMenü");
+        label.setSpan(new RelativeSizeSpan(2.0f), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        mMenuButton.setText(label);
+        mMenuButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f);      // feste Groesse, sonst sprengt grosse Systemschrift den Knopf
+        mMenuButton.setTypeface(Typeface.DEFAULT_BOLD);
+        mMenuButton.setLineSpacing(0f, 0.8f);
+        mMenuButton.setTextColor(Color.WHITE);
+        mMenuButton.setGravity(Gravity.CENTER);
+        mMenuButton.setIncludeFontPadding(false);
+        mMenuButton.setBackground(shape);
+        mMenuButton.setFocusable(false);
+        mMenuButton.setContentDescription("Menü");
+        mMenuButton.setOnClickListener(v -> { synchronized (mInLock) { mUiStartPulse = true; } });
+        mMenuButton.setOnLongClickListener(v -> { showAppMenu(); return true; });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.RIGHT);
+        lp.topMargin = Math.round(30f * dp);     // unter der runden Bildschirmecke
+        lp.rightMargin = Math.round(4f * dp);
+        root.addView(mMenuButton, lp);
+    }
+
+    /** Wer mit Controller spielt, hat die Start-Taste; dann stoert der Knopf nur. */
+    private void updateMenuButton() {
+        boolean show = !mHasGamepad || System.currentTimeMillis() - mLastTouchMs < 6000;
+        mMenuButton.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    /** Spiel wechseln, neu laden, Neigung: auch mit Steuerkreuz und A bedienbar. */
+    private void showAppMenu() {
+        if (mAppMenu != null && mAppMenu.isShowing()) return;
+        final boolean imu = mGravitySensor != null;
+        final List<String> labels = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+        labels.add("Anderes Spiel");      actions.add(this::showGameSwitcherDialog);
+        labels.add("Spiel neu laden");    actions.add(() -> new Thread(this::nativeReload).start());
+        if (imu) { labels.add("Neigung zentrieren"); actions.add(this::nativeRecenterImu); }
+        if (mTv.active()) { labels.add("Bild am Fernseher anpassen"); actions.add(this::showTvDialog); }
+        String ip = nativeGetLocalIp();
+        String info = ((ip != null && !ip.isEmpty()) ? "WLAN " + ip + ":" + WEB_PORT + " · " : "")
+                + String.format("%.0f FPS", mFps);
+        mAppMenu = new AlertDialog.Builder(this)
+                .setTitle(info)
+                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
+                .setNegativeButton("Zurück", null)
+                .create();
+        mAppMenu.setOnDismissListener(d -> hideSystemUi());
+        showForPad(mAppMenu);
+    }
+
+    /** Rand am Fernseher einstellen: Eckmarken stehen auf dem Fernseher, Knoepfe auf dem Handy, Controller geht auch. */
+    private void showTvDialog() {
+        if (!mTv.active() || (mTvDialog != null && mTvDialog.isShowing())) return;
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Bild am Fernseher")
+                .setMessage("Siehst du am Fernseher alle vier gelben Ecken ganz? Sonst das Bild kleiner machen.")
+                .setNegativeButton("Kleiner", null)
+                .setNeutralButton("Größer", null)
+                .setPositiveButton("Passt", null)
+                .create();
+        final boolean[] pressed = { false };  // eine schon vorher gehaltene Taste darf nicht bestaetigen
+        dlg.setOnKeyListener((d, code, ev) -> {
+            int step = code == KeyEvent.KEYCODE_DPAD_LEFT ? 1 : code == KeyEvent.KEYCODE_DPAD_RIGHT ? -1 : 0;
+            boolean done = code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_BUTTON_B
+                    || code == KeyEvent.KEYCODE_BUTTON_START || code == KeyEvent.KEYCODE_DPAD_CENTER;
+            if (step == 0 && !done) return false;
+            if (step != 0 && ev.getAction() == KeyEvent.ACTION_DOWN) mTv.setMargin(mTv.margin() + step);
+            // Erst beim Loslassen schliessen, sonst landet das Loslassen als Taste im Spiel.
+            if (done && ev.getAction() == KeyEvent.ACTION_DOWN) pressed[0] = true;
+            else if (done && pressed[0]) d.dismiss();
+            return true;
+        });
+        dlg.setOnDismissListener(d -> {
+            mTv.setMargin(mTv.margin());     // merkt sich auch "passt schon", dann wird nicht wieder gefragt
+            mTv.setGuide(false);
+            hideSystemUi();
+        });
+        mTvDialog = dlg;
+        releaseAllKeys();
+        mTv.setGuide(true);
+        dlg.show();
+        dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> mTv.setMargin(mTv.margin() + 1));
+        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> mTv.setMargin(mTv.margin() - 1));
+    }
+
+    /** Das Spiel rechnet sein Bild fuer den Fernseher, sobald einer da ist, sonst fuers Handy. */
+    @Override public void onTvChanged() {
+        float aspect = mTv.active() ? mTv.aspect() : mPhoneAspect;
+        if (aspect > 0.0f) nativeSetScreenAspect(aspect);
+        if (!mTv.active() && mTvDialog != null) mTvDialog.dismiss();
+        else if (mTv.active() && mAskTv) { mAskTv = false; showTvDialog(); }
+    }
+
+    @Override public void onNewTv() { mAskTv = true; if (mTv.active()) onTvChanged(); }
+
+    /** Zeigt eine Auswahlliste, in der sofort der erste Eintrag markiert ist (Controller). */
+    private void showForPad(AlertDialog dlg) {
+        releaseAllKeys();
+        dlg.show();
+        if (mHasGamepad && dlg.getListView() != null) {
+            dlg.getListView().requestFocusFromTouch();
+            dlg.getListView().setSelection(0);
+        }
+    }
+
+    /** Der Dialog bekommt ab jetzt alle Tasten: im Spiel darf keine haengen bleiben. */
+    private void releaseAllKeys() {
+        synchronized (mInLock) {
+            mDpadL = mDpadR = mDpadU = mDpadD = false;
+            mBtnJump = mBtnAction = mBtnDrift = mBtnBrake = mBtnItem = mBtnConfirm = mBtnBack = mBtnStart = false;
+            mTrigL2 = mTrigR2 = false;
+            mAxisX = mAxisY = mHatX = mHatY = 0.0f;
+            mPadBits = mPadLat = 0;
+            for (ExtraPad p : mPads) { p.keys = p.lat = p.stick = 0; p.x = 0.0f; }
+            mTouchCount = 0;
+        }
     }
 
     private void showGameSwitcherDialog() {
@@ -325,11 +402,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                 labels[i] = raw[i];
             }
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Lela Spiele waehlen")
+        showForPad(new AlertDialog.Builder(this)
+                .setTitle("Welches Spiel?")
                 .setItems(labels, (d, which) -> new Thread(() -> nativeSwitchGame(ids[which])).start())
-                .setNegativeButton("Zurueck", null)
-                .show();
+                .setNegativeButton("Zurück", null)
+                .create());
     }
 
     private void hideSystemUi() {
@@ -358,7 +435,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
             }
         }
         synchronized (mInLock) {
+            if (mPad1Id >= 0 && InputDevice.getDevice(mPad1Id) == null) mPad1Id = -1;
+            for (ExtraPad p : mPads) if (p.id >= 0 && InputDevice.getDevice(p.id) == null) p.clear();
             mHasGamepad = found;
+            if (!found) mPadBits = mPadLat = 0;   // abgezogen: keine Taste darf haengen bleiben
             if (found) mInputSource = SRC_GAMEPAD;
             else if (mInputSource == SRC_GAMEPAD) mInputSource = SRC_TOUCH;
         }
@@ -448,8 +528,22 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
             paint.setFilterBitmap(false);
             final Rect srcRect = new Rect(0, 0, CANVAS_W, CANVAS_H);
             long lastUiMs = 0;
+            int frame = 0;
+            final FramePacer pacer = new FramePacer(getExternalFilesDir(null), this::wifiBand);
+            pacer.start();
 
             while (mRunning) {
+                if (mAway && nativeMayRest()) {
+                    pacer.pause();
+                    if (!restWhileAway()) break;
+                    pacer.resume();
+                }
+                final double step;
+                try {
+                    step = pacer.next();
+                } catch (InterruptedException e) {
+                    break;
+                }
                 long t0 = System.nanoTime();
                 synchronized (mInLock) {
                     boolean effL = mDpadL || mLatL || mHatX < -0.5f;
@@ -464,112 +558,103 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                     boolean effBrake = mBtnBrake || effD;
                     boolean effConf  = mBtnConfirm || mLatConfirm;
                     boolean effBack  = mBtnBack || mLatBack;
+                    int padBits = mPadBits | mPadLat | (mTrigL2 ? PAD_L2 : 0) | (mTrigR2 ? PAD_R2 : 0);
+                    for (int i = 0; i < MORE_PADS; i++) mPadStates[i] = mPads[i].take();
+                    mPadLat = 0;
                     mUiStartPulse = false;
                     mLatL = mLatR = mLatU = mLatD = false;
                     mLatConfirm = mLatBack = mLatStart = mLatJump = mLatAction = false;
                     nativeSetInput(effL, effR, effU, effD,
                             effJump, effItem, effDrift, effBrake, effItem,
-                            effConf, effBack, effStart, steer, mHasGamepad, mInputSource,
+                            effConf, effBack, effStart, steer, mHasGamepad, padBits, mPadStates, mInputSource,
                             mTouchCount, mTouchXY);
                 }
 
-                int[] stats = nativeTickRender(mBitmap);
+                int[] stats = nativeTickRender(mBitmap, step);
+                long t1 = System.nanoTime();
+                mAudio.choose(nativeSyncAudioOut(mAudio.available(), mAudio.actual()));
                 if (stats != null && stats.length >= 4 && stats[3] != 0) {
                     runOnUiThread(this::finish);
                     break;
                 }
 
-                if (mSurfaceReady && mHolder != null) {
-                    Canvas c = null;
-                    try {
-                        c = (Build.VERSION.SDK_INT >= 26) ? mHolder.lockHardwareCanvas() : mHolder.lockCanvas();
-                        if (c != null) {
-                            int srcW = (stats != null && stats.length >= 2 && stats[0] > 0) ? stats[0] : CANVAS_W;
-                            int srcH = (stats != null && stats.length >= 2 && stats[1] > 0) ? stats[1] : CANVAS_H;
-                            srcRect.set(0, 0, srcW, srcH);
-                            int vw = c.getWidth();
-                            int vh = c.getHeight();
-                            float sx = (float) vw / (float) CANVAS_W;
-                            float sy = (float) vh / (float) CANVAS_H;
-                            float sc = Math.min(sx, sy);
-                            float dw = CANVAS_W * sc;
-                            float dh = CANVAS_H * sc;
-                            float ox = (vw - dw) * 0.5f;
-                            float oy = (vh - dh) * 0.5f;
-                            mDestRect.set(ox, oy, ox + dw, oy + dh);
-                            boolean smooth = (stats != null && stats.length >= 5 && stats[4] != 0)
-                                    || (srcW > vw && (srcW % vw) != 0);
-                            paint.setFilterBitmap(smooth);
-                            c.drawColor(Color.BLACK);
-                            c.drawBitmap(mBitmap, srcRect, mDestRect, paint);
-                        }
-                    } finally {
-                        if (c != null) mHolder.unlockCanvasAndPost(c);
-                    }
-                }
+                if (stats != null && stats.length >= 6 && stats[5] != 0) runOnUiThread(this::showAppMenu);
+
+                final int srcW = (stats != null && stats.length >= 2 && stats[0] > 0) ? stats[0] : CANVAS_W;
+                final int srcH = (stats != null && stats.length >= 2 && stats[1] > 0) ? stats[1] : CANVAS_H;
+                final boolean scaled = stats != null && stats.length >= 5 && stats[4] != 0;
+                srcRect.set(0, 0, srcW, srcH);
+                if (mInFront) mTv.draw(mBitmap, srcRect, true);
+
+                // Am Fernseher schaut kaum jemand aufs Handy: Dort reicht jedes vierte Bild, ausser jemand tippt.
+                boolean onPhone = !mTv.active() || System.currentTimeMillis() - mLastTouchMs < 5000 || frame++ % 4 == 0;
+                if (onPhone && mInFront) drawOnPhone(paint, srcRect, scaled);
 
                 long nowMs = System.currentTimeMillis();
                 if (nowMs - lastUiMs > 350 && stats != null && stats.length >= 3) {
                     lastUiMs = nowMs;
-                    final String hud = nativeGetHud();
-                    final String ip = nativeGetLocalIp();
-                    final float fps = stats[2] * 0.1f;
-                    runOnUiThread(() -> {
-                        if (mTvHud != null && hud != null) mTvHud.setText(hud);
-                        if (mTvNet != null) {
-                            String netStr = (ip != null && !ip.isEmpty())
-                                    ? String.format("WLAN %s:%d · %.0f FPS", ip, WEB_PORT, fps)
-                                    : String.format("%.0f FPS", fps);
-                            mTvNet.setText(netStr);
-                        }
-                    });
+                    mFps = stats[2] * 0.1f;
+                    runOnUiThread(this::updateMenuButton);
                 }
 
-                long elapsedNs = System.nanoTime() - t0;
-                long targetNs = 16666667L; // 60 FPS cap
-                if (elapsedNs < targetNs) {
-                    try {
-                        Thread.sleep((targetNs - elapsedNs) / 1000000L);
-                    } catch (InterruptedException ignored) {
-                        break;
-                    }
-                }
+                if (stats != null && stats.length >= 7) pacer.received(stats[6]);
+                pacer.measured(t1 - t0, System.nanoTime() - t1, srcW + "x" + srcH + (mTv.active() ? " Fernseher" : ""));
             }
+            pacer.stop();
         }, "LelaRender");
         mRenderThread.start();
 
-        mAudioThread = new Thread(() -> {
-            final int rate = 22050;
-            final int chunk = 256;
-            int minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            int bufBytes = Math.max(minBuf, chunk * 4);
-            AudioTrack track = new AudioTrack.Builder()
-                    .setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_GAME)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build())
-                    .setAudioFormat(new AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(rate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build())
-                    .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .setBufferSizeInBytes(bufBytes)
-                    .build();
-            short[] pcm = new short[chunk];
+        mAudio.start();
+    }
+
+    /** Vom Zeichenthread: Spiel und Ton stehen still, bis die App wieder zu sehen ist. false = die App wird beendet. */
+    private boolean restWhileAway() {
+        synchronized (mAwayLock) {
+            if (mAway) mAudio.setMode(AudioOut.Mode.HALT);
             try {
-                track.play();
-                while (mRunning) {
-                    nativeFillAudio(pcm, chunk);
-                    track.write(pcm, 0, chunk);
-                }
-            } finally {
-                track.stop();
-                track.release();
+                while (mAway && mRunning) mAwayLock.wait();
+            } catch (InterruptedException e) {
+                return false;
             }
-        }, "LelaAudio");
-        mAudioThread.start();
+        }
+        return mRunning;
+    }
+
+    /** Im Hintergrund ist das Spiel stumm, auch wenn es wegen der Mitspieler weiterlaeuft. */
+    private void setAway(boolean away) {
+        synchronized (mAwayLock) {
+            mAway = away;
+            mAudio.setMode(away ? AudioOut.Mode.SILENT : AudioOut.Mode.PLAY);
+            mAwayLock.notifyAll();
+        }
+    }
+
+    /** Vom Zeichenthread: das fertige Spielbild auf den Bildschirm des Geraets bringen. */
+    /** Funkkanal in MHz, 0 = kein WLAN. Unter 3000 teilt sich das WLAN das Band mit Bluetooth-Controllern. */
+    @SuppressWarnings("deprecation")
+    private int wifiBand() {
+        WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        android.net.wifi.WifiInfo info = wm != null ? wm.getConnectionInfo() : null;
+        return info != null ? Math.max(0, info.getFrequency()) : 0;
+    }
+
+    private void drawOnPhone(Paint paint, Rect src, boolean scaled) {
+        synchronized (mSurfaceLock) {
+            if (!mSurfaceReady || mHolder == null) return;
+            Canvas c = null;
+            try {
+                c = (Build.VERSION.SDK_INT >= 26) ? mHolder.lockHardwareCanvas() : mHolder.lockCanvas();
+                if (c == null) return;
+                int vw = c.getWidth();
+                TvScreen.fit(src, vw, c.getHeight(), 0, mDestRect);
+                boolean smooth = scaled || (src.width() > vw && (src.width() % vw) != 0);
+                paint.setFilterBitmap(smooth);
+                c.drawColor(Color.BLACK);
+                c.drawBitmap(mBitmap, src, mDestRect, paint);
+            } finally {
+                if (c != null) mHolder.unlockCanvasAndPost(c);
+            }
+        }
     }
 
     private boolean handleSurfaceTouch(MotionEvent ev) {
@@ -578,23 +663,20 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                 ? ev.getActionIndex() : -1;
         int cnt = 0;
         int[] tmp = new int[8];
-        float dw = mDestRect.width() > 1 ? mDestRect.width() : mSurface.getWidth();
-        float dh = mDestRect.height() > 1 ? mDestRect.height() : mSurface.getHeight();
-        float ox = mDestRect.left;
-        float oy = mDestRect.top;
+        // Gezeichnet wird auf 640 x 332 Punkten, die immer mittig liegen und so hoch sind wie das Bild. Wer auf den
+        // Rand daneben tippt, trifft das Naechstliegende.
+        float unit = (mDestRect.height() > 1 ? mDestRect.height() : mSurface.getHeight()) / CANVAS_H;
+        float midX = mSurface.getWidth() * 0.5f, midY = mSurface.getHeight() * 0.5f;
 
         for (int i = 0; i < ev.getPointerCount() && cnt < 4; i++) {
             if (i == skipIdx) continue;
-            float sx = ev.getX(i);
-            float sy = ev.getY(i);
-            int lx = Math.round(((sx - ox) / Math.max(1f, dw)) * CANVAS_W);
-            int ly = Math.round(((sy - oy) / Math.max(1f, dh)) * CANVAS_H);
-            if (lx >= 0 && lx < CANVAS_W && ly >= 0 && ly < CANVAS_H) {
-                tmp[cnt * 2] = lx;
-                tmp[cnt * 2 + 1] = ly;
-                cnt++;
-            }
+            int lx = Math.round((ev.getX(i) - midX) / Math.max(0.01f, unit) + CANVAS_W * 0.5f);
+            int ly = Math.round((ev.getY(i) - midY) / Math.max(0.01f, unit) + CANVAS_H * 0.5f);
+            tmp[cnt * 2] = Math.max(0, Math.min(CANVAS_W - 1, lx));
+            tmp[cnt * 2 + 1] = Math.max(0, Math.min(CANVAS_H - 1, ly));
+            cnt++;
         }
+        mLastTouchMs = System.currentTimeMillis();
         synchronized (mInLock) {
             mTouchCount = cnt;
             System.arraycopy(tmp, 0, mTouchXY, 0, 8);
@@ -608,6 +690,18 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         if ((ev.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
                 && ev.getAction() == MotionEvent.ACTION_MOVE) {
             synchronized (mInLock) {
+                ExtraPad pad = extraPad(ev.getDevice());
+                if (pad != null) {
+                    pad.x = ev.getAxisValue(MotionEvent.AXIS_X);
+                    float y = ev.getAxisValue(MotionEvent.AXIS_Y);
+                    float hx = ev.getAxisValue(MotionEvent.AXIS_HAT_X), hy = ev.getAxisValue(MotionEvent.AXIS_HAT_Y);
+                    boolean r2 = Math.max(ev.getAxisValue(MotionEvent.AXIS_RTRIGGER), ev.getAxisValue(MotionEvent.AXIS_GAS)) > 0.35f;
+                    boolean l2 = Math.max(ev.getAxisValue(MotionEvent.AXIS_LTRIGGER), ev.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.35f;
+                    pad.stick = (hx < -0.5f ? P2_L : 0) | (hx > 0.5f ? P2_R : 0)
+                            | (hy < -0.5f || y < -0.6f ? P2_U : 0) | (hy > 0.5f || y > 0.6f ? P2_D : 0)
+                            | (r2 ? PAD_R2 : 0) | (l2 ? PAD_L2 : 0);
+                    return true;
+                }
                 mHasGamepad = true;
                 mInputSource = SRC_GAMEPAD;
                 mAxisX = ev.getAxisValue(MotionEvent.AXIS_X);
@@ -631,6 +725,14 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                 || (ev.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
         boolean handled = true;
         synchronized (mInLock) {
+            ExtraPad pad = isPad ? extraPad(ev.getDevice()) : null;
+            if (pad != null) {
+                int bit2 = extraBit(code);
+                if (bit2 == 0) return super.dispatchKeyEvent(ev);
+                if (down) pad.keys |= bit2; else pad.keys &= ~bit2;
+                if (down && ev.getRepeatCount() == 0) pad.lat |= bit2;
+                return true;
+            }
             if (isPad) {
                 mHasGamepad = true;
                 mInputSource = SRC_GAMEPAD;
@@ -638,6 +740,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                 mInputSource = SRC_KEYBOARD;
             }
             boolean edgeDown = down && (ev.getRepeatCount() == 0);
+            int bit = padBit(code);
+            if (down) mPadBits |= bit; else mPadBits &= ~bit;
+            if (edgeDown) mPadLat |= bit;
             switch (code) {
                 case KeyEvent.KEYCODE_DPAD_LEFT:  mDpadL = down; if (edgeDown) mLatL = true; break;
                 case KeyEvent.KEYCODE_DPAD_RIGHT: mDpadR = down; if (edgeDown) mLatR = true; break;
@@ -683,6 +788,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                     if (edgeDown) mLatStart = true;
                     break;
                 case KeyEvent.KEYCODE_BUTTON_SELECT:
+                case KeyEvent.KEYCODE_BACK:              // auch die Zurueck-Geste: im Spiel einen Schritt zurueck
                     mBtnBack = down;
                     if (edgeDown) mLatBack = true;
                     break;
@@ -697,6 +803,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
     @Override
     protected void onResume() {
         super.onResume();
+        mInFront = true;
         hideSystemUi();
         if (mInputMgr != null) mInputMgr.registerInputDeviceListener(this, null);
         if (mSensorMgr != null && mGravitySensor != null) {
@@ -709,29 +816,63 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
             mMulticastLock.setReferenceCounted(false);
             mMulticastLock.acquire();
         }
+        if (wm != null && mWifiLock == null) {
+            mWifiLock = wm.createWifiLock(Build.VERSION.SDK_INT >= 29
+                    ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF, "LelaKart");
+            mWifiLock.setReferenceCounted(false);
+            mWifiLock.acquire();
+        }
     }
 
     @Override
     protected void onPause() {
+        mInFront = false;
         if (mInputMgr != null) mInputMgr.unregisterInputDeviceListener(this);
         if (mSensorMgr != null) mSensorMgr.unregisterListener(this);
         if (mMulticastLock != null && mMulticastLock.isHeld()) {
             mMulticastLock.release();
             mMulticastLock = null;
         }
+        if (mWifiLock != null && mWifiLock.isHeld()) {
+            mWifiLock.release();
+            mWifiLock = null;
+        }
         super.onPause();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        setAway(false);
+        mTv.start();
+    }
+
+    @Override
+    protected void onStop() {
+        mTv.stop();
+        setAway(true);
+        super.onStop();
     }
 
     @Override
     protected void onDestroy() {
         mRunning = false;
+        synchronized (mAwayLock) { mAwayLock.notifyAll(); }
         try { if (mRenderThread != null) mRenderThread.join(1000); } catch (InterruptedException ignored) {}
-        try { if (mAudioThread != null)  mAudioThread.join(1000);  } catch (InterruptedException ignored) {}
+        mAudio.stop();
         nativeShutdown();
         super.onDestroy();
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) { mHolder = holder; mSurfaceReady = true; }
-    @Override public void surfaceChanged(SurfaceHolder holder, int f, int w, int h) { mHolder = holder; mSurfaceReady = true; }
-    @Override public void surfaceDestroyed(SurfaceHolder holder) { mSurfaceReady = false; }
+    @Override public void surfaceChanged(SurfaceHolder holder, int f, int w, int h) {
+        mHolder = holder;
+        mSurfaceReady = true;
+        FramePacer.ask60(holder.getSurface());
+        if (h > 0) mPhoneAspect = (float) w / h;
+        onTvChanged();
+    }
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        synchronized (mSurfaceLock) { mSurfaceReady = false; }   // wartet, bis das laufende Bild fertig ist
+    }
 }

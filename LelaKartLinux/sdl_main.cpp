@@ -216,12 +216,19 @@ int main(int argc, char** argv) {
             if (pSDL_GameControllerGetButton(gc, 0)) { in.confirm = true; padAny = true; }
             if (pSDL_GameControllerGetButton(gc, 6)) { in.start = true; padAny = true; }
             if (pSDL_GameControllerGetButton(gc, 4)) { in.back = true; padAny = true; }
+            // Einzeltasten fuer input.pad(): SDL-Button-Index -> PadBit
+            static const struct { int btn; uint32_t bit; } kPad[] = {
+                { 0, LelaHostEngine::PAD_A }, { 1, LelaHostEngine::PAD_B }, { 2, LelaHostEngine::PAD_X },
+                { 3, LelaHostEngine::PAD_Y }, { 9, LelaHostEngine::PAD_L1 }, { 10, LelaHostEngine::PAD_R1 } };
+            for (const auto& p : kPad) if (pSDL_GameControllerGetButton(gc, p.btn)) in.pad |= p.bit;
             float ax = (float)pSDL_GameControllerGetAxis(gc, 0) / 32767.0f;
             if (ax < -0.12f || ax > 0.12f) { in.steerAxis = ax; padAny = true; }
             float ay = (float)pSDL_GameControllerGetAxis(gc, 1) / 32767.0f;
             if (ay < -0.5f) { in.up = true; padAny = true; } else if (ay > 0.5f) { in.down = true; padAny = true; }
             float rt = (float)pSDL_GameControllerGetAxis(gc, 5) / 32767.0f;
             float lt = (float)pSDL_GameControllerGetAxis(gc, 4) / 32767.0f;
+            if (rt > 0.35f) in.pad |= LelaHostEngine::PAD_R2;
+            if (lt > 0.35f) in.pad |= LelaHostEngine::PAD_L2;
             if (rt > 0.35f) { in.jump = true; in.drift = true; padAny = true; }
             if (lt > 0.35f) { in.action = true; in.item = true; padAny = true; }
         } else if (joy && pSDL_JoystickGetButton && pSDL_JoystickGetAxis) {
@@ -233,6 +240,9 @@ int main(int argc, char** argv) {
             if (pSDL_JoystickGetButton(joy, 2) || pSDL_JoystickGetButton(joy, 3) || pSDL_JoystickGetButton(joy, 4)) { in.action = true; in.item = true; padAny = true; }
             if (pSDL_JoystickGetButton(joy, 1)) { in.brake = true; in.back = true; padAny = true; }
             if (pSDL_JoystickGetButton(joy, 0)) { in.confirm = true; padAny = true; }
+            static const uint32_t kJoyPad[] = { LelaHostEngine::PAD_A, LelaHostEngine::PAD_B, LelaHostEngine::PAD_X,
+                                                LelaHostEngine::PAD_Y, LelaHostEngine::PAD_L1, LelaHostEngine::PAD_R1 };
+            for (int i = 0; i < 6; i++) if (pSDL_JoystickGetButton(joy, i)) in.pad |= kJoyPad[i];
             if (pSDL_JoystickGetButton(joy, 7)) { in.start = true; padAny = true; }
             if (pSDL_JoystickGetButton(joy, 6)) { in.back = true; padAny = true; }
             float ax = (float)pSDL_JoystickGetAxis(joy, 0) / 32767.0f;

@@ -4,6 +4,7 @@
 //              von AirMouse "lela_remote")
 // ==============================================================================
 
+#include "DisplayOrientation.h"
 #include <M5Unified.h>
 #include <Preferences.h>
 #include <math.h>
@@ -84,6 +85,7 @@ static inline bool sampleAverageG(float outG[3], int samples = 20, int delayMs =
         float ax = 0, ay = 0, az = 0;
         M5.Imu.update();
         M5.Imu.getAccelData(&ax, &ay, &az);
+        DisplayOrientation_ImuToScreen(&ax, &ay);
         const float gl = sqrtf(ax * ax + ay * ay + az * az);
         if (isfinite(gl) && gl > 0.35f) {
             sx += ax / gl;

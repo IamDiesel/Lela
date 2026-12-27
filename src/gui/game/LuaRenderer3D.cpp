@@ -1,11 +1,17 @@
 #ifdef ESP_PLATFORM
-#pragma GCC optimize ("O3", "fast-math")
+// Der uebrige Bau laeuft im Debug-Modus (-Og); der Spielkern braucht volle Optimierung.
+#pragma GCC optimize ("O3", "fast-math", "jump-tables", "tree-switch-conversion", "no-stack-protector")
 #endif
+#include <vector>
 #include "LuaRenderer3D.h"
 #include "GamePixelFont.h"
+#include "GameUiKit.h"
 
 #include <atomic>
 #include <math.h>
+#ifndef ESP_PLATFORM
+#include <algorithm>
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,16 +37,35 @@
 
 namespace LuaRenderer3D {
 
-static constexpr int   MAX_QUADS     = 4200;
+#ifdef ESP_PLATFORM
+static constexpr int   MAX_QUADS     = 6800;  // Strecke plus bewegliche Meshes
 static constexpr int   MAX_TRIS      = 4200;
+#else
+// Android/Linux: Platz fuer Baeume & Co. als 3D-Modelle. Volle Listen lassen Teile verschwinden, zuerst an nahen Karts.
+// Beide Zahlen muessen unter 65536 bleiben (s_visQuads, s_sortOrder).
+static constexpr int   MAX_QUADS     = 60000;
+static constexpr int   MAX_TRIS      = 64000;
+#endif
+// Rechenschleifen fest ins interne SRAM legen (1) oder aus dem Flash ausfuehren (0). Code im SRAM liegt dort
+// dauerhaft, auch wenn kein Spiel laeuft: Der Prozessor sperrt den Bereich, freigeben geht nicht.
+#ifndef LELA_GAME_CODE_IN_SRAM
+#define LELA_GAME_CODE_IN_SRAM 0
+#endif
+#if LELA_GAME_CODE_IN_SRAM
+#define R3D_HOT IRAM_ATTR
+#else
+#define R3D_HOT
+#endif
 static constexpr int   MAX_BANDS     = 512;
 static constexpr int   MAX_TRACK_SEGS = 512;
 #ifdef ESP_PLATFORM
 static constexpr int   MAX_BIN_NODES = 98304;
 static constexpr int   MAX_WORKERS   = 2;
+using TriRef = int16_t;                         // Nummer eines Dreiecks in den Bandlisten
 #else
-static constexpr int   MAX_BIN_NODES = 98304;
+static constexpr int   MAX_BIN_NODES = 400000;
 static constexpr int   MAX_WORKERS   = 4;
+using TriRef = uint16_t;
 #endif
 static constexpr int   GRID_N        = 8;
 // Ab dieser Zahl sichtbarer Quads projiziert Phase 1 auf beiden Kernen. Die Reihenfolge der
@@ -51,32 +76,100 @@ static constexpr int   GRID_N        = 8;
 #endif
 static constexpr int   GRID_CELLS    = GRID_N * GRID_N;
 static constexpr int   MAX_GLOBAL    = 320;
-static constexpr int   MAX_GRID_REFS = 14000;
+static constexpr int   MAX_GRID_REFS = (MAX_QUADS * 10) / 3;
 static constexpr int   MAX_TEX       = 16;
+#ifdef ESP_PLATFORM
 static constexpr int   MAX_PROPS     = 256;
+#else
+static constexpr int   MAX_PROPS     = 512;
+#endif
+#ifdef ESP_PLATFORM
 static constexpr int   MAX_VIS_PROPS = 64;
+#else
+static constexpr int   MAX_VIS_PROPS = 192;   // weite Sicht zeigt mehr Kulisse auf einmal
+#endif
 static constexpr int   MAX_OV_CMDS   = 2048;
 static constexpr int   MAX_OV_SPR3D  = 256;
 static constexpr int   MAX_OV_BIN_NODES = 16384;
 static constexpr int   OV_TEXT_CAP   = 8192;
 static constexpr int   TEX_SZ        = 32;
 static constexpr int   TEX_PIXELS    = TEX_SZ * TEX_SZ;
+// Texturstufen fuer die Ferne: Stufe n fasst 2^n x 2^n Texel zu ihrer Durchschnittsfarbe zusammen, sonst
+// flimmern feine Muster (Warenregale). Das Tab5 behaelt nur Stufe 0, sein interner Speicher ist zu knapp.
+#ifdef ESP_PLATFORM
+static constexpr int   TEX_MIPS       = 1;
 static constexpr int   MAX_PAL_COLORS = 64;
+static constexpr float TEX_FAR        = 135.0f; // dahinter genuegt die Durchschnittsfarbe der Textur
+static constexpr float SPRITE_MAX_SCALE = 6.0f; // staerker vergroesserte Sprites kosten zu viel Fuellrate
+#else
+static constexpr int   TEX_MIPS       = 5;
+static constexpr int   MAX_PAL_COLORS = 256;
+static constexpr float TEX_FAR        = 420.0f;
+static constexpr float SPRITE_MAX_SCALE = 10.0f;
+#endif
 static constexpr int   SHADE_LEVELS   = 5; // shadeLvl 3..7 -> index 0..4
 static constexpr int   MAX_HIZ_BLK   = 64;  // bis rw=2048 (je 32px)
 static constexpr int   MAX_BH_HIZ    = 16;
 static constexpr float Z_NEAR        = 0.85f;
 static constexpr float Z_SCALE       = 54000.0f; // 1/z * 54000 in uint16_t
+// Aufkleber (Wandbilder, Schilder, Tueren) liegen nur 1-2 Einheiten vor ihrer Wand. In der Ferne ist das
+// weniger als eine Stufe des 16-Bit-Tiefenpuffers, deshalb rueckt ihre Tiefe etwas nach vorn.
+static constexpr float DECAL_IZ_MUL  = 1.003f;
+static constexpr float DECAL_IZ_ADD  = 1.5f;
+static constexpr float AFFINE_MAX_ERR = 2.0f;  // Texel * relativer Tiefenunterschied; das Vierfache des Fehlers
+// Schutzrand um das Bild, in halben Bildbreiten/-hoehen. Was weiter hinausragt, wird im Kameraraum
+// abgeschnitten: Eine lange Wand direkt neben der Kamera kaeme sonst auf Hunderttausende Pixel, und
+// die 16.16-Kantenrechnung des Rasterers reicht nur bis 16000.
+static constexpr float GUARD_BAND    = 3.0f;
+// Ein Viereck bekommt durch Nahebene und vier Seitenebenen hoechstens je eine Ecke dazu
+static constexpr int   MAX_CLIP_VERTS = 4 + 5;
+static constexpr int   MAX_PRIM_TRIS  = MAX_CLIP_VERTS - 2;
+static constexpr int   WORKER_TRI_CAP = 16;
 
-struct Quad3D {
-    float    x[4], y[4], z[4];
-    float    u[4], v[4];
+// 128 Byte = zwei Cache-Zeilen. Alles fuer die Sichtpruefung steht in der ersten: Die meisten Flaechen
+// fallen dort heraus, und jede weitere Zeile kostet einen Zugriff auf das langsame PSRAM.
+struct alignas(64) Quad3D {
     float    cx, cy, cz, rad;
     float    nx, ny, nz;
     float    maxDist2;
     uint16_t col;
-    uint8_t  flags; // bit0: twoSided, bit1: noFog, bit2: isTri
+    uint8_t  flags; // bit0: twoSided, bit1: noFog, bit2: isTri, bit3: Aufkleber (DECAL_IZ_*), bit4: Innenraum (siehe setBuildInterior)
     uint8_t  texId; // 0 = flat, 1..16 = 32x32 SRAM texture slot
+    float    x[4], y[4], z[4];
+    float    u[4], v[4];
+#ifndef ESP_PLATFORM
+    int8_t   nrmX[4], nrmY[4];   // Klarlack: Neigung der runden Oberflaeche je Ecke nach rechts und oben, aus Sicht der Kamera
+    uint8_t  coat;               // 1 = lackiert
+    bool     glass;              // Edelstein: durchsichtig, solange FX_GLASS an ist
+#endif
+};
+
+// Bewegliche Meshes: Definitionen liegen in zwei gemeinsamen Pools (Punkte, Flaechen)
+// MAX_DYN_QUADS: Mesh-Flaechen je Bild, liegen in s_quads hinter der Strecke
+#ifdef ESP_PLATFORM
+static constexpr int MAX_MESHES     = 96;
+static constexpr int MAX_MESH_VERTS = 8400;
+static constexpr int MAX_MESH_FACES = 7600;
+static constexpr int KART_MESHES = 0, KART_VERTS = 0, KART_FACES = 0;   // hier faehrt man in gemalten Karts
+static constexpr int MAX_DYN_QUADS  = 900;
+#else
+// Android/Linux: dazu die 3D-Figuren am Strassenrand (render/folk.lua)
+static constexpr int MAX_MESHES     = 900;
+static constexpr int MAX_MESH_VERTS = 200000;
+static constexpr int MAX_MESH_FACES = 200000;
+// Zweites Fach fuer die 3D-Karts: laesst sich leeren, ohne die uebrigen Modelle neu zu bauen
+static constexpr int KART_MESHES = 1100, KART_VERTS = 260000, KART_FACES = 260000;
+static constexpr int MAX_DYN_QUADS  = 34000;
+#endif
+
+struct MeshDef {
+    uint32_t v0, vCnt, f0, fCnt;
+    uint16_t tex;      // Texturplatz fuer waagerechte Flaechen (setMeshTex), 0 = einfarbig
+    bool     hasUv;    // Stellen im gemalten Bild stehen in s_meshUv
+#ifndef ESP_PLATFORM
+    bool     coat;     // Klarlack (setMeshCoat)
+    bool     glass;    // Edelstein (setMeshGlass)
+#endif
 };
 
 struct CamVert {
@@ -85,6 +178,9 @@ struct CamVert {
 
 struct ScrVert {
     float x, y, iz, uz, vzTex; // iz = Z_SCALE / vz, uz = u * iz, vzTex = v * iz
+#ifndef ESP_PLATFORM
+    float cu, cv;              // Klarlack: Platz im Spiegelbild, nur bei lackierten Flaechen gesetzt
+#endif
 };
 
 struct Tri2D {
@@ -100,23 +196,58 @@ struct Tri2D {
     uint8_t  texId;    // 0 = flat
     uint8_t  shadeLvl; // 3..7 (7 = full bright)
     uint16_t maxIz;    // Front-to-Back Sortierschluessel
+#ifndef ESP_PLATFORM
+    int8_t   lightU, lightV;   // Belag: Sonne laengs der Texturachsen (surfaceLight)
+    bool     floor;            // Belag liegt etwa waagerecht, kann also nass sein
+    bool     coat;             // Klarlack darueber: Platz im Spiegelbild s_coatEnv, laeuft im Bild linear
+    float    cu0, cv0, dcu02, dcv02, dcudx, dcvdx;
+    bool     glass;            // Edelstein: kommt nach allem anderen, faerbt den Hintergrund (writeSpanGlass)
+    int8_t   bend;             // um so viele Bildpunkte versetzt erscheint der Hintergrund darin
+    uint16_t glassMul, glassAdd;
+#endif
 };
 
 // Geometrie & Dreieckspuffer (PSRAM)
 static Quad3D*   s_quads    = nullptr;
 static int       s_quadCnt  = 0;
+static int       s_dynCnt   = 0;             // Mesh-Flaechen des naechsten Bildes ab s_quads[s_quadCnt]
+static MeshDef*  s_meshes   = nullptr;       // MAX_MESHES Eintraege, siehe FastRam
+static int       s_meshCnt  = 0;             // gemeinsames Fach: Nummern 1 .. MAX_MESHES
+static float*    s_meshV    = nullptr;       // xyz je Punkt
+static int       s_meshVCnt = 0;
+static MeshFace* s_meshF    = nullptr;
+static float*    s_meshUv   = nullptr;       // u, v je Punkt, nur Android/Linux und erst beim ersten bemalten Mesh
+static int       s_meshFCnt = 0;
+static int       s_kartCnt = 0, s_kartVCnt = 0, s_kartFCnt = 0;   // Fach der 3D-Karts, Nummern ab MAX_MESHES + 1
+
+// Aufgestellte Kart-Teile. Sie werden erst beim Zeichnen umgerechnet: Dann steht die Kamera fest, und die abgewandte
+// Haelfte der Flaechen kostet nur einen kurzen Vergleich.
+struct KartInst {
+    int           id;
+    float         x, y, z, yaw, scale, pitch, roll, shade;
+    uint8_t       paintTex;
+};
+static std::vector<KartInst> s_kartInst;
+static std::vector<float>    s_kartNormal;    // je Punkt im Kart-Fach: gemittelte Normale fuer den Klarlack
+static std::vector<float>    s_kartPlane;     // je Flaeche im Kart-Fach: Normale (Laenge 1) und Abstand vom Nullpunkt
+
+static inline bool meshOk(int id) {
+    return (id >= 1 && id <= s_meshCnt) || (id > MAX_MESHES && id <= MAX_MESHES + s_kartCnt);
+}
+static float     s_sunX = 0.0f, s_sunY = 1.0f, s_sunZ = 0.0f;
+static float     s_sunStrength = 0.0f;
 static Tri2D*    s_tris     = nullptr;
 static int       s_triCnt   = 0;
 
 // 8x8 Spatial Grid (PSRAM)
 static bool      s_gridReady = false;
 static float     s_gMinX = 0, s_gMaxX = 1, s_gMinZ = 0, s_gMaxZ = 1, s_gInvW = 1, s_gInvD = 1;
-static float     s_cellCx[GRID_CELLS];
-static float     s_cellCz[GRID_CELLS];
-static float     s_cellMinY[GRID_CELLS];
-static float     s_cellMaxY[GRID_CELLS];
-static float     s_cellRad[GRID_CELLS];
-static int       s_cellOff[GRID_CELLS + 1];
+static float*    s_cellCx = nullptr;
+static float*    s_cellCz = nullptr;
+static float*    s_cellMinY = nullptr;
+static float*    s_cellMaxY = nullptr;
+static float*    s_cellRad = nullptr;
+static int*      s_cellOff = nullptr;
 static uint16_t* s_gridRefs = nullptr;
 static int       s_gridRefCnt = 0;
 static uint16_t* s_globalIdx = nullptr;
@@ -124,9 +255,8 @@ static int       s_globalCnt = 0;
 
 // Band-Binning & Front-to-Back Sortierpuffer (PSRAM)
 static uint16_t* s_sortOrder = nullptr;
-static int32_t   s_bandHeadSet0[MAX_BANDS];
-static int32_t*  s_bandHead  = s_bandHeadSet0;   // zeigt auf den Aufnahme-Puffersatz (siehe FrameSet)
-static int16_t*  s_binTri    = nullptr;
+static int32_t*  s_bandHead  = nullptr;   // zeigt auf den Aufnahme-Puffersatz (siehe FrameSet)
+static TriRef*   s_binTri    = nullptr;
 static int32_t*  s_binNext   = nullptr;
 static int       s_binCnt    = 0;
 static uint16_t* s_visQuads  = nullptr;
@@ -144,21 +274,22 @@ static int       s_prevRw       = 0;
 static int       s_prevBandH    = 0;
 static int       s_prevNeedC    = -1;
 
-// Hi-Z Min/Max je 32px-Block und Zeile pro Band & Worker (8 KB statisches SRAM)
-static uint16_t  s_rowMinZ[MAX_WORKERS][MAX_BH_HIZ * MAX_HIZ_BLK] __attribute__((aligned(16)));
-static uint16_t  s_rowMaxZ[MAX_WORKERS][MAX_BH_HIZ * MAX_HIZ_BLK] __attribute__((aligned(16)));
-static Tri2D     s_workerLocal[MAX_WORKERS][12];
+// Hi-Z Min/Max je 32px-Block und Zeile pro Band & Worker (siehe FastRam)
+static uint16_t* s_rowMinZ[MAX_WORKERS]     = {};
+static uint16_t* s_rowMaxZ[MAX_WORKERS]     = {};
+static Tri2D*    s_workerLocal[MAX_WORKERS] = {};
 
 // Statische C++ Props (Dual-Core Billboard-Renderer)
 struct StaticProp {
     const DecodedPng* png;
     float wx, wy, wz, worldH, maxDist2;
     bool  flipX;
+    bool  hidden;     // gerade durch ein 3D-Modell ersetzt (setPropHidden)
 };
 static StaticProp* s_props      = nullptr;
 static int         s_propCnt    = 0;
-static uint16_t    s_visPropIdx[MAX_VIS_PROPS];
-static float       s_visPropD2[MAX_VIS_PROPS];
+static uint16_t*   s_visPropIdx = nullptr;
+static float*      s_visPropD2  = nullptr;
 static int         s_visPropCnt = 0;
 
 // Unified SRAM-Band Display-List & Ping-Pong AXI-GDMA Puffer
@@ -167,7 +298,7 @@ struct PreparedSprite3D {
     int16_t  cx, by0, sw, sh, y0, y1;
     uint16_t sprZ;
     int32_t  step;
-    float    shearPx, scale, invSh;
+    float    shearPx, scale, scaleX, invSh;
     float    rotDeg;
     bool     flipX;
 };
@@ -181,7 +312,8 @@ enum class OvKind : uint8_t {
     SpritePng,
     Sprite8,
     SpriteRgb565A,
-    Sprite3D
+    Sprite3D,
+    Mask            // Zeichen oder runde Ecke aus GameUiKit
 };
 
 struct OverlayCmd {
@@ -208,8 +340,7 @@ static int               s_uniPrevRw               = 0;
 static int               s_uniPrevOutW             = 0;
 static int               s_uniPrevExpand           = -1;
 
-static PreparedSprite3D  s_prepPropsSet0[MAX_VIS_PROPS];
-static PreparedSprite3D* s_prepProps               = s_prepPropsSet0;
+static PreparedSprite3D* s_prepProps               = nullptr;
 static int               s_prepPropCnt             = 0;
 static OverlayCmd*       s_ovCmds                  = nullptr;
 static int               s_ovCnt                   = 0;
@@ -217,8 +348,7 @@ static PreparedSprite3D* s_ovSpr3D                 = nullptr;
 static int               s_ovSpr3DCnt              = 0;
 static char*             s_ovText                  = nullptr;
 static int               s_ovTextUsed              = 0;
-static int16_t           s_ovBinHeadSet0[MAX_BANDS] = {};
-static int16_t*          s_ovBinHead               = s_ovBinHeadSet0;
+static int16_t*          s_ovBinHead               = nullptr;
 static int16_t*          s_ovBinCmd                = nullptr;
 static int16_t*          s_ovBinNext               = nullptr;
 static int               s_ovBinUsed               = 0;
@@ -247,7 +377,7 @@ static uint32_t          s_uniPhase1StartUs        = 0;
 struct FrameSet {
     Tri2D*            tris      = nullptr;
     uint16_t*         sortOrder = nullptr;
-    int16_t*          binTri    = nullptr;
+    TriRef*           binTri    = nullptr;
     int32_t*          binNext   = nullptr;
     int32_t*          bandHead  = nullptr;
     OverlayCmd*       ovCmds    = nullptr;
@@ -259,10 +389,29 @@ struct FrameSet {
     PreparedSprite3D* prepProps = nullptr;
 };
 
+// Kleine, sehr oft gelesene Felder. Sie gehoeren ins schnelle interne SRAM, aber nur solange ein Spiel
+// laeuft: Als feste Felder nahmen sie dem uebrigen Geraet (WLAN, Video) dauerhaft 20 KB weg.
+// Angelegt in ensureQuads(), zurueckgegeben in release().
+struct FastRam {
+    alignas(16) uint16_t rowMinZ[MAX_WORKERS][MAX_BH_HIZ * MAX_HIZ_BLK];
+    alignas(16) uint16_t rowMaxZ[MAX_WORKERS][MAX_BH_HIZ * MAX_HIZ_BLK];
+    Tri2D            workerLocal[MAX_WORKERS][WORKER_TRI_CAP];
+    int32_t          bandHead[MAX_BANDS];       // Kopflisten von Puffersatz 0
+    int16_t          ovBinHead[MAX_BANDS];
+    PreparedSprite3D prepProps[MAX_VIS_PROPS];
+    float            cellCx[GRID_CELLS], cellCz[GRID_CELLS];
+    float            cellMinY[GRID_CELLS], cellMaxY[GRID_CELLS], cellRad[GRID_CELLS];
+    int              cellOff[GRID_CELLS + 1];
+    uint16_t         visPropIdx[MAX_VIS_PROPS];
+    float            visPropD2[MAX_VIS_PROPS];
+    MeshDef          meshes[MAX_MESHES + KART_MESHES];
+};
+static FastRam* s_fast = nullptr;
+
 struct ExecFrame {
     // Puffer des abgeschickten Bildes
     Tri2D*                  tris      = nullptr;
-    const int16_t*          binTri    = nullptr;
+    const TriRef*           binTri    = nullptr;
     const int32_t*          binNext   = nullptr;
     const int32_t*          bandHead  = nullptr;
     const OverlayCmd*       ovCmds    = nullptr;
@@ -307,6 +456,18 @@ static async_memcpy_handle_t s_dmaHdl[MAX_WORKERS] = {};
 static std::atomic<bool>     s_dmaBusy[MAX_WORKERS][2];
 static std::atomic<bool>     s_frameAllDma{false};
 static int                   s_lastDmaOk = 0;
+// Fehlt dem Treiber Speicher, scheitert jeder Streifen und schreibt eine Fehlerzeile; das allein drueckte
+// die Bildrate auf 3 FPS. Deshalb kopiert danach fuer eine Weile der Prozessor.
+static constexpr uint32_t    DMA_RETRY_MS = 2000;
+static std::atomic<uint32_t> s_dmaPauseUntil{0};   // 0 = keine Pause
+
+static bool dmaPaused() {
+    const uint32_t until = s_dmaPauseUntil.load(std::memory_order_relaxed);
+    if (until == 0) return false;
+    if ((int32_t)(millis() - until) < 0) return true;
+    s_dmaPauseUntil.store(0, std::memory_order_relaxed);
+    return false;
+}
 
 IRAM_ATTR static bool dmaDoneCb(async_memcpy_handle_t, async_memcpy_event_t*, void* userArg) {
     ((std::atomic<bool>*)userArg)->store(false, std::memory_order_release);
@@ -353,6 +514,10 @@ static void freeDma() { s_lastDmaOk = 0; }
 static uint16_t* s_zbufHalf       = nullptr;
 static int       s_zbufPix        = 0;
 static bool      s_zbufInternal   = false;
+#ifndef ESP_PLATFORM
+static uint16_t* s_softFb         = nullptr;      // Bild des letzten render(), fuer LuaRenderer3DSoft.h
+static int       s_softW = 0, s_softH = 0;
+#endif
 static bool      s_lastFbInternal = false;
 static int       s_zw             = 320;
 static int       s_zh             = 166;
@@ -365,8 +530,56 @@ static int       s_outZShiftY     = 2;
 static uint8_t*  s_texIdx   = nullptr;
 static uint16_t* s_texPal   = nullptr;
 static uint32_t  s_texMask  = 0;
+static uint16_t  s_texAvg[MAX_TEX] = {};   // Durchschnittsfarbe je Textur fuer weit entfernte Flaechen
 static float     s_texScrollU[MAX_TEX] = {};
 static float     s_texScrollV[MAX_TEX] = {};
+
+// ----- Wasser und Lava (setTexLiquid) -----
+// Ein Texturplatz kann fluessig sein. Seine Flaechen bekommen ihr Muster aus der Weltposition, nicht aus u/v.
+//   einfach (Tab5, sparsame 3D-Details): zwei Wellenfelder laufen in der 32x32-Textur gegeneinander. Lava leuchtet, wo sie
+//     sich aufheben (ein Netz aus Rissen), Wasser auf den Kaemmen. Seine Wellen laufen fast alle in dieselbe Richtung,
+//     sonst schliessen sie sich zu Kreisen.
+//   fein (Android/Linux): eigene Wellenkarte 256x256, je Bildpunkt zweimal gelesen. Offenes Wasser spiegelt dazu den
+//     Himmel (flacher Blick = mehr Spiegelung) und die Sonne; die Farbtabelle haengt von Wellenneigung und Bildzeile ab.
+// Dazu in beiden Fassungen:
+//   Duenung (wave): Nahe der Kamera werden waagerechte Wasserflaechen in Zellen zerlegt und wirklich gehoben und gesenkt.
+//   Klarheit (clear): Wasser wird nach allem anderen gemalt und mischt sich mit dem, was schon dasteht. Der Unterschied im
+//     Tiefenpuffer sagt, wie tief es dort ist: am Ufer sieht man den Grund, draussen nicht mehr.
+enum : uint8_t { LIQ_NONE = 0, LIQ_WATER = 1, LIQ_LAVA = 2, LIQ_SHALLOW = 3 };
+struct Liquid {
+    uint8_t  kind;
+    uint16_t deep, light;      // Grundfarbe und helle Farbe (bei Lava: Kruste und Glut)
+    float    tile, speed;      // Weltgroesse einer Kachel, Tempo der Wellen
+    float    wave;             // Hoehe der Duenung in Welteinheiten, 0 = flach
+    float    clear;            // Wassertiefe, nach der rund zwei Drittel des Grundes verschwunden sind; 0 = undurchsichtig
+};
+static constexpr int SWELL_N = 4;
+struct Swell { float kx[SWELL_N], kz[SWELL_N], ph[SWELL_N], a[SWELL_N]; };   // Duenung dieses Bildes: Summe a*sin(k*p + ph)
+static Liquid s_liq[MAX_TEX] = {};
+static Swell  s_swell[MAX_TEX] = {};
+static uint8_t s_waterAlpha[64];                      // Tiefe -> Deckkraft 0..32
+static bool   s_liqFine = false;
+static constexpr float LIQ_TILE_LOW = 18.0f;          // Weltgroesse der 32x32-Kachel
+static uint8_t s_liqWaveLow[2][TEX_PIXELS];           // Wellenfelder 0..127: Lava, Wasser
+static bool    s_liqLowReady = false;
+#ifndef ESP_PLATFORM
+static constexpr int LIQ_SZ = 256, LIQ_MIPS = 5, LIQ_ROWS = 32;
+static constexpr int LIQ_MID = 64, LIQ_COLS = 256 + 2 * LIQ_MID;   // Spalten: Summe beider Lagen, dazu +-64 fuer die Duenung
+static constexpr int SWELL_SZ = 64;                   // Neigung der Duenung, Karte ueber zwei Kacheln
+static constexpr int LIQ_MAP = LIQ_SZ * LIQ_SZ;
+struct LiqFine {
+    int8_t   sx[LIQ_MAP], sz[LIQ_MAP];                // Neigung der Wellen
+    uint8_t  tilt[LIQ_MIPS][LIQ_MAP];                 // Neigung in Blickrichtung (je Bild neu), 64 = eben
+    uint8_t  web[LIQ_MIPS][LIQ_MAP];                  // Wellenfeld fuer das Netz der Lava
+    uint16_t pal[MAX_TEX][LIQ_ROWS][LIQ_COLS];
+    uint8_t  row[2048];                               // Bildzeile -> Zeile der Farbtabelle
+    float    offU[MAX_TEX][2], offV[MAX_TEX][2];      // Versatz der beiden Lagen in Texeln
+    int8_t   swell[MAX_TEX][SWELL_SZ * SWELL_SZ];     // Neigung der Duenung in Blickrichtung (je Bild neu)
+};
+static LiqFine* s_liqF = nullptr;
+static bool     s_liqDirty = true;                    // Farben geaendert: Neigung und Farbtabellen sofort neu rechnen
+#endif
+static inline bool isClearWater(uint8_t texId) { return texId > 0 && texId <= MAX_TEX && s_liq[texId - 1].clear > 0.0f; }
 
 static int       s_rw       = 320;
 static int       s_rh       = 166;
@@ -381,6 +594,10 @@ static float s_halfW = 320.0f, s_halfH = 166.0f, s_fov = 280.0f;
 static int   s_drawnTris = 0;
 static float s_fogStart = 9.0f, s_fogSlope = 1.9f;
 static int   s_fogMin   = 186;
+static uint8_t s_buildFlags = 0; // FLAG_INTERIOR, solange feste Flaechen eines Innenraums gebaut werden
+static uint8_t s_viewGroup  = 1; // 0 = nur draussen, 1 = beides, 2 = nur Innenraum (setViewGroup)
+static constexpr uint8_t FLAG_INTERIOR = 16;
+static bool    s_onlyMeshes = false; // renderMeshes(): alles Feste auslassen
 static float s_distScale2 = 1.0f; // 1.0 = normal, 0.0 = unbegrenzt (kein maxDist-Culling)
 
 static const DecodedPng* s_skyPano        = nullptr;
@@ -394,7 +611,13 @@ static int               s_skyPanoH       = 64;
 static int32_t           s_skyUStart16    = 0;
 static int32_t           s_skyUDu16       = 0;
 
-static constexpr int     MAX_SPR_TEX      = 8;
+#ifdef ESP_PLATFORM
+static constexpr int     MAX_SPR_TEX      = 24;
+#else
+static constexpr int     MAX_SPR_TEX      = 96;        // dazu die Zeichnung der 3D-Karts und Fahrer
+#endif
+static constexpr uint8_t FLAG_PAINTED     = 32;        // Mesh-Flaeche mit gemaltem Bild (pushMesh, paint)
+static constexpr float   PAINT_DENSITY    = 210.0f;    // Bildpunkte der vollen Fassung je Meter, etwa
 static const DecodedPng* s_sprTex[MAX_SPR_TEX] = {};
 static int               s_sprTexCnt      = 0;
 
@@ -412,6 +635,10 @@ static inline uint32_t millis() { return (uint32_t)(hostMonoUs() / 1000ULL); }
 static inline bool esp_ptr_internal(const void*) { return true; }
 static inline void* r3dAllocInternal(size_t sz) { return malloc(sz); }
 static inline void* r3dAllocPsram(size_t sz) { return malloc(sz); }
+static inline void* r3dAllocPsramAligned(size_t al, size_t sz) {
+    void* p = nullptr;
+    return (posix_memalign(&p, al, sz) == 0) ? p : nullptr;
+}
 static inline void* r3dAllocAlignedInternal(size_t, size_t sz) { return malloc(sz); }
 static inline void  r3dFree(void* p) { free(p); }
 
@@ -437,6 +664,9 @@ static inline void* r3dAllocInternal(size_t sz) {
     void* p = r3dRejectNonL2(heap_caps_malloc(sz, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     if (!p) p = heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     return p ? p : malloc(sz);
+}
+static inline void* r3dAllocPsramAligned(size_t al, size_t sz) {
+    return heap_caps_aligned_alloc(al, sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 static inline void* r3dAllocPsram(size_t sz) {
     void* p = heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -475,7 +705,7 @@ static std::atomic<int>   s_nextQuad{0};
 static std::atomic<int>   s_triCntAtomic{0};
 
 #if defined(ESP_PLATFORM) && defined(__riscv)
-IRAM_ATTR static inline void p4_zero128(void* dst, size_t nBytes) {
+R3D_HOT static inline void p4_zero128(void* dst, size_t nBytes) {
     uint8_t* p = (uint8_t*)dst;
     if (((uintptr_t)p & 15u) == 0u && nBytes >= 16u) {
         size_t blocks = nBytes >> 4;
@@ -494,7 +724,7 @@ IRAM_ATTR static inline void p4_zero128(void* dst, size_t nBytes) {
     if (nBytes) memset(p, 0, nBytes);
 }
 
-IRAM_ATTR static inline void p4_fill16_128(uint16_t* dst, int count, uint16_t col) {
+R3D_HOT static inline void p4_fill16_128(uint16_t* dst, int count, uint16_t col) {
     while (count > 0 && ((uintptr_t)dst & 15u) != 0u) {
         *dst++ = col;
         count--;
@@ -519,7 +749,7 @@ IRAM_ATTR static inline void p4_fill16_128(uint16_t* dst, int count, uint16_t co
     while (count-- > 0) *dst++ = col;
 }
 
-IRAM_ATTR static inline void p4_copy128(void* dst, const void* src, size_t nBytes) {
+R3D_HOT static inline void p4_copy128(void* dst, const void* src, size_t nBytes) {
     uint8_t* d = (uint8_t*)dst;
     const uint8_t* s = (const uint8_t*)src;
     if ((((uintptr_t)d | (uintptr_t)s) & 15u) == 0u && nBytes >= 32u) {
@@ -599,7 +829,7 @@ static void ensurePieVerified() {
     s_pieCmpOk = cmpOk;
 }
 
-IRAM_ATTR static inline void p4_expand2x_128(uint16_t* dst, const uint16_t* src, int rw) {
+R3D_HOT static inline void p4_expand2x_128(uint16_t* dst, const uint16_t* src, int rw) {
     int x = 0;
     if (s_pieZipOk && (((uintptr_t)dst | (uintptr_t)src) & 15u) == 0u && rw >= 8) {
         int blocks = rw >> 3;
@@ -635,7 +865,7 @@ IRAM_ATTR static inline void p4_expand2x_128(uint16_t* dst, const uint16_t* src,
     }
 }
 
-IRAM_ATTR static inline bool p4_span_flat_z_const(uint16_t* cd, uint16_t* zd, int len, uint16_t k, uint16_t col) {
+R3D_HOT static inline bool p4_span_flat_z_const(uint16_t* cd, uint16_t* zd, int len, uint16_t k, uint16_t col) {
     if (!s_pieCmpOk || len < 8 || (((uintptr_t)cd | (uintptr_t)zd) & 15u) != 0u) return false;
     const uint32_t kp = (uint32_t)k | ((uint32_t)k << 16);
     const uint32_t cp = (uint32_t)col | ((uint32_t)col << 16);
@@ -726,7 +956,7 @@ static bool allocFrameSet(int idx) {
     FrameSet& fs = s_sets[idx];
     if (!fs.tris)      fs.tris      = (Tri2D*)r3dAllocPsram((size_t)MAX_TRIS * sizeof(Tri2D));
     if (!fs.sortOrder) fs.sortOrder = (uint16_t*)r3dAllocPsram((size_t)MAX_TRIS * sizeof(uint16_t));
-    if (!fs.binTri)    fs.binTri    = (int16_t*)r3dAllocPsram((size_t)MAX_BIN_NODES * sizeof(int16_t));
+    if (!fs.binTri)    fs.binTri    = (TriRef*)r3dAllocPsram((size_t)MAX_BIN_NODES * sizeof(TriRef));
     if (!fs.binNext)   fs.binNext   = (int32_t*)r3dAllocPsram((size_t)MAX_BIN_NODES * sizeof(int32_t));
     if (!fs.ovCmds)    fs.ovCmds    = (OverlayCmd*)r3dAllocPsram((size_t)MAX_OV_CMDS * sizeof(OverlayCmd));
     if (!fs.ovSpr3D)   fs.ovSpr3D   = (PreparedSprite3D*)r3dAllocPsram((size_t)MAX_OV_SPR3D * sizeof(PreparedSprite3D));
@@ -734,9 +964,9 @@ static bool allocFrameSet(int idx) {
     if (!fs.ovBinCmd)  fs.ovBinCmd  = (int16_t*)r3dAllocPsram((size_t)MAX_OV_BIN_NODES * sizeof(int16_t));
     if (!fs.ovBinNext) fs.ovBinNext = (int16_t*)r3dAllocPsram((size_t)MAX_OV_BIN_NODES * sizeof(int16_t));
     if (idx == 0) {
-        fs.bandHead  = s_bandHeadSet0;
-        fs.ovBinHead = s_ovBinHeadSet0;
-        fs.prepProps = s_prepPropsSet0;
+        fs.bandHead  = s_fast ? s_fast->bandHead  : nullptr;
+        fs.ovBinHead = s_fast ? s_fast->ovBinHead : nullptr;
+        fs.prepProps = s_fast ? s_fast->prepProps : nullptr;
     } else {
         if (!fs.bandHead)  fs.bandHead  = (int32_t*)r3dAllocPsram((size_t)MAX_BANDS * sizeof(int32_t));
         if (!fs.ovBinHead) fs.ovBinHead = (int16_t*)r3dAllocPsram((size_t)MAX_BANDS * sizeof(int16_t));
@@ -774,18 +1004,59 @@ static void selectRecordingSet(int idx) {
     s_sortOrder  = fs.sortOrder;
     s_binTri     = fs.binTri;
     s_binNext    = fs.binNext;
-    s_bandHead   = fs.bandHead ? fs.bandHead : s_bandHeadSet0;
+    s_bandHead   = fs.bandHead;
     s_ovCmds     = fs.ovCmds;
     s_ovSpr3D    = fs.ovSpr3D;
     s_ovText     = fs.ovText;
-    s_ovBinHead  = fs.ovBinHead ? fs.ovBinHead : s_ovBinHeadSet0;
+    s_ovBinHead  = fs.ovBinHead;
     s_ovBinCmd   = fs.ovBinCmd;
     s_ovBinNext  = fs.ovBinNext;
-    s_prepProps  = fs.prepProps ? fs.prepProps : s_prepPropsSet0;
+    s_prepProps  = fs.prepProps;
+}
+
+//! Legt die schnellen Felder an (internes SRAM, zur Not PSRAM). false nur ohne jeden Speicher.
+static bool ensureFastRam() {
+    if (s_fast) return true;
+    void* raw = r3dAllocAlignedInternal(64, sizeof(FastRam));
+    if (!raw) raw = r3dAllocPsramAligned(64, sizeof(FastRam));
+    if (!raw) return false;
+    memset(raw, 0, sizeof(FastRam));
+    s_fast = static_cast<FastRam*>(raw);
+    for (int k = 0; k < MAX_WORKERS; k++) {
+        s_rowMinZ[k]     = s_fast->rowMinZ[k];
+        s_rowMaxZ[k]     = s_fast->rowMaxZ[k];
+        s_workerLocal[k] = s_fast->workerLocal[k];
+    }
+    s_cellCx     = s_fast->cellCx;
+    s_cellCz     = s_fast->cellCz;
+    s_cellMinY   = s_fast->cellMinY;
+    s_cellMaxY   = s_fast->cellMaxY;
+    s_cellRad    = s_fast->cellRad;
+    s_cellOff    = s_fast->cellOff;
+    s_visPropIdx = s_fast->visPropIdx;
+    s_visPropD2  = s_fast->visPropD2;
+    s_meshes     = s_fast->meshes;
+    return true;
+}
+
+static void freeFastRam() {
+    if (!s_fast) return;
+    r3dFree(s_fast);
+    s_fast = nullptr;
+    for (int k = 0; k < MAX_WORKERS; k++) {
+        s_rowMinZ[k] = s_rowMaxZ[k] = nullptr;
+        s_workerLocal[k] = nullptr;
+    }
+    s_cellCx = s_cellCz = s_cellMinY = s_cellMaxY = s_cellRad = nullptr;
+    s_cellOff    = nullptr;
+    s_visPropIdx = nullptr;
+    s_visPropD2  = nullptr;
+    s_meshes     = nullptr;
 }
 
 static void ensureQuads() {
-    if (!s_quads)     s_quads     = (Quad3D*)r3dAllocPsram((size_t)MAX_QUADS * sizeof(Quad3D));
+    if (!ensureFastRam()) return;
+    if (!s_quads)     s_quads     = (Quad3D*)r3dAllocPsramAligned(alignof(Quad3D), (size_t)MAX_QUADS * sizeof(Quad3D));
     if (!s_sets[0].tris) {
         allocFrameSet(0);
         selectRecordingSet(0);
@@ -799,12 +1070,12 @@ static void ensureQuads() {
 
 static void ensureTexAtlas() {
     if (!s_texIdx) {
-        const size_t idxBytes = (size_t)MAX_TEX * (size_t)TEX_PIXELS;
+        const size_t idxBytes = (size_t)TEX_MIPS * (size_t)MAX_TEX * (size_t)TEX_PIXELS;
         s_texIdx = (uint8_t*)r3dAllocInternal(idxBytes);
         if (s_texIdx) memset(s_texIdx, 0, idxBytes);
     }
     if (!s_texPal) {
-        const size_t palBytes = (size_t)MAX_TEX * (size_t)SHADE_LEVELS * (size_t)MAX_PAL_COLORS * sizeof(uint16_t);
+        const size_t palBytes = (size_t)TEX_MIPS * (size_t)MAX_TEX * (size_t)SHADE_LEVELS * (size_t)MAX_PAL_COLORS * sizeof(uint16_t);
         s_texPal = (uint16_t*)r3dAllocInternal(palBytes);
         if (s_texPal) memset(s_texPal, 0, palBytes);
     }
@@ -1112,7 +1383,7 @@ static void ensureBuffers(int rw, int rh, int bandH, bool needBandC, int expandO
     }
 }
 
-IRAM_ATTR static inline void writeSpanFlatFull(uint16_t* crow, uint16_t* zrow, int sx0, int len,
+R3D_HOT static inline void writeSpanFlatFull(uint16_t* crow, uint16_t* zrow, int sx0, int len,
                                              uint16_t col, int32_t iz, int32_t step12,
                                              int32_t c0, int32_t c1, bool noClamp) {
     p4_fill16_128(crow + sx0, len, col);
@@ -1148,7 +1419,7 @@ IRAM_ATTR static inline void writeSpanFlatFull(uint16_t* crow, uint16_t* zrow, i
     }
 }
 
-IRAM_ATTR static inline void writeSpanFlatZ(uint16_t* crow, uint16_t* zrow, int sx0, int len,
+R3D_HOT static inline void writeSpanFlatZ(uint16_t* crow, uint16_t* zrow, int sx0, int len,
                                           uint16_t col, int32_t iz, int32_t step12,
                                           int32_t c0, int32_t c1, bool noClamp) {
     uint16_t* zd = zrow + sx0;
@@ -1180,7 +1451,7 @@ IRAM_ATTR static inline void writeSpanFlatZ(uint16_t* crow, uint16_t* zrow, int 
     }
 }
 
-IRAM_ATTR static inline void writeSpanTex(uint16_t* crow, uint16_t* zrow, int sx0, int len,
+R3D_HOT static inline void writeSpanTex(uint16_t* crow, uint16_t* zrow, int sx0, int len,
                                         const uint8_t* texIdx, const uint16_t* pal,
                                         int32_t iz, int32_t step12,
                                         int32_t u16, int32_t v16, int32_t du16, int32_t dv16,
@@ -1245,7 +1516,7 @@ IRAM_ATTR static inline void writeSpanTex(uint16_t* crow, uint16_t* zrow, int sx
     }
 }
 
-IRAM_ATTR static inline void writeSpanSpr(uint16_t* crow, uint16_t* zrow, int sx0, int len,
+R3D_HOT static inline void writeSpanSpr(uint16_t* crow, uint16_t* zrow, int sx0, int len,
                                         const uint16_t* rgb, int pw, int ph,
                                         int32_t iz, int32_t step12,
                                         int32_t u16, int32_t v16, int32_t du16, int32_t dv16,
@@ -1276,7 +1547,159 @@ IRAM_ATTR static inline void writeSpanSpr(uint16_t* crow, uint16_t* zrow, int sx
     }
 }
 
-IRAM_ATTR static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uint16_t* bandZ,
+// ----- Klares Wasser -----
+// Wie stark das Wasser auf einem kurzen Stueck Bildzeile deckt.
+struct WaterMix {
+    int32_t  maxDiff = 0;      // ab diesem Unterschied im Tiefenpuffer sieht man den Grund nicht mehr; 0 = nie durchsichtig
+    uint32_t sc = 0;           // Unterschied -> Stelle in s_waterAlpha (16.16)
+    int32_t  base = 0;         // Spiegelung: so viel deckt es auch ganz am Ufer (0..32)
+    int32_t  foam = 1000;      // so hell muss der Kamm sein, damit er am Ufer schaeumt (ueber 127 = nie)
+};
+
+// h = Hoehe der Kamera ueber dem Wasser, k = Tiefenwert des Wassers. Tiefe = h * (k - Grund) / k.
+static inline WaterMix waterMix(float h, int32_t k, const Liquid& q) {
+    WaterMix m;
+    if (h < 0.2f || k < 1) return m;
+    const float sc = h * 16.0f / (q.clear * (float)k);
+    const float z = Z_SCALE / (float)k, t = sqrtf(clampRangeF(h / z, 0.0f, 1.0f));
+    m.maxDiff = (int32_t)clampRangeF(63.0f / sc, 1.0f, 65535.0f);
+    m.sc = (uint32_t)(sc * 65536.0f);
+    const bool surf = q.wave >= 0.1f;        // stille Pfuetzen schaeumen nicht, sollen aber erkennbar bleiben
+    m.base = (surf ? 3 : 14) + (int32_t)((surf ? 27.0f : 16.0f) * (1.0f - t) * (1.0f - t));
+    if (surf) m.foam = (q.wave >= 0.25f) ? 40 : 88;
+    return m;
+}
+
+static inline uint16_t blend565(uint16_t bg, uint16_t fg, uint32_t a) {      // a = 0..32
+    const uint32_t b = ((uint32_t)bg | ((uint32_t)bg << 16)) & 0x07E0F81Fu;
+    const uint32_t f = ((uint32_t)fg | ((uint32_t)fg << 16)) & 0x07E0F81Fu;
+    const uint32_t r = (b + (((f - b) * a) >> 5)) & 0x07E0F81Fu;
+    return (uint16_t)(r | (r >> 16));
+}
+
+// Wie blend565, aber Rot verschwindet zuerst. Deshalb wirkt heller Sand unter Wasser tuerkis und nicht grau.
+static inline uint16_t blendWater(uint16_t bg, uint16_t fg, int32_t a) {
+    const int32_t ar = a + (((32 - a) * a) >> 6);
+    const int32_t r = bg >> 11, r2 = r + ((((int32_t)(fg >> 11) - r) * ar) >> 5);
+    return (uint16_t)((blend565(bg, fg, (uint32_t)a) & 0x07FF) | (r2 << 11));
+}
+
+// Ein Bildpunkt Wasser ueber dem, was schon gemalt ist. crest = Welle 0..127 (hell = Kamm), bend = Versatz der Brechung.
+static inline uint16_t mixWater(const uint16_t* cd, const uint16_t* zd, int left, int32_t k, uint16_t water,
+                                const WaterMix& m, int crest, int bend) {
+    const int32_t diff = k - (int32_t)zd[0];
+    if (diff >= m.maxDiff) return water;
+    const uint32_t deep = ((uint32_t)diff * m.sc) >> 16;
+    if ((int)deep * 24 < crest - m.foam) return blend565(cd[0], 0xFFFF, 22);     // Schaum, wo es ganz flach auslaeuft
+    int32_t a = m.base;
+    a += ((32 - a) * (int32_t)s_waterAlpha[deep & 63]) >> 5;
+    if (crest > 92) a += (crest - 92) >> 1;                                  // Glanzlichter bleiben sichtbar
+    if (a > 32) a = 32;
+    // Der Grund wackelt mit den Wellen. Nur nach rechts lesen, links ist das Wasser schon gemalt.
+    int o = (bend > 0 && deep > 3) ? bend : 0;
+    if (o >= left || (int32_t)zd[o] >= k) o = 0;
+    return blendWater(cd[o], water, a);
+}
+
+// Einfaches Wasser aus der 32x32-Textur
+R3D_HOT static void writeSpanWater(uint16_t* crow, uint16_t* zrow, int sx0, int len, const uint8_t* texIdx, const uint16_t* pal,
+                                   int32_t iz, int32_t step12, int32_t u16, int32_t v16, int32_t du16, int32_t dv16,
+                                   const WaterMix& mix) {
+    uint16_t* zd = zrow + sx0;
+    uint16_t* cd = crow + sx0;
+    for (int i = 0; i < len; i++, iz += step12, u16 += du16, v16 += dv16) {
+        int32_t k = iz >> 12;
+        if (k <= (int32_t)zd[i]) continue;
+        if (k > 65535) k = 65535;
+        const int idx = texIdx[((v16 >> 11) & 0x3E0) | ((u16 >> 16) & 31)];
+        cd[i] = mixWater(cd + i, zd + i, len - i, k, pal[idx], mix, idx * 2, (idx - 32) >> 3);
+        zd[i] = (uint16_t)k;
+    }
+}
+
+#ifndef ESP_PLATFORM
+// Duenung an einer Texturstelle (Texel, 16.16), zwischen den Kartenpunkten gemittelt. Rueckgabe 8.8.
+static inline int32_t swellAt(const int8_t* m, int32_t u16, int32_t v16) {
+    const uint32_t u = (uint32_t)u16 >> 11, v = (uint32_t)v16 >> 11;      // 8 Texel je Kartenpunkt, 8 Bit Nachkomma
+    const uint32_t x0 = (u >> 8) & (SWELL_SZ - 1), y0 = (v >> 8) & (SWELL_SZ - 1);
+    const uint32_t x1 = (x0 + 1) & (SWELL_SZ - 1), y1 = (y0 + 1) & (SWELL_SZ - 1);
+    const int32_t fx = (int32_t)(u & 255), fy = (int32_t)(v & 255);
+    const int32_t a = m[y0 * SWELL_SZ + x0] * (256 - fx) + m[y0 * SWELL_SZ + x1] * fx;
+    const int32_t b = m[y1 * SWELL_SZ + x0] * (256 - fx) + m[y1 * SWELL_SZ + x1] * fx;
+    return (a * (256 - fy) + b * fy) >> 8;
+}
+
+// Fluessigkeit: zwei Lagen derselben Karte, die zweite feiner und gegenlaeufig. Ihre Summe ist der Farbindex.
+R3D_HOT static inline void writeSpanLiquid(uint16_t* crow, uint16_t* zrow, int sx0, int len,
+                                           const uint8_t* map, const uint16_t* pal, int slot, int row,
+                                           int32_t iz, int32_t step12,
+                                           int32_t u16, int32_t v16, int32_t du16, int32_t dv16,
+                                           const WaterMix& mix, int fade, uint32_t* gloss) {
+    uint16_t* zd = zrow + sx0;
+    uint16_t* cd = crow + sx0;
+    pal += LIQ_MID;
+    // Duenung: am Anfang und am Ende des Stuecks nachsehen, dazwischen geradlinig
+    int32_t sw = 0, dsw = 0;
+    if (fade > 0 && s_liq[slot].wave > 0.0f) {
+        sw = swellAt(s_liqF->swell[slot], u16, v16) * fade;
+        dsw = (swellAt(s_liqF->swell[slot], u16 + du16 * len, v16 + dv16 * len) * fade - sw) / len;
+    }
+    const uint32_t oU0 = (uint32_t)(int32_t)(s_liqF->offU[slot][0] * 65536.0f), oV0 = (uint32_t)(int32_t)(s_liqF->offV[slot][0] * 65536.0f);
+    const uint32_t oU1 = (uint32_t)(int32_t)(s_liqF->offU[slot][1] * 65536.0f), oV1 = (uint32_t)(int32_t)(s_liqF->offV[slot][1] * 65536.0f);
+    // Zweite Lage: Faktor 2,6 und etwas gedreht. Ueberlauf ist unschaedlich, gezaehlt wird modulo 256 Texel.
+    uint32_t a = (uint32_t)u16 + oU0, b = (uint32_t)v16 + oV0;
+    uint32_t c = (uint32_t)(((int64_t)u16 * 666 + (int64_t)v16 * 170) >> 8) + oU1;
+    uint32_t d = (uint32_t)(((int64_t)v16 * 666 - (int64_t)u16 * 170) >> 8) + oV1;
+    const uint32_t da = (uint32_t)du16, db = (uint32_t)dv16;
+    const uint32_t dc = (uint32_t)(((int64_t)du16 * 666 + (int64_t)dv16 * 170) >> 8);
+    const uint32_t dd = (uint32_t)(((int64_t)dv16 * 666 - (int64_t)du16 * 170) >> 8);
+    // Benachbarte Bildpunkte lesen um Bruchteile eines Texels versetzt (geordnetes Muster 2 x 2). Das verwischt die
+    // Texelkanten aus der Naehe fast wie eine echte Filterung und kostet nur eine Addition.
+    static constexpr uint32_t DU[2][2] = {{0x4000, 0x8000}, {0xC000, 0x0000}};
+    static constexpr uint32_t DV[2][2] = {{0x0000, 0xC000}, {0x8000, 0x4000}};
+    const uint32_t* du = DU[row & 1];
+    const uint32_t* dv = DV[row & 1];
+    for (int i = 0; i < len; i++, iz += step12, a += da, b += db, c += dc, d += dd, sw += dsw) {
+        int32_t k = iz >> 12;
+        if (k > (int32_t)zd[i]) {
+            if (k > 65535) k = 65535;
+            const uint32_t ju = du[(sx0 + i) & 1], jv = dv[(sx0 + i) & 1];
+            const int idx = map[(((b + jv) >> 8) & 0xFF00u) | (((a + ju) >> 16) & 0xFFu)] +
+                            map[(((d + ju) >> 8) & 0xFF00u) | (((c + jv) >> 16) & 0xFFu)] + (sw >> 12);
+            if (mix.maxDiff > 0) cd[i] = mixWater(cd + i, zd + i, len - i, k, pal[idx], mix, idx >> 1, (idx - 128) >> 4);
+            else cd[i] = pal[idx];
+            zd[i] = (uint16_t)k;
+            // Glatt genug, um Ufer und Karts zu spiegeln; den Himmel hat die Farbtabelle schon. Bit-Aufbau: glossTag
+            if (gloss) gloss[sx0 + i] = ((uint32_t)k << 16) | 0x8000u | (24u << 10) | (((uint32_t)((idx - 128) >> 3) & 31u) << 5) | ((uint32_t)((idx - 128) >> 2) & 31u);
+        }
+    }
+}
+#endif
+
+#ifndef ESP_PLATFORM
+#include "LuaRenderer3DFx.h"
+#include "LuaRenderer3DAtmo.h"
+#else
+static constexpr bool isHdSurface(uint8_t) { return false; }
+#endif
+
+// Texturstufe fuer ein Spannenstueck: Wie viele Texel liegen in seiner Mitte unter einem Pixel? Waagerechte und
+// senkrechte Dichte werden geometrisch gemittelt, damit flach gesehene Boeden nicht zu frueh verwaschen.
+static inline int pickMip(float uzS, float vzS, float izS, float off,
+                          float duzdx, float dvzdx, float dizdx, float duzdy, float dvzdy, float dizdy, float texSz = (float)TEX_SZ) {
+    const float iz = izS + off * dizdx;
+    if (iz < 0.25f) return 0;
+    const float inv = texSz / iz;
+    const float u = (uzS + off * duzdx) / iz, v = (vzS + off * dvzdx) / iz;
+    const float ux = (duzdx - u * dizdx) * inv, vx = (dvzdx - v * dizdx) * inv;
+    const float uy = (duzdy - u * dizdy) * inv, vy = (dvzdy - v * dizdy) * inv;
+    float d = (ux * ux + vx * vx) * (uy * uy + vy * vy);   // vierte Potenz der gemittelten Dichte
+    int mip = 0;
+    while (d > 4.0f && mip < TEX_MIPS - 1) { d *= 1.0f / 16.0f; mip++; }
+    return mip;
+}
+
+R3D_HOT static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uint16_t* bandZ,
                                            uint16_t* rowMinZ, uint16_t* rowMaxZ, int nBlk,
                                            int rw, int by0, int by1, bool cbStagger) {
     const int ys = (tr.yStart > by0) ? tr.yStart : by0;
@@ -1324,11 +1747,40 @@ IRAM_ATTR static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uin
     const int sIdx = (tr.shadeLvl >= 7) ? 4 : ((tr.shadeLvl <= 3) ? 0 : ((int)tr.shadeLvl - 3));
     const uint16_t* pal = hasTex ? (s_texPal + (((tr.texId - 1) * SHADE_LEVELS + sIdx) * MAX_PAL_COLORS)) : nullptr;
 
+#ifndef ESP_PLATFORM
+    const bool fineLiq = hasTex && s_liqFine && s_liqF && s_liq[tr.texId - 1].kind != LIQ_NONE;
+    const bool tiltLiq = fineLiq && s_liq[tr.texId - 1].kind != LIQ_LAVA;
+#else
+    constexpr bool fineLiq = false;
+#endif
+#ifndef ESP_PLATFORM
+    const bool hd = hasTex && !fineLiq && isHdSurface(tr.texId);
+    const Surface& surf = s_surf[hd ? tr.texId - 1 : 0];
+    HdSpan hds = {};
+    bool wetTri = false;
+    if (hd) {
+        static const int FOG[5] = { 16, 20, 24, 28, 32 };
+        hds.lx = tr.lightU; hds.ly = tr.lightV; hds.fog = FOG[sIdx]; hds.gloss = tr.floor ? surf.gloss : 0;
+        wetTri = tr.floor && (surf.gloss > 0 || surfaceWetness(surf) > 0.0f);
+        hds.tag = fxGlossOn();
+        hds.ripple = (wetTri && s_rippleOn) ? s_ripple : nullptr;
+    }
+    const bool glossWater = tiltLiq && fxGlossOn();
+    const bool shadowOn = hd && atmoOn() && s_atmo.shadow > 0.02f && s_cloudMap[1];
+#else
+    constexpr bool hd = false;
+#endif
+    const bool  clearWater = isClearWater(tr.texId) && hasTex && tr.col > 0;
+    const float waterH = clearWater ? (float)tr.col / 128.0f : 0.0f;
+    const Liquid& waterLiq = s_liq[clearWater ? tr.texId - 1 : 0];
+
     const float duz02 = tr.duz02, dvz02 = tr.dvz02;
     float uzA = tr.uz0 + dy0 * duz02;
     float vzA = tr.vz0 + dy0 * dvz02;
     const float duzdx = tr.duzdx, dvzdx = tr.dvzdx, dizdx = tr.dizdx;
     const uint16_t col = tr.col;
+    // Aenderung je Bildzeile bei festem x, fuer die Wahl der Texturstufe
+    const float duzdy = duz02 - tr.dx02 * duzdx, dvzdy = dvz02 - tr.dx02 * dvzdx, dizdy = tr.dz02 - tr.dx02 * dizdx;
 
     for (int y = ys; y <= ye; y++) {
         if (y == ySwitch) {
@@ -1369,6 +1821,11 @@ IRAM_ATTR static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uin
             const int blk0 = ix0 >> 5;
             const int blk1 = ix1 >> 5;
 
+#ifndef ESP_PLATFORM
+            if (tr.glass) {
+                writeSpanGlass(crow, zrow, ix0, ix1 - ix0 + 1, rw, iz12_ix0, step12, tr);
+            } else
+#endif
             if (!texIdx && !sprRgb) {
                 for (int blk = blk0; blk <= blk1; blk++) {
                     const int bx = blk << 5;
@@ -1398,30 +1855,58 @@ IRAM_ATTR static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uin
                 const float uzS = uzA + dxS * duzdx;
                 const float vzS = vzA + dxS * dvzdx;
                 const int spanW = ix1 - ix0;
-                const float texWf = sprRgb ? (float)sprPw : (float)TEX_SZ;
-                const float texHf = sprRgb ? (float)sprPh : (float)TEX_SZ;
-                const bool useAffine = (!sprRgb) && ((tr.maxIz < 2700) ||
-                                       (fabsf(dizdx * (float)spanW) <= (fabsf(izIx0) + 1.0f) * 0.06f));
-
+#ifndef ESP_PLATFORM
+                const float texSq = fineLiq ? (float)LIQ_SZ : (hd ? (float)HD_SZ : (float)TEX_SZ);
+#else
+                const float texSq = (float)TEX_SZ;
+#endif
+                const float texLim = hd ? 32000.0f : 4096.0f;       // groesste Texelzahl, die in 16.16 passt
+                const float texWf = sprRgb ? (float)sprPw : texSq;
+                const float texHf = sprRgb ? (float)sprPh : texSq;
+                // Lineare Texturschritte ueber die ganze Zeile sparen die Division je Block, verbiegen aber das
+                // Muster. Erlaubt sind sie nur, solange der Fehler klein bleibt: Er waechst mit der Zahl der
+                // Texel in der Zeile und mit dem Tiefenunterschied. Entfernung allein ist kein Freibrief, auch
+                // eine ferne Wand laeuft ueber viele Texel in die Tiefe.
+                bool useAffine = false;
                 int32_t affU0 = 0, affV0 = 0, affDu = 0, affDv = 0;
-                if (useAffine) {
-                    const float inv0 = (izIx0 > 0.25f) ? ((float)TEX_SZ / izIx0) : ((float)TEX_SZ / 0.25f);
-                    const float u0 = clampRangeF(uzS * inv0, -4096.0f, 4096.0f);
-                    const float v0 = clampRangeF(vzS * inv0, -4096.0f, 4096.0f);
-                    affU0 = (int32_t)(u0 * 65536.0f);
-                    affV0 = (int32_t)(v0 * 65536.0f);
-                    if (spanW > 0) {
-                        const float spanF = (float)spanW;
-                        const float izE = izIx0 + spanF * dizdx;
-                        const float invE = (izE > 0.25f) ? ((float)TEX_SZ / izE) : ((float)TEX_SZ / 0.25f);
-                        const float u1 = clampRangeF((uzS + spanF * duzdx) * invE, -4096.0f, 4096.0f);
-                        const float v1 = clampRangeF((vzS + spanF * dvzdx) * invE, -4096.0f, 4096.0f);
-                        const float invS = 65536.0f / spanF;
-                        affDu = (int32_t)((u1 - u0) * invS);
-                        affDv = (int32_t)((v1 - v0) * invS);
+                const float izE = izIx0 + (float)spanW * dizdx;
+                const float izLo = (izIx0 < izE) ? izIx0 : izE;
+                const float izDiff = fabsf(izE - izIx0);
+                if (!sprRgb && izLo > 0.25f && izDiff <= izLo * 0.25f) {
+                    const float inv0 = texSq / izIx0, invE = texSq / izE;
+                    const float spanF = (float)spanW;
+                    const float u0 = clampRangeF(uzS * inv0, -texLim, texLim);
+                    const float v0 = clampRangeF(vzS * inv0, -texLim, texLim);
+                    const float du = clampRangeF((uzS + spanF * duzdx) * invE, -texLim, texLim) - u0;
+                    const float dv = clampRangeF((vzS + spanF * dvzdx) * invE, -texLim, texLim) - v0;
+                    useAffine = (fabsf(du) + fabsf(dv)) * izDiff <= AFFINE_MAX_ERR * izLo;
+                    if (useAffine) {
+                        affU0 = (int32_t)(u0 * 65536.0f);
+                        affV0 = (int32_t)(v0 * 65536.0f);
+                        if (spanW > 0) {
+                            const float invS = 65536.0f / spanF;
+                            affDu = (int32_t)(du * invS);
+                            affDv = (int32_t)(dv * invS);
+                        }
                     }
                 }
 
+#ifndef ESP_PLATFORM
+                // Weltposition an einer Stelle der Zeile, fuer Flecken und Naesse des Belags
+                const float rowY = hd ? (s_jobHalfHR - ((float)y + 0.5f)) / s_jobFovRY : 0.0f;
+                int groundAtX = -1;
+                float groundMac = 32.0f, groundWet = 0.0f;
+                const auto ground = [&](int px) {
+                    const float z = Z_SCALE / fmaxf(izIx0 + (float)(px - ix0) * dizdx, 40.0f), X = ((float)px + 0.5f - s_jobHalfWR) / s_jobFovRX;
+                    const float wx = s_camX + z * (s_fx + X * s_rx + rowY * s_ux), wy = s_camY + z * (s_fy + X * s_ry + rowY * s_uy);
+                    const float wz = s_camZ + z * (s_fz + X * s_rz + rowY * s_uz);
+                    const float lift = tr.floor ? 0.0f : wy;
+                    groundMac = 32.0f + (groundAt(s_groundMacro, wx + lift, wz + lift * 0.6f) - 128.0f) * (tr.floor ? 0.042f : 0.018f);
+                    if (tr.floor && shadowOn) groundMac -= cloudShadowAt(wx, wz) * 9.0f;
+                    groundWet = wetTri ? surfaceWetAt(surf, wx, wz) : 0.0f;
+                    groundAtX = px;
+                };
+#endif
                 bool hasPrevEnd = false;
                 int  prevEndOffX = -1;
                 float prevUTex = 0.0f, prevVTex = 0.0f;
@@ -1446,10 +1931,39 @@ IRAM_ATTR static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uin
                     const bool noClamp = (raw0 >= 0 && raw0 <= 65535 && raw1 >= 0 && raw1 <= 65535);
                     const bool fullPass = (sMin > (int32_t)hiMax[blk]);
 
+                    const uint8_t*  texIdxL = texIdx;
+                    const uint16_t* palL    = pal;
+#ifndef ESP_PLATFORM
+                    const uint8_t* liqMap = nullptr;
+                    int liqFade = 0;
+                    if (fineLiq) {
+                        const int mip = pickMip(uzS, vzS, izIx0, (float)(offX + (len >> 1)), duzdx, dvzdx, dizdx,
+                                                duzdy, dvzdy, dizdy, (float)LIQ_SZ);
+                        static const uint8_t FADE[LIQ_MIPS] = { 16, 16, 13, 8, 3 };      // in der Ferne wird die Duenung ruhig
+                        liqFade = tiltLiq ? FADE[mip] : 0;
+                        liqMap = tiltLiq ? s_liqF->tilt[mip] : s_liqF->web[mip];
+                        // Farbzeile: offenes Wasser nach Blickwinkel, sonst nach Entfernung (Netz verblasst zur Mischfarbe)
+                        palL = s_liqF->pal[tr.texId - 1][tiltLiq ? s_liqF->row[y & 2047] : mip];
+                    } else if (hd) {
+                        hds.mip = pickMip(uzS, vzS, izIx0, (float)(offX + (len >> 1)), duzdx, dvzdx, dizdx,
+                                          duzdy, dvzdy, dizdy, (float)HD_SZ);
+                        hds.tex = surf.tex + HD_OFF[hds.mip];
+                    } else
+#endif
+                    if (TEX_MIPS > 1 && hasTex) {
+                        const int mip = pickMip(uzS, vzS, izIx0, (float)(offX + (len >> 1)),
+                                                duzdx, dvzdx, dizdx, duzdy, dvzdy, dizdy);
+                        texIdxL += mip * MAX_TEX * TEX_PIXELS;
+                        palL    += mip * MAX_TEX * SHADE_LEVELS * MAX_PAL_COLORS;
+                    }
+
                     int curX = sx0;
                     int rem = len;
+                    // Steil in die Tiefe laufende Waende aendern schon innerhalb eines Blocks merklich ihre Tiefe
+                    const int32_t blkDiff = sMax - sMin;
+                    const int subMax = (blkDiff * 3 > sMin) ? 8 : ((sprRgb || hd || blkDiff * 10 > sMin) ? 16 : 32);
                     while (rem > 0) {
-                        const int subLen = (sprRgb && rem > 16) ? 16 : rem;
+                        const int subLen = (rem > subMax) ? subMax : rem;
                         const int subOffX = curX - ix0;
                         const int32_t izSub = iz12_ix0 + subOffX * step12;
                         int32_t u16, v16, du16, dv16;
@@ -1468,8 +1982,8 @@ IRAM_ATTR static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uin
                                 const float iz0 = izIx0 + off0F * dizdx;
                                 const float invU0 = (iz0 > 0.25f) ? (texWf / iz0) : (texWf / 0.25f);
                                 const float invV0 = (iz0 > 0.25f) ? (texHf / iz0) : (texHf / 0.25f);
-                                uTex0 = clampRangeF((uzS + off0F * duzdx) * invU0, -4096.0f, 4096.0f);
-                                vTex0 = clampRangeF((vzS + off0F * dvzdx) * invV0, -4096.0f, 4096.0f);
+                                uTex0 = clampRangeF((uzS + off0F * duzdx) * invU0, -texLim, texLim);
+                                vTex0 = clampRangeF((vzS + off0F * dvzdx) * invV0, -texLim, texLim);
                             }
                             u16 = (int32_t)(uTex0 * 65536.0f);
                             v16 = (int32_t)(vTex0 * 65536.0f);
@@ -1479,8 +1993,8 @@ IRAM_ATTR static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uin
                                 const float iz1 = izIx0 + off1F * dizdx;
                                 const float invU1 = (iz1 > 0.25f) ? (texWf / iz1) : (texWf / 0.25f);
                                 const float invV1 = (iz1 > 0.25f) ? (texHf / iz1) : (texHf / 0.25f);
-                                const float uTex1 = clampRangeF((uzS + off1F * duzdx) * invU1, -4096.0f, 4096.0f);
-                                const float vTex1 = clampRangeF((vzS + off1F * dvzdx) * invV1, -4096.0f, 4096.0f);
+                                const float uTex1 = clampRangeF((uzS + off1F * duzdx) * invU1, -texLim, texLim);
+                                const float vTex1 = clampRangeF((vzS + off1F * dvzdx) * invV1, -texLim, texLim);
                                 const float stepScale = (subLen == 32) ? 2048.0f : ((subLen == 16) ? 4096.0f : (65536.0f / fl));
                                 du16 = (int32_t)((uTex1 - uTex0) * stepScale);
                                 dv16 = (int32_t)((vTex1 - vTex0) * stepScale);
@@ -1498,8 +2012,27 @@ IRAM_ATTR static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uin
                         if (sprRgb) {
                             writeSpanSpr(crow, zrow, curX, subLen, sprRgb, sprPw, sprPh, izSub, step12,
                                          u16, v16, du16, dv16, fullPass, noClamp);
+#ifndef ESP_PLATFORM
+                        } else if (hd) {
+                            if (groundAtX != curX) ground(curX);
+                            hds.mac = (int32_t)(groundMac * 65536.0f); hds.wet = (int32_t)(groundWet * 65536.0f);
+                            ground(curX + subLen);
+                            hds.dmac = ((int32_t)(groundMac * 65536.0f) - hds.mac) / subLen;
+                            hds.dwet = ((int32_t)(groundWet * 65536.0f) - hds.wet) / subLen;
+                            writeSpanHd(crow, zrow, hds.tag ? s_fxGloss.data() + (size_t)y * rw : nullptr, y, curX, subLen, hds,
+                                        izSub, step12, u16, v16, du16, dv16);
+                        } else if (fineLiq) {
+                            writeSpanLiquid(crow, zrow, curX, subLen, liqMap, palL, tr.texId - 1, y, izSub, step12,
+                                            u16, v16, du16, dv16,
+                                            clearWater ? waterMix(waterH, izSub >> 12, waterLiq) : WaterMix(), liqFade,
+                                            glossWater ? s_fxGloss.data() + (size_t)y * rw : nullptr);
+                            if (glossWater) s_fxAnyGloss.store(true, std::memory_order_relaxed);
+#endif
+                        } else if (clearWater) {
+                            writeSpanWater(crow, zrow, curX, subLen, texIdxL, palL, izSub, step12, u16, v16, du16, dv16,
+                                           waterMix(waterH, izSub >> 12, waterLiq));
                         } else {
-                            writeSpanTex(crow, zrow, curX, subLen, texIdx, pal, izSub, step12,
+                            writeSpanTex(crow, zrow, curX, subLen, texIdxL, palL, izSub, step12,
                                          u16, v16, du16, dv16, fullPass, noClamp);
                         }
                         curX += subLen;
@@ -1510,6 +2043,13 @@ IRAM_ATTR static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uin
                     if (sx0 == bx && sx1 == bxEnd && sMin > (int32_t)hiMin[blk]) hiMin[blk] = (uint16_t)sMin;
                 }
             }
+#ifndef ESP_PLATFORM
+            if (tr.coat) {
+                const float cu = tr.cu0 + ((float)y + 0.5f - tr.y0) * tr.dcu02 + dxS * tr.dcudx, cv = tr.cv0 + ((float)y + 0.5f - tr.y0) * tr.dcv02 + dxS * tr.dcvdx;
+                writeSpanCoat(crow, zrow, ix0, ix1 - ix0 + 1, iz12_ix0, step12, (int32_t)(cu * 65536.0f), (int32_t)(cv * 65536.0f),
+                              (int32_t)(tr.dcudx * 65536.0f), (int32_t)(tr.dcvdx * 65536.0f));
+            }
+#endif
         }
 
         xA16 += dx02_16;
@@ -1520,7 +2060,7 @@ IRAM_ATTR static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uin
     }
 }
 
-IRAM_ATTR static void processBand(int bandIdx, int workerId) {
+R3D_HOT static void processBand(int bandIdx, int workerId) {
     uint16_t* fb    = s_jobFb;
     const int rw = s_rw, rh = s_rh, bandH = s_bandH;
     const int by0 = bandIdx * bandH;
@@ -1531,6 +2071,9 @@ IRAM_ATTR static void processBand(int bandIdx, int workerId) {
 
     uint16_t* bandC = s_jobDirectSram ? (fb + by0 * rw) : s_bandC[workerId];
     uint16_t* bandZ = s_bandZ[workerId];
+#ifndef ESP_PLATFORM
+    if (s_fxFrame) bandZ = s_fxZ.data() + (size_t)by0 * rw;       // Nachbearbeitung braucht die Tiefe des ganzen Bildes
+#endif
     uint16_t* rowMinZ = s_rowMinZ[workerId];
     uint16_t* rowMaxZ = s_rowMaxZ[workerId];
     const int nBlk = (rw + 31) >> 5;
@@ -1557,6 +2100,9 @@ IRAM_ATTR static void processBand(int bandIdx, int workerId) {
     const bool pow2W = usePano && ((pw & (pw - 1)) == 0);
     const int pwMask = pw - 1;
     const int32_t du16 = s_skyUDu16;
+#ifndef ESP_PLATFORM
+    const bool domeSky = usePano && s_dome.on && !cbStagger;
+#endif
 
     for (int ly = 0; ly < bh; ly++) {
         const int y = by0 + ly;
@@ -1565,6 +2111,9 @@ IRAM_ATTR static void processBand(int bandIdx, int workerId) {
         const uint16_t* hiMin = rowMinZ + ly * nBlk;
         const uint16_t* hiMax = rowMaxZ + ly * nBlk;
 
+#ifndef ESP_PLATFORM
+        if (domeSky) { domeSkyRow(y, rw, crow, zrow, hiMin, nBlk); continue; }
+#endif
         const uint16_t* srcRow = nullptr;
         uint16_t solidCol = s_jobBgCol;
         if (usePano) {
@@ -1632,6 +2181,9 @@ IRAM_ATTR static void processBand(int bandIdx, int workerId) {
             }
         }
     }
+#ifndef ESP_PLATFORM
+    if (s_atmoInBand) atmoRows(by0, by0 + bh);
+#endif
     const uint32_t tR1 = (workerId == 0) ? micros() : 0;
 
     // Step D: Kompakter Z-Buffer-Downsample (disjunkte Zeilen je Band)
@@ -1710,7 +2262,7 @@ IRAM_ATTR static void processBand(int bandIdx, int workerId) {
     }
 }
 
-IRAM_ATTR static inline void drawPreparedSprite3DToBand(
+R3D_HOT static inline void drawPreparedSprite3DToBand(
     const PreparedSprite3D& sp, uint16_t* outBand, const uint16_t* bandZ,
     int rw, int outW, int outY0, int outY1, int expandMode)
 {
@@ -1785,8 +2337,8 @@ IRAM_ATTR static inline void drawPreparedSprite3DToBand(
             if (rx0 >= rx1) continue;
             const int fx0 = sp.flipX ? ((int)png.w - (int)rx1) : (int)rx0;
             const int fx1 = sp.flipX ? ((int)png.w - (int)rx0) : (int)rx1;
-            const int sx0 = bx0 + (int)floorf((float)fx0 * sp.scale);
-            const int sx1 = bx0 + (int)ceilf((float)fx1 * sp.scale);
+            const int sx0 = bx0 + (int)floorf((float)fx0 * sp.scaleX);
+            const int sx1 = bx0 + (int)ceilf((float)fx1 * sp.scaleX);
             x0 = (sx0 < 0) ? 0 : sx0;
             x1 = (sx1 > outW) ? outW : sx1;
         } else {
@@ -1860,7 +2412,7 @@ IRAM_ATTR static inline void drawPreparedSprite3DToBand(
     }
 }
 
-IRAM_ATTR static inline void drawSprite2DToBand(
+R3D_HOT static inline void drawSprite2DToBand(
     const OverlayCmd& cmd, uint16_t* outBand, int outW, int outY0, int outY1)
 {
     const int ys = (cmd.y0 > outY0) ? cmd.y0 : outY0;
@@ -1951,7 +2503,7 @@ IRAM_ATTR static inline void drawSprite2DToBand(
     }
 }
 
-IRAM_ATTR static inline void drawTextToBand(
+R3D_HOT static inline void drawTextToBand(
     const OverlayCmd& cmd, uint16_t* outBand, int outW, int outY0, int outBh)
 {
     const char* s = (s_exec.ovText && cmd.extra < (uint32_t)OV_TEXT_CAP) ? (s_exec.ovText + cmd.extra) : nullptr;
@@ -1999,7 +2551,7 @@ IRAM_ATTR static inline void drawTextToBand(
     }
 }
 
-IRAM_ATTR static inline void drawLineToBand(
+R3D_HOT static inline void drawLineToBand(
     const OverlayCmd& cmd, uint16_t* outBand, int outW, int outY0, int outY1)
 {
     int x0 = cmd.x, y0 = cmd.y;
@@ -2019,7 +2571,7 @@ IRAM_ATTR static inline void drawLineToBand(
     }
 }
 
-IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
+R3D_HOT static void processBandUnified(int bandIdx, int workerId, int& ping) {
     // Liest ausschliesslich die Momentaufnahme des abgeschickten Bildes (s_exec): im
     // Pipeline-Betrieb nimmt Kern 1 parallel schon das naechste Bild in den anderen Satz auf.
     const ExecFrame& X = s_exec;
@@ -2218,6 +2770,10 @@ IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
             case OvKind::SpriteRgb565A:
                 drawSprite2DToBand(cmd, outBand, outW, outY0, outY1);
                 break;
+            case OvKind::Mask:
+                GameUiKit::blendMask(outBand, outW, outY0, outY0 + outBh, cmd.x, cmd.y, cmd.w, cmd.h,
+                                     (const uint8_t*)cmd.ptr0, cmd.col, cmd.alpha);
+                break;
             case OvKind::Sprite3D:
                 if (X.ovSpr3D && cmd.extra < (uint32_t)MAX_OV_SPR3D) {
                     drawPreparedSprite3DToBand(X.ovSpr3D[cmd.extra], outBand, bandZ, rw, outW, outY0, outY1, expandMode);
@@ -2245,7 +2801,7 @@ IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
     uint16_t* dstFb = X.fb + (size_t)outY0 * (size_t)outW;
     const size_t bandBytes = (size_t)outBh * (size_t)outW * sizeof(uint16_t);
 #ifdef ESP_PLATFORM
-    if (s_dmaHdl[workerId] && s_outBandInternal &&
+    if (s_dmaHdl[workerId] && s_outBandInternal && !dmaPaused() &&
         (((uintptr_t)dstFb & 63u) == 0u) && ((bandBytes & 63u) == 0u)) {
         esp_cache_msync(outBand, bandBytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
         s_dmaBusy[workerId][ping].store(true, std::memory_order_release);
@@ -2253,6 +2809,7 @@ IRAM_ATTR static void processBandUnified(int bandIdx, int workerId, int& ping) {
             ping ^= 1;
         } else {
             s_dmaBusy[workerId][ping].store(false, std::memory_order_relaxed);
+            s_dmaPauseUntil.store((millis() + DMA_RETRY_MS) | 1u, std::memory_order_relaxed);
             s_frameAllDma.store(false, std::memory_order_relaxed);
             p4_copy128(dstFb, outBand, bandBytes);
         }
@@ -2286,7 +2843,7 @@ static bool drawSpritePngCore(uint16_t* fb, int w, int h, const DecodedPng& png,
                               float wx, float wy, float wz, float worldH,
                               float shearPx, bool flipX,
                               float& outSx, float& outSy, float& outScale, int yParity,
-                              float rotDeg = 0.0f);
+                              float rotDeg = 0.0f, float wide = 1.0f);
 
 static void drawStaticProps(int yParity, int yMod = 2) {
     float sx, sy, sc;
@@ -2329,19 +2886,47 @@ static void r3dWorkerTask(void*) {
         if (s_doneSem) xSemaphoreGive(s_doneSem);
     }
     if (s_doneSem) xSemaphoreGive(s_doneSem);
-    s_workerTask = nullptr;
-    vTaskDelete(nullptr);
+    vTaskSuspend(nullptr); // reapWorker() loescht den Task und gibt seinen Stapel frei
 }
 
+//! Raeumt den beendeten Worker ab. false, solange er noch laeuft.
+static bool reapWorker() {
+    if (!s_workerTask) return true;
+    if (!s_workerStop || eTaskGetState(s_workerTask) != eSuspended) return false;
+    vTaskDeleteWithCaps(s_workerTask);
+    s_workerTask = nullptr;
+    return true;
+}
+
+//! Der Stapel des Workers muss in L2-SRAM oder PSRAM liegen: Die Fuellmuster der PIE-Befehle und die beim
+//! Taskwechsel gesicherten PIE-Register stehen darauf, und der LP-Speicher kann keine 128-Bit-Zugriffe
+//! (siehe r3dRejectNonL2). xTaskCreate() nimmt bei knappem L2-SRAM auch LP-Speicher; MALLOC_CAP_DMA
+//! schliesst ihn aus. Ohne Worker zeichnet ein Kern allein.
 static void ensureWorker() {
+    if (s_workerTask && (!s_workerStop || !reapWorker())) return;
     if (!s_doneSem) {
         s_doneSem = xSemaphoreCreateBinary();
     }
-    if (s_workerTask) return;
     s_workerStop = false;
-    xTaskCreatePinnedToCore(r3dWorkerTask, "r3d_worker", 8192, nullptr, 1, &s_workerTask, 0);
+    static const UBaseType_t stackCaps[] = {
+        MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+    };
+    for (const UBaseType_t caps : stackCaps) {
+        if (xTaskCreatePinnedToCoreWithCaps(r3dWorkerTask, "r3d_worker", 8192, nullptr, 1, &s_workerTask, 0, caps) == pdPASS) return;
+        s_workerTask = nullptr;
+    }
 }
 #else
+static void (*s_fxRows)(int y0, int y1) = nullptr;     // laufender Schritt der Nachbearbeitung
+static void fxWork() {
+    while (true) {
+        const int y = s_nextBand.fetch_add(1, std::memory_order_acq_rel) * FX_ROWS;
+        if (y >= s_fxJob.h) break;
+        s_fxRows(y, (y + FX_ROWS < s_fxJob.h) ? y + FX_ROWS : s_fxJob.h);
+    }
+}
+
 static void hostWorkerLoop(int workerId) {
     uint32_t seenGen = 0;
     while (true) {
@@ -2355,6 +2940,8 @@ static void hostWorkerLoop(int workerId) {
             drawStaticProps(workerId, MAX_WORKERS);
         } else if (s_jobPhase == 2) {
             processVisQuadsWorker(workerId);
+        } else if (s_jobPhase == 4) {
+            fxWork();
         } else if (s_jobPhase == 3) {
             int ping = 0;
             const int nb = s_exec.bands; // Bandzahl des abgeschickten Bildes, nicht der Aufnahme
@@ -2398,7 +2985,11 @@ void clear() {
     ensureQuads();
     ensureTexAtlas();
     s_quadCnt    = 0;
+    s_dynCnt     = 0;
+    s_kartInst.clear();
     s_triCnt     = 0;
+    s_buildFlags = 0;
+    s_viewGroup  = 1;
     s_propCnt    = 0;
     s_visPropCnt = 0;
     s_gridReady  = false;
@@ -2408,6 +2999,11 @@ void clear() {
     s_fogSlope  = 1.9f;
     s_fogMin    = 186;
     s_skyPano        = nullptr;
+#ifndef ESP_PLATFORM
+    s_dome.on = false;
+    clearAtmo();
+    s_panes.clear();
+#endif
     s_skyHorizonBias = 0.0f;
     s_skyUsePano     = false;
     s_sprTexCnt      = 0;
@@ -2422,6 +3018,9 @@ void clear() {
 void setSkyPanorama(const DecodedPng* png, uint16_t skyTopCol, uint16_t groundCol, float horizonBias) {
     waitPipelineIdle(); // laufendes Pipeline-Bild darf nicht auf geaenderte Daten treffen
     s_skyPano        = (png && png->rgb && png->w > 0 && png->h > 0) ? png : nullptr;
+#ifndef ESP_PLATFORM
+    s_dome.on = false;                 // setSkyDome schaltet sie nach dem Panorama wieder ein
+#endif
     s_skyTopCol      = skyTopCol;
     s_skyGroundCol   = groundCol;
     s_skyHorizonBias = clampRangeF(horizonBias, -0.35f, 0.35f);
@@ -2454,9 +3053,9 @@ void release() {
         xTaskNotifyGive(s_workerTask);
         if (s_doneSem) xSemaphoreTake(s_doneSem, pdMS_TO_TICKS(500));
         const uint32_t dl = millis() + 250;
-        while (s_workerTask && (int32_t)(millis() - dl) < 0) delay(2);
+        while (!reapWorker() && (int32_t)(millis() - dl) < 0) delay(2);
     }
-    if (s_doneSem) {
+    if (s_doneSem && !s_workerTask) {
         vSemaphoreDelete(s_doneSem);
         s_doneSem = nullptr;
     }
@@ -2473,6 +3072,17 @@ void release() {
 #endif
     s_quadCnt   = 0;
     s_triCnt    = 0;
+    s_buildFlags = 0;
+    s_viewGroup  = 1;
+    clearMeshes();
+#ifndef ESP_PLATFORM
+    surfacesRelease();
+    s_fxZ = {}; s_fxGloss = {}; s_fxAo = {}; s_fxAoTmp = {}; s_fxHalf = {}; s_fxQuarter = {};
+#endif
+    s_sunStrength = 0.0f;
+    if (s_meshV)     { r3dFree(s_meshV);     s_meshV = nullptr; }
+    if (s_meshF)     { r3dFree(s_meshF);     s_meshF = nullptr; }
+    if (s_meshUv)    { r3dFree(s_meshUv);    s_meshUv = nullptr; }
     s_propCnt   = 0;
     s_visPropCnt = 0;
     s_visQuadCnt = 0;
@@ -2498,6 +3108,10 @@ void release() {
     s_ovCnt = s_ovSpr3DCnt = s_ovTextUsed = s_prepPropCnt = 0;
     s_unifiedActive = s_unifiedLastFrame = false;
     if (s_texIdx)    { r3dFree(s_texIdx);    s_texIdx = nullptr; }
+    for (int i = 0; i < MAX_TEX; i++) s_liq[i] = Liquid{};
+#ifndef ESP_PLATFORM
+    if (s_liqF)      { r3dFree(s_liqF);      s_liqF = nullptr; }
+#endif
     if (s_texPal)    { r3dFree(s_texPal);    s_texPal = nullptr; }
     for (int k = 0; k < MAX_WORKERS; k++) {
         if (s_bandC[k])      { r3dFree(s_bandC[k]);      s_bandC[k] = nullptr; }
@@ -2505,6 +3119,7 @@ void release() {
         if (s_expandLine[k]) { r3dFree(s_expandLine[k]); s_expandLine[k] = nullptr; }
     }
     if (s_zbufHalf)  { r3dFree(s_zbufHalf);  s_zbufHalf = nullptr; }
+    freeFastRam();
     s_bandZCap = 0;
     s_bandCCap = 0;
     s_expandCap = 0;
@@ -2529,11 +3144,12 @@ static inline uint16_t lerp565(uint16_t a, uint16_t b, int num, int den) {
 
 struct TexBuildWork {
     uint16_t tmp[TEX_PIXELS];
+    uint16_t base[TEX_PIXELS];   // Stufe 0, aus der alle groeberen Stufen gemittelt werden
     uint16_t uCol[TEX_PIXELS];
     uint16_t uCnt[TEX_PIXELS];
 };
 
-static void buildPalettedTex(int slot, TexBuildWork* w) {
+static void buildPalettedLevel(int slot, int mip, TexBuildWork* w) {
     if (slot < 1 || slot > MAX_TEX || !s_texIdx || !s_texPal || !w) return;
     const uint16_t* srcRgb = w->tmp;
     uint16_t* uCol = w->uCol;
@@ -2572,7 +3188,8 @@ static void buildPalettedTex(int slot, TexBuildWork* w) {
         palCnt = MAX_PAL_COLORS;
     }
 
-    uint8_t* dstIdx = s_texIdx + (slot - 1) * TEX_PIXELS;
+    const int page = mip * MAX_TEX + slot - 1;
+    uint8_t* dstIdx = s_texIdx + page * TEX_PIXELS;
     for (int i = 0; i < TEX_PIXELS; i++) {
         const uint16_t c = srcRgb[i];
         int bestIdx = 0;
@@ -2591,12 +3208,46 @@ static void buildPalettedTex(int slot, TexBuildWork* w) {
     }
 
     for (int lvl = 0; lvl < SHADE_LEVELS; lvl++) {
-        uint16_t* dstPal = s_texPal + (((slot - 1) * SHADE_LEVELS + lvl) * MAX_PAL_COLORS);
+        uint16_t* dstPal = s_texPal + ((page * SHADE_LEVELS + lvl) * MAX_PAL_COLORS);
         const uint8_t sVal = (uint8_t)(lvl + 3); // 3..7
         for (int pi = 0; pi < palCnt; pi++) {
             dstPal[pi] = fastShadeTex565(pal[pi], sVal);
         }
         for (int pi = palCnt; pi < MAX_PAL_COLORS; pi++) dstPal[pi] = 0;
+    }
+}
+
+// Legt die Textur aus w->tmp samt aller Fernstufen an. Jede Stufe bleibt 32x32 gross (Bloecke gleicher
+// Farbe), dadurch ist die innere Schleife des Rasterizers fuer alle Stufen dieselbe.
+static void buildPalettedTex(int slot, TexBuildWork* w) {
+    if (!w) return;
+    if (slot >= 1 && slot <= MAX_TEX) {
+        uint32_t r = 0, g = 0, b = 0;
+        for (int i = 0; i < TEX_PIXELS; i++) { const uint16_t c = w->tmp[i]; r += c >> 11; g += (c >> 5) & 63; b += c & 31; }
+        s_texAvg[slot - 1] = (uint16_t)(((r / TEX_PIXELS) << 11) | ((g / TEX_PIXELS) << 5) | (b / TEX_PIXELS));
+    }
+    buildPalettedLevel(slot, 0, w);
+    if (TEX_MIPS <= 1) return;
+    memcpy(w->base, w->tmp, sizeof(w->base));
+    for (int mip = 1; mip < TEX_MIPS; mip++) {
+        const int n = 1 << mip;
+        for (int by = 0; by < TEX_SZ; by += n) {
+            for (int bx = 0; bx < TEX_SZ; bx += n) {
+                int r = 0, g = 0, b = 0;
+                for (int y = by; y < by + n; y++) {
+                    for (int x = bx; x < bx + n; x++) {
+                        const uint16_t c = w->base[y * TEX_SZ + x];
+                        r += c >> 11; g += (c >> 5) & 63; b += c & 31;
+                    }
+                }
+                const int half = n * n / 2, cnt = n * n;
+                const uint16_t avg = (uint16_t)((((r + half) / cnt) << 11) | (((g + half) / cnt) << 5) | ((b + half) / cnt));
+                for (int y = by; y < by + n; y++) {
+                    for (int x = bx; x < bx + n; x++) w->tmp[y * TEX_SZ + x] = avg;
+                }
+            }
+        }
+        buildPalettedLevel(slot, mip, w);
     }
 }
 
@@ -2609,6 +3260,11 @@ void genTex(int slot, const char* preset, uint16_t colA, uint16_t colB) {
     if (!work) return;
     uint16_t* tmp = work->tmp;
     s_texMask |= (1u << (slot - 1));
+
+    s_liq[slot - 1] = Liquid{};
+#ifndef ESP_PLATFORM
+    s_surf[slot - 1].kind = SURF_NONE;
+#endif
 
     const uint16_t mid  = lerp565(colA, colB, 1, 2);
     const uint16_t dark = shadeRgb565(colA, 196);
@@ -2683,7 +3339,7 @@ void genTex(int slot, const char* preset, uint16_t colA, uint16_t colB) {
                     p = 0x18E3u; // Dunkler Metallrand
                 } else {
                     const int cx = (x < 16) ? (15 - x) : (x - 16);
-                    const int band = (y + cx) & 15;
+                    const int band = (y - cx) & 15;   // Spitze zeigt zur Bildoberkante = Fahrtrichtung
                     if (band < 5)       p = 0xFFFFu; // Strahlend weiss-gelber Kern
                     else if (band < 8)  p = colB;    // Leuchtendes Goldgelb
                     else                p = colA;    // Kraeftiges Orange-Gold
@@ -2704,7 +3360,7 @@ void genTex(int slot, const char* preset, uint16_t colA, uint16_t colB) {
                 p = seam ? colB : (shine ? 0xFFFFu : colA);
             } else if (strcmp(preset, "conveyor") == 0) {
                 const int cx = (x < 16) ? (15 - x) : (x - 16);
-                const bool bar = ((y + (cx >> 1)) & 7) < 2;
+                const bool bar = ((y - (cx >> 1)) & 7) < 2;
                 p = (x <= 1 || x >= 30) ? colB : (bar ? mid : colA);
             } else { // checker
                 p = (((x >> 3) ^ (y >> 3)) & 1) ? colB : colA;
@@ -2714,6 +3370,9 @@ void genTex(int slot, const char* preset, uint16_t colA, uint16_t colB) {
         }
     }
     buildPalettedTex(slot, work);
+#ifndef ESP_PLATFORM
+    memcpy(s_surfSrc[slot - 1], work->base, sizeof(s_surfSrc[0]));
+#endif
     r3dFree(work);
 }
 
@@ -2724,6 +3383,10 @@ bool setTexFromPng(int slot, const DecodedPng& png) {
     if (!s_texIdx || !s_texPal) return false;
     TexBuildWork* work = (TexBuildWork*)r3dAllocPsram(sizeof(TexBuildWork));
     if (!work) return false;
+    s_liq[slot - 1] = Liquid{};
+#ifndef ESP_PLATFORM
+    s_surf[slot - 1].kind = SURF_NONE;
+#endif
     for (int y = 0; y < TEX_SZ; y++) {
         const int sy = (y * png.h) / TEX_SZ;
         for (int x = 0; x < TEX_SZ; x++) {
@@ -2732,15 +3395,705 @@ bool setTexFromPng(int slot, const DecodedPng& png) {
         }
     }
     buildPalettedTex(slot, work);
+#ifndef ESP_PLATFORM
+    memcpy(s_surfSrc[slot - 1], work->base, sizeof(s_surfSrc[0]));
+#endif
     r3dFree(work);
     s_texMask |= (1u << (slot - 1));
     return true;
+}
+
+
+// ===== Wasser und Lava =====
+
+// Kachelbares Wellenfeld aus Schwingungen mit ganzen Wellenzahlen. Rueckgabe je Punkt: Hoehe, dazu die Neigungen.
+struct LiqWave { int kx, kz; float amp, phase; };
+static float liqField(const LiqWave* w, int n, float u, float v, float* sx, float* sz) {
+    float h = 0.0f, gx = 0.0f, gz = 0.0f;
+    for (int i = 0; i < n; i++) {
+        const float p = 6.2831853f * (w[i].kx * u + w[i].kz * v) + w[i].phase;
+        const float s = sinf(p) * w[i].amp, c = cosf(p) * w[i].amp;
+        h += s; gx += c * w[i].kx; gz += c * w[i].kz;
+    }
+    if (sx) *sx = gx;
+    if (sz) *sz = gz;
+    return h;
+}
+
+static inline void rgbOf(uint16_t c, float* o) {
+    o[0] = (float)((c >> 11) & 31) / 31.0f; o[1] = (float)((c >> 5) & 63) / 63.0f; o[2] = (float)(c & 31) / 31.0f;
+}
+static inline uint16_t packRgb(float r, float g, float b) {
+    return (uint16_t)(((int)(clampRangeF(r, 0.0f, 1.0f) * 31.0f + 0.5f) << 11) |
+                      ((int)(clampRangeF(g, 0.0f, 1.0f) * 63.0f + 0.5f) << 5) | (int)(clampRangeF(b, 0.0f, 1.0f) * 31.0f + 0.5f));
+}
+
+// Farbe der Lava. d = Abstand zur Mitte zwischen den Wellen: 0 = mitten auf einer Linie, 1 = weit weg.
+static void liqWebColor(const Liquid& q, float d, float* o) {
+    float deep[3], light[3];
+    rgbOf(q.deep, deep); rgbOf(q.light, light);
+    // dunkle Kruste -> dunkelrot -> Glut -> fast weiss in der Mitte der Risse
+    static const float stop[5] = { 0.0f, 0.13f, 0.30f, 0.55f, 1.0f };
+    const float c[5][3] = { { 1.0f, 0.95f, 0.62f }, { light[0], light[1], light[2] }, { 0.93f, 0.30f, 0.05f },
+                            { 0.52f, 0.10f, 0.05f }, { deep[0], deep[1], deep[2] } };
+    int k = 0;
+    while (k < 3 && d > stop[k + 1]) k++;
+    const float t = clampRangeF((d - stop[k]) / (stop[k + 1] - stop[k]), 0.0f, 1.0f);
+    for (int i = 0; i < 3; i++) o[i] = c[k][i] + (c[k + 1][i] - c[k][i]) * t;
+}
+
+// Einfaches Wasser. h = Hoehe der kleinen Wellen, -1 (Tal) .. 1 (Kamm)
+static void liqCrestColor(const Liquid& q, float h, float* o) {
+    float deep[3], light[3];
+    rgbOf(q.deep, deep); rgbOf(q.light, light);
+    const float s = clampRangeF((h + 1.0f) * 0.5f, 0.0f, 1.0f), body = 0.18f + 0.62f * s * s * (3.0f - 2.0f * s);
+    const float top = clampRangeF((h - 0.62f) * 3.2f, 0.0f, 0.75f);
+    for (int i = 0; i < 3; i++) {
+        const float base = deep[i] + (light[i] - deep[i]) * body;
+        o[i] = base + ((light[i] * 0.3f + 0.70f) - base) * top;
+    }
+}
+
+static void liqBuildLow(int slot) {
+    const Liquid& q = s_liq[slot];
+    const bool lava = q.kind == LIQ_LAVA;
+    if (!s_liqLowReady) {
+        static const LiqWave W[2][6] = {
+            { { 1, 1, 1.0f, 0.4f }, { -1, 2, 0.9f, 2.1f }, { 2, 0, 0.7f, 4.0f }, { 2, -1, 0.6f, 1.2f }, { 1, -3, 0.45f, 5.1f }, { 3, 2, 0.35f, 0.9f } },
+            { { 1, 2, 0.8f, 0.4f }, { 1, 3, 1.0f, 2.1f }, { 0, 3, 0.7f, 4.0f }, { 2, 3, 0.7f, 1.2f }, { 1, 5, 0.45f, 5.1f }, { 2, 6, 0.35f, 0.9f } } };
+        for (int m = 0; m < 2; m++)
+            for (int y = 0; y < TEX_SZ; y++)
+                for (int x = 0; x < TEX_SZ; x++) {
+                    const float h = liqField(W[m], 6, (float)x / TEX_SZ, (float)y / TEX_SZ, nullptr, nullptr);
+                    s_liqWaveLow[m][y * TEX_SZ + x] = (uint8_t)clampRangeF(64.0f + h * (m ? 24.0f : 26.0f), 0.0f, 127.0f);
+                }
+        s_liqLowReady = true;
+    }
+    float avg[3] = {}, c[64][3];
+    for (int i = 0; i < 64; i++) {
+        if (lava) liqWebColor(q, clampRangeF(fabsf((float)i - 31.5f) / 20.0f, 0.0f, 1.0f), c[i]);
+        else      liqCrestColor(q, ((float)i - 31.5f) / 20.0f, c[i]);
+        const float w = expf(-(i - 31.5f) * (i - 31.5f) / 220.0f);   // so haeufig kommt diese Stufe etwa vor
+        for (int k = 0; k < 3; k++) avg[k] += c[i][k] * w / 26.3f;
+    }
+    s_texAvg[slot] = packRgb(avg[0], avg[1], avg[2]);
+    for (int mip = 0; mip < TEX_MIPS; mip++) {
+        const float f = (float)mip / 4.0f;                           // in der Ferne verschwimmt das Muster zur Mischfarbe
+        for (int lvl = 0; lvl < SHADE_LEVELS; lvl++) {
+            static const float LIGHT[SHADE_LEVELS] = { 0.74f, 0.87f, 1.0f, 1.12f, 1.26f };      // Wasser: Stufe = Neigung der Welle
+            uint16_t* dst = s_texPal + (((mip * MAX_TEX + slot) * SHADE_LEVELS + lvl) * MAX_PAL_COLORS);
+            for (int i = 0; i < 64; i++) {
+                const float g = lava ? 1.0f : LIGHT[lvl];
+                dst[i] = packRgb((c[i][0] + (avg[0] - c[i][0]) * f) * g, (c[i][1] + (avg[1] - c[i][1]) * f) * g, (c[i][2] + (avg[2] - c[i][2]) * f) * g);
+            }
+        }
+    }
+}
+
+#ifndef ESP_PLATFORM
+static void liqBuildMips(uint8_t (*m)[LIQ_MAP]) {
+    for (int l = 1; l < LIQ_MIPS; l++) {        // jede Stufe bleibt 256x256: gleiche Adressrechnung fuer alle
+        const int n = 1 << l, h = n >> 1;
+        for (int y = 0; y < LIQ_SZ; y += n) {
+            const uint8_t* s0 = m[l - 1] + y * LIQ_SZ; const uint8_t* s1 = s0 + h * LIQ_SZ;
+            uint8_t* d = m[l] + y * LIQ_SZ;
+            for (int x = 0; x < LIQ_SZ; x += n) memset(d + x, (s0[x] + s0[x + h] + s1[x] + s1[x + h] + 2) >> 2, (size_t)n);
+            for (int k = 1; k < n; k++) memcpy(d + k * LIQ_SZ, d, LIQ_SZ);
+        }
+    }
+}
+
+static bool liqEnsureFine() {
+    if (s_liqF) return true;
+    s_liqF = (LiqFine*)r3dAllocPsram(sizeof(LiqFine));
+    if (!s_liqF) return false;
+    memset(s_liqF, 0, sizeof(LiqFine));
+    // Offenes Wasser: Wind aus einer Richtung, viele Wellenlaengen. Netz: ohne Vorzugsrichtung.
+    LiqWave wind[22], web[16];
+    uint32_t rnd = 12345;
+    auto next = [&rnd]() { rnd = rnd * 1103515245u + 12345u; return (float)((rnd >> 16) & 0x7FFF) / 32767.0f; };
+    for (int i = 0; i < 22; i++) {
+        const float k = 2.0f + 24.0f * powf((float)i / 21.0f, 1.6f), a = 0.9f + (next() - 0.5f) * 1.9f;
+        wind[i] = { (int)lrintf(cosf(a) * k), (int)lrintf(sinf(a) * k), 1.0f / powf(k, 1.25f), next() * 6.28f };
+    }
+    for (int i = 0; i < 16; i++) {
+        const float k = 3.0f + (float)i * 0.75f, a = next() * 6.28f;
+        web[i] = { (int)lrintf(cosf(a) * k), (int)lrintf(sinf(a) * k), (i < 9) ? 1.0f : 0.28f, next() * 6.28f };
+    }
+    for (int y = 0; y < LIQ_SZ; y++)
+        for (int x = 0; x < LIQ_SZ; x++) {
+            const float u = (float)x / LIQ_SZ, v = (float)y / LIQ_SZ;
+            float gx, gz;
+            liqField(wind, 22, u, v, &gx, &gz);
+            s_liqF->sx[y * LIQ_SZ + x] = (int8_t)clampRangeF(gx * 17.0f, -110.0f, 110.0f);
+            s_liqF->sz[y * LIQ_SZ + x] = (int8_t)clampRangeF(gz * 17.0f, -110.0f, 110.0f);
+            const float h = liqField(web, 16, u, v, nullptr, nullptr);
+            s_liqF->web[0][y * LIQ_SZ + x] = (uint8_t)clampRangeF(63.5f + h * 15.0f, 0.0f, 127.0f);
+        }
+    liqBuildMips(s_liqF->web);
+    return true;
+}
+
+static void liqBuildFineWeb(int slot) {
+    const Liquid& q = s_liq[slot];
+    float avg[3] = {}, c[LIQ_COLS][3], sum = 0.0f;
+    for (int i = 0; i < LIQ_COLS; i++) {
+        liqWebColor(q, clampRangeF(fabsf((float)(i - LIQ_MID) - 127.0f) / 78.0f, 0.0f, 1.0f), c[i]);
+        const float w = expf(-(i - LIQ_MID - 127.0f) * (i - LIQ_MID - 127.0f) / 3600.0f);
+        sum += w;
+        for (int k = 0; k < 3; k++) avg[k] += c[i][k] * w;
+    }
+    for (int k = 0; k < 3; k++) avg[k] /= sum;
+    for (int m = 0; m < LIQ_MIPS; m++) {
+        const float f = (float)m / 4.6f;
+        for (int i = 0; i < LIQ_COLS; i++)
+            s_liqF->pal[slot][m][i] = packRgb(c[i][0] + (avg[0] - c[i][0]) * f, c[i][1] + (avg[1] - c[i][1]) * f, c[i][2] + (avg[2] - c[i][2]) * f);
+    }
+}
+
+// Farbtabellen des Wassers: Zeile = Blickwinkel, Spalte = Summe der Wellenneigungen in Blickrichtung. Spiegelung und Glanz
+// sind fuer alle Gewaesser gleich, nur die Grundfarbe wechselt. Gerechnet wird jede zweite Spalte.
+static void liqBuildFineWater(const float sky[16][3], float yaw) {
+    static constexpr int N = LIQ_COLS / 2;
+    static float body[N], keep[N], add[N][3];
+    float deep[MAX_TEX][3], light[MAX_TEX][3];
+    for (int s = 0; s < MAX_TEX; s++) { rgbOf(s_liq[s].deep, deep[s]); rgbOf(s_liq[s].light, light[s]); }
+    const float sunEl = asinf(clampRangeF(s_sunY, -1.0f, 1.0f));
+    float daz = atan2f(s_sunX, s_sunZ) - yaw;
+    daz = atan2f(sinf(daz), cosf(daz));
+    const float sunSide = (s_sunStrength > 0.0f && s_skyUsePano) ? expf(-daz * daz * 3.2f) : 0.0f;
+    static const float SUN[3] = { 1.0f, 0.97f, 0.90f };
+    for (int r = 0; r < LIQ_ROWS; r++) {
+        const float t = (float)r / (LIQ_ROWS - 1), el = t * t * 1.25f;                 // Blickwinkel unter dem Horizont
+        for (int i = 0; i < N; i++) {
+            const float s = ((float)(i * 2 - LIQ_MID) - 127.0f) * (1.0f / 128.0f);     // unter 0 abgewandt, ueber 0 zugewandt
+            const float tilt = s * 0.60f * (0.30f + 0.70f * t);
+            const float graze = clampRangeF(el + tilt, 0.015f, 1.5f);                  // Winkel zur geneigten Welle
+            const float up = clampRangeF(el + 2.0f * tilt, 0.0f, 1.4f);                // so hoch zeigt der gespiegelte Blick
+            const float one = 1.0f - sinf(graze);
+            const float fres = 0.03f + 0.80f * one * one * one * one;
+            const float sf = clampRangeF(up / 0.9f, 0.0f, 1.0f) * 15.0f;
+            const int s0 = (int)sf, s1 = (s0 < 15) ? s0 + 1 : 15;
+            const float dEl = up - sunEl * 0.75f;
+            const float glint = clampRangeF(sunSide * expf(-dEl * dEl * 26.0f) * 0.55f + clampRangeF((s - 0.58f) * 2.6f, 0.0f, 0.60f), 0.0f, 0.92f);
+            body[i] = clampRangeF(0.36f + s * 1.45f, 0.0f, 1.0f);                      // durchscheinendes Licht im Wellenkamm
+            keep[i] = (1.0f - fres) * (1.0f - glint);
+            for (int k = 0; k < 3; k++)
+                add[i][k] = (sky[s0][k] + (sky[s1][k] - sky[s0][k]) * (sf - (float)s0)) * fres * (1.0f - glint) + SUN[k] * glint;
+        }
+        for (int q = 0; q < MAX_TEX; q++) {
+            if (s_liq[q].kind != LIQ_WATER && s_liq[q].kind != LIQ_SHALLOW) continue;
+            uint16_t* dst = s_liqF->pal[q][r];
+            for (int i = 0; i < N; i++) {
+                float o[3];
+                for (int k = 0; k < 3; k++) o[k] = (deep[q][k] + (light[q][k] - deep[q][k]) * body[i]) * keep[i] + add[i][k];
+                dst[i * 2] = dst[i * 2 + 1] = packRgb(o[0], o[1], o[2]);
+            }
+        }
+    }
+}
+
+// Neigung der Duenung in Blickrichtung ueber zwei Kacheln, in Spalten der Farbtabelle
+static void liqBuildSwell(int slot, float yaw) {
+    const Liquid& q = s_liq[slot];
+    const Swell& w = s_swell[slot];
+    const float step = 2.0f * q.tile / (float)SWELL_SZ, sx = sinf(yaw), cz = cosf(yaw);
+    float acc[SWELL_SZ] ;
+    for (int y = 0; y < SWELL_SZ; y++) {
+        for (int x = 0; x < SWELL_SZ; x++) acc[x] = 0.0f;
+        for (int i = 0; i < SWELL_N; i++) {
+            const float g = w.a[i] * (w.kx[i] * sx + w.kz[i] * cz) * 460.0f, d = w.kx[i] * step;
+            // cos(p + d) aus cos(p) und sin(p): spart den Kosinus je Punkt
+            const float p = w.kz[i] * step * (float)y + w.ph[i], cd = cosf(d), sd = sinf(d);
+            float c = cosf(p), s = sinf(p);
+            for (int x = 0; x < SWELL_SZ; x++) {
+                acc[x] += g * c;
+                const float c2 = c * cd - s * sd;
+                s = s * cd + c * sd; c = c2;
+            }
+        }
+        int8_t* dst = s_liqF->swell[slot] + y * SWELL_SZ;
+        for (int x = 0; x < SWELL_SZ; x++) dst[x] = (int8_t)clampRangeF(acc[x], -60.0f, 60.0f);
+    }
+}
+#endif
+
+void setTexLiquid(int slot, int kind, uint16_t deep, uint16_t light, float tile, float speed, float wave, float clear) {
+    if (slot < 1 || slot > MAX_TEX) return;
+    waitPipelineIdle();
+    ensureTexAtlas();
+    Liquid& q = s_liq[slot - 1];
+    q.kind = (kind >= LIQ_WATER && kind <= LIQ_SHALLOW && s_texIdx && s_texPal) ? (uint8_t)kind : (uint8_t)LIQ_NONE;
+    q.wave = q.clear = 0.0f;
+    if (q.kind == LIQ_NONE) return;
+    if (q.kind != LIQ_LAVA) { q.wave = wave; q.clear = clear; }
+    for (int i = 0; i < 64; i++) s_waterAlpha[i] = (uint8_t)(32.0f * (1.0f - expf(-(float)i / 16.0f)) + 0.5f);
+    q.deep = deep; q.light = light;
+    q.tile = (tile > 1.0f) ? tile : 48.0f;
+    q.speed = speed;
+    s_texMask |= 1u << (slot - 1);
+    liqBuildLow(slot - 1);
+#ifndef ESP_PLATFORM
+    if (liqEnsureFine() && q.kind == LIQ_LAVA) liqBuildFineWeb(slot - 1);
+    s_liqDirty = true;
+#endif
+}
+
+void setTexSurface(int slot, const char* kind, float relief, int gloss, float wet) {
+#ifndef ESP_PLATFORM
+    if (slot < 1 || slot > MAX_TEX || !(s_texMask & (1u << (slot - 1)))) return;
+    waitPipelineIdle();
+    static const char* const NAME[SURF_KINDS] = { "none", "asphalt", "grass", "sand", "wood", "tiles", "stone", "snow", "fabric", "plain" };
+    Surface& q = s_surf[slot - 1];
+    q.kind = SURF_NONE;
+    for (int i = 0; i < SURF_KINDS; i++) if (kind && strcmp(kind, NAME[i]) == 0) q.kind = (uint8_t)i;
+    if (q.kind == SURF_NONE) return;
+    q.relief = clampRangeF(relief, 0.0f, 3.0f);
+    q.gloss  = (uint8_t)(gloss < 0 ? 0 : (gloss > 31 ? 31 : gloss));
+    q.wet    = clampRangeF(wet, 0.0f, 1.0f);
+    groundEnsure();
+    surfaceBuild(slot - 1);
+#else
+    (void)slot; (void)kind; (void)relief; (void)gloss; (void)wet;
+#endif
+}
+
+void setEffects(int mask) {
+#ifndef ESP_PLATFORM
+    waitPipelineIdle();
+    s_fxMask = mask;
+#else
+    (void)mask;
+#endif
+}
+
+#ifndef ESP_PLATFORM
+void setSkyDome(const DecodedPng* png, const char* skyline) {
+    waitPipelineIdle();
+    Dome& D = s_dome;
+    D.on = D.ready = false; D.row = 0;
+    if (!png || !png->rgb || !s_skyPano) return;
+    cloudMapEnsure();
+    D.front = D.last = 0;
+    for (int i = 0; i < 3; i++) {
+        D.px[i].resize((size_t)DOME_W * DOME_H); D.px565[i].resize((size_t)DOME_W * DOME_H);
+        D.png[i].w = DOME_W; D.png[i].h = DOME_H; D.png[i].rgb = D.px565[i].data(); D.png[i].alpha = nullptr;
+    }
+    // Landschaft auf die Groesse der Kuppel ziehen. skyline: je Spalte des Bildes zwei Hexziffern, erste Zeile ohne Himmel
+    const int pw = png->w, ph = png->h, n = skyline ? (int)strlen(skyline) / 2 : 0;
+    std::vector<uint8_t> top((size_t)pw, 0);
+    for (int x = 0; x < pw && n > 0; x++) {
+        const char t[3] = { skyline[(x * n / pw) * 2], skyline[(x * n / pw) * 2 + 1], 0 };
+        top[x] = (uint8_t)strtol(t, nullptr, 16);
+    }
+    D.land.resize((size_t)DOME_W * LAND_H);
+    for (int y = 0; y < LAND_H; y++)
+        for (int x = 0; x < DOME_W; x++) {
+            const float fx = ((float)x + 0.5f) * (float)pw / DOME_W - 0.5f, fy = clampRangeF(((float)y + 0.5f) * (float)ph / LAND_H - 0.5f, 0.0f, (float)ph - 1.001f);
+            const int x0 = (int)floorf(fx), y0 = (int)fy;
+            float sum[3] = {}, cover = 0.0f;
+            for (int j = 0; j < 2; j++)
+                for (int i = 0; i < 2; i++) {
+                    const int sx = wrapI(x0 + i, pw), sy = y0 + j;
+                    const float w = (i ? fx - (float)x0 : 1.0f - fx + (float)x0) * (j ? fy - (float)y0 : 1.0f - fy + (float)y0);
+                    if (sy < top[sx]) continue;
+                    float c[3];
+                    split565(png->rgb[sy * pw + sx], c);
+                    cover += w;
+                    for (int k = 0; k < 3; k++) sum[k] += c[k] * w;
+                }
+            const float q = cover > 0.001f ? 1.0f / cover : 0.0f;
+            D.land[(size_t)y * DOME_W + x] = rgba8(sum[0] * q, sum[1] * q, sum[2] * q, cover);
+        }
+    D.on = true;
+}
+
+void setAtmo(const AtmoParams& P) {
+    Atmo& A = s_atmo;
+    const bool jump = !A.on || fabsf(A.zenith[2] - P.zenith[2]) > 0.12f;
+    static_cast<AtmoParams&>(A) = P;
+    A.on = true;
+    s_wetness = P.wet;
+    s_sunGlint = P.discHalo * (1.0f - 0.85f * P.cloud);
+    s_sunGlintCol = join565(P.discCol, 1.0f, 0.5f);
+    if (jump) { s_dome.ready = false; s_dome.row = 0; }          // Rennstart: Himmel sofort ganz rechnen
+}
+
+void clearAtmo() {
+    s_atmo = Atmo{};
+    s_lampCnt = s_glowCnt = 0;
+    s_wetness = -1.0f; s_sunGlint = 1.0f; s_sunGlintCol = 0xFFFB;
+}
+
+void pushLamp(int kind, float x, float y, float z, float dx, float dy, float dz, float range, float spread, float power) {
+    if (!s_atmo.on || s_atmo.lamps <= 0.0f || s_lampCnt >= MAX_LAMPS || kind < 1 || kind >= LAMP_KINDS) return;
+    const float l = sqrtf(dx * dx + dy * dy + dz * dz), q = l > 0.001f ? 1.0f / l : 0.0f;
+    s_lamps[s_lampCnt++] = { { x, y, z }, { dx * q, dy * q, dz * q }, range, spread, power * s_atmo.lamps, kind, 0, 0, 0, 0 };
+}
+
+void pushFlare(float x, float y, float z, float radius, uint16_t col, float power, bool late) {
+    if (s_glowCnt < MAX_GLOWS) s_glows[s_glowCnt++] = { { x, y, z }, radius, power, col, late };
+}
+
+void addPane(float x, float y, float z, float nx, float nz, float hw, float hh, uint16_t col, int look) {
+    waitPipelineIdle();
+    if (s_panes.size() < MAX_PANES) s_panes.push_back({ { x, y, z }, nx, nz, hw, hh, col, (uint8_t)look });
+}
+
+// Nach allen gemalten Bildern: Lampen der Karts und Niederschlag. Leert die Listen fuer das naechste Bild.
+void atmoFront(uint16_t* fb, int w, int h) {
+    if (s_atmo.on && fb && s_zbufHalf) {
+        const uint32_t now = millis();
+        const float dt = (float)(now - s_dropMs) * 0.001f;
+        const float cam[3] = { s_camX, s_camY, s_camZ };
+        for (int k = 0; k < 3; k++) {                            // im geteilten Bild springt die Kamera: dann ohne Fahrtwind
+            const float v = dt > 0.004f && dt < 0.2f ? (cam[k] - s_dropCam[k]) / dt : 0.0f;
+            s_dropVel[k] += ((fabsf(v) < 160.0f ? v : 0.0f) - s_dropVel[k]) * 0.25f;
+            s_dropCam[k] = cam[k];
+        }
+        s_dropMs = now;
+        glowsDraw(fb, w, h, s_fov, s_halfW, s_halfH, true);
+        precipDraw(fb, w, h, s_fov, s_halfW, s_halfH, s_atmoNow);
+        sunFlare(fb, w, h);
+    }
+    s_lampCnt = s_glowCnt = 0;
+}
+#endif
+
+void setMeshCoat(int id, bool on) {
+#ifndef ESP_PLATFORM
+    if (id > MAX_MESHES && meshOk(id)) s_meshes[id - 1].coat = on;
+#else
+    (void)id; (void)on;
+#endif
+}
+
+void setMeshGlass(int id, bool on) {
+#ifndef ESP_PLATFORM
+    if (meshOk(id)) s_meshes[id - 1].glass = on;
+#else
+    (void)id; (void)on;
+#endif
+}
+
+void setLiquidFine(bool on) {
+#ifdef ESP_PLATFORM
+    (void)on;
+#else
+    s_liqDirty = s_liqDirty || on != s_liqFine;
+    s_liqFine = on;
+#endif
+}
+
+// Je Bild vor der Projektion: Wellen weiterbewegen
+static void updateLiquids(float timeSec, int rh, float halfHR, float fovRY, float yaw, float pitch) {
+    bool any = false;
+    for (int s = 0; s < MAX_TEX; s++) any = any || s_liq[s].kind != LIQ_NONE;
+    if (!any) return;
+    // Duenung: vier Wellen aus aehnlicher Richtung, lange laufen schneller. Sie wiederholt sich nach zwei Kacheln.
+    static const float KX[SWELL_N] = { 2.0f, 4.0f, 1.0f, 6.0f }, KZ[SWELL_N] = { 3.0f, 3.0f, 6.0f, 5.0f }, AMP[SWELL_N] = { 0.44f, 0.27f, 0.18f, 0.11f };
+    for (int s = 0; s < MAX_TEX; s++) {
+        const Liquid& q = s_liq[s];
+        if (q.wave <= 0.0f) continue;
+        const float base = 3.14159265f / q.tile;
+        for (int i = 0; i < SWELL_N; i++) {
+            Swell& w = s_swell[s];
+            w.kx[i] = KX[i] * base; w.kz[i] = KZ[i] * base; w.a[i] = AMP[i] * q.wave;
+            const float k = sqrtf(w.kx[i] * w.kx[i] + w.kz[i] * w.kz[i]);
+            w.ph[i] = (float)i * 1.9f - fmodf(timeSec * 2.6f * sqrtf(k) * (0.7f + 0.15f * q.speed), 6.2831853f);
+        }
+    }
+#ifndef ESP_PLATFORM
+    if (s_liqFine && s_liqF) {
+        bool open = false;
+        for (int s = 0; s < MAX_TEX; s++) {
+            const Liquid& q = s_liq[s];
+            if (!q.kind) continue;
+            const float t = timeSec * q.speed * (float)LIQ_SZ / q.tile;           // Texel
+            const float a = (q.kind == LIQ_LAVA) ? 0.35f : 1.0f;
+            s_liqF->offU[s][0] = fmodf(t * 0.62f, 256.0f);     s_liqF->offV[s][0] = fmodf(t * 0.78f * a, 256.0f);
+            s_liqF->offU[s][1] = fmodf(-t * 1.10f * a, 256.0f); s_liqF->offV[s][1] = fmodf(t * 0.55f, 256.0f);
+            if (q.kind != LIQ_LAVA) { open = true; if (q.wave > 0.0f) liqBuildSwell(s, yaw); }
+        }
+        if (!open) return;
+        // Neigung und Farbtabellen haengen nur von der Blickrichtung ab. Dreht sich die Kamera kaum, ist je Bild hoechstens
+        // eines von beiden dran. Springt sie (Schnitt, geteilter Bildschirm), werden beide sofort neu gerechnet.
+        static float yawTilt = 99.0f, yawPal = 99.0f;
+        static uint32_t turn = 0;
+        turn++;
+        const auto away = [yaw](float old) { return fabsf(atan2f(sinf(yaw - old), cosf(yaw - old))); };
+        const bool jump = s_liqDirty || away(yawTilt) > 0.10f || away(yawPal) > 0.10f;
+        s_liqDirty = false;
+        if (jump || ((turn & 1) && away(yawTilt) > 0.004f)) {
+            yawTilt = yaw;
+            const int32_t cx = (int32_t)(sinf(yaw) * 181.0f), cz = (int32_t)(cosf(yaw) * 181.0f);
+            uint8_t* dst = s_liqF->tilt[0];
+            for (int i = 0; i < LIQ_MAP; i++) {
+                int32_t v = 64 + ((s_liqF->sx[i] * cx + s_liqF->sz[i] * cz) >> 8);
+                dst[i] = (uint8_t)(v < 0 ? 0 : (v > 127 ? 127 : v));
+            }
+            liqBuildMips(s_liqF->tilt);
+        }
+        for (int y = 0; y < rh && y < 2048; y++) {
+            const float el = clampRangeF(atanf(((float)y + 0.5f - halfHR) / fovRY) - pitch, 0.0f, 1.25f);
+            s_liqF->row[y] = (uint8_t)(sqrtf(el / 1.25f) * (LIQ_ROWS - 1) + 0.5f);
+        }
+        // Auch ohne Drehung ab und zu, weil Himmel und Sonne wechseln koennen
+        if (!jump && ((turn & 1) || (away(yawPal) <= 0.004f && (turn & 15)))) return;
+        yawPal = yaw;
+        // Himmelsfarben in Blickrichtung: 0 = Horizont, 15 = hoch oben
+        float sky[16][3];
+        for (int k = 0; k < 16; k++) {
+            if (s_skyUsePano && s_skyPano && s_skyPano->rgb) {
+                const int pw = (int)s_skyPano->w, ph = (int)s_skyPano->h;
+                int sy = (int)((float)ph * (0.80f - 0.78f * (float)k / 15.0f));
+                sy = sy < 0 ? 0 : (sy >= ph ? ph - 1 : sy);
+                const int cxp = (int)(yaw / 6.2831853f * (float)pw);
+                float sum[3] = {};
+                for (int j = -8; j < 8; j++) {
+                    float c[3];
+                    rgbOf(s_skyPano->rgb[sy * pw + (((cxp + j * pw / 96) % pw) + pw) % pw], c);
+                    for (int m = 0; m < 3; m++) sum[m] += c[m] / 16.0f;
+                }
+                for (int m = 0; m < 3; m++) sky[k][m] = sum[m];
+            } else {
+                for (int m = 0; m < 3; m++) sky[k][m] = 0.86f - 0.012f * (float)k;     // drinnen: helle Decke
+            }
+        }
+        liqBuildFineWater(sky, yaw);
+        return;
+    }
+#else
+    (void)rh; (void)halfHR; (void)fovRY; (void)yaw; (void)pitch;
+#endif
+    if (!s_texIdx) return;
+    for (int s = 0; s < MAX_TEX; s++) {
+        const Liquid& q = s_liq[s];
+        if (!q.kind) continue;
+        const float t = timeSec * q.speed * 1.35f;
+        const int ax = (int)(t * 0.9f) & 31, ay = (int)(t * 0.6f) & 31, bx = (int)(-t * 0.7f) & 31, by = (int)(t * 0.8f) & 31;
+        for (int mip = 0; mip < TEX_MIPS; mip++) {
+            uint8_t* dst = s_texIdx + (mip * MAX_TEX + s) * TEX_PIXELS;
+            if (mip > 0) { memcpy(dst, s_texIdx + s * TEX_PIXELS, TEX_PIXELS); continue; }
+            for (int y = 0; y < TEX_SZ; y++) {
+                const uint8_t* w = s_liqWaveLow[q.kind == LIQ_LAVA ? 0 : 1];
+                const uint8_t* a = w + ((y + ay) & 31) * TEX_SZ;
+                // zweite Lage: bei Lava gespiegelt, bei Wasser nur versetzt, damit sich die Kaemme nicht kreuzen
+                const uint8_t* b = w + (((q.kind == LIQ_LAVA ? 37 - y : y + 13) + by) & 31) * TEX_SZ;
+                for (int x = 0; x < TEX_SZ; x++) *dst++ = (uint8_t)((a[(x + ax) & 31] + b[(x + bx) & 31]) >> 2);
+            }
+        }
+    }
 }
 
 void setTexScroll(int slot, float duPerSec, float dvPerSec) {
     if (slot < 1 || slot > MAX_TEX) return;
     s_texScrollU[slot - 1] = duPerSec;
     s_texScrollV[slot - 1] = dvPerSec;
+}
+
+// Helligkeit (0..256) einer Flaeche im Sonnenlicht. n muss normiert sein.
+static inline int sunShade(float nx, float ny, float nz, float strength) {
+    const float d = nx * s_sunX + ny * s_sunY + nz * s_sunZ;      // -1 abgewandt .. +1 voll beschienen
+    const float m = 1.0f - strength * 0.5f * (1.0f - d);
+    return (int)(clampRangeF(m, 0.35f, 1.0f) * 256.0f);
+}
+
+void setSun(float dx, float dy, float dz, float strength) {
+    const float l = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (l < 0.001f) return;
+    s_sunX = dx / l; s_sunY = dy / l; s_sunZ = dz / l;
+    s_sunStrength = clampRangeF(strength, 0.0f, 1.0f);
+}
+
+int defineMesh(const float* verts, int vertCnt, const MeshFace* faces, int faceCnt, const float* uv, bool kart) {
+    if (!s_meshV) s_meshV = (float*)r3dAllocPsram((size_t)(MAX_MESH_VERTS + KART_VERTS) * 3 * sizeof(float));
+    if (!s_meshF) s_meshF = (MeshFace*)r3dAllocPsram((size_t)(MAX_MESH_FACES + KART_FACES) * sizeof(MeshFace));
+    if (!ensureFastRam() || !s_meshV || !s_meshF || !verts || !faces || vertCnt < 3 || faceCnt < 1) return 0;
+    int& cnt  = kart ? s_kartCnt  : s_meshCnt;
+    int& vCnt = kart ? s_kartVCnt : s_meshVCnt;
+    int& fCnt = kart ? s_kartFCnt : s_meshFCnt;
+    if (cnt >= (kart ? KART_MESHES : MAX_MESHES) || vCnt + vertCnt > (kart ? KART_VERTS : MAX_MESH_VERTS) ||
+        fCnt + faceCnt > (kart ? KART_FACES : MAX_MESH_FACES)) return 0;
+    for (int f = 0; f < faceCnt; f++) {
+        for (int k = 0; k < 4; k++) {
+            if (faces[f].v[k] >= vertCnt && !(k == 3 && faces[f].v[k] == 0xFFFFu)) return 0;
+        }
+    }
+    const int id = (kart ? MAX_MESHES : 0) + ++cnt;
+    MeshDef& m = s_meshes[id - 1];
+    m.v0 = (kart ? MAX_MESH_VERTS : 0) + vCnt; m.vCnt = vertCnt;
+    m.f0 = (kart ? MAX_MESH_FACES : 0) + fCnt; m.fCnt = faceCnt;
+    m.tex = 0;
+    m.hasUv = false;
+#ifndef ESP_PLATFORM
+    m.coat = m.glass = false;
+    if (uv && !s_meshUv) s_meshUv = (float*)r3dAllocPsram((size_t)(MAX_MESH_VERTS + KART_VERTS) * 2 * sizeof(float));
+    if (uv && s_meshUv) {
+        memcpy(s_meshUv + (size_t)m.v0 * 2, uv, (size_t)vertCnt * 2 * sizeof(float));
+        m.hasUv = true;
+    }
+#else
+    (void)uv;
+#endif
+    memcpy(s_meshV + (size_t)m.v0 * 3, verts, (size_t)vertCnt * 3 * sizeof(float));
+    memcpy(s_meshF + m.f0, faces, (size_t)faceCnt * sizeof(MeshFace));
+#ifndef ESP_PLATFORM
+    if (kart) {
+        s_kartPlane.resize((size_t)(fCnt + faceCnt) * 4);
+        for (int f = 0; f < faceCnt; f++) {
+            const float* a = verts + (int)faces[f].v[0] * 3;
+            const float* b = verts + (int)faces[f].v[1] * 3;
+            const float* c = verts + (int)faces[f].v[2] * 3;
+            const float ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], wx = c[0] - a[0], wy = c[1] - a[1], wz = c[2] - a[2];
+            float nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+            const float l = sqrtf(nx * nx + ny * ny + nz * nz);
+            if (l > 1e-9f) { nx /= l; ny /= l; nz /= l; }
+            float* P = &s_kartPlane[(size_t)(fCnt + f) * 4];
+            P[0] = nx; P[1] = ny; P[2] = nz; P[3] = nx * a[0] + ny * a[1] + nz * a[2];
+        }
+        // Runde Oberflaeche: je Punkt die Normalen seiner Flaechen mitteln
+        s_kartNormal.resize((size_t)(vCnt + vertCnt) * 3);
+        float* N = &s_kartNormal[(size_t)vCnt * 3];
+        for (int i = 0; i < vertCnt * 3; i++) N[i] = 0.0f;
+        for (int f = 0; f < faceCnt; f++) {
+            const float* P = &s_kartPlane[(size_t)(fCnt + f) * 4];
+            for (int k = 0; k < 4; k++) {
+                if (faces[f].v[k] == 0xFFFFu) continue;
+                float* n = N + (size_t)faces[f].v[k] * 3;
+                n[0] += P[0]; n[1] += P[1]; n[2] += P[2];
+            }
+        }
+        for (int i = 0; i < vertCnt; i++) {
+            float* n = N + (size_t)i * 3;
+            const float l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (l > 1e-6f) { n[0] /= l; n[1] /= l; n[2] /= l; }
+        }
+    }
+#endif
+    vCnt += vertCnt;
+    fCnt += faceCnt;
+    return id;
+}
+
+void clearMeshes(bool onlyKarts) {
+    if (!onlyKarts) s_meshCnt = s_meshVCnt = s_meshFCnt = 0;
+    s_kartCnt = s_kartVCnt = s_kartFCnt = 0;
+    s_kartInst.clear();
+    s_dynCnt = 0;
+}
+
+// Rechnet ein Mesh in Weltkoordinaten um und schreibt seine Flaechen nach dst[0 .. fCnt-1]
+static void transformMesh(const MeshDef& m, Quad3D* dst, float wx, float wy, float wz,
+                          float yaw, float scale, float pitch, float roll, float maxDist, float shade = 0.0f, uint8_t paintTex = 0) {
+
+    // Drehung: erst Rollen (um z), dann Nicken (um x), dann Gieren (um y), wie yaw der Strecke
+    const float sy = sinf(yaw), cy = cosf(yaw), sp = sinf(pitch), cp = cosf(pitch), sr = sinf(roll), cr = cosf(roll);
+    const float m00 = cy * cr + sy * sp * sr, m01 = -cy * sr + sy * sp * cr, m02 = sy * cp;
+    const float m10 = cp * sr,                m11 = cp * cr,                 m12 = -sp;
+    const float m20 = -sy * cr + cy * sp * sr, m21 = sy * sr + cy * sp * cr, m22 = cy * cp;
+    // Auch ohne Strecken-Sonne sollen Objekte plastisch wirken. shade > 0 legt die Staerke der Schatten selbst fest:
+    // Figuren sollen auch im Gegenlicht freundlich aussehen.
+    const float strength = (shade > 0.0f) ? shade : (s_sunStrength > 0.40f) ? s_sunStrength : 0.40f;
+
+    const float* V = s_meshV + (int)m.v0 * 3;
+    for (int f = 0; f < m.fCnt; f++) {
+        const MeshFace& mf = s_meshF[m.f0 + f];
+        const int nv = (mf.v[3] == 0xFFFFu) ? 3 : 4;
+        Quad3D& q = dst[f];
+        float cx = 0.0f, cy2 = 0.0f, cz = 0.0f;
+        for (int i = 0; i < 4; i++) {
+            const float* p = V + (int)mf.v[(i < nv) ? i : 2] * 3;
+            const float x = p[0] * scale, y = p[1] * scale, z = p[2] * scale;
+            q.x[i] = wx + m00 * x + m01 * y + m02 * z;
+            q.y[i] = wy + m10 * x + m11 * y + m12 * z;
+            q.z[i] = wz + m20 * x + m21 * y + m22 * z;
+            q.u[i] = q.v[i] = 0.0f;
+            if (i < nv) { cx += q.x[i]; cy2 += q.y[i]; cz += q.z[i]; }
+        }
+        const float invN = 1.0f / (float)nv;
+        q.cx = cx * invN; q.cy = cy2 * invN; q.cz = cz * invN;
+        float r2 = 0.0f;
+        for (int i = 0; i < nv; i++) {
+            const float dx = q.x[i] - q.cx, dy = q.y[i] - q.cy, dz = q.z[i] - q.cz;
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > r2) r2 = d2;
+        }
+        q.rad = sqrtf(r2) + 0.05f;
+        const float e1x = q.x[1] - q.x[0], e1y = q.y[1] - q.y[0], e1z = q.z[1] - q.z[0];
+        const float e2x = q.x[2] - q.x[0], e2y = q.y[2] - q.y[0], e2z = q.z[2] - q.z[0];
+        q.nx = e1y * e2z - e1z * e2y;
+        q.ny = e1z * e2x - e1x * e2z;
+        q.nz = e1x * e2y - e1y * e2x;
+        const float nl = sqrtf(q.nx * q.nx + q.ny * q.ny + q.nz * q.nz);
+        const int mul = (nl > 1e-6f) ? sunShade(q.nx / nl, q.ny / nl, q.nz / nl, strength) : 256;
+        q.col = shadeRgb565(mf.col, mul);
+        q.maxDist2 = maxDist * maxDist;
+#ifndef ESP_PLATFORM
+        q.coat = 0;
+        q.glass = m.glass;
+#endif
+        q.flags = (nv == 3) ? 4 : 0;
+        if (maxDist > 0.0f) q.flags |= s_buildFlags; // nur feste Meshes, bewegliche haben maxDist 0
+        q.texId = (m.tex && q.ny > 2.0f * (fabsf(q.nx) + fabsf(q.nz))) ? (uint8_t)m.tex : 0;
+#ifndef ESP_PLATFORM
+        if (paintTex && m.hasUv) {
+            const float* T = s_meshUv + (size_t)m.v0 * 2;
+            bool all = true;
+            for (int i = 0; i < 4; i++) {
+                const float* t = T + (size_t)mf.v[(i < nv) ? i : 2] * 2;
+                if (t[0] < 0.0f) { all = false; break; }
+                q.u[i] = t[0]; q.v[i] = t[1];
+            }
+            if (all) { q.texId = paintTex; q.flags |= FLAG_PAINTED; }
+        }
+#endif
+    }
+}
+
+void setMeshTex(int id, int slot) {
+    if (meshOk(id) && slot >= 0 && slot <= MAX_TEX) s_meshes[id - 1].tex = (uint16_t)slot;
+}
+
+// Platz eines Bildes in s_sprTex, -1 wenn alle belegt sind
+static int sprTexSlot(const DecodedPng* png) {
+    for (int i = 0; i < s_sprTexCnt; i++) if (s_sprTex[i] == png) return i;
+    if (s_sprTexCnt >= MAX_SPR_TEX) return -1;
+    s_sprTex[s_sprTexCnt] = png;
+    return s_sprTexCnt++;
+}
+
+bool pushMesh(int id, float wx, float wy, float wz, float yaw, float scale, float pitch, float roll, float shade, const DecodedPng* paint) {
+    if (!meshOk(id) || !s_quads || scale <= 0.0f) return false;
+    const MeshDef& m = s_meshes[id - 1];
+#ifndef ESP_PLATFORM
+    if (id > MAX_MESHES) {
+        const int slot = (paint && paint->rgb && m.hasUv) ? sprTexSlot(paint) : -1;
+        s_kartInst.push_back({ id, wx, wy, wz, yaw, scale, pitch, roll, shade, (uint8_t)(slot >= 0 ? 128 + slot : 0) });
+        return true;
+    }
+#endif
+    if (s_dynCnt + m.fCnt > MAX_DYN_QUADS || s_quadCnt + s_dynCnt + m.fCnt > MAX_QUADS) return false;
+    transformMesh(m, s_quads + s_quadCnt + s_dynCnt, wx, wy, wz, yaw, scale, pitch, roll, 0.0f, shade,
+                  (paint && paint->rgb && m.hasUv && sprTexSlot(paint) >= 0) ? (uint8_t)(128 + sprTexSlot(paint)) : (uint8_t)0);
+    s_dynCnt += m.fCnt;
+    return true;
+}
+
+void setBuildInterior(bool on) { s_buildFlags = on ? FLAG_INTERIOR : 0; }
+
+void setViewGroup(int group) { s_viewGroup = (uint8_t)(group < 0 ? 0 : (group > 2 ? 2 : group)); }
+
+bool addMesh(int id, float wx, float wy, float wz, float yaw, float scale, float maxDist) {
+    if (!meshOk(id) || !s_quads || scale <= 0.0f) return false;
+    const MeshDef& m = s_meshes[id - 1];
+    // Platz fuer die beweglichen Objekte bleibt frei
+    if (s_quadCnt + m.fCnt > MAX_QUADS - MAX_DYN_QUADS) return false;
+    s_dynCnt = 0;
+    s_gridReady = false;
+    transformMesh(m, s_quads + s_quadCnt, wx, wy, wz, yaw, scale, 0.0f, 0.0f, maxDist);
+    s_quadCnt += m.fCnt;
+    return true;
 }
 
 static void pushPrimInternal(const float* x, const float* y, const float* z,
@@ -2765,6 +4118,7 @@ static void pushPrimInternal(const float* x, const float* y, const float* z,
     } else {
         flags &= ~4;
     }
+    flags |= s_buildFlags;
     const float invN = (nVerts == 3) ? (1.0f / 3.0f) : 0.25f;
     cx *= invN; cy *= invN; cz *= invN;
     q.cx = cx; q.cy = cy; q.cz = cz;
@@ -2781,7 +4135,20 @@ static void pushPrimInternal(const float* x, const float* y, const float* z,
     q.ny = e1z * e2x - e1x * e2z;
     q.nz = e1x * e2y - e1y * e2x;
     q.maxDist2 = (maxDist > 0.0f) ? (maxDist * maxDist) : 0.0f;
+    // Sonnenlicht einrechnen; leuchtende Flaechen (ohne Nebel) und Texturen bleiben, wie sie sind
+    if (s_sunStrength > 0.0f && texId == 0 && !(flags & 2)) {
+        const float nl = sqrtf(q.nx * q.nx + q.ny * q.ny + q.nz * q.nz);
+        if (nl > 1e-6f) {
+            // Zweiseitige Flaechen haben keine feste Aussenseite: dort zaehlt die Seite, die nach oben zeigt
+            const float s = ((flags & 1) && q.ny < 0.0f) ? -1.0f / nl : 1.0f / nl;
+            col = shadeRgb565(col, sunShade(q.nx * s, q.ny * s, q.nz * s, s_sunStrength));
+        }
+    }
     q.col = col;
+#ifndef ESP_PLATFORM
+    q.coat = 0;
+    q.glass = false;
+#endif
     q.flags = flags;
     q.texId = (texId <= MAX_TEX || (texId >= 128 && (int)(texId - 128) < MAX_SPR_TEX)) ? texId : 0;
 }
@@ -2813,21 +4180,25 @@ void addQuadSprite(const DecodedPng* png, const float x[4], const float y[4], co
         addQuad(x, y, z, 0xFFFFu, maxDist, flags);
         return;
     }
-    int slot = -1;
-    for (int i = 0; i < s_sprTexCnt; i++) {
-        if (s_sprTex[i] == png) { slot = i; break; }
-    }
+    const int slot = sprTexSlot(png);
     if (slot < 0) {
-        if (s_sprTexCnt >= MAX_SPR_TEX) {
-            addQuad(x, y, z, 0xFFFFu, maxDist, flags);
-            return;
-        }
-        slot = s_sprTexCnt++;
-        s_sprTex[slot] = png;
+        addQuad(x, y, z, 0xFFFFu, maxDist, flags);
+        return;
     }
     const float u[4] = { 0.0f, 1.0f, 1.0f, 0.0f };
     const float v[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
     pushPrimInternal(x, y, z, u, v, 4, 0xFFFFu, maxDist, flags, (uint8_t)(128 + slot));
+}
+
+bool swapQuadSprite(const DecodedPng* from, const DecodedPng* to) {
+    if (!from || !to || !to->rgb || to->w <= 0 || to->h <= 0) return false;
+    for (int i = 0; i < s_sprTexCnt; i++) {
+        if (s_sprTex[i] != from) continue;
+        waitPipelineIdle(); // laufendes Pipeline-Bild darf nicht auf geaenderte Daten treffen
+        s_sprTex[i] = to;
+        return true;
+    }
+    return false;
 }
 
 void addBox(float x0, float y0, float z0,
@@ -3018,9 +4389,9 @@ void finalize() {
     s_gridReady = true;
 }
 
-IRAM_ATTR static inline void addTri2D(ScrVert v0, ScrVert v1, ScrVert v2, uint16_t col,
+R3D_HOT static inline void addTri2D(ScrVert v0, ScrVert v1, ScrVert v2, uint16_t col,
                             uint8_t texId, uint8_t shadeLvl, int rw, int rh,
-                            Tri2D* outBuf, int& outCnt, int outCap) {
+                            Tri2D* outBuf, int& outCnt, int outCap, bool coat = false) {
     if (!outBuf || outCnt >= outCap) return;
     if (v1.y < v0.y) { const ScrVert t = v0; v0 = v1; v1 = t; }
     if (v2.y < v0.y) { const ScrVert t = v0; v0 = v2; v2 = t; }
@@ -3071,6 +4442,20 @@ IRAM_ATTR static inline void addTri2D(ScrVert v0, ScrVert v1, ScrVert v2, uint16
         tr.duz02 = tr.dvz02 = tr.duzdx = tr.dvzdx = 0.0f;
     }
 
+#ifndef ESP_PLATFORM
+    tr.coat = coat;
+    tr.glass = false;
+    if (coat) {
+        tr.cu0 = v0.cu; tr.cv0 = v0.cv;
+        tr.dcu02 = (v2.cu - v0.cu) * invH02;
+        tr.dcv02 = (v2.cv - v0.cv) * invH02;
+        tr.dcudx = clampRangeF(((v1.cu - v0.cu) * h02 - (v2.cu - v0.cu) * h01) * invDenom, -64.0f, 64.0f);
+        tr.dcvdx = clampRangeF(((v1.cv - v0.cv) * h02 - (v2.cv - v0.cv) * h01) * invDenom, -64.0f, 64.0f);
+    }
+#else
+    (void)coat;
+#endif
+
     float s12f = tr.dizdx * 4096.0f;
     if (s12f > 10000000.0f) s12f = 10000000.0f;
     if (s12f < -10000000.0f) s12f = -10000000.0f;
@@ -3089,11 +4474,28 @@ IRAM_ATTR static inline void addTri2D(ScrVert v0, ScrVert v1, ScrVert v2, uint16
     tr.maxIz = (uint16_t)maxIz;
 }
 
-IRAM_ATTR static inline void projectPrimitive(int qi, float camX, float camY, float camZ,
+// Schneidet ein konvexes Vieleck im Kameraraum an der Ebene k*vz + sx*vx + sy*vy >= 0 (Rand des Schutzbereichs)
+static int clipGuardPlane(const CamVert* in, int n, CamVert* out, float k, float sx, float sy) {
+    int cnt = 0;
+    for (int i = 0; i < n; i++) {
+        const CamVert& a = in[i];
+        const CamVert& b = in[(i + 1) % n];
+        const float da = k * a.vz + sx * a.vx + sy * a.vy;
+        const float db = k * b.vz + sx * b.vx + sy * b.vy;
+        if (da >= 0.0f && cnt < MAX_CLIP_VERTS) out[cnt++] = a;
+        if ((da >= 0.0f) != (db >= 0.0f) && cnt < MAX_CLIP_VERTS) {
+            const float t = da / (da - db);
+            out[cnt++] = { a.vx + (b.vx - a.vx) * t, a.vy + (b.vy - a.vy) * t, a.vz + (b.vz - a.vz) * t,
+                           a.u + (b.u - a.u) * t, a.v + (b.v - a.v) * t };
+        }
+    }
+    return cnt;
+}
+
+R3D_HOT static void projectQuad(const Quad3D& q, int liqShade, float camX, float camY, float camZ,
                                     float halfWR, float halfHR, float fovRX, float fovRY,
                                     float tanX, float tanY, int rw, int rh, float timeSec,
                                     Tri2D* outBuf, int& outCnt, int outCap) {
-    const Quad3D& q = s_quads[qi];
     const float cdx = q.cx - camX;
     const float cdy = q.cy - camY;
     const float cdz = q.cz - camZ;
@@ -3101,7 +4503,13 @@ IRAM_ATTR static inline void projectPrimitive(int qi, float camX, float camY, fl
     if (q.maxDist2 > 0.0f && s_distScale2 > 0.0f) {
         if (cdx * cdx + cdy * cdy + cdz * cdz > q.maxDist2 * s_distScale2) return;
     }
-    if (!(q.flags & 1) && (cdx * q.nx + cdy * q.ny + cdz * q.nz) >= 0.0f) return;
+#ifndef ESP_PLATFORM
+    const bool glass = q.glass && (s_fxMask & FX_GLASS);       // durch Edelsteine sieht man auch ihre Rueckseiten
+#else
+    constexpr bool glass = false;
+#endif
+    const bool cull = !(q.flags & 1) && !glass;
+    if (cull && (cdx * q.nx + cdy * q.ny + cdz * q.nz) >= 0.0f) return;
 
     const float cvz = cdx * s_fx + cdy * s_fy + cdz * s_fz;
     if (cvz + q.rad < Z_NEAR) return;
@@ -3113,6 +4521,7 @@ IRAM_ATTR static inline void projectPrimitive(int qi, float camX, float camY, fl
 
     const int nv = (q.flags & 4) ? 3 : 4;
     uint8_t useTex = q.texId;
+    uint16_t baseCol = q.col;
     if (useTex >= 128) {
         const int si = (int)useTex - 128;
         if (si < 0 || si >= s_sprTexCnt || !s_sprTex[si] || !s_sprTex[si]->rgb ||
@@ -3120,10 +4529,35 @@ IRAM_ATTR static inline void projectPrimitive(int qi, float camX, float camY, fl
             useTex = 0;
         }
     } else if (useTex > 0) {
-        if (!(s_texMask & (1u << (useTex - 1))) || (cvz - q.rad) > 135.0f) useTex = 0;
+        if (!(s_texMask & (1u << (useTex - 1)))) {
+            useTex = 0;
+        } else if ((cvz - q.rad) > TEX_FAR && !(s_liqFine && s_liq[useTex - 1].kind)) {
+            baseCol = s_texAvg[useTex - 1];   // sonst springt die Flaeche beim Naeherkommen von Weiss auf Holz
+            useTex = 0;
+        }
     }
-    const float su = (useTex > 0 && useTex < 128) ? (s_texScrollU[useTex - 1] * timeSec) : 0.0f;
-    const float svOff = (useTex > 0 && useTex < 128) ? (s_texScrollV[useTex - 1] * timeSec) : 0.0f;
+    // Fluessigkeiten: waagerechte Flaechen nehmen ihr Muster aus der Weltposition (nahe der Kamera gezaehlt, damit die
+    // Zahlen klein bleiben), senkrechte (Lavafaelle) behalten u/v.
+    const bool hd = isHdSurface(useTex) && !s_liq[useTex - 1].kind;
+    const float uBase = hd ? floorf(q.u[0]) : 0.0f, vBase = hd ? floorf(q.v[0]) : 0.0f;      // kleine Zahlen, siehe texLim
+    const Liquid* liq = (useTex > 0 && useTex < 128 && s_liq[useTex - 1].kind) ? &s_liq[useTex - 1] : nullptr;
+    const float liqTile = liq ? (s_liqFine ? liq->tile : LIQ_TILE_LOW) : 1.0f;
+    const bool  liqFlat = liq && fabsf(q.ny) > 2.0f * (fabsf(q.nx) + fabsf(q.nz));
+    const float liqP = 2.0f * liqTile;        // die Duenung braucht zwei Kacheln
+    const float liqX = liqFlat ? floorf(camX / liqP) * liqP : 0.0f, liqZ = liqFlat ? floorf(camZ / liqP) * liqP : 0.0f;
+    const bool scrolls = !liqFlat && useTex > 0 && useTex < 128 && (s_texScrollU[useTex - 1] != 0.0f || s_texScrollV[useTex - 1] != 0.0f);
+    const float su = scrolls ? fmodf(s_texScrollU[useTex - 1] * timeSec, 1.0f) : 0.0f;
+    const float svOff = scrolls ? fmodf(s_texScrollV[useTex - 1] * timeSec, 1.0f) : 0.0f;
+
+    // Gemalte Mesh-Flaeche: Fassung nach der Groesse im Bild waehlen (Aufbau siehe pushMesh)
+    const bool painted = (q.flags & FLAG_PAINTED) != 0 && useTex >= 128;
+    float pk = 1.0f, pu = 0.0f, pv = 0.0f;
+    if (painted) {
+        const float r = PAINT_DENSITY * maxDepth / fovRX;
+        if (r < 1.5f)      { pk = 1.0f; }
+        else if (r < 3.0f) { pk = 0.5f;  pv = 2.0f / 3.0f; }
+        else               { pk = 0.25f; pu = 0.5f; pv = 2.0f / 3.0f; }
+    }
 
     CamVert cv[4];
     bool anyInFront = false;
@@ -3135,14 +4569,25 @@ IRAM_ATTR static inline void projectPrimitive(int qi, float camX, float camY, fl
         cv[i].vx = dx * s_rx + dy * s_ry + dz * s_rz;
         cv[i].vy = dx * s_ux + dy * s_uy + dz * s_uz;
         cv[i].vz = dx * s_fx + dy * s_fy + dz * s_fz;
-        cv[i].u  = q.u[i] + su;
-        cv[i].v  = q.v[i] + svOff;
+        cv[i].u  = q.u[i] - uBase + su;
+        cv[i].v  = q.v[i] - vBase + svOff;
+        if (painted) {
+            cv[i].u = pu + pk * q.u[i];
+            cv[i].v = pv + pk * q.v[i] * (2.0f / 3.0f);
+        }
+        if (liqFlat) {
+            cv[i].u = (q.x[i] - liqX) / liqTile;
+            cv[i].v = (q.z[i] - liqZ) / liqTile;
+        } else if (liq && s_liqFine) {
+            cv[i].u *= 12.0f / liqTile;
+            cv[i].v *= 12.0f / liqTile;
+        }
         if (cv[i].vz >= Z_NEAR) anyInFront = true;
         else allInFront = false;
     }
     if (!anyInFront) return;
 
-    CamVert clipped[6];
+    CamVert clipped[MAX_CLIP_VERTS];
     int cCnt = 0;
     if (allInFront) {
         for (int i = 0; i < nv; i++) clipped[i] = cv[i];
@@ -3179,11 +4624,32 @@ IRAM_ATTR static inline void projectPrimitive(int qi, float camX, float camY, fl
     }
     if (cCnt < 3) return;
 
-    ScrVert sv[6];
+    // Nur was weit ueber den Bildrand hinausragt, wird auch seitlich geschnitten (wenige Flaechen je Bild)
+    const float guardX = GUARD_BAND * halfWR / fovRX, guardY = GUARD_BAND * halfHR / fovRY;
+    bool overX = false, overY = false;
+    for (int i = 0; i < cCnt; i++) {
+        if (fabsf(clipped[i].vx) > guardX * clipped[i].vz) overX = true;
+        if (fabsf(clipped[i].vy) > guardY * clipped[i].vz) overY = true;
+    }
+    if (overX || overY) {
+        CamVert tmp[MAX_CLIP_VERTS];
+        if (overX) {
+            cCnt = clipGuardPlane(clipped, cCnt, tmp, guardX, 1.0f, 0.0f);
+            cCnt = clipGuardPlane(tmp, cCnt, clipped, guardX, -1.0f, 0.0f);
+        }
+        if (overY) {
+            cCnt = clipGuardPlane(clipped, cCnt, tmp, guardY, 0.0f, 1.0f);
+            cCnt = clipGuardPlane(tmp, cCnt, clipped, guardY, 0.0f, -1.0f);
+        }
+        if (cCnt < 3) return;
+    }
+
+    const bool decal = (q.flags & 8) != 0 || (q.texId >= 128 && !(q.flags & FLAG_PAINTED));
+    ScrVert sv[MAX_CLIP_VERTS];
     float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
     for (int i = 0; i < cCnt; i++) {
         const float invZ = 1.0f / clipped[i].vz;
-        const float iz   = Z_SCALE * invZ;
+        const float iz   = decal ? Z_SCALE * invZ * DECAL_IZ_MUL + DECAL_IZ_ADD : Z_SCALE * invZ;
         sv[i].x     = halfWR + clipped[i].vx * (fovRX * invZ);
         sv[i].y     = halfHR - clipped[i].vy * (fovRY * invZ);
         sv[i].iz    = iz;
@@ -3196,7 +4662,7 @@ IRAM_ATTR static inline void projectPrimitive(int qi, float camX, float camY, fl
     }
     if (maxX <= 0.0f || minX >= (float)rw || maxY <= 0.0f || minY >= (float)rh) return;
 
-    if (!(q.flags & 1)) {
+    if (cull) {
         float area2 = 0.0f;
         for (int i = 1; i + 1 < cCnt; i++) {
             area2 += (sv[i].x - sv[0].x) * (sv[i + 1].y - sv[0].y)
@@ -3205,9 +4671,13 @@ IRAM_ATTR static inline void projectPrimitive(int qi, float camX, float camY, fl
         if (area2 <= 0.05f) return;
     }
 
-    uint16_t useCol = q.col;
+    uint16_t useCol = baseCol;
     uint8_t shadeLvl = 7;
-    if (!(q.flags & 2) && cvz > s_fogStart) {
+    if (liq && liq->kind != LIQ_LAVA) {
+        // Wasser: Stufe = Neigung der Welle. In col steht statt einer Farbe die Hoehe der Kamera darueber (waterMix).
+        shadeLvl = (uint8_t)(liqShade > 0 ? liqShade : 5);
+        useCol = liqFlat ? (uint16_t)(clampRangeF(camY - q.cy, 0.0f, 500.0f) * 128.0f) : (uint16_t)0;
+    } else if (!(q.flags & 2) && cvz > s_fogStart && !(liq && s_liqFine)) {
         int mul = 256 - (int)((cvz - s_fogStart) * s_fogSlope);
         if (mul < s_fogMin) mul = s_fogMin;
         if (useTex > 0) {
@@ -3217,13 +4687,126 @@ IRAM_ATTR static inline void projectPrimitive(int qi, float camX, float camY, fl
             else if (mul >= 152) shadeLvl = 4;
             else                 shadeLvl = 3;
         } else {
-            useCol = shadeRgb565(q.col, mul);
+            useCol = shadeRgb565(baseCol, mul);
         }
     }
 
-    for (int i = 1; i + 1 < cCnt; i++) {
-        addTri2D(sv[0], sv[i], sv[i + 1], useCol, useTex, shadeLvl, rw, rh, outBuf, outCnt, outCap);
+#ifndef ESP_PLATFORM
+    const int first = outCnt;
+#endif
+    bool coat = false;
+#ifndef ESP_PLATFORM
+    // Klarlack. Angeschnittene Flaechen am Bildrand bleiben ohne.
+    coat = q.coat && allInFront && !overX && !overY;
+    for (int i = 0; coat && i < nv; i++) {
+        sv[i].cu = (0.5f + (float)q.nrmX[i] * (1.0f / 256.0f)) * (float)COAT_SZ;
+        sv[i].cv = (0.5f + (float)q.nrmY[i] * (1.0f / 256.0f)) * (float)COAT_SZ;
     }
+#endif
+    for (int i = 1; i + 1 < cCnt; i++) {
+        addTri2D(sv[0], sv[i], sv[i + 1], useCol, useTex, shadeLvl, rw, rh, outBuf, outCnt, outCap, coat);
+    }
+#ifndef ESP_PLATFORM
+    if (glass) {
+        const GlassLook look = glassLook(q, useCol, cdx, cdy, cdz, fovRX / fmaxf(cvz, Z_NEAR));
+        for (int i = first; i < outCnt; i++) {
+            outBuf[i].glass = true; outBuf[i].bend = look.bend;
+            outBuf[i].glassMul = look.mul; outBuf[i].glassAdd = look.add;
+        }
+    }
+    if (hd) {
+        int8_t lu, lv;
+        surfaceLight(q, s_surf[useTex - 1].relief, lu, lv);
+        for (int i = first; i < outCnt; i++) { outBuf[i].lightU = lu; outBuf[i].lightV = lv; outBuf[i].floor = q.ny * q.ny > 3.0f * (q.nx * q.nx + q.nz * q.nz); }
+    }
+#endif
+}
+
+// ----- Duenung: Wasserflaechen nahe der Kamera in Zellen zerlegen -----
+static inline float swellHeight(const Swell& w, float x, float z) {
+    float h = 0.0f;
+    for (int i = 0; i < SWELL_N; i++) h += w.a[i] * sinf(w.kx[i] * x + w.kz[i] * z + w.ph[i]);
+    return h;
+}
+
+// Zerlegt q und ruft emit(Zelle, Helligkeit) auf. false: q bleibt, wie es ist (kein Wasser, zu weit weg, nicht rechtwinklig).
+// Die Zellgrenzen liegen in der Welt fest, Nachbarflaechen passen deshalb ohne Ritzen aneinander. Zum Rand des Bereichs
+// hin laufen die Wellen aus, dahinter genuegt je vier mal vier Zellen eine ebene Flaeche.
+template<typename Fn>
+static bool splitWater(const Quad3D& q, float camX, float camZ, Fn&& emit) {
+    if (q.texId < 1 || q.texId > MAX_TEX || (q.flags & 4)) return false;
+    const Liquid& liq = s_liq[q.texId - 1];
+    if (liq.wave <= 0.0f || !(s_texMask & (1u << (q.texId - 1)))) return false;
+    float x0 = q.x[0], x1 = q.x[0], z0 = q.z[0], z1 = q.z[0];
+    for (int i = 1; i < 4; i++) {
+        x0 = fminf(x0, q.x[i]); x1 = fmaxf(x1, q.x[i]); z0 = fminf(z0, q.z[i]); z1 = fmaxf(z1, q.z[i]);
+        if (fabsf(q.y[i] - q.y[0]) > 0.3f) return false;
+    }
+    for (int i = 0; i < 4; i++)
+        if ((q.x[i] > x0 + 0.02f && q.x[i] < x1 - 0.02f) || (q.z[i] > z0 + 0.02f && q.z[i] < z1 - 0.02f)) return false;
+    const float cell = s_liqFine ? 4.5f : 7.5f, range = s_liqFine ? 85.0f : 48.0f;
+    auto dist = [&](float ax, float az, float bx, float bz) {
+        const float dx = fmaxf(0.0f, fmaxf(ax - camX, camX - bx)), dz = fmaxf(0.0f, fmaxf(az - camZ, camZ - bz));
+        return sqrtf(dx * dx + dz * dz);
+    };
+    if (dist(x0, z0, x1, z1) >= range) return false;
+    const Swell& w = s_swell[q.texId - 1];
+    const float y = q.y[0], blk = cell * 4.0f;
+    Quad3D c = q;
+    c.nx = c.nz = 0.0f; c.ny = 1.0f;
+    c.flags = (uint8_t)(q.flags | 1);
+    c.maxDist2 = 0.0f;
+    for (float bz = floorf(z0 / blk) * blk; bz < z1; bz += blk)
+        for (float bx = floorf(x0 / blk) * blk; bx < x1; bx += blk) {
+            const float X0 = fmaxf(bx, x0), X1 = fminf(bx + blk, x1), Z0 = fmaxf(bz, z0), Z1 = fminf(bz + blk, z1);
+            if (X1 - X0 < 0.01f || Z1 - Z0 < 0.01f) continue;
+            const bool nearBy = dist(X0, Z0, X1, Z1) < range;
+            const int n = nearBy ? 4 : 1;
+            float xs[5], zs[5], h[5][5];
+            for (int i = 0; i <= n; i++) {
+                xs[i] = clampRangeF(bx + blk * (float)i / (float)n, X0, X1);
+                zs[i] = clampRangeF(bz + blk * (float)i / (float)n, Z0, Z1);
+            }
+            for (int k = 0; k <= n; k++)
+                for (int i = 0; i <= n; i++) {
+                    const float dx = xs[i] - camX, dz = zs[k] - camZ;
+                    const float f = nearBy ? clampRangeF((range - sqrtf(dx * dx + dz * dz)) * (2.2f / range), 0.0f, 1.0f) : 0.0f;
+                    h[k][i] = (f > 0.0f) ? swellHeight(w, xs[i], zs[k]) * f : 0.0f;
+                }
+            for (int k = 0; k < n; k++)
+                for (int i = 0; i < n; i++) {
+                    const float ax = xs[i], ex = xs[i + 1], az = zs[k], ez = zs[k + 1];
+                    if (ex - ax < 0.01f || ez - az < 0.01f) continue;
+                    const float h00 = h[k][i], h10 = h[k][i + 1], h01 = h[k + 1][i], h11 = h[k + 1][i + 1];
+                    c.x[0] = ax; c.z[0] = ez; c.y[0] = y + h01;
+                    c.x[1] = ex; c.z[1] = ez; c.y[1] = y + h11;
+                    c.x[2] = ex; c.z[2] = az; c.y[2] = y + h10;
+                    c.x[3] = ax; c.z[3] = az; c.y[3] = y + h00;
+                    c.cx = (ax + ex) * 0.5f; c.cz = (az + ez) * 0.5f; c.cy = y;
+                    c.rad = 0.5f * sqrtf((ex - ax) * (ex - ax) + (ez - az) * (ez - az)) + liq.wave;
+                    // Licht kommt schraeg: Die eine Seite der Welle ist heller
+                    const float gx = (h10 + h11 - h00 - h01) * 0.5f / (ex - ax), gz = (h01 + h11 - h00 - h10) * 0.5f / (ez - az);
+                    const int shade = 5 + (int)lrintf(clampRangeF((gx * 0.6f + gz * 0.8f) * 17.0f, -2.0f, 2.0f));
+                    emit(c, shade);
+                }
+        }
+    return true;
+}
+
+// Eine sichtbare Flaeche projizieren. flush() wird gerufen, bevor outBuf voll sein koennte.
+template<typename Fn>
+static inline void projectPrimitive(int qi, float camX, float camY, float camZ,
+                                    float halfWR, float halfHR, float fovRX, float fovRY,
+                                    float tanX, float tanY, int rw, int rh, float timeSec,
+                                    Tri2D* outBuf, int& outCnt, int outCap, Fn&& flush) {
+    const Quad3D& q = s_quads[qi];
+    // Innenraum und Aussenwelt getrennt: was von hier aus nie zu sehen ist, gar nicht erst rechnen
+    if (s_viewGroup != 1 && qi < s_quadCnt && ((q.flags & FLAG_INTERIOR) != 0) != (s_viewGroup == 2)) return;
+    auto one = [&](const Quad3D& c, int shade) {
+        if (outCnt > outCap - MAX_PRIM_TRIS) flush();
+        projectQuad(c, shade, camX, camY, camZ, halfWR, halfHR, fovRX, fovRY, tanX, tanY, rw, rh, timeSec, outBuf, outCnt, outCap);
+    };
+    if (!splitWater(q, camX, camZ, one)) one(q, 0);
 }
 
 static void processVisQuadsWorker(int workerId) {
@@ -3244,11 +4827,10 @@ static void processVisQuadsWorker(int workerId) {
         if (q0 >= s_visQuadCnt) break;
         const int q1 = (q0 + 16 < s_visQuadCnt) ? (q0 + 16) : s_visQuadCnt;
         for (int idx = q0; idx < q1; idx++) {
-            if (localCnt >= 8) flushLocal();
             projectPrimitive(s_visQuads[idx], s_jobCamX, s_jobCamY, s_jobCamZ,
                              s_jobHalfWR, s_jobHalfHR, s_jobFovRX, s_jobFovRY,
                              s_jobTanX, s_jobTanY, s_rw, s_rh, s_jobTimeSec,
-                             local, localCnt, 12);
+                             local, localCnt, WORKER_TRI_CAP, flushLocal);
             if (s_triCntAtomic.load(std::memory_order_relaxed) >= MAX_TRIS) break;
         }
         if (s_triCntAtomic.load(std::memory_order_relaxed) >= MAX_TRIS) break;
@@ -3256,10 +4838,10 @@ static void processVisQuadsWorker(int workerId) {
     flushLocal();
 }
 
-void addProp(const DecodedPng* png, float wx, float wy, float wz,
+int addProp(const DecodedPng* png, float wx, float wy, float wz,
              float worldH, float maxDist, bool flipX) {
     ensureQuads();
-    if (!s_props || s_propCnt >= MAX_PROPS || !png || !png->rgb || !png->alpha) return;
+    if (!s_props || s_propCnt >= MAX_PROPS || !png || !png->rgb || !png->alpha) return -1;
     StaticProp& p = s_props[s_propCnt++];
     p.png      = png;
     p.wx       = wx;
@@ -3268,6 +4850,12 @@ void addProp(const DecodedPng* png, float wx, float wy, float wz,
     p.worldH   = worldH;
     p.maxDist2 = (maxDist > 0.0f) ? (maxDist * maxDist) : 0.0f;
     p.flipX    = flipX;
+    p.hidden   = false;
+    return s_propCnt - 1;
+}
+
+void setPropHidden(int index, bool hidden) {
+    if (s_props && index >= 0 && index < s_propCnt) s_props[index].hidden = hidden;
 }
 
 template<typename Fn>
@@ -3308,10 +4896,11 @@ static void renderStaticProps(uint16_t* outFb, int outW, int outH);
 
 static void collectVisProps(int outW) {
     s_visPropCnt = 0;
-    if (outW <= 0 || s_propCnt <= 0 || !s_props) return;
+    if (outW <= 0 || s_propCnt <= 0 || !s_props || s_viewGroup == 2) return; // Bilder stehen nur draussen
     const float tanX = ((float)outW * 0.5f) / s_fov;
     for (int pi = 0; pi < s_propCnt; pi++) {
         const StaticProp& pr = s_props[pi];
+        if (pr.hidden) continue;
         if (!pr.png) continue;
         const float dx = pr.wx - s_camX;
         const float dy = pr.wy - s_camY;
@@ -3346,16 +4935,17 @@ static bool prepareSprite3D(int outW, int outH, const DecodedPng& png,
                             float shearPx, bool flipX,
                             PreparedSprite3D& outSp,
                             float& outSx, float& outSy, float& outScale,
-                            float rotDeg = 0.0f) {
+                            float rotDeg = 0.0f, float wide = 1.0f) {
     (void)outW;
     if (!png.rgb || !png.alpha || png.w <= 0 || png.h <= 0) return false;
     float cxF = 0, byF = 0, vz = 0, scF = 0;
     if (!project(wx, wy, wz, cxF, byF, vz, scF)) return false;
 
     const float scale = (worldH * scF) / (float)png.h;
-    if (scale < 0.04f || scale > 4.5f) return false;
+    if (scale < 0.04f || scale > SPRITE_MAX_SCALE) return false;
 
-    const int sw = (int)lrintf((float)png.w * scale);
+    const float scaleX = scale * wide;      // Breite getrennt (Karts werden beim Drehen schmaler)
+    const int sw = (int)lrintf((float)png.w * scaleX);
     const int sh = (int)lrintf((float)png.h * scale);
     if (sw <= 1 || sh <= 1) return false;
 
@@ -3397,7 +4987,7 @@ static bool prepareSprite3D(int outW, int outH, const DecodedPng& png,
     if (izSpr < 1) izSpr = 1;
     if (izSpr > 65535) izSpr = 65535;
 
-    int step = (int)(65536.0f / scale);
+    int step = (int)(65536.0f / scaleX);
     if (step < 1) step = 1;
 
     outSp.png     = &png;
@@ -3411,11 +5001,80 @@ static bool prepareSprite3D(int outW, int outH, const DecodedPng& png,
     outSp.step    = step;
     outSp.shearPx = shearPx;
     outSp.scale   = scale;
+    outSp.scaleX  = scaleX;
     outSp.invSh   = 1.0f / (float)sh;
     outSp.rotDeg  = rotDeg;
     outSp.flipX   = flipX;
     return true;
 }
+
+#ifndef ESP_PLATFORM
+// Rechnet die aufgestellten Kart-Teile um, nur die der Kamera zugewandten Flaechen
+static void placeKarts(float camX, float camY, float camZ) {
+    for (const KartInst& k : s_kartInst) {
+        const MeshDef& m = s_meshes[k.id - 1];
+        const float sy = sinf(k.yaw), cy = cosf(k.yaw), sp = sinf(k.pitch), cp = cosf(k.pitch), sr = sinf(k.roll), cr = cosf(k.roll);
+        const float m00 = cy * cr + sy * sp * sr,  m01 = -cy * sr + sy * sp * cr, m02 = sy * cp;
+        const float m10 = cp * sr,                 m11 = cp * cr,                 m12 = -sp;
+        const float m20 = -sy * cr + cy * sp * sr, m21 = sy * sr + cy * sp * cr,  m22 = cy * cp;
+        // Kamera im Mass des Teils
+        const float inv = 1.0f / k.scale, dx = (camX - k.x) * inv, dy = (camY - k.y) * inv, dz = (camZ - k.z) * inv;
+        const float ex = m00 * dx + m10 * dy + m20 * dz, ey = m01 * dx + m11 * dy + m21 * dz, ez = m02 * dx + m12 * dy + m22 * dz;
+        const float strength = (k.shade > 0.0f) ? k.shade : 0.40f;
+        const float* V = s_meshV + (size_t)m.v0 * 3;
+        const float* T = (k.paintTex && m.hasUv) ? s_meshUv + (size_t)m.v0 * 2 : nullptr;
+        const float* P = &s_kartPlane[(size_t)(m.f0 - MAX_MESH_FACES) * 4];
+        const float* N = &s_kartNormal[(size_t)(m.v0 - MAX_MESH_VERTS) * 3];
+        const float far2 = COAT_FAR * COAT_FAR;
+        const bool coat = m.coat && (s_fxMask & FX_COAT) && (camX - k.x) * (camX - k.x) + (camZ - k.z) * (camZ - k.z) < far2;
+        for (int f = 0; f < m.fCnt; f++, P += 4) {
+            if (P[0] * ex + P[1] * ey + P[2] * ez <= P[3]) continue;
+            if (s_dynCnt >= MAX_DYN_QUADS || s_quadCnt + s_dynCnt >= MAX_QUADS) { s_kartInst.clear(); return; }
+            Quad3D& q = s_quads[s_quadCnt + s_dynCnt++];
+            const MeshFace& mf = s_meshF[m.f0 + f];
+            const int nv = (mf.v[3] == 0xFFFFu) ? 3 : 4;
+            bool paint = T != nullptr;
+            float sx = 0.0f, sy2 = 0.0f, sz = 0.0f;
+            for (int i = 0; i < 4; i++) {
+                const int vi = (int)mf.v[(i < nv) ? i : 2];
+                const float* p = V + (size_t)vi * 3;
+                const float x = p[0] * k.scale, y = p[1] * k.scale, z = p[2] * k.scale;
+                q.x[i] = k.x + m00 * x + m01 * y + m02 * z;
+                q.y[i] = k.y + m10 * x + m11 * y + m12 * z;
+                q.z[i] = k.z + m20 * x + m21 * y + m22 * z;
+                q.u[i] = q.v[i] = 0.0f;
+                if (paint) { if (T[vi * 2] < 0.0f) paint = false; else { q.u[i] = T[vi * 2]; q.v[i] = T[vi * 2 + 1]; } }
+                if (i < nv) { sx += q.x[i]; sy2 += q.y[i]; sz += q.z[i]; }
+            }
+            const float n1 = 1.0f / (float)nv;
+            q.cx = sx * n1; q.cy = sy2 * n1; q.cz = sz * n1;
+            float r2 = 0.0f;
+            for (int i = 0; i < nv; i++) {
+                const float ax = q.x[i] - q.cx, ay = q.y[i] - q.cy, az = q.z[i] - q.cz, d2 = ax * ax + ay * ay + az * az;
+                if (d2 > r2) r2 = d2;
+            }
+            q.rad = sqrtf(r2) + 0.05f;
+            q.nx = m00 * P[0] + m01 * P[1] + m02 * P[2];
+            q.ny = m10 * P[0] + m11 * P[1] + m12 * P[2];
+            q.nz = m20 * P[0] + m21 * P[1] + m22 * P[2];
+            q.col = shadeRgb565(mf.col, sunShade(q.nx, q.ny, q.nz, strength));
+            q.maxDist2 = 0.0f;
+            q.flags = (uint8_t)((nv == 3 ? 4 : 0) | (paint ? FLAG_PAINTED : 0));
+            q.coat = coat ? 1 : 0;
+            for (int i = 0; coat && i < 4; i++) {
+                const float* n = N + (size_t)mf.v[(i < nv) ? i : 2] * 3;
+                // Scharfe Kante: dort gilt die Flaeche selbst, sonst liefe der Glanz um die Ecke
+                if (n[0] * P[0] + n[1] * P[1] + n[2] * P[2] < 0.80f) n = P;
+                const float wx = m00 * n[0] + m01 * n[1] + m02 * n[2], wy = m10 * n[0] + m11 * n[1] + m12 * n[2], wz = m20 * n[0] + m21 * n[1] + m22 * n[2];
+                q.nrmX[i] = (int8_t)(clampRangeF(wx * s_rx + wy * s_ry + wz * s_rz, -1.0f, 1.0f) * 126.0f);
+                q.nrmY[i] = (int8_t)(clampRangeF(wx * s_ux + wy * s_uy + wz * s_uz, -1.0f, 1.0f) * 126.0f);
+            }
+            q.texId = paint ? k.paintTex : 0;
+        }
+    }
+    s_kartInst.clear();
+}
+#endif
 
 static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
                            float camX, float camY, float camZ,
@@ -3427,6 +5086,9 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
     s_fx = sy * cp;  s_fy = sp; s_fz = cy * cp;
     s_rx = cy;       s_ry = 0;  s_rz = -sy;
     s_ux = -sy * sp; s_uy = cp; s_uz = -cy * sp;
+#ifndef ESP_PLATFORM
+    placeKarts(camX, camY, camZ);
+#endif
     s_halfW = (float)outW * 0.5f;
     s_halfH = (float)outH * 0.5f;
     s_fov   = outFov;
@@ -3440,11 +5102,19 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
     const float tanY    = halfHR / fovRY;
     const float timeSec = (float)millis() * 0.001f;
 
-    if (s_skyPano && s_skyPano->rgb && s_skyPano->w > 0 && s_skyPano->h > 0) {
+#ifndef ESP_PLATFORM
+    s_atmoNow = timeSec;
+    if (!s_onlyMeshes && s_dome.on) domeStep(s_dome.ready ? (s_atmo.level >= 2 ? 6 : 3) : DOME_H);
+#endif
+    if (!s_onlyMeshes && s_skyPano && s_skyPano->rgb && s_skyPano->w > 0 && s_skyPano->h > 0) {
         const float horizF = halfHR + tanf(pitch) * fovRY + s_skyHorizonBias * (float)rh;
-        int panoH = (int)lrintf((float)rh * 0.44f);
+        // Hohe Fenster (Splitscreen nebeneinander) zeigen mehr Himmel: Panorama strecken, sonst endet es sichtbar
+        int panoH = (int)lrintf((float)rh * (rh * 4 > rw * 3 ? 0.68f : 0.44f));
         if (panoH < 24) panoH = 24;
         const int botY = (int)lrintf(horizF) + panoH / 6;
+#ifndef ESP_PLATFORM
+        if (s_dome.on) panoH = panoH * DOME_H / LAND_H;      // die Kuppel reicht ueber dem Panorama weiter
+#endif
         s_skyPanoH    = panoH;
         s_skyPanoBotY = botY;
         s_skyPanoTopY = botY - panoH;
@@ -3457,14 +5127,25 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
         s_skyUStart16 = (int32_t)(uWrap * 65536.0f);
         s_skyUDu16    = (int32_t)((uSpanTex / (float)rw) * 65536.0f);
         s_skyUsePano  = true;
+#ifndef ESP_PLATFORM
+        if (s_dome.on) domePrepareView(yaw, halfFovX, rw);
+#endif
     } else {
         s_skyUsePano  = false;
     }
 
+    if (!s_onlyMeshes) updateLiquids(timeSec, rh, halfHR, fovRY, yaw, pitch);
+#ifndef ESP_PLATFORM
+    s_jobHalfWR = halfWR; s_jobHalfHR = halfHR; s_jobFovRX = fovRX; s_jobFovRY = fovRY;     // auch fuer die Belaege
+    if (s_fxMask & FX_COAT) coatPrepare();
+#endif
+
     ensureWorker();
     s_visQuadCnt = 0;
     if (s_visQuads) {
-        if (s_gridReady && s_quadCnt > 0 && s_gridRefs) {
+        if (s_onlyMeshes) {
+            // nur, was gleich unten angehaengt wird
+        } else if (s_gridReady && s_quadCnt > 0 && s_gridRefs) {
             uint32_t seen[(MAX_QUADS + 31) >> 5] = {};
             for (int g = 0; g < s_globalCnt; g++) {
                 const int qi = s_globalIdx[g];
@@ -3502,6 +5183,12 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
             }
         }
 
+        // Bewegliche Meshes dieses Bildes anhaengen; sie gelten nur fuer genau ein render()
+        for (int d = 0; d < s_dynCnt && s_visQuadCnt < MAX_QUADS; d++) {
+            s_visQuads[s_visQuadCnt++] = (uint16_t)(s_quadCnt + d);
+        }
+        s_dynCnt = 0;
+
         // Laeuft im Pipeline-Betrieb noch die Rasterung des Vorbilds auf Kern 0, ist der
         // Worker belegt: dann projiziert Kern 1 allein (der Worker hilft dort nicht mit).
         if (s_visQuadCnt >= R3D_P1_MIN_PARALLEL_QUADS && !s_pipeInFlight) {
@@ -3518,7 +5205,7 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
             for (int idx = 0; idx < s_visQuadCnt; idx++) {
                 projectPrimitive(s_visQuads[idx], camX, camY, camZ,
                                  halfWR, halfHR, fovRX, fovRY, tanX, tanY,
-                                 rw, rh, timeSec, s_tris, s_triCnt, MAX_TRIS);
+                                 rw, rh, timeSec, s_tris, s_triCnt, MAX_TRIS, []() {});
             }
         }
     }
@@ -3528,23 +5215,38 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
     for (int b = 0; b < nBands && b < MAX_BANDS; b++) s_bandHead[b] = -1;
     s_binCnt = 0;
 
-    // 32-Bucket Front-to-Back Counting Sort + Band-Binning
+    // Front-to-Back Counting Sort + Band-Binning. Fach 1: klares Wasser, kommt nach allem Festen. Fach 0: Edelsteine.
     if (s_triCnt > 0 && s_sortOrder && s_binTri && s_binNext) {
-        int bCnt[32] = {};
+        constexpr int BUCKETS = 34;
+        int bCnt[BUCKETS] = {};
+        auto bucket = [](const Tri2D& t) {
+#ifndef ESP_PLATFORM
+            if (t.glass) return 0;
+#endif
+            return isClearWater(t.texId) ? 1 : ((t.maxIz >> 11) & 31) + 2;
+        };
         for (int ti = 0; ti < s_triCnt; ti++) {
-            int bk = (s_tris[ti].maxIz >> 11) & 31;
+            int bk = bucket(s_tris[ti]);
             bCnt[bk]++;
         }
-        int bOff[32];
+        int bOff[BUCKETS];
         int acc = 0;
-        for (int bk = 31; bk >= 0; bk--) {
+        for (int bk = BUCKETS - 1; bk >= 0; bk--) {
             bOff[bk] = acc;
             acc += bCnt[bk];
         }
         for (int ti = 0; ti < s_triCnt; ti++) {
-            int bk = (s_tris[ti].maxIz >> 11) & 31;
+            int bk = bucket(s_tris[ti]);
             s_sortOrder[bOff[bk]++] = (uint16_t)ti;
         }
+#ifndef ESP_PLATFORM
+        // Edelsteine von hinten nach vorn, bei gleicher Tiefe in fester Reihenfolge, sonst flimmern sie
+        std::sort(s_sortOrder + (s_triCnt - bCnt[0]), s_sortOrder + s_triCnt, [](TriRef a, TriRef b) {
+            const Tri2D& p = s_tris[a]; const Tri2D& q = s_tris[b];
+            if (p.maxIz != q.maxIz) return p.maxIz < q.maxIz;
+            return (p.y0 != q.y0) ? p.y0 < q.y0 : (p.x1 != q.x1 ? p.x1 < q.x1 : p.glassAdd < q.glassAdd);
+        });
+#endif
         for (int si = s_triCnt - 1; si >= 0; si--) {
             const int ti = s_sortOrder[si];
             const Tri2D& tr = s_tris[ti];
@@ -3556,7 +5258,7 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
             for (int b = b0; b <= b1; b++) {
                 if (s_binCnt >= MAX_BIN_NODES) break;
                 const int node = s_binCnt++;
-                s_binTri[node]  = (int16_t)ti;
+                s_binTri[node]  = (TriRef)ti;
                 s_binNext[node] = s_bandHead[b];
                 s_bandHead[b]   = (int32_t)node;
             }
@@ -3564,6 +5266,63 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
     }
     s_jobBands = (nBands <= MAX_BANDS) ? nBands : MAX_BANDS;
 }
+
+#ifndef ESP_PLATFORM
+// ===== Nachbearbeitung (Bausteine in LuaRenderer3DFx.h) =====
+static uint32_t s_fxUs = 0;
+static bool s_atmoFrame = false;             // dieses Bild bekommt Tageslicht und Lampen
+
+static void fxPhase(void (*rows)(int, int)) {
+    s_fxRows = rows;
+    s_nextBand.store(0, std::memory_order_release);
+    runDualPhase(4, []() { fxWork(); }, true);
+}
+
+// Zweiter Durchlauf: alles, was nur die eigene Bildzeile veraendert, hintereinander fuer dieselben Zeilen
+static void fxCombineRows(int y0, int y1) {
+    if (s_fxJob.ao) { fxAoBlur(y0, y1); fxAoApplyRows(y0, y1); }
+    if (s_fxJob.light) atmoRows(y0, y1);
+    if (s_fxJob.shrink) fxShrinkRows(y0, y1);
+}
+
+// Vor dem Zeichnen: Puffer in Bildgroesse bereitstellen, wenn ein Effekt sie braucht
+static void fxBegin(int w, int h, bool possible) {
+    s_atmoFrame = possible && atmoOn() && w >= 64 && h >= 64;
+    s_fxFrame = s_atmoFrame || (possible && (s_fxMask & (FX_AO | FX_REFLECT)) && w >= 64 && h >= 64);
+    s_atmoInBand = s_atmoFrame && !(s_fxMask & FX_AO);     // die Verdeckung braucht vorher das ganze Bild
+    s_fxAnyGloss.store(false, std::memory_order_relaxed);
+    if (!s_fxFrame) return;
+    const size_t n = (size_t)w * h;
+    if (s_fxZ.size() < n) s_fxZ.resize(n);
+    if ((s_fxMask & FX_AO) && s_fxAo.size() < n / 4) { s_fxAo.resize(n / 4); s_fxAoTmp.resize(n / 4); }
+    if ((s_fxMask & FX_REFLECT) && s_fxGloss.size() < n) { s_fxGloss.resize(n); s_fxHalf.resize(n / 4); s_fxQuarter.resize(n / 16); }
+    s_fxJob = { s_jobFb, w, h, s_jobHalfWR, s_jobHalfHR, s_jobFovRX };
+    if (s_atmoFrame) { atmoPrepare(w, h); rippleStep(s_atmoNow); }
+}
+
+static void fxFinish(uint16_t* fb, int w, int h) {
+    s_fxUs = 0;
+    if (!s_fxFrame) return;
+    const uint32_t t0 = micros();
+    FxJob& J = s_fxJob;
+    J.ao = (s_fxMask & FX_AO) != 0;
+    J.light = s_atmoFrame && !s_atmoInBand;
+    J.mirror = (s_fxMask & FX_REFLECT) && s_fxAnyGloss.load(std::memory_order_relaxed);
+    if (J.ao) fxPhase(fxAoRows);
+    J.shrink = J.mirror && !s_atmoFrame;
+    if (J.ao || J.light || J.shrink) fxPhase(fxCombineRows);
+    // Licht vor der Spiegelung: So stehen Scheinwerfer und Laternen auch im nassen Boden
+    if (s_atmoFrame) {
+        starsDraw(fb, w, h, s_atmoNow);
+        panesDraw(fb, w, h, s_jobFovRX, s_jobHalfWR, s_jobHalfHR, s_atmoNow);
+        glowsDraw(fb, w, h, s_jobFovRX, s_jobHalfWR, s_jobHalfHR, false);
+        if (J.mirror) fxPhase(fxShrinkRows);
+    }
+    if (J.mirror) fxPhase(fxReflectRows);
+    s_fxFrame = false;
+    s_fxUs = micros() - t0;
+}
+#endif
 
 static void renderInternal(uint16_t* fb, int w, int h, int outW, int outH,
                            float camX, float camY, float camZ,
@@ -3581,6 +5340,7 @@ static void renderInternal(uint16_t* fb, int w, int h, int outW, int outH,
     s_perfWaitC0Us    = 0;
     s_perfOvUs        = 0;
     ensureQuads();
+    if (!s_fast) return;
     if (s_quadCnt > 0 && !s_gridReady) finalize();
 
     int rw = w, rh = h;
@@ -3615,6 +5375,9 @@ static void renderInternal(uint16_t* fb, int w, int h, int outW, int outH,
     s_jobH          = h;
     s_jobDirectSram = directSram;
     s_jobBgCol      = bgCol;
+#ifndef ESP_PLATFORM
+    fxBegin(rw, rh, !s_onlyMeshes && directSram);
+#endif
     s_nextBand.store(0, std::memory_order_release);
 
     runDualPhase(0, []() {
@@ -3624,6 +5387,9 @@ static void renderInternal(uint16_t* fb, int w, int h, int outW, int outH,
             processBand(b, 0);
         }
     }, true);
+#ifndef ESP_PLATFORM
+    fxFinish(fb, rw, rh);
+#endif
 
     s_lastRenderUs = micros() - tStartUs;
     if (runProps) {
@@ -3653,7 +5419,24 @@ void render(uint16_t* fb, int w, int h,
             float yaw, float pitch, float fov, uint16_t bgCol) {
     waitPipelineIdle();
     renderInternal(fb, w, h, w, h, camX, camY, camZ, yaw, pitch, fov, bgCol, true, true);
+#ifndef ESP_PLATFORM
+    s_softFb = fb; s_softW = w; s_softH = h;
+#endif
 }
+
+#ifndef ESP_PLATFORM
+void renderMeshes(uint16_t* fb, int w, int h,
+                  float camX, float camY, float camZ,
+                  float yaw, float pitch, float fov, uint16_t bgCol) {
+    waitPipelineIdle();
+    const float fog = s_fogStart;
+    s_fogStart   = 1e9f;
+    s_onlyMeshes = true;
+    renderInternal(fb, w, h, w, h, camX, camY, camZ, yaw, pitch, fov, bgCol, false, false);
+    s_onlyMeshes = false;
+    s_fogStart   = fog;
+}
+#endif
 
 bool beginUnifiedFrame(uint16_t* fb, int w, int h,
                        float camX, float camY, float camZ,
@@ -3671,6 +5454,7 @@ bool beginUnifiedFrame(uint16_t* fb, int w, int h,
     s_perfWaitC0Us     = 0;
     s_perfOvUs         = 0;
     ensureQuads();
+    if (!s_fast) return false;
     if (s_quadCnt > 0 && !s_gridReady) finalize();
 
     int rw = w, rh = h, expandMode = 0;
@@ -3716,6 +5500,36 @@ bool beginUnifiedFrame(uint16_t* fb, int w, int h,
     return true;
 }
 
+bool beginOverlayFrame(uint16_t* fb, int w, int h, uint16_t bgCol) {
+    if (!fb || w <= 0 || h <= 0) return false;
+#ifdef ESP_PLATFORM
+    if (esp_ptr_internal(fb)) return false;
+#endif
+    waitPipelineIdle();
+    s_uniPhase1StartUs = micros();
+    s_perfSpriteUs = s_perfSpriteCalls = s_perfC1RasterUs = s_perfC1CopyUs = 0;
+    s_perfWaitC0Us = s_perfOvUs = s_perfPhase1Us = 0;
+    ensureQuads();
+    if (!s_fast || !s_bandHead || !s_ovCmds || !ensureUnifiedBuffers(w, h, w, h, 0)) return false;
+    ensureWorker();
+    s_jobExpandMode  = 0;
+    s_lastFbInternal = false;
+    s_jobFb          = fb;
+    s_jobW           = w;
+    s_jobH           = h;
+    s_jobDirectSram  = false;
+    s_jobBgCol       = bgCol;
+    s_skyUsePano     = false;
+    s_triCnt = s_drawnTris = 0;
+    s_binCnt = 0;
+    const int nBands = (h + s_bandH - 1) / s_bandH;
+    s_jobBands = (nBands <= MAX_BANDS) ? nBands : MAX_BANDS;
+    for (int b = 0; b < s_jobBands; b++) s_bandHead[b] = -1;
+    s_prepPropCnt = s_ovCnt = s_ovSpr3DCnt = s_ovTextUsed = 0;
+    s_unifiedActive = s_unifiedLastFrame = true;
+    return true;
+}
+
 bool isUnifiedActive() {
     return s_unifiedActive;
 }
@@ -3729,13 +5543,13 @@ bool queueSpritePng(const DecodedPng& png,
                     float wx, float wy, float wz, float worldH,
                     float shearPx, bool flipX,
                     float& outSx, float& outSy, float& outScale,
-                    float rotDeg) {
+                    float rotDeg, float wide) {
     if (!s_unifiedActive) {
-        return drawSpritePng(s_jobFb, s_jobW, s_jobH, png, wx, wy, wz, worldH, shearPx, flipX, outSx, outSy, outScale, rotDeg);
+        return drawSpritePng(s_jobFb, s_jobW, s_jobH, png, wx, wy, wz, worldH, shearPx, flipX, outSx, outSy, outScale, rotDeg, wide);
     }
     const uint32_t t0 = micros();
     PreparedSprite3D sp;
-    if (!prepareSprite3D(s_jobW, s_jobH, png, wx, wy, wz, worldH, shearPx, flipX, sp, outSx, outSy, outScale, rotDeg)) {
+    if (!prepareSprite3D(s_jobW, s_jobH, png, wx, wy, wz, worldH, shearPx, flipX, sp, outSx, outSy, outScale, rotDeg, wide)) {
         return false;
     }
     if (sp.y1 > sp.y0 && s_ovCnt < MAX_OV_CMDS && s_ovSpr3D && s_ovSpr3DCnt < MAX_OV_SPR3D) {
@@ -3776,6 +5590,20 @@ void pushOverlayRectAlpha(int x, int y, int w, int h, uint16_t col, uint8_t alph
     c.y0 = (int16_t)y0; c.y1 = (int16_t)y1;
     c.x = (int16_t)x; c.y = (int16_t)y; c.w = (int16_t)w; c.h = (int16_t)h;
     c.col = col;
+}
+
+void pushOverlayMask(const uint8_t* a, int x, int y, int w, int h, uint16_t col, uint8_t alpha) {
+    if (!s_unifiedActive || !s_ovCmds || s_ovCnt >= MAX_OV_CMDS || !a || w <= 0 || h <= 0 || alpha <= 8) return;
+    const int y0 = (y < 0) ? 0 : y;
+    const int y1 = (y + h > s_jobH) ? s_jobH : (y + h);
+    if (y0 >= y1 || x + w <= 0 || x >= s_jobW) return;
+    OverlayCmd& c = s_ovCmds[s_ovCnt++];
+    c.kind = OvKind::Mask;
+    c.alpha = alpha;
+    c.y0 = (int16_t)y0; c.y1 = (int16_t)y1;
+    c.x = (int16_t)x; c.y = (int16_t)y; c.w = (int16_t)w; c.h = (int16_t)h;
+    c.col = col;
+    c.ptr0 = a;
 }
 
 void pushOverlayCircle(int cx, int cy, int r, uint16_t col) {
@@ -4169,6 +5997,10 @@ bool project(float wx, float wy, float wz,
     return true;
 }
 
+#ifndef ESP_PLATFORM
+#include "LuaRenderer3DSoft.h"      // Reifenspuren, Funken und Rauch
+#endif
+
 bool projectVisible(float wx, float wy, float wz,
                     float& outSx, float& outSy, float& outVz, float& outScale, float zBias) {
     if (!project(wx, wy, wz, outSx, outSy, outVz, outScale)) return false;
@@ -4192,6 +6024,9 @@ bool projectVisible(float wx, float wy, float wz,
         while (node >= 0) {
             const Tri2D& tr = s_tris[s_binTri[node]];
             if ((int32_t)tr.maxIz + 2048 <= iz) break;
+#ifndef ESP_PLATFORM
+            if (tr.glass) break;                               // Edelsteine verdecken nichts und kommen zuletzt
+#endif
             if (iry >= tr.yStart && iry <= tr.yEnd && (int32_t)tr.maxIz > iz) {
                 const float xA = tr.x0 + (yf - tr.y0) * tr.dx02;
                 const float xB = (yf < tr.y1) ? (tr.x0 + (yf - tr.y0) * tr.dx01)
@@ -4217,20 +6052,28 @@ bool projectVisible(float wx, float wy, float wz,
     return iz >= (int32_t)s_zbufHalf[hy * s_zw + hx];
 }
 
-IRAM_ATTR static bool drawSpritePngCore(uint16_t* fb, int w, int h, const DecodedPng& png,
+R3D_HOT static bool drawSpritePngCore(uint16_t* fb, int w, int h, const DecodedPng& png,
                                         float wx, float wy, float wz, float worldH,
                                         float shearPx, bool flipX,
                                         float& outSx, float& outSy, float& outScale, int yParity,
-                                        float rotDeg) {
+                                        float rotDeg, float wide) {
     if (!fb || !s_zbufHalf || !png.rgb || !png.alpha || png.w <= 0 || png.h <= 0) return false;
     const uint32_t tS0 = (yParity < 0) ? micros() : 0;
     float cxF = 0, byF = 0, vz = 0, scF = 0;
     if (!project(wx, wy, wz, cxF, byF, vz, scF)) return false;
+#ifndef ESP_PLATFORM
+    SpriteTint tintTab;
+    const bool tinted = spriteTint(tintTab, wx, wy, wz, vz);
+    const auto lit = [&](uint16_t c) { return tinted ? tintTab.map(c) : c; };
+#else
+    const auto lit = [](uint16_t c) { return c; };
+#endif
 
     const float scale = (worldH * scF) / (float)png.h;
-    if (scale < 0.04f || scale > 4.5f) return false;
+    if (scale < 0.04f || scale > SPRITE_MAX_SCALE) return false;
 
-    const int sw = (int)lrintf((float)png.w * scale);
+    const float scaleX = scale * wide;
+    const int sw = (int)lrintf((float)png.w * scaleX);
     const int sh = (int)lrintf((float)png.h * scale);
     if (sw <= 1 || sh <= 1) return false;
 
@@ -4293,9 +6136,9 @@ IRAM_ATTR static bool drawSpritePngCore(uint16_t* fb, int w, int h, const Decode
                     if (flipX) sx = (int)png.w - 1 - sx;
                     const uint8_t a = png.alpha[sy * png.w + sx];
                     if (cutout) {
-                        if (a >= 110) dstRow[dx] = png.rgb[sy * png.w + sx];
+                        if (a >= 110) dstRow[dx] = lit(png.rgb[sy * png.w + sx]);
                     } else if (a > 16) {
-                        const uint16_t fg = png.rgb[sy * png.w + sx];
+                        const uint16_t fg = lit(png.rgb[sy * png.w + sx]);
                         dstRow[dx] = (a >= 245) ? fg : GameGfx::blend565(dstRow[dx], fg, a);
                     }
                 }
@@ -4325,7 +6168,7 @@ IRAM_ATTR static bool drawSpritePngCore(uint16_t* fb, int w, int h, const Decode
     if (izSpr > 65535) izSpr = 65535;
     const uint16_t sprZ = (uint16_t)izSpr;
 
-    int step = (int)(65536.0f / scale);
+    int step = (int)(65536.0f / scaleX);
     if (step < 1) step = 1;
     const int halfSw = sw >> 1;
     const float invSh = 1.0f / (float)sh;
@@ -4357,8 +6200,8 @@ IRAM_ATTR static bool drawSpritePngCore(uint16_t* fb, int w, int h, const Decode
             if (rx0 >= rx1) continue;
             const int fx0 = flipX ? ((int)png.w - (int)rx1) : (int)rx0;
             const int fx1 = flipX ? ((int)png.w - (int)rx0) : (int)rx1;
-            const int sx0 = bx0 + (int)floorf((float)fx0 * scale);
-            const int sx1 = bx0 + (int)ceilf((float)fx1 * scale);
+            const int sx0 = bx0 + (int)floorf((float)fx0 * scaleX);
+            const int sx1 = bx0 + (int)ceilf((float)fx1 * scaleX);
             x0 = (sx0 < 0) ? 0 : sx0;
             x1 = (sx1 > w) ? w : sx1;
         } else {
@@ -4397,7 +6240,7 @@ IRAM_ATTR static bool drawSpritePngCore(uint16_t* fb, int w, int h, const Decode
                 for (; dx < cellEnd; dx++, curX += stepX) {
                     const int sx = curX >> 16;
                     if ((unsigned)sx < (unsigned)png.w && alpRow[sx] >= 110) {
-                        dstRow[dx] = rgbRow[sx];
+                        dstRow[dx] = lit(rgbRow[sx]);
                     }
                 }
             } else {
@@ -4406,7 +6249,7 @@ IRAM_ATTR static bool drawSpritePngCore(uint16_t* fb, int w, int h, const Decode
                     if ((unsigned)sx >= (unsigned)png.w) continue;
                     const uint8_t a = alpRow[sx];
                     if (a <= 16) continue;
-                    const uint16_t fg = rgbRow[sx];
+                    const uint16_t fg = lit(rgbRow[sx]);
                     dstRow[dx] = (a >= 245) ? fg : GameGfx::blend565(dstRow[dx], fg, a);
                 }
             }
@@ -4423,8 +6266,8 @@ bool drawSpritePng(uint16_t* fb, int w, int h, const DecodedPng& png,
                    float wx, float wy, float wz, float worldH,
                    float shearPx, bool flipX,
                    float& outSx, float& outSy, float& outScale,
-                   float rotDeg) {
-    return drawSpritePngCore(fb, w, h, png, wx, wy, wz, worldH, shearPx, flipX, outSx, outSy, outScale, -1, rotDeg);
+                   float rotDeg, float wide) {
+    return drawSpritePngCore(fb, w, h, png, wx, wy, wz, worldH, shearPx, flipX, outSx, outSy, outScale, -1, rotDeg, wide);
 }
 
 void getStats(int& outQuads, int& outDrawnTris) {

@@ -330,6 +330,19 @@
 #define LUAI_DDEC(dec)	LUAI_FUNC dec
 #define LUAI_DDEF	/* empty */
 
+/*
+@@ LUAI_HOT (Lela): legt die heissesten Funktionen der VM auf dem ESP32 ins
+** interne RAM. Aus dem Flash ausgefuehrt, verdraengen sich Programm, Lua-Daten
+** (PSRAM) und Bildpuffer gegenseitig aus dem Cache. Anderswo ohne Wirkung.
+*/
+#if defined(ESP_PLATFORM) && defined(LELA_GAME_CODE_IN_SRAM) && LELA_GAME_CODE_IN_SRAM
+#define LUAI_HOT	__attribute__((section(".iram1.lua"), noinline))
+#define LUAI_HOTDATA	__attribute__((section(".dram1.lua")))
+#else
+#define LUAI_HOT	/* empty */
+#define LUAI_HOTDATA	/* empty */
+#endif
+
 /* }================================================================== */
 
 

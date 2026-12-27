@@ -16,7 +16,7 @@
 #define vmbreak		vmfetch(); vmdispatch(GET_OPCODE(i));
 
 
-static const void *const disptab[NUM_OPCODES] = {
+static const void *const disptab[NUM_OPCODES] LUAI_HOTDATA = {
 
 #if 0
 ** you can update the following list with this command:

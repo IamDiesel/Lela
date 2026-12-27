@@ -95,6 +95,81 @@ static inline void GameMedia_FreePng(DecodedPng& p) {
     p.cropY0 = p.cropY1 = 0;
 }
 
+//! Belegte Spalten je Zeile und belegte Zeilen neu bestimmen. Die Zeichner ueberspringen damit leere Raender, nach
+//! jeder Aenderung am Alpha-Kanal muss das also laufen.
+static inline void GameMedia_ScanRows(DecodedPng& p) {
+    const uint32_t w = p.w, h = p.h;
+    if (!p.rowX0) p.rowX0 = (uint16_t*)gameMediaAllocPsram((size_t)h * 2 * sizeof(uint16_t));
+    p.rowX1 = p.rowX0 ? p.rowX0 + h : nullptr;
+    p.cropY0 = 0;
+    p.cropY1 = (uint16_t)h;
+    if (!p.rowX0) return;
+    uint16_t cy0 = (uint16_t)h, cy1 = 0;
+    for (uint32_t y = 0; y < h; y++) {
+        const uint8_t* aRow = p.alpha + (size_t)y * w;
+        uint32_t minX = w, maxX = 0;
+        for (uint32_t x = 0; x < w; x++) {
+            if (aRow[x] > 16) {
+                if (x < minX) minX = x;
+                maxX = x + 1;
+            }
+        }
+        p.rowX0[y] = (uint16_t)minX;
+        p.rowX1[y] = (uint16_t)maxX;
+        if (minX < maxX) {
+            if ((uint16_t)y < cy0) cy0 = (uint16_t)y;
+            cy1 = (uint16_t)(y + 1);
+        }
+    }
+    p.cropY0 = cy0;
+    p.cropY1 = cy1;
+}
+
+//! Ausschnitt (x, y, w, h) von src als eigenes Bild
+static inline bool GameMedia_Cut(const DecodedPng& src, int x, int y, int w, int h, DecodedPng& out) {
+    if (!src.rgb || !src.alpha || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > src.w || y + h > src.h) return false;
+    GameMedia_FreePng(out);
+    out.rgb   = (uint16_t*)gameMediaAllocPsram((size_t)w * h * sizeof(uint16_t));
+    out.alpha = (uint8_t*)gameMediaAllocPsram((size_t)w * h);
+    if (!out.rgb || !out.alpha) { GameMedia_FreePng(out); return false; }
+    out.w = (uint16_t)w;
+    out.h = (uint16_t)h;
+    for (int row = 0; row < h; row++) {
+        const size_t from = (size_t)(y + row) * src.w + x;
+        memcpy(out.rgb + (size_t)row * w, src.rgb + from, (size_t)w * sizeof(uint16_t));
+        memcpy(out.alpha + (size_t)row * w, src.alpha + from, (size_t)w);
+    }
+    GameMedia_ScanRows(out);
+    return true;
+}
+
+//! Ausschnitt von src ab (sx, sy) in der Groesse von dst darueberlegen; covered: nur wo dst schon etwas zeigt
+static inline bool GameMedia_Stamp(DecodedPng& dst, const DecodedPng& src, int sx, int sy, bool covered) {
+    if (!dst.rgb || !dst.alpha || !src.rgb || !src.alpha || sx < 0 || sy < 0 || sx + dst.w > src.w || sy + dst.h > src.h) return false;
+    for (int y = 0; y < dst.h; y++) {
+        const uint16_t* sRgb = src.rgb + (size_t)(sy + y) * src.w + sx;
+        const uint8_t*  sAlp = src.alpha + (size_t)(sy + y) * src.w + sx;
+        uint16_t* dRgb = dst.rgb + (size_t)y * dst.w;
+        uint8_t*  dAlp = dst.alpha + (size_t)y * dst.w;
+        for (int x = 0; x < dst.w; x++) {
+            const uint32_t a = sAlp[x], under = dAlp[x];
+            if (a <= 16 || (covered && under <= 16)) continue;
+            if (a >= 245 || under <= 16) {
+                dRgb[x] = sRgb[x];
+            } else {
+                const uint32_t c = sRgb[x], d = dRgb[x], b = 255 - a;
+                const uint32_t red   = ((c >> 11) * a + (d >> 11) * b) / 255;
+                const uint32_t green = (((c >> 5) & 63) * a + ((d >> 5) & 63) * b) / 255;
+                const uint32_t blue  = ((c & 31) * a + (d & 31) * b) / 255;
+                dRgb[x] = (uint16_t)((red << 11) | (green << 5) | blue);
+            }
+            dAlp[x] = (uint8_t)(a + under * (255 - a) / 255);
+        }
+    }
+    GameMedia_ScanRows(dst);
+    return true;
+}
+
 static inline bool GameMedia_DecodeRaw565(const uint8_t* data, size_t len, DecodedPng& out,
                                           uint16_t maxW = 512, uint16_t maxH = 512) {
     GameMedia_FreePng(out);
@@ -174,40 +249,7 @@ static inline bool GameMedia_DecodePng(const uint8_t* data, size_t len, DecodedP
         return false;
     }
 
-    uint16_t* spans = (uint16_t*)gameMediaAllocPsram((size_t)h * 2 * sizeof(uint16_t));
-    if (spans) {
-        out.rowX0 = spans;
-        out.rowX1 = spans + h;
-        uint16_t cy0 = (uint16_t)h;
-        uint16_t cy1 = 0;
-        for (uint32_t y = 0; y < h; y++) {
-            const uint8_t* aRow = out.alpha + (size_t)y * w;
-            uint32_t minX = w;
-            uint32_t maxX = 0;
-            for (uint32_t x = 0; x < w; x++) {
-                if (aRow[x] > 16) {
-                    if (x < minX) minX = x;
-                    maxX = x + 1;
-                }
-            }
-            if (minX < maxX) {
-                out.rowX0[y] = (uint16_t)minX;
-                out.rowX1[y] = (uint16_t)maxX;
-                if ((uint16_t)y < cy0) cy0 = (uint16_t)y;
-                cy1 = (uint16_t)(y + 1);
-            } else {
-                out.rowX0[y] = (uint16_t)w;
-                out.rowX1[y] = 0;
-            }
-        }
-        out.cropY0 = cy0;
-        out.cropY1 = cy1;
-    } else {
-        out.cropY0 = 0;
-        out.cropY1 = (uint16_t)h;
-        out.rowX0 = nullptr;
-        out.rowX1 = nullptr;
-    }
+    GameMedia_ScanRows(out);
     return true;
 }
 
