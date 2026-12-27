@@ -61,6 +61,7 @@
 #endif
 // ==============================================================
 
+#include "DisplayOrientation.h"
 #include "LVGL_Driver.h" 
 #include "SharedData.h"
 #include "I18n.h"
@@ -229,7 +230,7 @@ void setup() {
     AudioCodec_Dump(CrashDiag_WasColdStart() ? "Start: Kaltstart" : "Start: Warmstart");
 #endif
 
-    M5.Display.setRotation(1);
+    DisplayOrientation_Init();
     // Kurzer, artefaktfreier Nachtblau-Splash nur bis LVGL uebernimmt (~250 ms).
     M5.Display.setSwapBytes(false);
     M5.Display.fillScreen(m5gfx::color565(13, 21, 40));
@@ -310,6 +311,7 @@ void loop() {
     if (lvgl_port_lock(0)) {
         HangGuard_UiAlive();
         Tab5Keyboard_Update();
+        DisplayOrientation_Update();
         RemoteBg_Update();
         
         if (!vidFSMode) {

@@ -24,6 +24,9 @@
 // ihn ein (Bildspeicher holen, Selbsttest) - danach kostet er nichts mehr.
 bool PanelBlit_Ready();
 
+// Nach einer Drehung des Displays: Der naechste PanelBlit_Ready() prueft die Lage neu.
+void PanelBlit_Reset();
+
 // Kopiert das Rechteck [x1..x2] x [y1..y2] der Oberflaeche in den Bildspeicher.
 // `src` zeigt auf den Punkt (srcX, srcY) eines zeilenweisen RGB565-Puffers mit
 // `srcW` Pixeln je Zeile. Nur nach PanelBlit_Ready() == true.

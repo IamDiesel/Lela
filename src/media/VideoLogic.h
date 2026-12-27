@@ -35,6 +35,9 @@ void VideoLogic_Stop();
 // true, solange noch ein Netz- oder Decoder-Task existiert.
 bool VideoLogic_IsRunning();
 
+// Das Display wurde gedreht. Aufruf unter der LVGL-Sperre.
+void VideoLogic_OnDisplayTurned();
+
 void VideoLogic_SetOutput(VideoOutput out);
 VideoOutput VideoLogic_GetOutput();
 

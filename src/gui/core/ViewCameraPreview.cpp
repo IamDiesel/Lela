@@ -1,6 +1,7 @@
 // ==============================================================================
 // ViewCameraPreview - Implementierung (siehe ViewCameraPreview.h)
 // ==============================================================================
+#include "DisplayOrientation.h"
 #include "ViewCameraPreview.h"
 #include "I18n.h"
 #include "CameraTab5.h"
@@ -36,8 +37,9 @@ uint32_t s_rateShown0 = 0;
 // (beide Achsen gespiegelt); ein Spiegelbild kehrt die waagrechte Achse
 // zusaetzlich um.
 void downscale(const uint16_t* src) {
-    const bool flipY = CAMERA_UPSIDE_DOWN;
-    const bool flipX = CAMERA_UPSIDE_DOWN != s_cfg.mirror;
+    const bool upsideDown = CAMERA_UPSIDE_DOWN != DisplayOrientation_IsFlipped();   // die Kamera dreht sich mit
+    const bool flipY = upsideDown;
+    const bool flipX = upsideDown != s_cfg.mirror;
     for (int y = 0; y < kPrevH; y++) {
         const int       sy  = flipY ? (CAMERA_HEIGHT - 1 - 2 * y) : 2 * y;
         const uint16_t* in  = src + (size_t)sy * CAMERA_WIDTH;

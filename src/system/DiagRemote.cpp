@@ -1,6 +1,8 @@
 // ==============================================================================
 // DiagRemote - Implementierung (siehe DiagRemote.h)
 // ==============================================================================
+#include "DisplayOrientation.h"
+#include "Tab5Keyboard.h"
 #include "DiagRemote.h"
 
 #include "DebugFlags.h"
@@ -240,11 +242,14 @@ void shotContinue() {
 void sendStatus() {
     const bool wlan = (WiFi.status() == WL_CONNECTED);
     // Der Reset-Grund steht am Ende: er enthaelt Leerzeichen.
-    reply("status up=%lu wlan=%s rssi=%d heap=%u psram=%u screen=%s video=%d pattern=%d shot=%d crashes=%lu reset=%s",
+    reply("status up=%lu wlan=%s rssi=%d heap=%u dma=%u/%u psram=%u screen=%s video=%d pattern=%d shot=%d crashes=%lu reset=%s",
           (unsigned long)(millis() / 1000),
           wlan ? WiFi.localIP().toString().c_str() : "-",
           wlan ? (int)WiFi.RSSI() : 0,
           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+          // DMA-faehig: frei / groesster Block. Daraus leben WLAN, Ton und Bildkopie.
+          (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
+          (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
           screenName(gui.getCurrentScreen()),
           videoAreaVisible() ? 1 : 0,
@@ -390,6 +395,54 @@ void touchContinue() {
     }
 }
 
+// Stellt die Drehung wie in den Einstellungen; ohne Argument nur Auskunft.
+void turnControl(const char* arg) {
+    static const char* const NAMES[] = { "auto", "normal", "flipped" };   // Reihenfolge wie DisplayTurn
+    if (!lvgl_port_lock(LVGL_LOCK_TIMEOUT_MS)) { reply("turn refused busy"); return; }
+    for (uint8_t i = 0; i < 3; i++) {
+        if (strcmp(arg, NAMES[i]) == 0) DisplayOrientation_Set((DisplayTurn)i);
+    }
+    reply("turn %s screen=%s lock=%d kbd=%d", NAMES[(uint8_t)DisplayOrientation_Get()],
+          DisplayOrientation_IsFlipped() ? "flipped" : "normal", DisplayOrientation_IsLocked() ? 1 : 0,
+          Tab5Keyboard_IsConnected() ? 1 : 0);
+    lvgl_port_unlock();
+}
+
+void keyControl(int16_t hid, int16_t down) {
+    if (hid > 255) { reply("key refused range"); return; }
+    if (!lvgl_port_lock(LVGL_LOCK_TIMEOUT_MS)) { reply("key refused busy"); return; }
+    Tab5Keyboard_InjectGameKey((uint8_t)hid, down != 0);
+    lvgl_port_unlock();
+    reply("key %d %d", (int)hid, down ? 1 : 0);
+}
+
+// Zaehlt die belegten Bloecke des DMA-faehigen Speichers. Zwei Aufrufe verglichen zeigen, was waechst.
+struct HeapCount { uint32_t size, blocks; };
+constexpr size_t HEAP_KINDS = 192;
+HeapCount s_heapKinds[HEAP_KINDS];
+size_t    s_heapKindCount = 0;
+
+// Laeuft mit gesperrtem Heap: nichts anfordern, nichts ausgeben.
+bool countBlock(walker_heap_into_t, walker_block_info_t block, void*) {
+    if (!block.used) return true;
+    for (size_t i = 0; i < s_heapKindCount; i++) {
+        if (s_heapKinds[i].size == block.size) { s_heapKinds[i].blocks++; return true; }
+    }
+    if (s_heapKindCount < HEAP_KINDS) s_heapKinds[s_heapKindCount++] = { (uint32_t)block.size, 1 };
+    return true;
+}
+
+void sendHeap() {
+    s_heapKindCount = 0;
+    heap_caps_walk(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA, countBlock, nullptr);
+    for (size_t i = 0; i < s_heapKindCount; i++) {
+        if (s_heapKinds[i].size * s_heapKinds[i].blocks >= 512) {
+            reply("heap %lu x%lu", (unsigned long)s_heapKinds[i].size, (unsigned long)s_heapKinds[i].blocks);
+        }
+    }
+    reply("heap done kinds=%u", (unsigned)s_heapKindCount);
+}
+
 void execute(const DiagRequest& request) {
     const int16_t* n = request.numbers;
     switch (request.command) {
@@ -401,10 +454,13 @@ void execute(const DiagRequest& request) {
     case DiagCommand::Pattern: setPattern(request.arg); break;
     case DiagCommand::Imu:     imuControl(request.arg); break;
     case DiagCommand::TapCal:  tapCalControl(request.arg); break;
+    case DiagCommand::Heap:    sendHeap(); break;
+    case DiagCommand::Turn:    turnControl(request.arg); break;
+    case DiagCommand::Key:     keyControl(n[0], n[1]); break;
     case DiagCommand::Tap:     touchStart({ n[0], n[1] }, { n[0], n[1] }, DIAG_TOUCH_TAP_STEPS); break;
     case DiagCommand::Swipe:   touchStart({ n[0], n[1] }, { n[2], n[3] }, DIAG_TOUCH_SWIPE_STEPS); break;
     case DiagCommand::Help:
-        reply("commands: ping, status, screen <name>, shot, tap <x> <y>, swipe <x1> <y1> <x2> <y2>, pattern <on|off>, imu <sec|stop>, tapcal [reset]");
+        reply("commands: ping, status, screen <name>, shot, tap <x> <y>, swipe <x1> <y1> <x2> <y2>, pattern <on|off>, imu <sec|stop>, tapcal [reset], turn [auto|normal|flipped], key <hid> <1|0>, heap");
         break;
     case DiagCommand::Unknown: reply("unknown (lela help)"); break;
     }

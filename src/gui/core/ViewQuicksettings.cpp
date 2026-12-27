@@ -17,6 +17,7 @@
 // neben die Karte schliesst sie, Wischen nach oben ebenfalls (GuiManager).
 // ==============================================================================
 
+#include "DisplayOrientation.h"
 #include "ViewQuickSettings.h"
 #include "I18n.h"
 #include "ViewPower.h"
@@ -268,6 +269,12 @@ void ViewQuickSettings::toggle(GuiManager* guiManager) {
     lv_obj_set_width(sl, 180);
     lv_obj_add_event_cb(sl, brightnessReleased, LV_EVENT_RELEASED, nullptr);
     setPercent(s_brightPill, brightnessPercent);
+
+    r = row(card, tr(StrId::DispTurnLock));
+    compactQsRow(r.obj);
+    addSwitch(r, DisplayOrientation_IsLocked(), [](lv_event_t* e) {
+        DisplayOrientation_SetLocked(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+    });
 
     volumeRow(card, tr(StrId::QsVolume), &volMaster, &muteMaster, 100, 0);
     Row mr = linkRow(card, tr(StrId::QsMixer), nullptr, tr(StrId::QsMixerSub), mixerToggle);

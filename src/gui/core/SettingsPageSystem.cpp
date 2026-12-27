@@ -26,6 +26,7 @@
 #include "WifiConnect.h"
 #include "DisplayBrightness.h"
 #include "Tab5Keyboard.h"
+#include "DisplayOrientation.h"
 
 using namespace SettingsUi;
 
@@ -72,6 +73,16 @@ static void brightnessReleased(lv_event_t*) {
     DisplayBrightness_Save();
 }
 
+static void turnChanged(lv_event_t* e) {
+    playToneI2S(800, 60, true);
+    DisplayOrientation_Set((DisplayTurn)segmentedSelected(lv_event_get_target(e)));
+}
+
+static void turnLockChanged(lv_event_t* e) {
+    playToneI2S(800, 60, true);
+    DisplayOrientation_SetLocked(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 // Globale Gegenfarben, Kachelstil und Farbpalette der HA-Widgets (HaTheme).
 static void haAdaptChanged(lv_event_t* e) {
     playToneI2S(800, 60, true);
@@ -116,6 +127,17 @@ void SettingsDisplay_Build(lv_obj_t* parent) {
     lv_obj_add_event_cb(sl, brightnessReleased, LV_EVENT_RELEASED, nullptr);
     lv_label_set_text_fmt(s_brightVal, "%d %%", brightnessPercent);
 
+    r = row(card, tr(StrId::DispTurn), tr(StrId::DispTurnDesc));
+    const char* turns[3] = {
+        tr(StrId::DispTurnAuto),
+        tr(StrId::DispTurnNormal),
+        tr(StrId::DispTurnFlipped),
+    };
+    segmented(r.obj, turns, 3, (uint8_t)DisplayOrientation_Get(), turnChanged);
+
+    r = row(card, tr(StrId::DispTurnLock), tr(StrId::DispTurnLockDesc));
+    addSwitch(r, DisplayOrientation_IsLocked(), turnLockChanged);
+
     card = section(pg, tr(StrId::DispSecHa), tr(StrId::DispSecHaDesc));
 
     String styleOpts = String(tr(StrId::HaStyleClassicTile)) + "\n" + tr(StrId::HaStyleSoftPill) + "\n"
@@ -149,6 +171,11 @@ static uint32_t  s_rebootArmedMs = 0;
 static void hwKbdHideChanged(lv_event_t* e) {
     playToneI2S(800, 60, true);
     Tab5Keyboard_SetHideOsk(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+static void hwKbdOnChanged(lv_event_t* e) {
+    playToneI2S(800, 60, true);
+    Tab5Keyboard_SetEnabled(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
 static void openPage(lv_event_t* e) {
@@ -209,6 +236,8 @@ void SettingsSystem_Build(lv_obj_t* parent) {
     card = section(pg, tr(StrId::SysSecHwKbd));
     r = row(card, tr(StrId::SysHwKbdRow));
     s_hwKbdChip = chip(r, "", Chip::Neutral);
+    r = row(card, tr(StrId::SysHwKbdOn), tr(StrId::SysHwKbdOnDesc));
+    addSwitch(r, Tab5Keyboard_GetEnabled(), hwKbdOnChanged);
     r = row(card, tr(StrId::SysHwKbdHideOsk), tr(StrId::SysHwKbdHideOskDesc));
     addSwitch(r, Tab5Keyboard_GetHideOsk(), hwKbdHideChanged);
 

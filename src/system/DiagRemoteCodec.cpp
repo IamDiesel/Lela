@@ -57,6 +57,9 @@ const Name COMMANDS[] = {
     { "swipe",   DiagCommand::Swipe,   4 },
     { "pattern", DiagCommand::Pattern, 0 },
     { "imu",     DiagCommand::Imu,     0 },
+    { "turn",    DiagCommand::Turn,    0 },
+    { "key",     DiagCommand::Key,     2 },
+    { "heap",    DiagCommand::Heap,    0 },
     { "tapcal",  DiagCommand::TapCal,  0 },
 };
 

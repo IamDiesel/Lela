@@ -1,3 +1,4 @@
+#include "DisplayOrientation.h"
 #include "HaDialogRemotePad.h"
 #include "LelaRemoteClient.h"
 #include "AirMouseEngine.h"
@@ -1153,6 +1154,8 @@ static void airTimerCb(lv_timer_t*) {
     M5.Imu.update();
     M5.Imu.getGyroData(&gx, &gy, &gz);
     M5.Imu.getAccelData(&ax, &ay, &az);
+    DisplayOrientation_ImuToScreen(&gx, &gy);
+    DisplayOrientation_ImuToScreen(&ax, &ay);
 
     const bool dialogBusy = (s_cfgOverlay != nullptr || s_calOverlay != nullptr ||
                              s_tapCalOverlay != nullptr || s_airOptOverlay != nullptr ||

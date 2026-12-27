@@ -39,6 +39,9 @@ enum class DiagCommand : uint8_t {
     Swipe,     // wischen, Zahlen = x1 y1 x2 y2
     Pattern,   // Testbild statt Kamerabild, Argument = on | off
     Imu,       // 200-Hz IMU Rohdaten-Mitschnitt, Argument = <sek> | stop
+    Turn,      // Bildschirm drehen, Argument = auto | normal | flipped
+    Key,       // Taste der Tab5-Tastatur im Spiel, Zahlen = HID-Code, 1 gedrueckt / 0 los
+    Heap,      // belegte Bloecke des DMA-faehigen Speichers, nach Groesse gezaehlt
     TapCal,    // Back-Tap Kalibrierung & Diagnose auslesen / zuruecksetzen
 };
 

@@ -1,3 +1,4 @@
+#include "DisplayOrientation.h"
 #include "RemoteBgService.h"
 #include "LelaRemoteClient.h"
 #include "Tab5Keyboard.h"
@@ -264,6 +265,8 @@ void RemoteBg_Update() {
     M5.Imu.update();
     M5.Imu.getGyroData(&gx, &gy, &gz);
     M5.Imu.getAccelData(&ax, &ay, &az);
+    DisplayOrientation_ImuToScreen(&gx, &gy);
+    DisplayOrientation_ImuToScreen(&ax, &ay);
 
     const AirMouseOut out = s_engine.update(gx, gy, gz, ax, ay, az, true, nowUs);
 

@@ -100,7 +100,9 @@ static void disp_flush(lv_disp_drv_t * disp_drv, const lv_area_t * area, lv_colo
     const bool fast = false;
 #endif
 
-    ViewLuaGame::waitIdle();
+    // Nur auf die laufende PPA-Ausgabe warten. Die Rasterung des naechsten Spielbilds schreibt in
+    // einen eigenen Puffer; auf sie zu warten kostete bei jeder Aenderung der Kopfzeile rund 50 ms.
+    ViewLuaGame::waitPanelIdle();
     M5.Display.startWrite();
     if (fast) {
         if (!clip) {

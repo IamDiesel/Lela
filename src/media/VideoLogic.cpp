@@ -42,6 +42,7 @@
 #include "VideoDecoder.h"
 #include "VideoOverlay.h"
 #include "PpaGeometry.h"
+#include "DisplayOrientation.h"
 #include "SharedData.h"
 #include "Dma2dGuard.h"
 #include "HangGuard.h"
@@ -1451,18 +1452,19 @@ static const PpaFit& ppaFitFor(PpaFitCache& cache, const char* target,
 // Zielposition: LGFX_PPA rechnet die Querformat-Koordinaten bei gedrehtem
 // Panel nur durch VERTAUSCHEN von x und y in den hochkant liegenden
 // Bildspeicher um - die Spiegelung der y-Achse fehlt. Ohne Ausgleich landete
-// ein Bild fuer unten rechts oben rechts (gemessen am Geraet). Deshalb wird
-// hier die gespiegelte Zeile uebergeben.
+// ein Bild fuer unten rechts oben rechts (gemessen am Geraet). Den Ausgleich
+// rechnet DisplayOrientation_PpaPos fuer beide Lagen des Displays.
 static void ppaPush(const DecodedFrame& f, const PpaFit& fit, int dstX, int dstY) {
-    const int ppaY = PANEL_H - dstY - (int)fit.outH;
-    if (dstX < 0 || ppaY < 0) return;
+    int ppaX = 0, ppaY = 0;
+    DisplayOrientation_PpaPos(dstX, dstY, (int)fit.outW, (int)fit.outH, &ppaX, &ppaY);
+    if (ppaX < 0 || ppaY < 0) return;
 
     s_hangPpaOutW     = fit.outW;
     s_hangPpaOutH     = fit.outH;
     s_hangPpaTailBits = fit.tailBits;
 
     const float z = (float)fit.scale16 / 16.0f;   // Sechzehntel: exakt darstellbar
-    s_ppa->pushImageSRM(dstX, ppaY, fit.srcX, fit.srcY, 0, z, z,
+    s_ppa->pushImageSRM(ppaX, ppaY, fit.srcX, fit.srcY, 0, z, z,
                         f.width, (uint32_t)fit.srcY + fit.srcH, (uint16_t*)f.pixels);
 }
 
@@ -1506,6 +1508,15 @@ static void pushFramePip(const DecodedFrame& f, const PipRect& r) {
     ppaPush(f, fit, dx, dy);
 }
 #endif
+
+// PPASrm merkt sich die Drehung beim Anlegen: nach einer Drehung neu anlegen (beim naechsten
+// Bild). Es arbeitet blockierend und nur unter der LVGL-Sperre, ist hier also in Ruhe.
+void VideoLogic_OnDisplayTurned() {
+#if VIDEO_USE_PPA
+    delete s_ppa;
+    s_ppa = nullptr;
+#endif
+}
 
 static void pushFrameFast(int x, int y, int w, int h, const uint8_t* pixels) {
     lgfx::pixelcopy_t pc(pixels,

@@ -93,6 +93,8 @@ bool PanelBlit_Ready() {
     return s_state == State::Ready;
 }
 
+void PanelBlit_Reset() { s_state = State::Unknown; }
+
 void PanelBlit_Push(const uint16_t* src, int srcW, int srcX, int srcY, int x1, int y1, int x2, int y2) {
     if (s_state != State::Ready) return;
     PanelBlit_Copy(s_target, src, srcW, srcX, srcY, x1, y1, x2, y2);
