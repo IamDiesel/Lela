@@ -248,6 +248,8 @@ REPLIES = {
     "screen":  ("screen ", ("screen unknown", "screen failed")),
     "tap":     ("touch ", ("touch refused", "touch timeout", "touch aborted")),
     "swipe":   ("touch ", ("touch refused", "touch timeout", "touch aborted")),
+    "turn":    ("turn ", ("turn refused",)),
+    "key":     ("key ", ("key refused",)),
     "pattern": ("pattern ", ("pattern refused", "pattern failed", "pattern unknown")),
 }
 
@@ -274,9 +276,9 @@ def cmd_do(link, steps):
         name, _, value = step.partition("=")
         if name in ("ping", "status") and not value:
             result = simple_command(link, name)
-        elif name in ("screen", "pattern") and value:
+        elif name in ("screen", "pattern", "turn") and value:
             result = simple_command(link, name + " " + value)
-        elif name in ("tap", "swipe") and value:
+        elif name in ("tap", "swipe", "key") and value:
             result = simple_command(link, name + " " + value.replace(",", " "))
         elif name == "shot" and value:
             result = cmd_shot(link, value)
@@ -296,7 +298,7 @@ def cmd_do(link, steps):
 def main():
     parser = argparse.ArgumentParser(description="USB-Fernsteuerung fuer Lela OS")
     parser.add_argument("--port", default="COM13", help="serieller Anschluss (Vorgabe COM13)")
-    parser.add_argument("command", choices=["ping", "status", "screen", "shot", "tap", "swipe", "pattern", "log", "do"])
+    parser.add_argument("command", choices=["ping", "status", "screen", "shot", "tap", "swipe", "pattern", "turn", "key", "log", "do"])
     parser.add_argument("args", nargs="*")
     parser.add_argument("--send", metavar="BEFEHL", help="nur bei log: diesen Befehl vor dem Mitschnitt schicken")
     options = parser.parse_args()

@@ -1,4 +1,4 @@
-"""Haengt Strecke 8 (Jaegerstueble-Weihnacht) in die gemeinsamen Lola-Kart-Module ein.
+"""Haengt Strecke 8 (Schnurrstueble-Weihnacht) in die gemeinsamen Lola-Kart-Module ein.
 
 Statt weiterer `trackIdx == 8`-Sonderfaelle werden generische Track-Hooks eingebaut,
 die jede Strecke ueber ihren G.TRACKS-Eintrag anbieten kann (build, loadAssets,
@@ -26,10 +26,10 @@ PATCHES: list[tuple[str, list[tuple[str, str, int]]]] = [
     ("main.lua", [
         ('game.load_module("data/drivers.lua")(G)\n',
          'game.load_module("data/drivers.lua")(G)\n'
-         'game.load_module("data/track8_jaegerstueble_data.lua")(G)\n', 1),
+         'game.load_module("data/track8_schnurrstueble_data.lua")(G)\n', 1),
         ('game.load_module("tracks/track7_supermarkt.lua")(G)\n',
          'game.load_module("tracks/track7_supermarkt.lua")(G)\n'
-         'game.load_module("tracks/track8_jaegerstueble.lua")(G)\n', 1),
+         'game.load_module("tracks/track8_schnurrstueble.lua")(G)\n', 1),
     ]),
     ("data/drivers.lua", [
         ('  function G.getQuip(drvIdx, key)\n',

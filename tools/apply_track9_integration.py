@@ -44,12 +44,12 @@ def main() -> int:
     # --- main.lua --------------------------------------------------------------------------
     main_lua = game / "main.lua"
     out.append(patch(main_lua, 'data/track9_catgp_data.lua',
-                     'game.load_module("data/track8_jaegerstueble_data.lua")(G)\n',
-                     'game.load_module("data/track8_jaegerstueble_data.lua")(G)\n'
+                     'game.load_module("data/track8_schnurrstueble_data.lua")(G)\n',
+                     'game.load_module("data/track8_schnurrstueble_data.lua")(G)\n'
                      'game.load_module("data/track9_catgp_data.lua")(G)\n'))
     out.append(patch(main_lua, 'tracks/track9_catgp.lua',
-                     'game.load_module("tracks/track8_jaegerstueble.lua")(G)\n',
-                     'game.load_module("tracks/track8_jaegerstueble.lua")(G)\n'
+                     'game.load_module("tracks/track8_schnurrstueble.lua")(G)\n',
+                     'game.load_module("tracks/track8_schnurrstueble.lua")(G)\n'
                      'game.load_module("tracks/track9_catgp.lua")(G)\n'))
 
     # --- core/physics.lua -------------------------------------------------------------------

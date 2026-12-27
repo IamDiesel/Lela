@@ -1,6 +1,6 @@
 """Gemeinsames Zeichen-Kit fuer die prozeduralen Lola-Kart-Grafiken.
 
-Wird von tools/build_track8_jaeger_assets.py und tools/build_track5_living_assets.py
+Wird von tools/build_track8_schnurr_assets.py und tools/build_track5_living_assets.py
 genutzt: supersampelte Comic-Zeichenflaeche, Farbhelfer, kachelbares Rauschen,
 .r565-Cache-Erzeugung (identisch zu tools/gen_raw_sprites.py) und Kontaktbogen.
 """

@@ -1,4 +1,4 @@
-"""Erzeugt alle Grafiken fuer Lola-Kart Strecke 8 "Jaegerstueble-Weihnacht".
+"""Erzeugt alle Grafiken fuer Lola-Kart Strecke 8 "Schnurrstueble-Weihnacht".
 
 Komplett prozedural (nur Pillow + numpy, keine externen Bildquellen), damit die
 Assets jederzeit reproduzierbar sind und ohne Lizenzfragen im Repo liegen.
@@ -16,8 +16,8 @@ Zusaetzlich werden fuer prop_*/pano_* die .r565-Caches erzeugt (gleiches Format
 wie tools/gen_raw_sprites.py).
 
 Aufruf:
-  python tools/build_track8_jaeger_assets.py            # erzeugt alle Dateien
-  python tools/build_track8_jaeger_assets.py --sheet x.png  # zusaetzlich Kontaktbogen
+  python tools/build_track8_schnurr_assets.py            # erzeugt alle Dateien
+  python tools/build_track8_schnurr_assets.py --sheet x.png  # zusaetzlich Kontaktbogen
 """
 
 from __future__ import annotations
@@ -512,7 +512,7 @@ def spr_roadsign():
         c.rect(x - 1.6, 30, x + 1.6, 78, STEEL, OUT, 1.0)
     c.rect(6, 8, 82, 34, (22, 120, 74, 255), OUT, 1.6, radius=2)
     c.rect(9, 11, 79, 31, None, WHITE, 1.0, radius=1)
-    c.text(40, 21, "Jägerstüble", 9.0, WHITE)
+    c.text(39, 21, "Schnurrstüble", 7.6, WHITE)
     c.poly([(70, 15), (77, 21), (70, 27)], WHITE, None)
     c.poly([(6, 9), (82, 9), (80, 4), (50, 2), (10, 4)], SNOW_HI, OUT, 1.0)
     draw_snow_mound(c, 44, 78, 40, 3)
@@ -535,7 +535,7 @@ def spr_innsign():
     c.line([(53, 38), (60, 30)], (236, 220, 190, 255), 1.4)
     c.line([(49, 34), (45, 35)], (236, 220, 190, 255), 1.0)
     c.line([(57, 34), (61, 35)], (236, 220, 190, 255), 1.0)
-    c.text(53, 50, "JÄGER", 6.4, WARM_HI)
+    c.text(53, 50, "SCHNURR", 5.0, WARM_HI)
     c.poly([(34, 22), (72, 22), (68, 18), (40, 18)], SNOW_HI, OUT, 0.8)
     return c.result()
 
@@ -681,7 +681,7 @@ def spr_banner():
     c = Canvas(192, 48)
     c.rect(4, 10, 188, 40, RED, OUT, 1.8, radius=4)
     c.rect(8, 14, 184, 36, None, GOLD, 1.2, radius=3)
-    c.text(96, 25.5, "JÄGERSTÜBLE-CUP", 14, WHITE, stroke=1.0)
+    c.text(96, 25.5, "SCHNURRSTÜBLE-CUP", 12.2, WHITE, stroke=1.0)
     # Tannengirlande oben + Lichter
     for i in range(24):
         x = 4 + i * 8
@@ -816,7 +816,7 @@ def tex_shed():
 
 
 # ---------------------------------------------------------------------------
-# Panorama 512x128 (blaue Stunde ueber dem Montafon)
+# Panorama 512x128 (blaue Stunde ueber den Bergen)
 # ---------------------------------------------------------------------------
 def pano_track8():
     W, H = 512, 128
@@ -921,7 +921,7 @@ def spr_hutsign():
     """Schriftzug fuer das Obergeschoss (Billboard vor der Fassade)."""
     c = Canvas(168, 30)
     c.rect(2, 3, 166, 27, (70, 44, 32, 255), OUT, 1.4, radius=2)
-    c.text(84, 15.5, "JÄGERSTÜBLE", 17, (250, 250, 252, 255), stroke=0.6, stroke_fill=(30, 20, 16, 255))
+    c.text(84, 15.5, "SCHNURRSTÜBLE", 15, (250, 250, 252, 255), stroke=0.6, stroke_fill=(30, 20, 16, 255))
     c.poly([(2, 4), (166, 4), (160, 1), (8, 1)], SNOW_HI, None)
     return c.result()
 
