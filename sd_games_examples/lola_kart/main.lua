@@ -2,42 +2,103 @@
 local G = game.load_module("core/state.lua")
 game.load_module("data/config.lua")(G)
 game.load_module("data/drivers.lua")(G)
-game.load_module("data/track8_jaegerstueble_data.lua")(G)
+game.load_module("data/track8_schnurrstueble_data.lua")(G)
 game.load_module("data/track9_catgp_data.lua")(G)
 game.load_module("data/track10_traum_data.lua")(G)
 game.load_module("data/track11_tierarzt_data.lua")(G)
+game.load_module("data/track12_strand_data.lua")(G)
 game.load_module("core/progress.lua")(G)
+game.load_module("core/loader.lua")(G)
+game.load_module("core/mods.lua")(G)
+game.load_module("render/kart_mods.lua")(G)
+game.load_module("core/garage.lua")(G)
+game.load_module("core/outfit.lua")(G)
 game.load_module("core/input.lua")(G)
+game.load_module("core/names.lua")(G)
+game.load_module("core/seatnet.lua")(G)
+game.load_module("core/routes.lua")(G)
+game.load_module("core/events.lua")(G)
+game.load_module("core/verge.lua")(G)
+game.load_module("core/splash.lua")(G)
+game.load_module("core/obstacles.lua")(G)
 game.load_module("core/ai.lua")(G)
+game.load_module("core/quack.lua")(G)
+game.load_module("core/beach_items.lua")(G)
+game.load_module("core/lasso.lua")(G)
 game.load_module("core/physics.lua")(G)
+game.load_module("core/finish.lua")(G)
+game.load_module("core/glide.lua")(G)
 game.load_module("core/mp.lua")(G)
+game.load_module("core/tv_sound.lua")(G)
+game.load_module("core/fun.lua")(G)
+game.load_module("core/wear.lua")(G)
+game.load_module("core/weather.lua")(G)
+game.load_module("core/hints.lua")(G)
 game.load_module("core/dev_shot.lua")(G)
 game.load_module("tracks/track_classic.lua")(G)
+game.load_module("tracks/classic_life.lua")(G)
 game.load_module("tracks/track5_zoomies.lua")(G)
 game.load_module("tracks/track6_ausflug.lua")(G)
 game.load_module("tracks/track7_supermarkt.lua")(G)
-game.load_module("tracks/track8_jaegerstueble.lua")(G)
+game.load_module("tracks/track8_schnurrstueble.lua")(G)
 game.load_module("tracks/track9_catgp.lua")(G)
 game.load_module("tracks/track10_traum.lua")(G)
 game.load_module("tracks/track11_tierarzt.lua")(G)
+game.load_module("tracks/track12_strand.lua")(G)
+game.load_module("render/liquids.lua")(G)
+game.load_module("render/surfaces.lua")(G)
+game.load_module("render/night_lights.lua")(G)
+game.load_module("render/atmosphere.lua")(G)
+game.load_module("render/kit.lua")(G)
+game.load_module("render/kart_anim.lua")(G)
+game.load_module("render/drift_fx.lua")(G)
+game.load_module("render/kart_show.lua")(G)
+game.load_module("render/name_editor.lua")(G)
+game.load_module("render/lobby_seats.lua")(G)
+game.load_module("render/track_picker.lua")(G)
+game.load_module("render/menu.lua")(G)
+game.load_module("render/lobby.lua")(G)
+game.load_module("render/overlays.lua")(G)
+game.load_module("render/race_hud.lua")(G)
+game.load_module("render/split_hud.lua")(G)
+game.load_module("render/split_who.lua")(G)
 game.load_module("render/renderer2d.lua")(G)
+game.load_module("render/models3d.lua")(G)
+game.load_module("render/models3d_critters.lua")(G)
+game.load_module("render/models3d_beach.lua")(G)
+game.load_module("render/folk.lua")(G)
+game.load_module("render/shapes3d.lua")(G)
+if G.FOLK.capable then        -- auf dem Tab5 bleiben die Bauplaene weg, sie kosten nur Speicher
+  for _, name in ipairs({ "folk_cats", "folk_beach", "folk_home", "folk_fest" }) do game.load_module("render/" .. name .. ".lua")(G) end
+end
+game.load_module("render/kart3d.lua")(G)
 game.load_module("render/renderer3d.lua")(G)
+game.load_module("render/repair.lua")(G)
 game.load_module("render/ui.lua")(G)
 
 local C, MP, PHYS = G.C, G.MP, G.PHYS
 
 function on_init()
-  math.randomseed(12345)
+  -- Zufall je Programmstart anders: Startzaehler plus Uhr (os.time gibt es auf dem Tab5 nicht)
+  local boots = (game.load_kv("bootcnt", 0) + 1) % 30000
+  game.save_kv("bootcnt", boots)
+  math.randomseed(boots * 7919 + math.floor((game.time() * 1000) % 7919))
   G.initColors()
   G.hasImu = imu.available()
 
   G.gameMode   = (game.load_kv("mode", 1) == 2) and "single" or "gp"
   G.trackIdx   = G.clamp(game.load_kv("track", 1), 1, #G.TRACKS)
   G.selDriver  = G.clamp(game.load_kv("drv", 1), 1, #G.DRIVERS)
-  G.selKart    = G.clamp(game.load_kv("kart", 1), 1, #G.KARTS)
-  G.selKartCol = G.clamp(game.load_kv("kcol", 2), 1, #G.KART_COLORS)
   G.speedTier  = G.clamp(game.load_kv("tier", 1), 1, #G.SPEED_TIERS)
   G.aiDiff     = G.clamp(game.load_kv("aidiff", 2), 1, #G.AI_DIFFS)
+  G.lapMode    = game.load_kv("laps", 0)
+  if G.lapMode ~= 0 then G.lapMode = G.clamp(G.lapMode, G.MIN_LAPS, G.MAX_LAPS) end
+  G.OBST.load()
+  G.WEAR.load()
+  G.WEATHER.load()
+  G.ctrlMode   = G.clamp(game.load_kv("ctrlmod", 1), 1, #G.IN.MODE_NAMES)
+  G.gasManual  = (game.load_kv("gasman", 1) ~= 0)
+  G.IN.loadTab5()
   G.assistOn   = (game.load_kv("assist3", 0) ~= 0)
   G.imuOn      = G.hasImu and (game.load_kv("imu", 0) ~= 0) or false
   G.sharpFilter = (game.load_kv("filter_smooth", 0) == 0)
@@ -56,6 +117,11 @@ function on_init()
   -- Pipelining (Tab5): Kern 0 zeichnet Bild N, waehrend Lua schon Bild N+1 rechnet.
   -- Fest aktiviert, wenn verfuegbar (auf Android nicht vorhanden).
   G.pipeAvail  = (r3d and r3d.set_pipeline) ~= nil
+  G.M3.init()
+  G.K3D.init()
+  G.SURF.init()
+  G.TRAIL.init()
+  G.ATMO.init()
   G.pipeOn     = G.pipeAvail and (r3d.set_pipeline(true) ~= false) or false
 
   G.selGpCup   = G.clamp(game.load_kv("gpcup", 1), 1, #G.GP_CUPS)
@@ -90,10 +156,8 @@ function on_init()
   G.sprTrophy    = gfx.load_sprite("sprites/trophy_gold.png")
   G.sprGoldTreat = gfx.load_sprite("sprites/prop_gold_treat.png")
 
-  G.sprItems = {
-    horn   = gfx.load_sprite("sprites/item_horn.png"),
-    shield = gfx.load_sprite("sprites/item_shield.png"),
-  }
+  G.KIT.load()
+  G.NAMES.load()
   G.sprEmotes = {
     star  = gfx.load_sprite("sprites/emote_star.png"),
     alert = gfx.load_sprite("sprites/emote_alert.png"),
@@ -108,12 +172,38 @@ function on_init()
   if G.DEVSHOT and G.DEVSHOT.tryAutoStart then G.DEVSHOT.tryAutoStart() end
 end
 
+local function canPause() return G.state == "race" or G.state == "countdown" or G.state == "intro" end
+
+local function setPaused(on)
+  MP.paused = on; MP.overlayPage = "root"; MP.pauseFocus = 1; MP.resetMenuNav(0.12)
+  if on and sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
+  G.menuTouchDown = true; G.touchCooldown = 0.2
+end
+
+--- Fragt die App, wenn sie im Hintergrund liegt: Darf das Spiel anhalten? Nicht, solange andere Geraete mitspielen.
+--- Wer allein faehrt, findet beim Zurueckkommen das Pausenmenue vor.
+function on_background()
+  if MP.hasCompany() then return false end
+  if canPause() and not MP.paused and not G.FIN.active and MP.stopsTime() then setPaused(true) end
+  return true
+end
+
+-- Zustandswechsel ins Protokoll: damit lassen sich Ladezeit und Rennstart beim Messen genau ablesen
+local loggedState
+local function logState()
+  if G.state == loggedState then return end
+  loggedState = G.state
+  print("Zustand " .. tostring(loggedState))
+end
+
 function on_update(dt)
+  logState()
   if G.touchCooldown > 0 then G.touchCooldown = math.max(0, G.touchCooldown - dt) end
   local touches = input.touches()
   G.IN.pollFrame(touches)
 
-  local rawConf  = (input.confirm_pressed and input.confirm_pressed()) or input.jump_pressed()
+  local confirm  = input.confirm_pressed or input.jump_pressed
+  local rawConf  = confirm()
   local rawBack  = (input.back_pressed and input.back_pressed()) or false
   local rawStart = (input.start_pressed and input.start_pressed()) or false
   local confEdge  = rawConf and not MP.prevConf
@@ -124,9 +214,16 @@ function on_update(dt)
   MP.prevStart = rawStart
 
   MP.pollNet(dt)
+  G.LOADER.pump()
+  if G.state == "race" and not G.SURF.watchSpeed(dt) and not G.ATMO.watchSpeed(dt) then G.M3.watchSpeed(dt) end   -- erst Effekte sparen, dann Wetter, dann Sichtweite
 
   if G.state == "dev_shot" and G.DEVSHOT then
     G.DEVSHOT.update(dt, touches, confEdge, backEdge, startEdge)
+    return
+  end
+
+  if G.NAMEPAD.on then
+    G.NAMEPAD.update(dt, touches, confEdge, backEdge)
     return
   end
 
@@ -182,15 +279,15 @@ function on_update(dt)
     end
 
     if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
-      G.menuTouchDown = true; G.touchCooldown = 0.16
-      MP.handleMenuTouch(touches[1].x, touches[1].y)
+      G.menuTouchDown = true; G.touchCooldown = 0.05
+      G.MENU.touch(touches[1].x, touches[1].y)
       return
     elseif #touches == 0 then
       G.menuTouchDown = false
     end
 
     if MP.hasPad or G.inSource == "keyboard" or confEdge or backEdge or input.left() or input.right() or input.up() or input.down() then
-      MP.handleMenuPad(dt, confEdge, backEdge)
+      G.MENU.pad(dt, confEdge, backEdge)
     end
     return
   end
@@ -208,31 +305,31 @@ function on_update(dt)
       cf.x = cf.x + (cf.vx + math.sin(game.time() * 3.5 + (cf.ph or 0)) * 18) * dt
       if cf.y > G.H then cf.y = -6; cf.x = math.random(40, G.W - 40) end
     end
+    if G.state == "finish" then
+      G.FUN.updateVotes(dt)
+      if G.state ~= "finish" then return end   -- alle haben gewaehlt, das naechste Rennen laeuft schon
+    end
     local mvL, mvR = MP.pollMenuNav(dt)
-    if mvL and MP.endFocus ~= 1 then MP.endFocus = 1; sfx.play("click")
-    elseif mvR and MP.endFocus ~= 2 then MP.endFocus = 2; sfx.play("click") end
+    local nBtn = (G.state == "finish") and #G.FUN.BTN or 2
+    local nf = G.clamp(MP.endFocus + (mvR and 1 or 0) - (mvL and 1 or 0), 1, nBtn)
+    if nf ~= MP.endFocus then MP.endFocus = nf; sfx.play("click") end
     if (#touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0) or confEdge or backEdge then
       local tx, ty = -1, -1
       if #touches > 0 then
         G.menuTouchDown = true; G.touchCooldown = 0.2; tx, ty = touches[1].x, touches[1].y
       elseif confEdge then
         local pick = (MP.endFocus == 2) and 2 or 1
-        if G.state == "finish" then tx, ty = (pick == 1) and 230 or 410, 308
-        elseif G.state == "gp_standings" then tx, ty = (pick == 1) and 240 or 440, 280
+        if G.state == "gp_standings" then tx, ty = (pick == 1) and 240 or 440, 280
         else tx, ty = (pick == 1) and 240 or 400, 308 end
       elseif backEdge then
-        if G.state == "finish" then tx, ty = 410, 308
-        elseif G.state == "gp_standings" then tx, ty = 440, 280
+        if G.state == "gp_standings" then tx, ty = 440, 280
         else tx, ty = 400, 308 end
       end
 
       if G.state == "finish" then
-        if tx >= 164 and tx <= 312 and ty >= 294 and ty <= 326 then
-          sfx.play("click")
-          if MP.active then if MP.role == "host" then MP.hostStartRace(false) end else PHYS.startRace() end
-          return
-        elseif tx >= 328 and tx <= 476 and ty >= 294 and ty <= 326 then
-          sfx.play("click"); MP.resetToSingle(); G.refreshKartSlot(1, G.selKart, G.selKartCol)
+        local btn = (confEdge and MP.endFocus) or (backEdge and G.FUN.MENU) or G.FUN.buttonAt(tx, ty)
+        if btn and not G.FUN.pick(btn) then
+          MP.resetToSingle(); G.LOADER.finish(); G.refreshKartSlot(1, G.selKart, G.selKartCol, G.MODS.code(G.selDriver))
           G.state = "menu"; MP.setMenuStep(G.menuStep or 1); game.set_hud("Cup oder Strecke & Fahrer waehlen"); return
         end
       elseif G.state == "gp_standings" then
@@ -287,37 +384,48 @@ function on_update(dt)
     return
   end
 
-  if (G.state == "race" or G.state == "countdown" or G.state == "intro") and startEdge then
-    MP.paused = not MP.paused; MP.overlayPage = "root"; MP.pauseFocus = 1; MP.resetMenuNav(0.12)
-    if MP.paused and sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
-    G.menuTouchDown = true; G.touchCooldown = 0.2; sfx.play("click")
+  -- Im Ziel: Das Kart rollt allein weiter, die Tasten bedienen nur noch das Abschluss-Overlay
+  if G.state == "race" and G.FIN.active then
+    if G.FIN.update(dt, touches, confEdge, backEdge, startEdge) then return end
+    startEdge = false
   end
 
-  if (G.state == "race" or G.state == "countdown" or G.state == "intro") and MP.paused then
+  if backEdge and not MP.hasPad then startEdge = true end      -- Zurueck-Geste am Handy
+  if canPause() and startEdge then
+    setPaused(not MP.paused)
+    sfx.play("click")
+  end
+
+  if canPause() and MP.paused then
     local act = MP.updatePauseMenu(dt, touches, confEdge, backEdge)
     if act == "restart" or act == "menu" or act == "exit" then return end
-    if not MP.active then return end
+    if MP.stopsTime() then return end
     G.inLeft, G.inRight, G.inBrake, G.inDrift, G.inItem = false, false, false, false, false
     G.inDriftEdge, G.inDriftRelEdge, G.inItemEdge = false, false, false
   end
 
   if G.state == "intro" then
+    if #G.splitViews() >= 2 then                          -- hier sucht jeder sein Bild, Tasten kuerzen das nicht ab
+      touches, confEdge, G.inItemEdge, G.inDriftEdge = nil, false, false, false
+    end
     PHYS.updateIntro(dt, touches, confEdge)
+    G.ANIM.update(dt)
     return
   end
 
   if G.state == "countdown" then
     PHYS.updateCountdown(dt)
+    G.ANIM.update(dt)
     return
   end
 
   if G.state == "race" then
     G.R3H.lastDt = dt
-    local nSteps = math.max(1, math.min(6, math.ceil(dt / 0.045)))
+    local nSteps = math.max(1, math.min(6, math.ceil(dt / 0.050)))   -- Zwischenschritte ab 20 FPS abwaerts
     local subDt  = dt / nSteps
     for s = 1, nSteps do
       if G.state ~= "race" then break end
-      G.raceTime = G.raceTime + subDt
+      G.raceTime = G.raceTime + subDt + MP.raceClockStep(subDt)
       PHYS.updateRace(subDt, s == 1)
       if s == 1 then
         G.inDriftEdge = false
@@ -325,6 +433,8 @@ function on_update(dt)
         G.inItemEdge = false
       end
     end
+    G.ANIM.update(dt)
+    G.TRAIL.update(dt)
     if G.drsOn and G.use3d and r3d and r3d.set_res then
       G.drsTimer = (G.drsTimer or 0) + dt
       if G.drsTimer >= 0.50 then
@@ -351,32 +461,89 @@ function on_update(dt)
       end
     end
     local pl = MP.localPlayer()
-    local hudS = math.floor(G.raceTime * 2)
-    if pl and (hudS ~= G.lastHudTick or pl.rank ~= G.lastHudRank) then
-      G.lastHudTick = hudS; G.lastHudRank = pl.rank
+    -- Kopfzeile nur bei Platz- oder Rundenwechsel neu schreiben (die Zeit laeuft im Spielbild mit):
+    -- jedes Neuzeichnen kostet auf dem Tab5 spuerbar Zeit
+    local hudKey = pl and (pl.rank * 100 + math.min(pl.lap, G.TOTAL_LAPS))
+    if pl and hudKey ~= G.lastHudTick then
+      G.lastHudTick = hudKey
       if G.gpActive then
         game.set_hud(string.format("%s %d/%d · %s · %d. Pl · Rd %d/%d",
           G.gpCupName or "Cup", G.gpRaceIdx, G.getActiveGpCount(), G.TRACKS[G.trackIdx].short, pl.rank, math.min(pl.lap, G.TOTAL_LAPS), G.TOTAL_LAPS))
       else
-        game.set_hud(string.format("%s · %d. Pl · Rd %d/%d · %s",
-          G.TRACKS[G.trackIdx].short, pl.rank, math.min(pl.lap, G.TOTAL_LAPS), G.TOTAL_LAPS, G.fmtTime(G.raceTime)))
+        game.set_hud(string.format("%s · %d. Pl · Rd %d/%d",
+          G.TRACKS[G.trackIdx].short, pl.rank, math.min(pl.lap, G.TOTAL_LAPS), G.TOTAL_LAPS))
       end
     end
   end
 end
 
+-- Reine Menuebilder: das Tab5 zeichnet sie gesammelt mit beiden Kernen (siehe gfx.begin_ui)
+local UI_STATES = { menu = true, mp_lobby = true, garage = true, finish = true, gp_standings = true, podium = true }
+
+--- Plaetze, deren Bild gerade nebeneinander zu sehen sein soll; weniger als zwei = ein normales Bild.
+-- Der Gastgeber zeigt am Fernseher alle Menschen. Jedes andere Geraet zeigt nur, wer an ihm selbst spielt.
+local function splitViews()
+  if not G.tvSplitAvail or MP.paused or not (G.state == "race" or G.state == "countdown" or G.state == "intro") then return {} end
+  local views, tv = {}, G.tvParty or { max = 4 }        -- tvParty: Vorgaben der Pfotenparty
+  local test = G.tvSplitDevIdx or 1                     -- Werkstatt: 2 oder 4 Fenster zum Ausprobieren
+  if test >= 2 then
+    for i = 1, math.min(test == 2 and 2 or 4, #G.racers) do views[i] = i end
+    return views
+  end
+  if not MP.active then return views end
+  local everyone = G.tvSplitOn
+  if G.tvParty then everyone = tv.on end
+  if MP.role == "host" and everyone then
+    for i, r in ipairs(G.racers) do
+      if (r.isPlayer or r.isRemote) and #views < tv.max then views[#views + 1] = i end
+    end
+    return views
+  end
+  return G.localSlots()
+end
+
+G.splitViews = splitViews
+
+--- Plaetze der Spieler an diesem Geraet; core/duo.lua ergaenzt die weiteren Controller.
+function G.localSlots() return { MP.localSlot() } end
+--- Weitere Spieler an diesem Geraet: { no, game, run }, ebenfalls aus core/duo.lua
+function G.extraSeats() return {} end
+
+local function drawSplit(views)
+  local cells = G.SPLITHUD.layout(#views, G.tvSplitSide)
+  local w, h = G.SPLITHUD.outputSize(G.res3dMode)
+  if not gfx.split_begin(cells, w, h) then return false end
+  G.inSplit = true
+  G.splitCams = G.splitCams or {}
+  for cell, slot in ipairs(views) do
+    G.splitCams[cell] = G.splitCams[cell] or {}
+    if G.use3d then G.R3D.drawWorld3DForRacer(G.racers[slot], G.splitCams[cell], true, slot)
+    else G.R2D.drawWorld2DForRacer(G.racers[slot], true, slot) end
+    gfx.split_capture(cell)
+  end
+  local width = gfx.split_end()
+  G.inSplit = false
+  G.SPLITHUD.frame(views, cells, width)
+  G.SPLITWHO.draw(views, cells, width)
+  return true
+end
+
 function on_draw()
-  if G.state == "menu" then
-    G.UI.drawMenu()
-    if MP.progOpen then G.UI.drawProgressModal()
-    elseif MP.customCupOpen then G.UI.drawCustomCupEditor()
-    elseif MP.menuQuitConfirm then G.UI.drawMenuSystemOverlay() end
+  local views = splitViews()
+  if gfx.begin_ui and UI_STATES[G.state] then gfx.begin_ui(0) end
+  if G.NAMEPAD.on and G.state ~= "party" then
+    G.NAMEPAD.draw()
+  elseif G.state == "menu" then
+    G.MENU.draw()
+    if MP.progOpen then G.OVERLAY.tasks()
+    elseif MP.customCupOpen then G.OVERLAY.cupEditor()
+    elseif MP.menuQuitConfirm then G.OVERLAY.options(false) end
   elseif G.state == "mp_lobby" then
-    G.UI.drawLobby()
-    if MP.customCupOpen then G.UI.drawCustomCupEditor()
-    elseif MP.menuQuitConfirm then G.UI.drawMenuSystemOverlay() end
+    G.LOBBY.draw()
+    if MP.customCupOpen then G.OVERLAY.cupEditor()
+    elseif MP.menuQuitConfirm then G.OVERLAY.options(false) end
   elseif G.state == "garage" then
-    G.UI.drawGarage()
+    G.MENU.draw()
   elseif G.state == "finish" then
     G.UI.drawFinish()
   elseif G.state == "gp_standings" then
@@ -385,50 +552,22 @@ function on_draw()
     G.UI.drawPodium()
   elseif G.state == "dev_shot" and G.DEVSHOT then
     G.DEVSHOT.draw()
-  elseif G.tvSplitAvail and (G.state == "race" or G.state == "countdown") and (not MP.paused) and (
-      ((G.tvSplitDevIdx or 1) >= 2) or (MP.active and MP.role == "host" and G.tvSplitOn and MP.humanCount() >= 2)
-    ) then
-    local views = {}
-    if (G.tvSplitDevIdx or 1) >= 2 then
-      local targetN = (G.tvSplitDevIdx == 2) and 2 or 4
-      for i = 1, math.min(targetN, #G.racers) do views[#views + 1] = i end
-    else
-      for i = 1, #G.racers do
-        local r = G.racers[i]
-        if (r.isPlayer or r.isRemote) and #views < 4 then views[#views + 1] = i end
-      end
-    end
-    local cols = (#views <= 2) and 1 or 2
-    local rows = 2
-    if #views >= 2 and gfx.split_begin(cols, rows) then
-      G.splitCams = G.splitCams or {}
-      local now = game.time()
-      for cell = 1, cols * rows do
-        local rSlot = views[cell]
-        if rSlot and G.racers[rSlot] then
-          G.splitCams[cell] = G.splitCams[cell] or {}
-          if G.use3d then
-            G.R3D.drawWorld3DForRacer(G.racers[rSlot], G.splitCams[cell], true, rSlot)
-          else
-            G.R2D.drawWorld2DForRacer(G.racers[rSlot], true, rSlot)
-          end
-        else
-          G.UI.drawSplitOverviewQuad(now)
-        end
-        gfx.split_capture(cell - 1)
-      end
-      gfx.split_end()
-    elseif G.use3d then
-      G.R3D.drawWorld3D()
-    else
-      G.R2D.drawWorld()
-    end
+  elseif #views >= 2 and drawSplit(views) then
+    -- steht schon alles
+  elseif G.FUN.drawWatch(game.time()) then
+    if MP.paused then G.OVERLAY.options(true) end
   elseif G.use3d then
     G.R3D.drawWorld3D()
-    if MP.paused then G.UI.drawPauseOverlay() end
+    if MP.paused then G.OVERLAY.options(true) end
   else
     G.R2D.drawWorld()
-    if MP.paused then G.UI.drawPauseOverlay() end
+    if MP.paused then G.OVERLAY.options(true) end
   end
-  if G.UI and G.UI.drawProgressToast then G.UI.drawProgressToast(game.time()) end
+  G.OVERLAY.toast(game.time())
 end
+
+-- Pfotenparty: haengt sich um on_init/on_update/on_draw, ruht ausserhalb der Party
+game.load_module("party/init.lua")(G)
+
+-- Zweiter Controller am selben Geraet faehrt als eigener Mitspieler mit (nur wo es input.pad2 gibt)
+if input.pad2 then game.load_module("core/duo.lua").wrap(G) end

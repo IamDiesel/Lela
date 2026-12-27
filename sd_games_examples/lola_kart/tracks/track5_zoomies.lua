@@ -197,7 +197,7 @@ return function(G)
     r3d.gen_tex(TX.PLANK, "wood",      gfx.rgb(176, 126, 74),  gfx.rgb(142, 98, 56))
     r3d.gen_tex(TX.OAK,   "wood",      gfx.rgb(226, 196, 150), gfx.rgb(204, 172, 126))
     r3d.gen_tex(TX.TURBO, "turbo_chevron", gfx.rgb(249, 115, 22), gfx.rgb(250, 204, 21))
-    if r3d.set_tex_scroll then r3d.set_tex_scroll(TX.TURBO, 0.0, -2.5) end
+    if r3d.set_tex_scroll then r3d.set_tex_scroll(TX.TURBO, 0.0, 2.5) end
   end
 
   ---------------------------------------------------------------------------
@@ -567,6 +567,7 @@ return function(G)
       if not s0.gap then
         local hw0, hw1 = s0.hw, s1.hw
         local lift = TAPED[s0.surf] and 0.30 or 0.45
+        s0.top = lift
         local y0, y1 = s0.wy + lift, s1.wy + lift
         local l0x, l0z = s0.wx - s0.rx * hw0, s0.wz - s0.rz * hw0
         local r0x, r0z = s0.wx + s0.rx * hw0, s0.wz + s0.rz * hw0
@@ -649,7 +650,8 @@ return function(G)
           local m0rx, m0rz = s0.wx + s0.rx * (pR * hw0), s0.wz + s0.rz * (pR * hw0)
           local m1lx, m1lz = s1.wx + s1.rx * (pL * hw1), s1.wz + s1.rz * (pL * hw1)
           local m1rx, m1rz = s1.wx + s1.rx * (pR * hw1), s1.wz + s1.rz * (pR * hw1)
-          if s0.puddle then
+          if s0.puddle and G.SHAPES.puddle(s0, s1, ln, y0 - s0.wy + 0.16, 160, { slot = 10, rim = gfx.rgb(158, 116, 74) }) then
+          elseif s0.puddle then
             r3d.add_quad(m1lx,y1+0.16,m1lz, m1rx,y1+0.16,m1rz, m0rx,y0+0.16,m0rz, m0lx,y0+0.16,m0lz, gfx.rgb(140, 200, 240), 160, 1)
           elseif s0.rampWave then
             -- Kratzbrett-Welle quer ueber die Fahrbahn: Anstieg, Kamm, Abfall
@@ -903,10 +905,10 @@ return function(G)
     box(309, Y_BENCH + 10, 118, 319, Y_BENCH + 16, 144, col.black, col.blackSd, col.black, col.black, 180)
     box(314, Y_BENCH, 176, 316, Y_BENCH + 12, 184, col.white, col.white, col.white, col.white, 140)
     -- Plattenspieler quer ueber der Fahrspur: Zarge, Plattenteller (Vinyl-Turbo), Tonarm hinten.
-    -- Auf- und Abfahrt ueber zwei angelehnte Plattenhuellen.
-    box(289, Y_BENCH, 152, 315, Y_VINYL - 0.6, 170, col.black, col.blackSd, col.black, col.black, 200)
-    octPrism(299, 161, 8.5, Y_VINYL - 0.6, Y_VINYL, col.vinyl, col.black, nil, nil, 160)
-    octPrism(299, 161, 2.8, Y_VINYL, Y_VINYL + 0.1, C.pink, C.pink, nil, nil, 120)
+    -- Auf- und Abfahrt ueber zwei angelehnte Plattenhuellen. Die Zarge endet genau an ihnen, sonst steckt die Abfahrt darin.
+    box(289, Y_BENCH, 152.8, 315, Y_VINYL - 0.6, 166.2, col.black, col.blackSd, col.black, col.black, 200)
+    octPrism(299, 159.5, 6.7, Y_VINYL - 0.6, Y_VINYL, col.vinyl, col.black, nil, nil, 160)
+    octPrism(299, 159.5, 2.4, Y_VINYL, Y_VINYL + 0.1, C.pink, C.pink, nil, nil, 120)
     box(310.5, Y_VINYL - 0.6, 153, 312.5, Y_VINYL + 2.4, 155, C.silver, C.silver, C.silver, C.silver, 140)
     box(310, Y_VINYL + 2.4, 153, 311, Y_VINYL + 3.2, 167, C.silver, C.silver, C.silver, C.silver, 140)
     local function sleeve(zLow, zHigh, c)
@@ -988,7 +990,7 @@ return function(G)
     local fx, fz = sin(G.cam3dYaw or 0), cos(G.cam3dYaw or 0)
     local function visible(x, y, z)
       local dx, dy, dz = x - camX, y - camY, z - camZ
-      return (dx * fx + dz * fz) > 1.0 and (dx * dx + dy * dy + dz * dz) < BALLOON_DIST2
+      return (dx * fx + dz * fz) > 1.0 and (dx * dx + dy * dy + dz * dz) < BALLOON_DIST2 * G.view2
     end
     local cols = { spr.z5BalloonR, spr.z5BalloonB, spr.z5BalloonY }
     local pl = G.MP.localPlayer()
@@ -1013,6 +1015,101 @@ return function(G)
     end
   end
 
+  ---------------------------------------------------------------------------
+  -- Abkuerzungen und Rundenevents
+  ---------------------------------------------------------------------------
+  --   1 Pfote:  STUHLBEINE  unterm Hocker und quer unter dem Esstisch durch
+  --   2 Pfoten: SOFA-DRIFT  weiter Bogen durch die Sofa-Unterwelt, das Tor geht auf, sobald ein Drift funkelt
+  --   3 Pfoten: REGALBRETT  schmales Haengebrett vom Esstisch direkt in den Flug zum Sofa
+  --   Mitte:  Kissenschlacht (es regnet Sofakissen auf den Esstisch und den Boden darunter)
+  --   Finale: Frauchen kommt heim, ihre Pantoffeln stapfen ueber den Teppich
+  local HANG_SEGS = { 0.36, 0.72 }   -- Aufhaengungen des Regalbretts (Anteil der Route)
+
+  local function addRoutes()
+    Z5.stool = G.ROUTES.add({
+      name = "Stuhlbeine", paws = 1, from = 48, to = 106, side = -1, hw = 3.6, walls = true,
+      pts = { { 200, 243 }, { 180, 238 }, { 160, 236 }, { 140, 226 }, { 122, 226 }, { 108, 237 }, { 97, 245 }, { 85, 246 }, { 75, 239 } },
+      boosts = { 64 }, winTxt = "ZWISCHEN DEN BEINEN DURCH!",
+    })
+    Z5.arc = G.ROUTES.add({
+      name = "Sofa-Drift", paws = 2, from = 132, to = 180, side = -1, hw = 5.4, walls = true, task = "drift", gate = 168,
+      pts = { { 70, 104 }, { 82, 80 }, { 100, 60 }, { 122, 45 } },
+      boosts = { 172 }, winTxt = "QUER DURCH DIE SOFA-UNTERWELT!",
+    })
+    Z5.shelf = G.ROUTES.add({
+      name = "Regalbrett", paws = 3, from = 266, to = 336, side = -1, sideB = -1, hw = 3.5,
+      pts = { { 157, 270, 60 }, { 147, 282, 60 }, { 131, 288, 62.5 }, { 110, 288, 69 }, { 89, 285, 77 }, { 70, 279, 85.5 }, { 55, 266, 91 } }, boosts = { 294, 312 }, endBoost = 1.6,
+      winTxt = "BALANCE WIE EINE KATZE!",
+    })
+  end
+
+  local function paintRoutes()
+    G.ROUTES.paint(Z5.stool, { col = col.oakSd, tex = TX.OAK, edge = C.white, edge2 = col.tape, lift = 0.42, turbo = TX.TURBO })
+    G.ROUTES.paint(Z5.arc, { col = col.oakSd, tex = TX.OAK, edge = C.gold, edge2 = C.orange, lift = 0.42, turbo = TX.TURBO })
+    G.ROUTES.paint(Z5.shelf, { col = col.plank, tex = TX.PLANK, edge = C.red, edge2 = C.white, lift = 0.45, turbo = TX.TURBO, thick = 1.4, side = col.plankSd })
+    -- Hocker: der Weg fuehrt zwischen seinen Beinen hindurch
+    for _, l in ipairs({ { 152, 228 }, { 166, 228 }, { 152, 243 }, { 166, 243 } }) do
+      box(l[1], 0, l[2], l[1] + 2, 26, l[2] + 2, C.red, C.red, C.red, C.red, 170, 60)
+    end
+    box(150, 26, 226, 170, 29, 247, C.pink, C.red, C.red, col.redDk, 190)
+    -- Regalbrett: Brettdicke und Seile zur Decke
+    local rt = Z5.shelf
+    for i = rt.from, rt.to - 1 do
+      local a, b = rt.segs[i], rt.segs[i + 1]
+      if a.apart > 0.5 then
+        local h = a.hw + 0.45
+        for side = -1, 1, 2 do
+          local x0, z0 = a.wx + a.rx * h * side, a.wz + a.rz * h * side
+          local x1, z1 = b.wx + b.rx * h * side, b.wz + b.rz * h * side
+          if side > 0 then x0, z0, x1, z1 = x1, z1, x0, z0 end
+          local y0, y1 = (side > 0) and b.wy or a.wy, (side > 0) and a.wy or b.wy
+          r3d.add_quad(x1, y1 + 0.5, z1, x0, y0 + 0.5, z0, x0, y0 - 1.0, z0, x1, y1 - 1.0, z1, col.plankSd, 200, 1)
+        end
+        local al, ar = a.hw + 0.45, b.hw + 0.45
+        r3d.add_quad(b.wx - b.rx * ar, b.wy - 1, b.wz - b.rz * ar, b.wx + b.rx * ar, b.wy - 1, b.wz + b.rz * ar,
+                     a.wx + a.rx * al, a.wy - 1, a.wz + a.rz * al, a.wx - a.rx * al, a.wy - 1, a.wz - a.rz * al, col.plankSd, 200, 1)
+      end
+    end
+    for _, u in ipairs(HANG_SEGS) do
+      local s = rt.segs[rt.from + floor((rt.to - rt.from) * u)]
+      for side = -1, 1, 2 do
+        local x, z = s.wx + s.rx * (s.hw + 0.7) * side, s.wz + s.rz * (s.hw + 0.7) * side
+        box(x - 0.3, s.wy - 1.2, z - 0.3, x + 0.3, CEIL, z + 0.3, col.sisal, col.sisal, col.sisal, col.sisal, 190, 60)
+      end
+    end
+  end
+
+  local function planEvents()
+    local EV = G.EVENTS
+    local function pillow(seg, lanes, phase)
+      EV.drop({ kind = "pillow", seg = seg, lanes = lanes, period = 5.2, phase = phase, warn = 1.5, lie = 2.4, h = 2.6, low = true,
+                turnY = phase, hitTxt = "KISSEN AUF DIE OHREN!", okTxt = "KISSEN AUSGEWICHEN!" })
+    end
+    local function slipper(seg, lanes, phase)
+      EV.stomp({ kind = "slipper", seg = seg, lanes = lanes, period = 1.5, phase = phase, h = 3.0, half = 0.36,
+                 hitTxt = "UNTER DEN PANTOFFEL GERATEN!", okTxt = "AN FRAUCHEN VORBEIGEWUSELT!" })
+    end
+    EV.plan({
+      mid = {
+        say = "Kissenschlacht! Achte auf die Schatten!",
+        run = function()
+          pillow(62, { -0.5, 0.4, 0.0 }, 0.0); pillow(80, { 0.45, -0.1, -0.55 }, 1.9)
+          pillow(252, { 0.5, -0.5, 0.0 }, 3.2); pillow(264, { -0.4, 0.1, 0.55 }, 0.8)
+          pillow(376, { 0.0, 0.5, -0.5 }, 2.4)
+        end,
+        stop = function() EV.remove("pillow") end,
+      },
+      final = {
+        say = "Frauchen kommt heim! Vorsicht, Pantoffeln!",
+        sayShort = "Frauchen kommt heim! Pantoffeln und Kissen!",
+        run = function()
+          slipper(198, { -0.75, 0.0, 0.7, 0.0 }, 0.0); slipper(203, { 0.0, 0.7, 0.0, -0.75 }, 0.75)
+          slipper(452, { 0.7, 0.05, -0.7, 0.05 }, 0.4); slipper(457, { 0.05, -0.7, 0.05, 0.7 }, 1.15)
+        end,
+      },
+    })
+  end
+
   --- Minimap-Hintergrund: Sofa, Tisch, Kratzbaum, TV-Wand.
   function Z5.drawMinimapDecor()
     if not Z5.mapXf then return end
@@ -1032,11 +1129,13 @@ return function(G)
 
   function G.buildZoomies3D()
     G.use3d = true
+    G.roadTop = 0.45
     G.SEG_LEN = 480
     G.NUM_SEGS = NUM_SEGS
     G.TRACK_LEN = G.NUM_SEGS * G.SEG_LEN
     if r3d.set_res then r3d.set_res(G.res3dMode) end
     r3d.clear()
+    G.M3.applySun(G.TRACKS[G.trackIdx])
     if r3d.set_sky_pano then r3d.set_sky_pano(nil) end
     Z5.loadAssets()
     initColors()
@@ -1049,6 +1148,8 @@ return function(G)
     G.dynObs = {}
     setupFeatures(segs)
     if r3d.set_track_spline then r3d.set_track_spline(segs, G.SEG_LEN) end
+    addRoutes()
+    planEvents()
 
     buildRoom()
     buildWest()
@@ -1056,6 +1157,7 @@ return function(G)
     buildEast()
     buildSouthAndCenter()
     buildRoad(segs)
+    paintRoutes()
 
     local sc = min(64 / ROOM_W, 60 / ROOM_D)
     local ox, oy = 556 + (68 - ROOM_W * sc) * 0.5, 75

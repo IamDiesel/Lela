@@ -1,14 +1,70 @@
 return function(G)
   local C, R3H = G.C, G.R3H
 
+  -- Rundenevents (schalten mit der Runde des Fuehrenden, siehe core/routes.lua):
+  --   Mitte des Rennens: Kasse 3 macht auf (leichte Abkuerzung links der Kassen)
+  --   Letzte Runde: Ladenschluss. Das Licht geht aus, herrenlose Einkaufswagen rollen durch die Gaenge.
+  local K7 = {}
+  G.K7 = K7
+
+  local function lateCart(seg, amp, spd, phase)
+    return { kind = "smCart", seg = seg, z = (seg - 0.5) * G.SEG_LEN, amp = amp, spd = spd, phase = phase, low = false,
+             hitTxt = "Wer raeumt denn die Wagen weg?!", okTxt = "Wagen ausgewichen, Feierabend!", alertedLap = 0 }
+  end
+
+  --- Je Physikschritt: Rundenwechsel und Ansagen.
+  function K7.update(_, now)
+    if not (G.segs and K7.kasse3) then return end
+    local lap = G.ROUTES.raceLap()
+    if lap ~= K7.lap then
+      K7.lap = lap
+      local stage, short = G.lapStage(lap)
+      if (stage == 2 or short) and not K7.kasse3.open then
+        K7.kasse3.open = true
+        K7.say, K7.sayAt = "Ding dong! Kasse 3 oeffnet fuer Sie!", now + 1.9
+      end
+      if stage == 3 and not K7.closing then
+        K7.closing, K7.closingAt = true, now
+        for _, c in ipairs({ lateCart(84, 0.62, 1.3, 1.0), lateCart(162, 0.66, 1.1, 2.6), lateCart(186, 0.60, 1.4, 0.2) }) do
+          G.dynObs[#G.dynObs + 1] = c
+        end
+        K7.say, K7.sayAt = short and "Ladenschluss! Kasse 3 bleibt offen!" or "Ladenschluss! Licht aus, Wagen rollen!", now + 2.0
+      end
+    end
+    if K7.sayAt and now >= K7.sayAt then
+      sfx.play("lap")
+      G.showBubble(K7.say, 2.4, C.gold)
+      K7.say, K7.sayAt = nil, nil
+    end
+  end
+
+  --- Ladenschluss: das Hallenlicht wird abgedreht (mit etwas Flackern beim Ausschalten).
+  -- Liefert Dunkelheit und Staerke der Scheinwerfer, je 0..1. Die gehen an, sobald das Licht endgueltig aus ist.
+  function K7.darkness(now)
+    if not K7.closing then return 0, 0 end
+    local t = now - K7.closingAt
+    if t < 1.6 and math.floor(t * 9) % 2 == 0 then return 0, 0 end
+    return 1, G.clamp((t - 1.6) / 0.3, 0, 1)
+  end
+
+  --- Dunkles Bild, wo die App kein Licht rechnet (Tab5, "Himmel und Wetter" auf Aus)
+  function K7.drawDecorScreen(now)
+    if G.ATMO.hallDark or K7.darkness(now) <= 0 then return end
+    gfx.rect_alpha(0, 0, G.W or 640, G.H or 332, gfx.rgb(10, 16, 52), 96)
+  end
+
   function G.buildSupermarkt3D()
     G.use3d = true
+    G.roadTop = 0.45
     G.SEG_LEN = 480
     G.NUM_SEGS = 480
     G.TRACK_LEN = G.NUM_SEGS * G.SEG_LEN
+    K7.lap, K7.closing, K7.say, K7.sayAt = nil, false, nil, nil
+    G.ATMO.setHall(K7.darkness)
     G.boxSegs = { 18, 62, 108, 156, 204, 252, 304, 348, 398, 444 }
     if r3d.set_res then r3d.set_res(G.res3dMode) end
     r3d.clear()
+    G.M3.applySun(G.TRACKS[G.trackIdx])
     R3H.initTextures("supermarkt")
     local TEX = R3H.TEX
     R3H.props = {}
@@ -177,6 +233,27 @@ return function(G)
     end
     if r3d and r3d.set_track_spline then r3d.set_track_spline(segs, G.SEG_LEN) end
 
+    -- Abkuerzungen (Technik: core/routes.lua)
+    local R = G.ROUTES
+    -- 1 Pfote: Expresskasse 3, oeffnet erst in der Mitte des Rennens (K7.update)
+    K7.kasse3 = R.add({
+      name = "Kasse 3", paws = 1, from = 9, to = 42, side = -1, hw = 3.3, walls = true, open = false, shutter = 14,
+      pts = { { 160.0, 148.0 }, { 152.0, 166.0 }, { 151.0, 188.0 }, { 152.0, 210.0 }, { 160.0, 234.0 } },
+      boosts = { 16, 22, 28, 35 }, winTxt = "OHNE ANSTEHEN DURCH KASSE 3!",
+    })
+    -- 2 Pfoten: durch das Lager der Fischtheke, Eintritt gegen Pfand (ein Item)
+    K7.pfand = R.add({
+      name = "Fischtheke", paws = 2, from = 167, to = 204, side = -1, hw = 3.4, walls = true,
+      pts = { { 309.0, 282.0 }, { 290.0, 306.0 }, { 269.0, 330.0 } }, task = "pfand", gate = 176, boosts = { 181, 190 },
+      winTxt = "PERSONALEINGANG! PSST!",
+    })
+    -- 3 Pfoten: ueber das Regalbrett im Hochlager, kein Gelaender
+    K7.brett = R.add({
+      name = "Regalbrett", paws = 3, from = 304, to = 361, side = 1, hw = 3.1, lead = 0.65,
+      pts = { { 53.0, 104.0, 24.0 }, { 60.0, 82.0, 24.0 }, { 67.0, 62.0, 24.0 }, { 75.0, 46.0, 24.4 } },
+      winTxt = "BALANCE WIE EINE KATZE!",
+    })
+
     -- Kassen-Foerderbaender auf Zone 1
     for i = 12, 24 do segs[i].conveyorSpd = 220; segs[i].conveyorLane = 0.44 end
     for i = 28, 38 do segs[i].conveyorSpd = -170; segs[i].conveyorLane = -0.44 end
@@ -292,10 +369,10 @@ return function(G)
         local side = (s0.dYaw > 0) and -1 or 1
         local cx = s0.wx + s0.rx * (side * (hw0 + 1.8))
         local cz = s0.wz + s0.rz * (side * (hw0 + 1.8))
-        local p0x, p0z = cx - s0.rx * 0.45, cz - s0.rz * 0.45
-        local p1x, p1z = cx + s0.rx * 0.45, cz + s0.rz * 0.45
         local chCol = ((math.floor(i / 4)) % 2 == 0) and C.amber or C.orange
-        r3d.add_quad(p0x, y0 + 2.1, p0z, p1x, y0 + 2.1, p1z, p1x, y0 + 0.25, p1z, p0x, y0 + 0.25, p0z, chCol, 130, 2)
+        if not G.ROUTES.crosses(cx, cz, cx, cz, y0, y0, 0.8) then
+          G.SHAPES.curveSign(cx, cz, s0, y0 + 0.25, y0 + 2.1, 0.45, -side, chCol, 130)
+        end
       end
 
       if (s0.boost or s0.launchBoost or s0.puddle) and not s0.gap then
@@ -309,7 +386,7 @@ return function(G)
         if s0.boost or s0.launchBoost then
           local mc = s0.launchBoost and C.gold or C.padCyan
           R3H.addQuadTex(m1lx,y1+0.16,m1lz, m1rx,y1+0.16,m1rz, m0rx,y0+0.16,m0rz, m0lx,y0+0.16,m0lz, mc, 175, 3, TEX.TURBO, 1.0, 1.0)
-        else
+        elseif not G.SHAPES.puddle(s0, s1, ln, y0 - s0.wy + 0.15, 165, { col = gfx.rgb(250, 248, 240), rim = gfx.rgb(196, 200, 210) }) then   -- verschuettete Milch
           R3H.addQuadTex(m1lx,y1+0.15,m1lz, m1rx,y1+0.15,m1rz, m0rx,y0+0.15,m0rz, m0lx,y0+0.15,m0lz, gfx.rgb(80,195,255), 165, 3, TEX.PUDDLE, 1.2, 1.2)
         end
       end
@@ -350,6 +427,7 @@ return function(G)
 
     local function isClearOfTrack(x0, z0, x1, z1, y0, y1, margin)
       margin = margin or 1.6
+      if G.ROUTES.crosses(x0, z0, x1, z1, y0, y1, margin) then return false end
       for si = 1, G.NUM_SEGS do
         local s = segs[si]
         if s.wy >= (y0 - 2.5) and s.wy <= (y1 + 2.0) then
@@ -469,21 +547,23 @@ return function(G)
     -- Zone 2: Reichhaltige, gefuellte Supermarkt-Warenregale (TEX.FACADE = tex_sm_shelf.png!)
     local function addGroceryShelf(x0, z0, x1, z1, topY, headerCol)
       if not isClearOfTrack(x0, z0, x1, z1, 0.0, topY, 1.8) then return false end
-      R3H.addBoxTex(x0, 0.0, z0, x1, topY, z1, shelfC, shelfC, shelfC, shelfDk, 260, 61, 0, 0, TEX.FACADE, 0.085)
+      -- Sockel, Warenwand und Kopfblende stehen aufeinander statt ineinander: Zwei Flaechen im Abstand
+      -- von wenigen Zentimetern kann der Tiefenpuffer weit weg nicht trennen, sie blitzen durcheinander.
+      R3H.addBoxTex(x0, 1.8, z0, x1, topY - 2.6, z1, shelfC, shelfC, shelfC, shelfDk, 260, 60, 0, 0, TEX.FACADE, 0.085)
       -- Farbige Kopfblende & dunkler Sockel
-      r3d.add_box(x0 - 0.35, topY - 2.6, z0 - 0.35, x1 + 0.35, topY + 0.3, z1 + 0.35, headerCol or smRed, headerCol or smRed, headerCol or smRed, shelfDk, 220, 61, 0)
-      r3d.add_box(x0 - 0.15, 0.0, z0 - 0.15, x1 + 0.15, 1.8, z1 + 0.15, trussDk, trussDk, trussDk, trussDk, 180, 60, 0)
+      r3d.add_box(x0 - 0.35, topY - 2.6, z0 - 0.35, x1 + 0.35, topY + 0.3, z1 + 0.35, headerCol or smRed, headerCol or smRed, headerCol or smRed, shelfDk, 260, 63, 0)
+      r3d.add_box(x0 - 0.15, 0.0, z0 - 0.15, x1 + 0.15, 1.8, z1 + 0.15, trussDk, trussDk, trussDk, trussDk, 260, 61, 0)
       return true
     end
     -- Zentrale Snack-Gaenge (ersetzen die alten einfarbigen Streifenkloetze!)
     addGroceryShelf(202.0, 128.0, 220.0, 240.0, 22.0, smRed)
-    addGroceryShelf(296.0, 152.0, 312.0, 290.0, 22.0, smAmber)
+    addGroceryShelf(296.0, 152.0, 312.0, 262.0, 22.0, smAmber)
     addGroceryShelf(140.0, 286.0, 212.0, 322.0, 21.0, smGreen)
     -- West-Mitte vorher komplett leer -> jetzt echte Supermarkt-Inselgaenge!
     addGroceryShelf( 76.0, 166.0,  94.0, 288.0, 22.0, smRed)
     addGroceryShelf(108.0, 166.0, 126.0, 288.0, 22.0, smBlue)
-    addGroceryShelf(140.0, 148.0, 156.0, 250.0, 21.0, smAmber)
-    addGroceryShelf(246.0, 304.0, 286.0, 324.0, 20.0, smRed)
+    addGroceryShelf(134.0, 148.0, 144.0, 250.0, 21.0, smAmber)
+    addGroceryShelf(228.0, 304.0, 262.0, 322.0, 20.0, smRed)
     addGroceryShelf(242.0, 152.0, 258.0, 164.0, 18.0, smGreen)
     -- Haengendes Gang-Schild ueber den Snack-Kurven
     hangBannerDouble(R3H.spr.smWallSnacks, 216.0, 232.0, 272.0, 232.0, 37.0, 49.0, CEIL - 2.0, smAmber)
@@ -524,6 +604,15 @@ return function(G)
         R3H.addProp(R3H.spr.smCashier, p[1] + (flipSide and 1.2 or -1.2), 3.6, p[2] - 1.8, 6.2, 135.0, flipSide)
       end
     end
+    -- Abkuerzungen: Belag, Schranken-Pfosten, Pfotenschilder und der Pfand-Napf
+    R.paint(K7.kasse3, { col = gfx.rgb(160, 240, 180), tex = TEX.CONVEYOR, us = 1.0, edge = smGreen, turbo = TEX.TURBO, boostCol = C.padCyan })
+    R.paint(K7.pfand,  { col = smIce, tex = TEX.TILES, edge = smBlue, edge2 = C.white, turbo = TEX.TURBO, wall = { h = 4.2, col = shelfC, tex = TEX.CARTON or TEX.WOOD } })
+    R.paint(K7.brett,  { col = gfx.rgb(214, 160, 96), tex = TEX.WOOD, edge = C.amber, edge2 = C.padDark, lift = 0.50, thick = 1.2, side = steelC })
+    if G.M3.on and r3d.add_mesh then
+      local s = K7.pfand.segs[K7.pfand.gate - 1]
+      r3d.add_mesh(G.M3.id.napf, s.wx - s.rx * 4.9, 0.0, s.wz - s.rz * 4.9, 0.0, 1.9, 140)
+    end
+
     -- Frisches Obst & Gemuese an den Gang-Koepfen & beim Eingang
     if R3H.spr.smFruit then
       for _, p in ipairs({ {148, 92}, {212, 92}, {132, 266}, {164, 266}, {86, 152}, {118, 152} }) do
@@ -532,7 +621,7 @@ return function(G)
     end
     -- Einkaufende Katzen-Kunden an den Regalen
     if R3H.spr.smShopper then
-      for _, p in ipairs({ {154, 140}, {228, 250}, {101, 224}, {133, 212}, {244, 344}, {336, 200} }) do
+      for _, p in ipairs({ {154, 140}, {228, 250}, {101, 224}, {133, 212}, {244, 344}, {341, 200} }) do
         R3H.addProp(R3H.spr.smShopper, p[1], 0.0, p[2], 6.4, 135.0, ((p[1] + p[2]) % 2 == 0))
       end
     end
@@ -584,6 +673,9 @@ return function(G)
     end
     -- Seitenwaende des Absprung-Keils (Edelstahl wie die Theke)
     Kicker.drawSides(segs, G.NUM_SEGS, kick, steelC, shelfDk)
+    -- Rampen, Hochlager-Deck und Landezone haben eine sichtbare Dicke
+    G.VERGE.deck(segs, 1, G.NUM_SEGS, { thick = 1.4, col = steelC, under = shelfDk, curbH = 0.36,
+                                        use = function(s) return s.wy > 0.6 and not s.kicker end })
     if r3d.set_fog then r3d.set_fog(42.0, 0.25, 216) end
     if r3d.finalize then r3d.finalize() end
   end

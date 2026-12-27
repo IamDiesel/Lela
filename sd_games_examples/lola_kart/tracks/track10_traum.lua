@@ -46,14 +46,14 @@ return function(G)
   -- y = Hoehe der Fahrbahn ueber dem Nullniveau; das Wolkenmeer liegt tief darunter.
   local CPS = {
     { 215.7, 8.00, 302.0 }, { 215.8, 8.00, 333.2 }, { 215.6, 8.00, 364.9 }, { 214.8, 8.00, 396.3 },
-    { 219.1, 8.00, 427.2 }, { 227.7, 8.00, 457.2 }, { 217.6, 8.00, 486.5 }, { 209.9, 8.00, 516.4 },
-    { 217.8, 8.00, 546.8 }, { 234.6, 8.23, 573.0 }, { 258.7, 8.97, 593.1 }, { 287.0, 10.59, 606.6 },
-    { 317.9, 12.54, 610.7 }, { 347.5, 15.01, 600.8 }, { 371.0, 16.00, 580.5 }, { 385.6, 16.00, 552.7 },
-    { 394.7, 16.00, 522.8 }, { 398.4, 16.00, 491.4 }, { 399.3, 16.00, 460.0 }, { 398.7, 16.00, 428.6 },
-    { 398.9, 16.00, 397.3 }, { 398.2, 15.85, 365.8 }, { 395.9, 15.01, 334.5 }, { 392.6, 13.59, 303.2 },
+    { 219.1, 9.50, 427.2 }, { 227.7, 12.00, 457.2 }, { 217.6, 9.00, 486.5 }, { 209.9, 12.50, 516.4 },
+    { 217.8, 9.00, 546.8 }, { 234.6, 11.00, 573.0 }, { 258.7, 13.50, 593.1 }, { 287.0, 13.00, 606.6 },
+    { 317.9, 17.00, 610.7 }, { 347.5, 18.50, 600.8 }, { 371.0, 16.50, 580.5 }, { 385.6, 16.00, 552.7 },
+    { 399.0, 16.00, 522.8 }, { 386.0, 16.00, 491.4 }, { 392.0, 16.00, 460.0 }, { 408.0, 16.00, 428.6 },
+    { 408.0, 16.00, 397.3 }, { 398.2, 15.85, 365.8 }, { 395.9, 15.01, 334.5 }, { 392.6, 13.59, 303.2 },
     { 386.2, 12.76, 272.5 }, { 375.2, 12.00, 243.0 }, { 354.9, 12.00, 219.5 }, { 328.9, 12.00, 201.7 },
-    { 299.8, 11.98, 190.0 }, { 269.9, 11.03, 180.5 }, { 243.0, 10.19, 164.4 }, { 217.5, 9.55, 145.9 },
-    { 189.8, 8.91, 131.7 }, { 158.8, 8.02, 130.0 }, { 136.1, 8.00, 150.7 }, { 130.0, 8.00, 180.9 },
+    { 299.8, 11.98, 190.0 }, { 272.0, 13.00, 172.0 }, { 247.0, 14.00, 181.0 }, { 219.0, 11.50, 164.0 },
+    { 191.0, 9.00, 136.0 }, { 158.8, 8.02, 130.0 }, { 136.1, 8.00, 150.7 }, { 130.0, 8.00, 180.9 },
     { 140.8, 8.00, 210.0 }, { 163.5, 8.00, 231.5 }, { 190.5, 8.00, 247.8 }, { 210.9, 8.00, 271.2 },
   }
   local NCP = #CPS
@@ -181,9 +181,9 @@ return function(G)
     -- Sternen-Turbo: goldene Chevrons
     r3d.gen_tex(TX.TURBO, "turbo_chevron", gfx.rgb(240, 180, 40), gfx.rgb(255, 248, 220))
     if r3d.set_tex_scroll then
-      r3d.set_tex_scroll(TX.MILK, 0.0, -0.60)
+      r3d.set_tex_scroll(TX.MILK, 0.0, 0.60)
       r3d.set_tex_scroll(TX.CLOUDSEA, 0.02, 0.01)
-      r3d.set_tex_scroll(TX.TURBO, 0.0, -2.50)
+      r3d.set_tex_scroll(TX.TURBO, 0.0, 2.50)
     end
   end
 
@@ -279,13 +279,68 @@ return function(G)
     return col.dust, col.dustDk
   end
 
+  ---------------------------------------------------------------------------
+  -- Abkuerzungen
+  ---------------------------------------------------------------------------
+  --   1 Pfote:  WOLKENSPUR     leuchtende Wolkenbahn, laesst den Schaefchen-Schlenker aus
+  --   2 Pfoten: STERNENSPRUNG  enger Bogen vor dem Wecker, in der Mitte fehlt ein Stueck Himmel
+  --   3 Pfoten: WOLLFADEN      ein einzelner Faden quer ueber den Abgrund
+  -- Die Ereignisse der Strecke (Sternschnuppen, Staubsauger-Mond, Wecker) stehen in Z10.setLapState.
+  local function addRoutes()
+    Z10.cloud = G.ROUTES.add({
+      name = "Wolkenspur", paws = 1, from = 40, to = 74, side = -1, hw = 4.0, walls = true,
+      pts = { { 209, 436, 9.6 }, { 205, 452, 10.0 }, { 202, 470, 10.4 }, { 201, 488, 11.0 } },
+      boosts = { 52, 64 }, winTxt = "WIE AUF WOLKEN!",
+    })
+    Z10.thread = G.ROUTES.add({
+      name = "Wollfaden", paws = 3, from = 84, to = 160, side = 1, hw = 3.4,
+      pts = { { 234, 556, 10.0 }, { 250, 567, 11.6 }, { 272, 573, 13.2 }, { 298, 572, 14.2 }, { 324, 574, 14.8 }, { 348, 571, 15.4 }, { 367, 560, 15.8 } },
+      boosts = { 124 }, endBoost = 1.2, winTxt = "SEILTANZ IM SCHLAF!",
+    })
+    Z10.leap = G.ROUTES.add({
+      name = "Sternensprung", paws = 2, from = 344, to = 390, side = 1, hw = 4.2, walls = true,
+      pts = { { 156, 141, 8.0 }, { 147, 152, 8.0 }, { 142.5, 167, 8.0 }, { 143, 183, 8.0 }, { 147, 199, 8.0 }, { 156, 213, 8.0 } },
+      leap = { kick = 363, from = 365, to = 369 }, kickHalf = 0.55, kickTxt = "HUPF ZU DEN STERNEN!",
+      missTxt = "KEIN SCHWUNG! STERN VERPASST!", winTxt = "STERNENKLAR GEWONNEN!",
+    })
+  end
+
+  local function paintRoutes()
+    G.ROUTES.paint(Z10.cloud, { col = col.cloud, tex = TX.CLOUD, edge = C.gold, edge2 = col.milk, lift = 0.42, turbo = TX.TURBO,
+                                wall = { h = 1.0, col = col.puff } })
+    G.ROUTES.paint(Z10.thread, { col = col.yarn, tex = TX.YARN, edge = C.pink, edge2 = col.milk, lift = 0.42, turbo = TX.TURBO })
+    G.ROUTES.paint(Z10.leap, { col = col.space, tex = TX.SPACE, edge = col.dash, edge2 = col.dust, lift = 0.42, turbo = TX.TURBO,
+                               wall = { h = 1.0, col = col.dust } })
+    -- Unterseite der frei schwebenden Bahnen (Bahndicke wie bei der Hauptstrecke)
+    for _, rt in ipairs({ Z10.cloud, Z10.thread, Z10.leap }) do
+      for i = rt.from, rt.to - 1 do
+        local a, b = rt.segs[i], rt.segs[i + 1]
+        if a.apart > 0.4 and not (rt.leap and i >= rt.leap.from and i <= rt.leap.to) then
+          for side = -1, 1, 2 do
+            local h = a.hw + 0.45
+            r3d.add_quad(b.wx + b.rx * h * side, b.wy + 0.42, b.wz + b.rz * h * side, a.wx + a.rx * h * side, a.wy + 0.42, a.wz + a.rz * h * side,
+                         a.wx + a.rx * h * side, a.wy - 0.8, a.wz + a.rz * h * side, b.wx + b.rx * h * side, b.wy - 0.8, b.wz + b.rz * h * side,
+                         (rt == Z10.thread) and gfx.rgb(200, 120, 170) or col.skirt, 170, 1)
+          end
+        end
+      end
+    end
+    -- Zwei Wollknaeuel halten den Faden an seinen Enden
+    for _, i in ipairs({ Z10.thread.from + 12, Z10.thread.to - 14 }) do
+      local s = Z10.thread.segs[i]
+      R3H.addProp(R3H.spr.z10PlanetP, s.wx + s.rx * (s.hw + 5.5), s.wy - 5.0, s.wz + s.rz * (s.hw + 5.5), 9.0, 260, false)
+    end
+  end
+
   function G.buildDream3D()
     G.use3d = true
+    G.roadTop = 0.30
     G.SEG_LEN = 480
     G.NUM_SEGS = NUM_SEGS
     G.TRACK_LEN = G.NUM_SEGS * G.SEG_LEN
     if r3d.set_res then r3d.set_res(G.res3dMode) end
     r3d.clear()
+    G.M3.applySun(G.TRACKS[G.trackIdx])
     Z10.loadAssets()
     initColors()
     initTextures()
@@ -485,7 +540,8 @@ return function(G)
         if s0.boost or s0.launchBoost or s0.puddle then
           local ln = s0.boost and s0.boostLane or (s0.puddle and s0.puddleLane or 0.0)
           local half = s0.launchBoost and 0.72 or 0.36
-          if s0.puddle then
+          if s0.puddle and G.SHAPES.puddle(s0, s1, ln, 0.40, 165, { col = col.milk }) then
+          elseif s0.puddle then
             band(s0, s1, ln - half, 0.40, ln + half, 0.40, col.milk, 165, 1, TX.MILK)
           else
             band(s0, s1, ln - half, 0.42, ln + half, 0.42, C.white, 175, 3, TX.TURBO)
@@ -517,6 +573,8 @@ return function(G)
       end
     end
     Kicker.drawSides(segs, NUM_SEGS, kick, col.carton, col.cartonDk)
+    addRoutes()
+    paintRoutes()
 
     -----------------------------------------------------------------------
     -- 3e) Bauten & Deko: Lolas Korb am Start, Banner, Rakete, Planeten, Schilder, Wecker, Wolken
@@ -636,7 +694,7 @@ return function(G)
   local MOTIF_TXT = {
     fish   = "TRAUM DES ABENDS: FISCHREGEN!",
     mouse  = "TRAUM DES ABENDS: FANG DIE SPIELZEUGMAUS!",
-    pillow = "TRAUM DES ABENDS: KISSENSCHLACHT!",
+    pillow = "Traum des Abends: Kissenschlacht!",
   }
 
   local function segDist(a, b)
@@ -659,7 +717,7 @@ return function(G)
   --- Setzt alle Laufzeit-Zustaende zurueck (bei jedem Streckenbau, also auch bei Rennstart).
   function Z10.resetRuntime()
     local SL = G.SEG_LEN
-    Z10.lapState = 0
+    Z10.lapState, Z10.stage = 0, 1
     Z10.announceAt, Z10.announceTxt = nil, nil
     Z10.stars = {}
     Z10.nextStarAt = 0
@@ -708,23 +766,25 @@ return function(G)
 
   --- Stellt die Zustaende fuer Runde `lap` her und kuendigt Wechsel an.
   function Z10.setLapState(lap, now)
-    Z10.lapState = lap
-    local fast = (lap >= 2)
+    local stage = G.lapStage(lap)   -- 1 Anfang, 2 Mitte, 3 Finale
+    local newStage = (stage ~= Z10.stage)
+    Z10.lapState, Z10.stage = lap, stage
+    local fast = (stage >= 2)
     for i = 1, NUM_SEGS do
       local s = G.segs[i]
       if s.milk then s.conveyorSpd = fast and 420 or 300 end
     end
     -- Schaefchen werden in der letzten Runde hektisch
     for k, ob in ipairs(Z10.sheep or {}) do
-      ob.spd = (lap >= 3) and (2.0 + k * 0.3) or (1.05 + k * 0.15)
+      ob.spd = (stage == 3) and (2.0 + k * 0.3) or (1.05 + k * 0.15)
     end
-    if lap == 2 then
-      Z10.announceTxt = "RUNDE 2: TIEFSCHLAF! STERNSCHNUPPEN FALLEN!"
-    elseif lap >= 3 then
-      Z10.announceTxt = "LETZTE RUNDE: DER MOND BRUMMT... GLEICH KLINGELT DER WECKER!"
+    if stage == 2 then
+      Z10.announceTxt = "TIEFSCHLAF! STERNSCHNUPPEN FALLEN!"
+    elseif stage == 3 then
+      Z10.announceTxt = "DER MOND BRUMMT! GLEICH KLINGELT DER WECKER!"
       Z10.sog = { active = true, t = 0, phase = "rest", announced = false }
     end
-    if lap > 1 and Z10.announceTxt then Z10.announceAt = now + 1.8 end
+    if lap > 1 and newStage and Z10.announceTxt then Z10.announceAt = now + 1.8 end
   end
 
   --- Neue Sternschnuppe ein Stueck vor dem Spieler (nicht ueber der Flugphase).
@@ -765,7 +825,7 @@ return function(G)
   --- Je Physikschritt: Rundenwechsel, Schaefchen, Sternschnuppen, Mond-Sog, Absturz-Korb, Motive.
   function Z10.update(dt, now, pl)
     if not G.segs then return end
-    local lap = pl and pl.lap or 1
+    local lap = G.ROUTES.raceLap()   -- der Fuehrende bestimmt, wann sich die Strecke verwandelt
     if lap ~= Z10.lapState then Z10.setLapState(lap, now) end
     if not Z10.started then
       Z10.started = true
@@ -793,7 +853,7 @@ return function(G)
     end
 
     -- Sternschnuppen (ab Runde 2) bzw. Fischregen (Motiv, ab Runde 1)
-    local wantStars = (lap >= 2)
+    local wantStars = (Z10.stage >= 2)
     local wantFish = (Z10.motif == "fish")
     if pl and (wantStars or wantFish) and now >= Z10.nextStarAt and #Z10.stars < 3 then
       local kind = (wantFish and (not wantStars or (floor(now) % 2 == 0))) and "fish" or "star"
@@ -900,7 +960,7 @@ return function(G)
     end
 
     -- Wecker: klingelt in der letzten Runde, sobald der Spieler die Wecker-Kurve erreicht
-    if pl and lap >= 3 and Z10.alarmLap ~= lap then
+    if pl and Z10.stage == 3 and Z10.alarmLap ~= lap then
       local sg = G.segs[(floor(pl.z / G.SEG_LEN) % NUM_SEGS) + 1]
       if sg and sg.zone == 8 then
         Z10.alarmLap = lap
@@ -913,20 +973,30 @@ return function(G)
   --- Zustand fuer die Deko: welches Mondbild gerade gilt.
   function Z10.moonSprite(now)
     local spr = R3H.spr
-    local lap = Z10.lapState or 1
-    if lap >= 3 then
+    local stage = Z10.stage or 1
+    if stage == 3 then
       local ph = Z10.sog and Z10.sog.phase
       if ph == "suck" then return spr.z10MoonSuck end
       if ph == "warn" then return (floor(now * 6) % 2 == 0) and spr.z10MoonSuck or spr.z10MoonDobby end
       return spr.z10MoonDobby
     end
-    if lap == 2 and (now % 4.2) < 0.7 then return spr.z10MoonBlink end
+    if stage == 2 and (now % 4.2) < 0.7 then return spr.z10MoonBlink end
     return spr.z10MoonMilk
   end
 
   ---------------------------------------------------------------------------
   -- 5. Laufzeit-Deko
   ---------------------------------------------------------------------------
+  --- 3D-Modelle vor r3d.render(): die Spielzeugmaus flitzt in Laufrichtung ueber die Bahn.
+  function Z10.pushMeshes(now, near)
+    local ms = Z10.mouse
+    if not (ms and G.M3.has("mouse")) or ms.caughtLap == (Z10.lapState or 1) then return end
+    local x, y, z, tx, _, tz, rx, rz = G.evalTrack3D(ms.z, ms.x)
+    if not (x and near(x, y, z, 140)) then return end
+    local dir = (cos(ms.ph * 1.3) < 0) and -1 or 1
+    r3d.mesh(G.M3.id.mouse, x, y + 0.5 + abs(sin(now * 14)) * 0.15, z, math.atan(rx * dir + tx, rz * dir + tz), 1.7, 0, sin(now * 28) * 0.05)
+  end
+
   --- Weltbezogene Deko nach r3d.render(): Mond, Zzz, Wecker, Ringe, Sternschnuppen, Maus, Korb, Astronaut.
   function Z10.drawDecorWorld(now)
     local spr = R3H.spr
@@ -934,7 +1004,7 @@ return function(G)
     local cFx, cFz = sin(G.cam3dYaw or 0), cos(G.cam3dYaw or 0)
     local function vis(x, z, maxD2)
       local dx, dz = x - camX, z - camZ
-      return (dx * cFx + dz * cFz) > 1.0 and (dx * dx + dz * dz) < maxD2
+      return (dx * cFx + dz * cFz) > 1.0 and (dx * dx + dz * dz) < maxD2 * G.view2
     end
     local lap = Z10.lapState or 1
     local segs = G.segs
@@ -974,7 +1044,7 @@ return function(G)
     -- Wecker: klingelt in der letzten Runde (wackelt)
     local cp = Z10.clockPos
     if cp and vis(cp.x, cp.z, 220 * 220) then
-      local ring = (lap >= 3) and (floor(now * 8) % 2 == 0)
+      local ring = (Z10.stage == 3) and (floor(now * 8) % 2 == 0)
       local img = ring and spr.z10ClockRing or spr.z10Clock
       if img then r3d.sprite(img, cp.x, cp.y, cp.z, 16.0, ring and 3 or 0, false) end
     end
@@ -1010,9 +1080,20 @@ return function(G)
       end
     end
 
+    -- Sternenbogen ueber der Luecke des Sternensprungs
+    local lp = Z10.leap
+    if lp and spr.z10StarFall then
+      for k = 0, 4 do
+        local s = lp.segs[lp.leap.from + k]
+        if s and vis(s.wx, s.wz, 130 * 130) then
+          r3d.sprite(spr.z10StarFall, s.wx, s.wy + 3.0 + sin((k + 0.5) / 5 * math.pi) * 2.4, s.wz, 1.5, sin(now * 3 + k) * 14, false)
+        end
+      end
+    end
+
     -- Spielzeugmaus (Motiv)
     local ms = Z10.mouse
-    if ms and spr.toyMouse and ms.caughtLap ~= lap then
+    if ms and spr.toyMouse and ms.caughtLap ~= lap and not G.M3.has("mouse") then
       local x, y, z = G.evalTrack3D(ms.z, ms.x)
       if x and vis(x, z, 140 * 140) then
         r3d.sprite(spr.toyMouse, x, y + abs(sin(now * 14)) * 0.15, z, 1.6, 0, cos(ms.ph * 1.3) < 0)
@@ -1053,7 +1134,7 @@ return function(G)
     local mp = Z10.moonPos
     if mp then
       local x, y = Z10.mapXf(mp.x, mp.z)
-      local c = ((Z10.lapState or 1) >= 3) and gfx.rgb(240, 80, 90) or gfx.rgb(250, 244, 222)
+      local c = ((Z10.stage or 1) == 3) and gfx.rgb(240, 80, 90) or gfx.rgb(250, 244, 222)
       gfx.circle(floor(x), floor(y), 4, c)
     end
     local bp = Z10.basketPos

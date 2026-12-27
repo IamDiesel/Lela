@@ -4,8 +4,8 @@
 return function(G)
   local PROG = {
     m1 = 0,       -- Bits 0..29: Strecken-Missionen T1..T10 (3 je Strecke)
-    m2 = 0,       -- Bits 0..2: T11 Missionen | Bits 3..14: Karriere/Geheim-Erfolge
-    t1 = 0,       -- Bits 0..20: Gold-Leckerlis T5..T11 (3 je 3D-Strecke)
+    m2 = 0,       -- Bits 0..2: T11 Missionen | Bits 3..14: Karriere/Geheim-Erfolge | Bits 15..17: T12 Missionen
+    t1 = 0,       -- Bits 0..23: Gold-Leckerlis T5..T12 (3 je 3D-Strecke)
     skinMask = 0, -- Bits 0..8: aktive Fahrer-Kostueme (1..9)
     stats = {
       rocket = 0,
@@ -19,8 +19,8 @@ return function(G)
     gliderSkin = 1,
     devUnlockAll = false,
     devForceItem = 0,
-    DEV_ITEM_IDS = { "boost", "star", "yarn", "horn", "shield", "napf", "chi_wave", "book_turbo", "brick_trap", "soccer_shot", "paci_wave", "bottle_boost" },
-    DEV_ITEM_NAMES = { "ZUFALL", "BOOST", "STERN", "KNAEUEL", "HUPE", "SCHILD", "NAPF", "CHI-STOSS", "ZAUBERBUCH", "BAUSTEINE", "FUSSBALL", "SCHNULLER", "FLAESCHCH." },
+    DEV_ITEM_IDS = { "boost", "star", "yarn", "horn", "shield", "napf", "chi_wave", "book_turbo", "brick_trap", "soccer_shot", "paci_wave", "bottle_boost", "catnip_rush", "fluff_shield", "fake_box", "storm_cloud", "lasagna_turbo", "suck_vortex", "ice_trail", "snow_burst", "crab_trap", "beach_ball", "tidal_wave", "swim_ring", "lasso" },
+    DEV_ITEM_NAMES = { "Zufall", "Rakete", "Stern", "Wollknäuel", "Hupe", "Schild", "Napf", "Chi-Stoß", "Zauberbuch", "Bausteine", "Fußball", "Schnuller", "Brei-Turbo", "Katzenminze", "Flausch", "Köderbox", "Gewitter", "Lasagne", "Saugwirbel", "Eisspur", "Schneeball", "Krabbe", "Wasserball", "Monsterwelle", "Flamingo", "Woll-Lasso" },
     run = {},
     toastQueue = {},
     toastTxt = "",
@@ -43,52 +43,56 @@ return function(G)
     return math.floor(mask or 0) & (~(1 << bit))
   end
 
-  -- 33 Strecken-Missionen (3 je Strecke fuer Tracks 1..11)
+  -- 36 Strecken-Missionen (3 je Strecke fuer Tracks 1..12)
   PROG.MISSIONS = {
     -- T1: Pfoten-Ring (0..2)
     { tr = 1, slot = 1, title = "Saubere Pfoten",   desc = "Sieg ohne Pfuetze" },
     { tr = 1, slot = 2, title = "Blitz-Abflug",     desc = "Raketenstart + Sieg" },
-    { tr = 1, slot = 3, title = "Ring-Meister",     desc = "Zielzeit <= 0:55.0" },
+    { tr = 1, slot = 3, title = "Ring-Meister",     desc = "Rundenschnitt <= 0:18.3" },
     -- T2: Garten-Rallye (3..5)
     { tr = 2, slot = 1, title = "Trocken durch",    desc = "Sieg ohne Pfuetze" },
     { tr = 2, slot = 2, title = "Garten-Rakete",    desc = "Raketenstart + Sieg" },
-    { tr = 2, slot = 3, title = "Garten-Rekord",    desc = "Zielzeit <= 0:58.0" },
+    { tr = 2, slot = 3, title = "Garten-Rekord",    desc = "Rundenschnitt <= 0:19.3" },
     -- T3: Wohnzimmer-Drift (6..8)
     { tr = 3, slot = 1, title = "Keine Milch!",     desc = "Sieg ohne Pfuetze" },
-    { tr = 3, slot = 2, title = "Drift-Koenig",     desc = "2x Super-Drift im Lauf" },
-    { tr = 3, slot = 3, title = "Vinyl-Tempo",      desc = "Zielzeit <= 0:58.0" },
+    { tr = 3, slot = 2, title = "Drift-Koenig",     desc = "2x Super-Drift im Rennen" },
+    { tr = 3, slot = 3, title = "Vinyl-Tempo",      desc = "Rundenschnitt <= 0:19.3" },
     -- T4: Mondschein-Daecher (9..11)
     { tr = 4, slot = 1, title = "Trockenes Dach",   desc = "Sieg ohne Nachttau" },
     { tr = 4, slot = 2, title = "Nacht-Rakete",     desc = "Raketenstart + Sieg" },
-    { tr = 4, slot = 3, title = "Mond-Sprint",      desc = "Zielzeit <= 0:55.0" },
+    { tr = 4, slot = 3, title = "Mond-Sprint",      desc = "Rundenschnitt <= 0:18.3" },
     -- T5: Wohnzimmer-Zoomies (12..14)
     { tr = 5, slot = 1, title = "Sicherer Stand",   desc = "Rennen ohne Absturz" },
-    { tr = 5, slot = 2, title = "Sofa-Akrobat",     desc = "3x Stunt-Trick im Lauf" },
-    { tr = 5, slot = 3, title = "Sauger-Schreck",   desc = "Sieg ohne Sauger-Hit" },
+    { tr = 5, slot = 2, title = "Sofa-Akrobat",     desc = "3x Stunt-Trick im Rennen" },
+    { tr = 5, slot = 3, title = "Sauger-Schreck",   desc = "Sieg ohne Sauger-Treffer" },
     -- T6: Lolas grosser Ausflug (15..17)
-    { tr = 6, slot = 1, title = "Balkon-Artist",    desc = "2x Stunt-Trick im Lauf" },
+    { tr = 6, slot = 1, title = "Balkon-Artist",    desc = "2x Stunt-Trick im Rennen" },
     { tr = 6, slot = 2, title = "Ohne Kratzer",     desc = "Kein Wandkontakt" },
     { tr = 6, slot = 3, title = "Ausflug-Sieger",   desc = "1. Platz holen" },
     -- T7: Katzen-Supermarkt (18..20)
-    { tr = 7, slot = 1, title = "Kuehlzonen-Drift", desc = "3x Drift-Turbo im Lauf" },
+    { tr = 7, slot = 1, title = "Kuehlzonen-Drift", desc = "3x Drift-Turbo im Rennen" },
     { tr = 7, slot = 2, title = "Fisch-Flieger",    desc = "Stunt-Trick + Sieg" },
     { tr = 7, slot = 3, title = "Lachs-Safe",       desc = "Rennen ohne Absturz" },
-    -- T8: Jaegerstueble-Weihnacht (21..23)
+    -- T8: Schnurrstueble-Weihnacht (21..23)
     { tr = 8, slot = 1, title = "Schanzen-Held",    desc = "Rennen ohne Absturz" },
     { tr = 8, slot = 2, title = "Winter-Stunt",     desc = "Stunt-Trick + Sieg" },
-    { tr = 8, slot = 3, title = "Schnee-Drift",     desc = "2x Drift-Turbo im Lauf" },
+    { tr = 8, slot = 3, title = "Schnee-Drift",     desc = "2x Drift-Turbo im Rennen" },
     -- T9: Katzen-Grand-Prix (24..26)
     { tr = 9, slot = 1, title = "Windschatten-Ass", desc = "2x Windschatten-Boost" },
-    { tr = 9, slot = 2, title = "GP-Startschuss",   desc = "Raketenstart + Sieg" },
-    { tr = 9, slot = 3, title = "Turbo-Champion",   desc = "Sieg auf 150cc" },
+    { tr = 9, slot = 2, title = "Startschuss",   desc = "Raketenstart + Sieg" },
+    { tr = 9, slot = 3, title = "Turbo-Champion",   desc = "Sieg mit Tempo Turbo" },
     -- T10: Lolas Traum (27..29)
     { tr = 10, slot = 1, title = "Wolken-Balance",  desc = "Rennen ohne Absturz" },
-    { tr = 10, slot = 2, title = "Traum-Taenzer",   desc = "2x Stunt-Trick im Lauf" },
-    { tr = 10, slot = 3, title = "Traum-Koenig",    desc = "Sieg auf 150cc" },
+    { tr = 10, slot = 2, title = "Traum-Taenzer",   desc = "2x Stunt-Trick im Rennen" },
+    { tr = 10, slot = 3, title = "Traum-Koenig",    desc = "Sieg mit Tempo Turbo" },
     -- T11: Tierarztpraxis (prg_m2 bits 0..2)
     { tr = 11, slot = 1, title = "Freiheit-Lauf",   desc = "Rennen ohne Absturz" },
     { tr = 11, slot = 2, title = "Napf-Ausweicher", desc = "Sieg ohne Pfuetze" },
-    { tr = 11, slot = 3, title = "Praxis-Drift",    desc = "3x Drift-Turbo im Lauf" },
+    { tr = 11, slot = 3, title = "Praxis-Drift",    desc = "3x Drift-Turbo im Rennen" },
+    -- T12: Schnurrstrand (prg_m2 bits 15..17)
+    { tr = 12, slot = 1, title = "Trockene Pfoten", desc = "Rennen ohne Bad im Meer" },
+    { tr = 12, slot = 2, title = "Wal-Akrobat",     desc = "2x Stunt-Trick im Rennen" },
+    { tr = 12, slot = 3, title = "Strandkoenig",    desc = "Raketenstart + Sieg" },
   }
 
   -- 12 Karriere- & Geheim-Meilensteine (prg_m2 bits 3..14)
@@ -97,17 +101,17 @@ return function(G)
     { id = "rk15",   bit = 4,  title = "15x Raketenstart",     stat = "rocket",     goal = 15, reward = "Profi-Starter" },
     { id = "sd10",   bit = 5,  title = "10x Super-Drift",      stat = "superDrift", goal = 10, reward = "Saug-Jet & Regenbogen" },
     { id = "sd25",   bit = 6,  title = "25x Super-Drift",      stat = "superDrift", goal = 25, reward = "Drift-Legende" },
-    { id = "yh8",    bit = 7,  title = "8x Wollknaeuel-Hit",   stat = "yarnHit",    goal = 8,  reward = "Tiger-Orange Lack" },
-    { id = "hh5",    bit = 8,  title = "5x Miau-Hupen-Hit",    stat = "hornHit",    goal = 5,  reward = "Kaiser-Ente Skin" },
+    { id = "yh8",    bit = 7,  title = "8 Wollknaeuel-Treffer",   stat = "yarnHit",    goal = 8,  reward = "Farbe Tiger-Orange" },
+    { id = "hh5",    bit = 8,  title = "5 Miau-Hupen-Treffer",    stat = "hornHit",    goal = 5,  reward = "Kostuem Kaiser-Ente" },
     { id = "st5",    bit = 9,  title = "5x Stunt-Trick",       stat = "stunt",      goal = 5,  reward = "Super-Baby & Sterne" },
     { id = "st15",   bit = 10, title = "15x Stunt-Trick",      stat = "stunt",      goal = 15, reward = "Luft-Akrobat" },
     { id = "win10",  bit = 11, title = "10x Rennsieg",         stat = "wins",       goal = 10, reward = "Gold-Chrom & Fr.Pinguin" },
-    { id = "boo",    bit = 12, title = "Buuh-Konzert!",        secret = true,       desc = "GP ohne Katze am Podium", reward = "Katzen-Protest!" },
-    { id = "duckgp", bit = 13, title = "Enten-Rache!",         secret = true,       desc = "GP-Sieg mit Entenkueken", reward = "Kaiser-Ente Skin" },
-    { id = "dobby",  bit = 14, title = "Dobby ist frei!",      secret = true,       desc = "Sieg mit Dobby, kein Sauger-Hit", reward = "Gold-Socke Skin" },
+    { id = "boo",    bit = 12, title = "Buuh-Konzert!",        secret = true,       desc = "Cup ohne Katze auf dem Podium", reward = "Katzen-Protest!" },
+    { id = "duckgp", bit = 13, title = "Enten-Rache!",         secret = true,       desc = "Cup-Sieg mit Entenkueken", reward = "Kostuem Kaiser-Ente" },
+    { id = "dobby",  bit = 14, title = "Dobby ist frei!",      secret = true,       desc = "Sieg mit Dobby, kein Sauger-Treffer", reward = "Kostuem Gold-Socke" },
   }
 
-  -- 21 versteckte Gold-Leckerlis (3 je 3D-Strecke fuer Tracks 5..11)
+  -- 24 versteckte Gold-Leckerlis (3 je 3D-Strecke fuer Tracks 5..12)
   -- segFrac: Anteil (0..1) entlang G.NUM_SEGS, x: Querlage (-0.95..0.95), yOff: Hoehe ueber Fahrbahn
   G.GOLD_TREATS = {
     [5] = {
@@ -145,11 +149,17 @@ return function(G)
       { segFrac = 0.52, x =  0.72, yOff = 1.2 },
       { segFrac = 0.82, x = -0.66, yOff = 1.2 },
     },
+    [12] = {
+      { segFrac = 0.12, x =  0.72, yOff = 1.2 },
+      { segFrac = 0.30, x = -0.74, yOff = 1.2 },   -- dicht an der Kante vom Steg
+      { segFrac = 0.93, x =  0.70, yOff = 1.2 },
+    },
   }
 
   local function missionBitPos(idx)
     if idx <= 30 then return 1, idx - 1 end
-    return 2, idx - 31
+    if idx <= 33 then return 2, idx - 31 end
+    return 2, idx - 34 + 15      -- hinter den Karriere-Bits 3..14
   end
 
   function PROG.isMissionDone(idx)
@@ -170,7 +180,7 @@ return function(G)
     local ms = PROG.MISSIONS[idx]
     if ms then
       PROG.lastMissions[#PROG.lastMissions + 1] = ms.title
-      PROG.pushToast("MISSION: " .. string.upper(ms.title), ms.desc, G.C.green)
+      PROG.pushToast("Aufgabe geschafft: " .. ms.title, ms.desc, G.C.green)
     end
     return true
   end
@@ -184,7 +194,7 @@ return function(G)
     PROG.m2 = setBit(PROG.m2, bit)
     game.save_kv("prg_m2", PROG.m2)
     PROG.lastMissions[#PROG.lastMissions + 1] = title
-    PROG.pushToast("ERFOLG: " .. string.upper(title), reward or "Super gefahren!", G.C.gold)
+    PROG.pushToast("Geschafft: " .. title, reward or "Super gefahren!", G.C.gold)
     return true
   end
 
@@ -221,7 +231,7 @@ return function(G)
   end
 
   function PROG.treatBit(tr, slot)
-    if tr < 5 or tr > 11 or slot < 1 or slot > 3 then return nil end
+    if tr < 5 or tr > 12 or slot < 1 or slot > 3 then return nil end
     return (tr - 5) * 3 + (slot - 1)
   end
 
@@ -232,7 +242,7 @@ return function(G)
   end
 
   function PROG.trackTreatsCount(tr)
-    if tr < 5 or tr > 11 then return 0, 0 end
+    if tr < 5 or tr > 12 then return 0, 0 end
     local n = 0
     for s = 1, 3 do
       if PROG.isTreatCollected(tr, s) then n = n + 1 end
@@ -242,7 +252,7 @@ return function(G)
 
   function PROG.totalTreatsCollected()
     local n = 0
-    for tr = 5, 11 do
+    for tr = 5, 12 do
       n = n + PROG.trackTreatsCount(tr)
     end
     return n
@@ -267,6 +277,7 @@ return function(G)
   -- Freischalt-Pruefungen (mit Dev-Override `devUnlockAll`)
   function PROG.isKartUnlocked(k)
     if PROG.devUnlockAll or (k <= 4) then return true end
+    -- Kaiserwanne (10) und Moewenschreck (11) stehen allen von Anfang an offen
     if k == 5 then -- Turbo-Gokart
       return (PROG.totalMissionsDone() >= 3) or (PROG.stats.rocket >= 5)
     elseif k == 6 then -- Lachs-Wagen
@@ -283,11 +294,11 @@ return function(G)
 
   function PROG.getKartUnlockHint(k)
     local hints = {
-      [5] = "3 Missionen od. 5x Rakete",
-      [6] = "Markt-Miss. od. Abenteuer-Cup",
-      [7] = "T5 Sauger-Miss. od. 10x Drift",
-      [8] = "Stueble-Miss. od. Traum-Cup",
-      [9] = "Traum-Miss. od. Alle GP",
+      [5] = "3 Aufgaben oder 5 Raketenstarts",
+      [6] = "1 Aufgabe im Supermarkt oder Pokal im Abenteuer-Cup",
+      [7] = "Aufgabe Sauger-Schreck oder 10 Super-Drifts",
+      [8] = "1 Aufgabe im Schnurrstüble oder Pokal im Traum-Cup",
+      [9] = "1 Aufgabe in Lolas Traum oder 15 Aufgaben",
     }
     return hints[k] or ""
   end
@@ -305,12 +316,12 @@ return function(G)
 
   function PROG.getColorUnlockHint(c)
     local hints = {
-      [9]  = "5 Missionen",
-      [10] = "T8-Miss. od. 3 Leckerlis",
-      [11] = "8x Wollknaeuel-Treffer",
-      [12] = "10 Missionen",
-      [13] = "10 Siege od. 18 Missionen",
-      [14] = "15 Leckerlis od. Alle GP Gold",
+      [9]  = "5 Aufgaben",
+      [10] = "3 Leckerlis oder 1 Aufgabe im Schnurrstüble",
+      [11] = "8 Treffer mit dem Wollknäuel",
+      [12] = "10 Aufgaben",
+      [13] = "10 Siege oder 18 Aufgaben",
+      [14] = "15 Leckerlis oder Gold im Cup mit allen Strecken",
     }
     return hints[c] or ""
   end
@@ -326,10 +337,10 @@ return function(G)
 
   function PROG.getEffectUnlockHint(e)
     local hints = {
-      [2] = "5x Stunt-Trick",
-      [3] = "1x Stueble-Mission",
-      [4] = "10x Super-Drift",
-      [5] = "6 Gold-Leckerlis",
+      [2] = "5 Stunt-Tricks",
+      [3] = "1 Aufgabe im Schnurrstüble",
+      [4] = "10 Super-Drifts",
+      [5] = "6 Leckerlis",
     }
     return hints[e] or ""
   end
@@ -345,10 +356,10 @@ return function(G)
 
   function PROG.getGliderUnlockHint(g)
     local hints = {
-      [2] = "T10-Miss. od. 3 Leckerlis",
-      [3] = "1x Stueble-Mission",
-      [4] = "5x Raketenstart",
-      [5] = "12 Leckerlis od. 20 Miss.",
+      [2] = "3 Leckerlis oder 1 Aufgabe in Lolas Traum",
+      [3] = "1 Aufgabe im Schnurrstüble",
+      [4] = "5 Raketenstarts",
+      [5] = "12 Leckerlis oder 20 Aufgaben",
     }
     return hints[g] or ""
   end
@@ -371,17 +382,17 @@ return function(G)
 
   function PROG.getDriverSkinHint(d)
     local hints = {
-      [1] = "3 Leckerlis od. T10-Miss.",
-      [2] = "5 Missionen",
-      [3] = "T9-Miss. od. 8x Wollknaeuel",
-      [4] = "Enten-GP-Sieg od. 5x Hupe",
-      [5] = "T7-Miss. od. 6 Leckerlis",
-      [6] = "5x Stunt-Trick",
-      [7] = "Dobby-Sieg od. T5-Miss.",
-      [8] = "10x Super-Drift od. 5x Rakete",
-      [9] = "10 Siege od. 8 Missionen",
-      [10] = "4 Missionen od. 3 Leckerlis",
-      [11] = "5x Stunt od. 5 Siege",
+      [1] = "3 Leckerlis oder 1 Aufgabe in Lolas Traum",
+      [2] = "5 Aufgaben",
+      [3] = "8 Wollknäuel-Treffer oder 1 Aufgabe im Katzen-GP",
+      [4] = "Cup-Sieg mit der Ente oder 5 Hupen-Treffer",
+      [5] = "6 Leckerlis oder 1 Aufgabe im Supermarkt",
+      [6] = "5 Stunt-Tricks",
+      [7] = "Sieg mit Dobby oder 1 Aufgabe bei den Zoomies",
+      [8] = "10 Super-Drifts oder 5 Raketenstarts",
+      [9] = "10 Siege oder 8 Aufgaben",
+      [10] = "4 Aufgaben oder 3 Leckerlis",
+      [11] = "5 Stunt-Tricks oder 5 Siege",
     }
     return hints[d] or ""
   end
@@ -428,7 +439,11 @@ return function(G)
 
   -- Snapshot aller aktuell freigeschalteten Belohnungen fuer Delta-Toasts
   local function snapshotUnlocks()
-    local s = { k = {}, c = {}, e = {}, g = {}, d = {} }
+    local s = { k = {}, c = {}, e = {}, g = {}, d = {}, m = {} }
+    for _, key in ipairs(G.MODS.KEYS) do
+      s.m[key] = {}
+      for i = 1, #G.MODS.LIST[key] do s.m[key][i] = G.MODS.isUnlocked(key, i) end
+    end
     for k = 5, (G.KARTS and #G.KARTS or 9) do s.k[k] = PROG.isKartUnlocked(k) end
     for c = 9, (G.KART_COLORS and #G.KART_COLORS or 14) do s.c[c] = PROG.isColorUnlocked(c) end
     for e = 2, (G.EFFECT_SKINS and #G.EFFECT_SKINS or 5) do s.e[e] = PROG.isEffectUnlocked(e) end
@@ -443,28 +458,36 @@ return function(G)
       if (not before.k[k]) and PROG.isKartUnlocked(k) then
         local nm = G.KARTS[k] and G.KARTS[k].name or ("Kart #" .. k)
         PROG.lastUnlocks[#PROG.lastUnlocks + 1] = "Kart: " .. nm
-        PROG.pushToast("FREIGESCHALTET: " .. string.upper(nm), "Neues Kart in Schritt 3!", G.C.amber)
+        PROG.pushToast("Neues Kart: " .. nm, "Steht jetzt in der Garage", G.C.amber)
       end
     end
     for c = 9, (G.KART_COLORS and #G.KART_COLORS or 14) do
       if (not before.c[c]) and PROG.isColorUnlocked(c) then
         local nm = G.KART_COLORS[c] and G.KART_COLORS[c].name or ("Lack #" .. c)
-        PROG.lastUnlocks[#PROG.lastUnlocks + 1] = "Lack: " .. nm
-        PROG.pushToast("NEUER LACK: " .. string.upper(nm), "Waehlbar in Schritt 3!", G.C.padCyan)
+        PROG.lastUnlocks[#PROG.lastUnlocks + 1] = "Farbe: " .. nm
+        PROG.pushToast("Neue Farbe: " .. nm, "Steht jetzt in der Garage", G.C.padCyan)
       end
     end
     for e = 2, (G.EFFECT_SKINS and #G.EFFECT_SKINS or 5) do
       if (not before.e[e]) and PROG.isEffectUnlocked(e) then
         local nm = G.EFFECT_SKINS[e] and G.EFFECT_SKINS[e].name or ("Effekt #" .. e)
-        PROG.lastUnlocks[#PROG.lastUnlocks + 1] = "Effekt: " .. nm
-        PROG.pushToast("NEUER EFFEKT: " .. string.upper(nm), "Drift/Boost-Style aktiv!", G.C.pink)
+        PROG.lastUnlocks[#PROG.lastUnlocks + 1] = "Turbo: " .. nm
+        PROG.pushToast("Neuer Turbo: " .. nm, "Ab sofort dabei", G.C.pink)
       end
     end
     for g = 2, (G.GLIDER_SKINS and #G.GLIDER_SKINS or 5) do
       if (not before.g[g]) and PROG.isGliderUnlocked(g) then
         local nm = G.GLIDER_SKINS[g] and G.GLIDER_SKINS[g].name or ("Gleiter #" .. g)
-        PROG.lastUnlocks[#PROG.lastUnlocks + 1] = "Gleiter: " .. nm
-        PROG.pushToast("NEUER GLEITER: " .. string.upper(nm), "Waehlbar in Schritt 3!", G.C.gold)
+        PROG.lastUnlocks[#PROG.lastUnlocks + 1] = "Schirm: " .. nm
+        PROG.pushToast("Neuer Schirm: " .. nm, "Steht jetzt in der Garage", G.C.gold)
+      end
+    end
+    for _, key in ipairs(G.MODS.KEYS) do
+      for i, part in ipairs(G.MODS.LIST[key]) do
+        if (not before.m[key][i]) and G.MODS.isUnlocked(key, i) then
+          PROG.lastUnlocks[#PROG.lastUnlocks + 1] = "Teil: " .. part.name
+          PROG.pushToast("Neues Teil: " .. part.name, "Garage, Kart, Mods", G.C.green)
+        end
       end
     end
     for d = 1, (G.DRIVERS and #G.DRIVERS or 9) do
@@ -472,7 +495,7 @@ return function(G)
         local dn = G.DRIVERS[d] and G.DRIVERS[d].name or ("Fahrer #" .. d)
         local sn = G.DRIVERS[d] and G.DRIVERS[d].skinName or "Skin"
         PROG.lastUnlocks[#PROG.lastUnlocks + 1] = dn .. " (" .. sn .. ")"
-        PROG.pushToast("SKIN: " .. string.upper(dn), sn .. " in Schritt 2!", G.C.amber)
+        PROG.pushToast("Neues Kostüm: " .. sn, "Für " .. dn .. ", bei der Fahrerwahl", G.C.amber)
       end
     end
   end
@@ -515,18 +538,18 @@ return function(G)
     PROG.stats.stunt      = game.load_kv("prg_s5", 0)
     PROG.stats.wins       = game.load_kv("prg_s6", 0)
     -- Ausgewaehlte gesperrte Items auf Standard zuruecksetzen (falls nicht Dev-Override)
-    if not PROG.isKartUnlocked(G.selKart) then G.selKart = 1 end
-    if not PROG.isColorUnlocked(G.selKartCol) then G.selKartCol = 1 end
+    G.GARAGE.load()
+    G.MODS.load()
     if not PROG.isEffectUnlocked(PROG.fxSkin) then PROG.fxSkin = 1 end
     if not PROG.isGliderUnlocked(PROG.gliderSkin) then PROG.gliderSkin = 1 end
   end
 
   function PROG.unlockAllPermanent()
-    -- Bits 0..29 fuer T1..T10 (30 Missionen), Bits 0..14 fuer T11 (0..2) + Karriere/Geheim (3..14),
-    -- Bits 0..20 fuer 21 Gold-Leckerlis
+    -- Bits 0..29 fuer T1..T10 (30 Missionen), Bits 0..17 fuer T11 (0..2), Karriere/Geheim (3..14) und T12 (15..17),
+    -- Bits 0..23 fuer 24 Gold-Leckerlis
     PROG.m1 = 0x3FFFFFFF -- Bits 0..29 (1073741823, exakt in 32-Bit-Integer!)
-    PROG.m2 = 0x7FFF     -- Bits 0..14 (32767)
-    PROG.t1 = 0x1FFFFF   -- Bits 0..20 (2097151)
+    PROG.m2 = 0x3FFFF    -- Bits 0..17 (262143)
+    PROG.t1 = 0xFFFFFF   -- Bits 0..23 (16777215)
     PROG.stats.rocket     = math.max(PROG.stats.rocket or 0, 15)
     PROG.stats.superDrift = math.max(PROG.stats.superDrift or 0, 25)
     PROG.stats.yarnHit    = math.max(PROG.stats.yarnHit or 0, 8)
@@ -542,7 +565,7 @@ return function(G)
     game.save_kv("prg_s4", PROG.stats.hornHit)
     game.save_kv("prg_s5", PROG.stats.stunt)
     game.save_kv("prg_s6", PROG.stats.wins)
-    PROG.pushToast("ALLES FREIGESCHALTET!", "33 Miss. · 21 Leckerlis · 12 Karriere", G.C.gold)
+    PROG.pushToast("Alles freigeschaltet!", "36 Aufgaben  ·  24 Leckerlis  ·  12 Erfolge", G.C.gold)
     if G.prepareMenuSprites then G.prepareMenuSprites() end
   end
 
@@ -557,7 +580,7 @@ return function(G)
       end
     end
     local addedT = 0
-    for b = 0, 20 do
+    for b = 0, 23 do
       if not hasBit(PROG.t1, b) then
         PROG.t1 = setBit(PROG.t1, b)
         addedT = addedT + 1
@@ -565,8 +588,8 @@ return function(G)
       end
     end
     if addedT > 0 then game.save_kv("prg_t1", PROG.t1) end
-    PROG.pushToast(string.format("+%d MISSIONEN  +%d LECKERLIS", addedM, addedT),
-                   string.format("Gesamt: %d/33 Miss. · %d/21 Leckerlis", PROG.totalMissionsDone(), PROG.totalTreatsCollected()),
+    PROG.pushToast(string.format("%d Aufgaben und %d Leckerlis geschenkt", addedM, addedT),
+                   string.format("Gesamt: %d/36 Miss. · %d/24 Leckerlis", PROG.totalMissionsDone(), PROG.totalTreatsCollected()),
                    G.C.green)
     announceNewUnlocks(before)
   end
@@ -581,10 +604,10 @@ return function(G)
     game.save_kv("prg_sk", 0); game.save_kv("prg_fx", 1); game.save_kv("prg_gl", 1)
     game.save_kv("prg_s1", 0); game.save_kv("prg_s2", 0); game.save_kv("prg_s3", 0)
     game.save_kv("prg_s4", 0); game.save_kv("prg_s5", 0); game.save_kv("prg_s6", 0)
-    if not PROG.isKartUnlocked(G.selKart) then G.selKart = 1; game.save_kv("kart", 1) end
-    if not PROG.isColorUnlocked(G.selKartCol) then G.selKartCol = 1; game.save_kv("kcol", 1) end
+    G.MODS.reset()
+    G.GARAGE.sync()
     if G.prepareMenuSprites then G.prepareMenuSprites() end
-    PROG.pushToast("FORTSCHRITT RESETTET", "Alle Missionen & Leckerlis auf 0", G.C.orange)
+    PROG.pushToast("Fortschritt gelöscht", "Alles beginnt von vorn", G.C.orange)
   end
 
   function PROG.onRaceStart()
@@ -646,14 +669,14 @@ return function(G)
   function PROG.onYarnHit()
     PROG.run.yarnHits = (PROG.run.yarnHits or 0) + 1
     incStat("yarnHit", "prg_s3", {
-      { 8, 7, "8x Wollknaeuel-Hit", "Tiger-Orange Lack!" },
+      { 8, 7, "8 Wollknaeuel-Treffer", "Farbe Tiger-Orange!" },
     })
   end
 
   function PROG.onHornHit()
     PROG.run.hornHits = (PROG.run.hornHits or 0) + 1
     incStat("hornHit", "prg_s4", {
-      { 5, 8, "5x Miau-Hupen-Hit", "Kaiser-Ente Skin!" },
+      { 5, 8, "5 Miau-Hupen-Treffer", "Kostuem Kaiser-Ente!" },
     })
   end
 
@@ -672,7 +695,7 @@ return function(G)
     local c, mx = PROG.trackTreatsCount(tr)
     local tot = PROG.totalTreatsCollected()
     if sfx and sfx.play then sfx.play("victory") end
-    PROG.pushToast(string.format("GOLD-LECKERLI %d/%d!", c, mx), string.format("Gesamt: %d/21 gesammelt", tot), G.C.gold)
+    PROG.pushToast(string.format("Leckerli %d von %d!", c, mx), string.format("Insgesamt %d von 24", tot), G.C.gold)
     announceNewUnlocks(before)
     return true
   end
@@ -683,7 +706,8 @@ return function(G)
     local r = PROG.run or {}
     local tr = G.trackIdx
     local won = (pl.rank == 1)
-    local ft = pl.finishTime or 9999
+    -- Zeit-Missionen sind fuer 3 Runden formuliert: auf den Rundenschnitt umgerechnet pruefen
+    local ft = pl.finishTime and G.lapAvg(pl.finishTime) * 3 or 9999
     local tier = G.speedTier or 1
 
     if won then
@@ -694,7 +718,7 @@ return function(G)
       end
       local drv = G.DRIVERS[pl.drv]
       if drv and drv.id == "dobby" and not r.vacHit then
-        setCareerDone(14, "Dobby ist frei!", "Gold-Socke Skin!")
+        setCareerDone(14, "Dobby ist frei!", "Kostuem Gold-Socke!")
       end
     end
 
@@ -743,6 +767,10 @@ return function(G)
       if not r.fell then setMissionDone(31) end
       if won and not r.puddleHit then setMissionDone(32) end
       if (r.drifts or 0) >= 3 then setMissionDone(33) end
+    elseif tr == 12 then
+      if not r.fell then setMissionDone(34) end
+      if (r.stunts or 0) >= 2 then setMissionDone(35) end
+      if won and r.rocketStart then setMissionDone(36) end
     end
 
     announceNewUnlocks(before)
@@ -760,7 +788,7 @@ return function(G)
     end
     local winDrv = orderList[1]
     if winDrv and G.DRIVERS[winDrv] and G.DRIVERS[winDrv].id == "duck" and winDrv == G.selDriver then
-      setCareerDone(13, "Enten-Rache!", "Kaiser-Ente Skin!")
+      setCareerDone(13, "Enten-Rache!", "Kostuem Kaiser-Ente!")
     end
     announceNewUnlocks(before)
   end

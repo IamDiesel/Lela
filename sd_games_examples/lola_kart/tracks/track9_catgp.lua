@@ -8,9 +8,11 @@
 -- Was sich bewegt und je Runde wechselt (K9.update, ueber den Track-Hook `update`):
 --   * Laserpunkt: huscht ueber einen Abschnitt, Treffer gibt Turbo. Jede Runde ein anderer Abschnitt.
 --   * Dobby: Saugroboter faehrt in der Dobby-Allee hin und her (dynamisches Hindernis, G.dynObs).
---   * Runde 2: Katzenklappe offen (Schleichweg mit Turbo durch die Huette), Wollknaeuel rollt quer
+--   * Mitte des Rennens: Katzenklappe offen (Schleichweg mit Turbo durch die Huette), Wollknaeuel rollt quer
 --     durch die Schikane.
---   * Runde 3: Sommerregen, Regenwuermer kriechen ueber die Strecke. Wer einen faengt, bekommt Turbo.
+--   * Letzte Runde: Sommerregen, Regenwuermer kriechen ueber die Strecke. Wer einen faengt, bekommt Turbo.
+--   * Abkuerzungen (core/routes.lua): Heckenlabyrinth hinter der Miau-Tuer (2 Pfoten) und
+--     Seerosen ueber den Teich (3 Pfoten). Der Weg durch die Gartenhuette ist der leichte (1 Pfote).
 --   * Statisch: Katzenminze (Turbo, danach rutschig), Gurke (Schreck-Hopser), Pfuetzen vom Rasensprenger.
 --
 -- Aufbau dieses Moduls (alles strecken-lokal im Namensraum G.K9):
@@ -18,7 +20,7 @@
 --   2. Asset-Verwaltung (Sprites, 32x32-Texturen)
 --   3. Streckenbau G.buildCatGP3D(): Spline, Merkmale, Rasen, Teich, Fahrbahn, Bauten, Deko
 --   4. Laufzeit: Rundenwechsel, Laser, Dobby, Wuermer, Katzenklappe (K9.update)
---   5. Laufzeit-Deko: Laser, Fans, Goldfische, Wuermer, Klappe, Regen, Minimap
+--   5. Laufzeit-Deko: Laser, Fans, Goldfische, Wuermer, Regen, Minimap
 --
 -- Die Registrierung in G.TRACKS (Name, Texte, Zonen, Hooks, Sprueche) steht in
 -- data/track9_catgp_data.lua.
@@ -38,18 +40,19 @@ return function(G)
 
   -- Kontrollpunkte in Welt-Einheiten { x, z }, gleichmaessig nach Bogenlaenge verteilt
   -- (erzeugt aus Schluesselpunkten, damit die Weltgeschwindigkeit nicht schwankt). Flacher Garten.
+  -- Die Katzenminze-Wiese (CP 22-28) schlaegt einen Haken ins Infield, die Dobby-Allee (CP 38-43) schlaengelt sich.
   local CPS = {
     { 82.4, 144.0 }, { 82.6, 174.2 }, { 82.5, 204.2 }, { 82.4, 234.7 },
     { 82.4, 264.9 }, { 82.4, 295.2 }, { 82.3, 325.8 }, { 81.6, 356.2 },
-    { 82.2, 386.3 }, { 88.4, 415.9 }, { 93.6, 445.5 }, { 82.2, 473.6 },
-    { 74.2, 502.2 }, { 82.9, 531.0 }, { 96.5, 558.0 }, { 113.3, 583.4 },
+    { 82.2, 386.3 }, { 90.0, 416.0 }, { 102.0, 445.0 }, { 86.0, 472.0 },
+    { 67.0, 500.0 }, { 80.0, 530.0 }, { 99.0, 556.0 }, { 113.3, 583.4 },
     { 136.1, 603.1 }, { 163.4, 616.0 }, { 193.3, 615.9 }, { 220.5, 603.0 },
-    { 235.9, 577.3 }, { 241.1, 547.5 }, { 241.4, 517.3 }, { 251.2, 488.7 },
-    { 258.7, 459.7 }, { 248.9, 431.2 }, { 246.7, 401.5 }, { 258.0, 373.4 },
-    { 265.4, 344.1 }, { 269.5, 314.1 }, { 271.8, 284.1 }, { 272.8, 253.8 },
-    { 273.5, 223.4 }, { 272.7, 193.0 }, { 269.3, 162.9 }, { 260.4, 134.2 },
-    { 244.7, 108.2 }, { 222.3, 88.0 }, { 195.8, 73.4 }, { 167.0, 63.6 },
-    { 137.1, 59.6 }, { 107.5, 64.4 }, { 85.6, 84.7 }, { 79.5, 113.9 },
+    { 235.9, 577.3 }, { 221.0, 551.0 }, { 196.0, 533.0 }, { 172.0, 513.0 },
+    { 171.0, 484.0 }, { 195.0, 465.0 }, { 226.0, 456.0 }, { 251.0, 438.0 },
+    { 264.0, 411.0 }, { 269.0, 381.0 }, { 271.4, 351.0 }, { 272.6, 321.0 },
+    { 273.2, 291.0 }, { 273.4, 261.0 }, { 273.0, 231.0 }, { 270.0, 201.0 },
+    { 261.0, 172.0 }, { 245.0, 146.0 }, { 221.0, 128.0 }, { 193.0, 120.0 },
+    { 165.0, 133.0 }, { 136.0, 132.0 }, { 110.0, 109.0 }, { 86.5, 115.0 },
   }
   local NCP = #CPS
 
@@ -60,11 +63,15 @@ return function(G)
   -- Streckenmerkmale (Kontrollpunkt-Positionen)
   local KICK_START, KICK_LIP, GAP_END = 29.7, 30.45, 33.75   -- Goldfisch-Schanze
   local CATNIP_A, CATNIP_B, RAUSCH_B  = 23.3, 25.6, 27.6      -- Katzenminze-Belag, danach rutschig
-  local SHED_A, SHED_B                = 35.6, 36.9            -- Gartenhuette ueber der rechten Haelfte
-  local SHED_DIV                      = 0.12                  -- Spur der Trennwand in der Huette
+  local SHED_A, SHED_B                = 35.2, 38.6            -- Abkuerzung durch die Gartenhuette
+  local SHED_DOOR_H, SHED_WALL_H      = 5.0, 7.6              -- Hoehe der Klappe und der Huettenwaende
   local DOBBY_A, DOBBY_B              = 38.4, 42.9            -- Patrouille des Saugroboters
   local GURKE_CP                      = 19.4                  -- Gurke am Kurveninnenrand
   local YARN_CP                       = 12.8                  -- Wollknaeuel (Runde 2)
+  -- Abkuerzungen: Anfang und Ende auf der Hauptstrecke, Zwischenpunkte { x, z }
+  local MAZE_A, MAZE_B = 21.6, 27.2
+  local MAZE_PTS = { { 233.5, 531.0 }, { 225.5, 510.5 }, { 233.5, 489.5 }, { 227.0, 471.0 } }
+  local LILY_A, LILY_B = 28.3, 34.5
   local LASER_ZONES = { { 3.0, 7.6 }, { 39.0, 42.4 }, { 23.6, 27.4 } }   -- je Runde 1, 2, 3
   local GROUND_Y, POND_Y = 0.0, -1.3
 
@@ -89,8 +96,6 @@ return function(G)
     k9SignGurke    = "sprites/prop_k9_sign_gurke.png",
     k9SignMinze    = "sprites/prop_k9_sign_minze.png",
     k9SignTeich    = "sprites/prop_k9_sign_teich.png",
-    k9FlapClosed   = "sprites/prop_k9_flap_closed.png",
-    k9FlapOpen     = "sprites/prop_k9_flap_open.png",
     k9Gnome     = "sprites/prop_k9_gnome.png",
     k9Sunflower = "sprites/prop_k9_sunflower.png",
     yarn        = "sprites/prop_k9_yarn.png",
@@ -151,8 +156,9 @@ return function(G)
     r3d.gen_tex(TX.TURBO, "turbo_chevron", gfx.rgb(226, 52, 64), gfx.rgb(255, 240, 240))
     if r3d.set_tex_scroll then
       r3d.set_tex_scroll(TX.WATER, 0.0, 0.25)
-      r3d.set_tex_scroll(TX.TURBO, 0.0, -2.50)
+      r3d.set_tex_scroll(TX.TURBO, 0.0, 2.50)
     end
+    G.LIQUID.set(TX.WATER, "pond")
   end
 
   local col = {}
@@ -167,6 +173,7 @@ return function(G)
     col.stone    = gfx.rgb(150, 150, 160)
     col.stoneDk  = gfx.rgb(110, 110, 122)
     col.lily     = gfx.rgb(70, 160, 76)
+    col.lilyHi   = gfx.rgb(98, 190, 92)
     col.carton   = gfx.rgb(236, 226, 214)
     col.cartonDk = gfx.rgb(150, 108, 66)
     col.wood     = gfx.rgb(236, 226, 214)
@@ -177,6 +184,7 @@ return function(G)
     col.plushDk  = gfx.rgb(124, 102, 168)
     col.seat     = gfx.rgb(64, 136, 230)
     col.seatDk   = gfx.rgb(36, 84, 160)
+    col.seatEnd  = gfx.rgb(46, 104, 192)
     col.pit      = gfx.rgb(160, 164, 174)
     col.litter   = gfx.rgb(240, 236, 226)
     col.litterBox = gfx.rgb(90, 180, 200)
@@ -245,11 +253,13 @@ return function(G)
 
   function G.buildCatGP3D()
     G.use3d = true
+    G.roadTop = 0.30
     G.SEG_LEN = 480
     G.NUM_SEGS = NUM_SEGS
     G.TRACK_LEN = G.NUM_SEGS * G.SEG_LEN
     if r3d.set_res then r3d.set_res(G.res3dMode) end
     r3d.clear()
+    G.M3.applySun(G.TRACKS[G.trackIdx])
     K9.loadAssets()
     initColors()
     initTextures()
@@ -332,12 +342,6 @@ return function(G)
       s.jumpRamp = true; s.rampLane = inner * 0.62; s.rampHalf = 0.30; s.rampTxt = "IIIH! EINE GURKE!"
       K9.gurke = { seg = gi, lane = inner * 0.86 }
     end
-    -- Gartenhuette: Schleichweg-Spur rechts der Trennwand (Klappe zu = Wand, siehe K9.setLapState)
-    K9.shedSegs = {}
-    rangeSegs(segs, SHED_A, SHED_B, function(s, i)
-      s.shed = true
-      K9.shedSegs[#K9.shedSegs + 1] = i
-    end)
     -- Item-Boxen, Napf-Turbo (Boxengasse) und weitere Turbos, Rasensprenger-Pfuetzen
     G.boxSegs = {}
     for _, cp in ipairs({ 2.2, 6.6, 12.0, 15.6, 21.0, 27.0, 34.6, 38.6, 41.4 }) do
@@ -345,7 +349,7 @@ return function(G)
       G.boxSegs[#G.boxSegs + 1] = si
       segs[si].hasBoxes = true
     end
-    for _, b in ipairs({ { 5.0, 0.62 }, { 5.3, 0.62 }, { 24.0, 0.0 }, { 24.8, -0.32 }, { 36.0, 0.58 }, { 36.4, 0.58 },
+    for _, b in ipairs({ { 5.0, 0.62 }, { 5.3, 0.62 }, { 24.0, 0.0 }, { 24.8, -0.32 },
                          { 17.6, -0.3 }, { 43.6, 0.25 } }) do
       local s = segs[segAt(b[1])]
       s.boost = true; s.boostLane = b[2]
@@ -377,7 +381,64 @@ return function(G)
         pond.z0, pond.z1 = min(pond.z0, s.wz + 2), max(pond.z1, s.wz - 2)
       end
     end
+    pond.x0 = pond.x0 - 12        -- Platz fuer die Seerosen-Route auf der Innenseite
     K9.pond = pond
+
+    -----------------------------------------------------------------------
+    -- 3a2) Abkuerzungen: Gartenhuette (1 Pfote, offen ab der Mitte des Rennens), Heckenlabyrinth
+    --      (2 Pfoten) und Seerosen (3 Pfoten)
+    -----------------------------------------------------------------------
+    do -- quer durch die Innenseite der Kurve; die Huette steht um die Mitte der Route
+      local a, b = segAt(SHED_A), segAt(SHED_B)
+      local pts = {}
+      for k, off in ipairs({ 14.0, 19.0, 14.0 }) do
+        local s = segs[a + floor((b - a) * k / 4)]
+        pts[k] = { s.wx + s.rx * off, s.wz + s.rz * off, GROUND_Y }
+      end
+      K9.shed = G.ROUTES.add({
+        name = "Gartenhuette", paws = 1, from = a, to = b, side = 1, hw = 3.6, walls = true, open = false, pts = pts,
+        shutter = a + 10, door = "flap", doorH = SHED_DOOR_H, boosts = { a + 15 },
+        winTxt = "DURCH DIE KATZENKLAPPE GEFLITZT!",
+      })
+      -- Kamera rechtzeitig unter den Tuersturz senken, danach wieder heben
+      K9.shedIn, K9.shedOut = a + 10, a + 22
+      for i = a, b do
+        local d = max(K9.shedIn - 3 - i, i - (K9.shedOut + 5), 0)
+        K9.shed.segs[i].camMaxY = SHED_DOOR_H - 0.7 + d * 0.8
+      end
+    end
+    K9.maze = G.ROUTES.add({
+      name = "Heckenlabyrinth", paws = 2, from = segAt(MAZE_A), to = segAt(MAZE_B), side = -1, hw = 4.0, walls = true,
+      pts = MAZE_PTS, task = "miau", gate = segAt(MAZE_A) + 9,
+      boosts = { segAt(MAZE_A) + 14, segAt(MAZE_A) + 36 },     -- damit sich der Umweg durch die Klappe auch lohnt
+      winTxt = "DURCH DIE HECKE GEFLITZT!",
+    })
+    do
+      local a, b = segAt(LILY_A), segAt(LILY_B)
+      local pts = {}
+      for k = 1, 4 do    -- neben der Flugbahn her, etwas ueber dem Wasser
+        local s = segs[a + floor((b - a) * k / 5)]
+        pts[k] = { s.wx + s.rx * 13.0, s.wz + s.rz * 13.0, GROUND_Y }
+      end
+      -- Blaetter: das erste und letzte sind das Ufer, dazwischen Blatt - Wasser - Blatt
+      local pads, L = {}, G.SEG_LEN
+      local z0, z1 = a * L, (b - 1) * L
+      local wa, wb = segAt(KICK_LIP) * L, segAt(GAP_END) * L     -- Teichufer
+      local n = 5
+      local gap = 1.15 * L
+      local leaf = (wb - wa - gap * (n + 1)) / n
+      pads[1] = { z0, wa }
+      for k = 0, n - 1 do
+        local s0 = wa + gap + k * (leaf + gap)
+        pads[#pads + 1] = { s0, s0 + leaf }
+      end
+      pads[#pads + 1] = { wb, z1 }
+      K9.lily = G.ROUTES.add({
+        name = "Seerosen", paws = 3, from = a, to = b, back = segAt(KICK_START) - 4, side = 1, hw = 3.2, pts = pts, pads = pads,
+        winTxt = "FROSCHKOENIG! TROCKENEN FUSSES!",
+        missTxt = "PLATSCH! DIE GOLDFISCHE LACHEN!",
+      })
+    end
 
     -----------------------------------------------------------------------
     -- 3c) Rasen (grosse Kacheln, Loch fuer den Teich) und Heckenrand
@@ -414,8 +475,17 @@ return function(G)
     -- Teich: Wasser, Ufersteine, Seerosen
     R3H.addQuadTex(pond.x0, POND_Y, pond.z1, pond.x1, POND_Y, pond.z1, pond.x1, POND_Y, pond.z0, pond.x0, POND_Y, pond.z0,
                    col.water, 260, 1, TX.WATER, (pond.x1 - pond.x0) / 14, (pond.z1 - pond.z0) / 14)
+    -- Grund mit schraegem Ufer: aussen flach und sandig, innen tief
+    local bx0, bx1, bz0, bz1, by = pond.x0 + 5, pond.x1 - 5, pond.z0 + 5, pond.z1 - 5, POND_Y - 2.4
+    local shoreC, deepC = gfx.rgb(196, 176, 128), gfx.rgb(150, 140, 100)
+    r3d.add_quad(bx0, by, bz1, bx1, by, bz1, bx1, by, bz0, bx0, by, bz0, deepC, 160, 1)
+    r3d.add_quad(pond.x0, POND_Y, pond.z0, pond.x1, POND_Y, pond.z0, bx1, by, bz0, bx0, by, bz0, shoreC, 160, 1)
+    r3d.add_quad(pond.x0, POND_Y, pond.z1, pond.x1, POND_Y, pond.z1, bx1, by, bz1, bx0, by, bz1, shoreC, 160, 1)
+    r3d.add_quad(pond.x0, POND_Y, pond.z0, pond.x0, POND_Y, pond.z1, bx0, by, bz1, bx0, by, bz0, shoreC, 160, 1)
+    r3d.add_quad(pond.x1, POND_Y, pond.z0, pond.x1, POND_Y, pond.z1, bx1, by, bz1, bx1, by, bz0, shoreC, 160, 1)
     local function rimStone(x, z)
-      r3d.add_box(x - 1.6, POND_Y - 0.5, z - 1.6, x + 1.6, GROUND_Y + 0.7, z + 1.6, col.stone, col.stoneDk, col.stone, col.stoneDk, 150, 61, 0)
+      if G.ROUTES.crosses(x - 1, z - 1, x + 1, z + 1, GROUND_Y, GROUND_Y, 0.2) then return end
+      G.SHAPES.box("rock", nil, x - 1.6, POND_Y - 0.5, z - 1.6, x + 1.6, GROUND_Y + 0.7, z + 1.6, col.stone, col.stoneDk, col.stone, col.stoneDk, 150, 61, 0)
     end
     for x = pond.x0, pond.x1, 6.5 do rimStone(x, pond.z0); rimStone(x, pond.z1) end
     for z = pond.z0 + 6.5, pond.z1 - 6.5, 6.5 do rimStone(pond.x0, z); rimStone(pond.x1, z) end
@@ -446,6 +516,7 @@ return function(G)
       hedgeWall(GX1, z, GX1, min(z + step, GZ1))
     end
 
+    local watch = G.VERGE.watch()     -- ab hier merken, was neben der Strecke steht
     -----------------------------------------------------------------------
     -- 3d) Fahrbahn: Asphalt, Katzenminze, Start-Raster, Curbs, Linien, Pads, Kiesbett
     -----------------------------------------------------------------------
@@ -491,7 +562,7 @@ return function(G)
         r3d.add_quad(r1x,y1,r1z, ro1x,y1+ch,ro1z, ro0x,y0+ch,ro0z, r0x,y0,r0z, cuCol, 130, 1)
 
         -- Mittellinie gestrichelt (nicht auf Start-Raster und Katzenminze)
-        if i > 4 and (i % 4 == 0) and not s0.catnip and not s0.shed then
+        if i > 4 and (i % 4 == 0) and not s0.catnip then
           local dw = 0.20
           r3d.add_quad(s1.wx-s1.rx*dw,y1+0.06,s1.wz-s1.rz*dw, s1.wx+s1.rx*dw,y1+0.06,s1.wz+s1.rz*dw,
                        s0.wx+s0.rx*dw,y0+0.06,s0.wz+s0.rz*dw, s0.wx-s0.rx*dw,y0+0.06,s0.wz-s0.rz*dw, col.line, 90, 1)
@@ -506,7 +577,8 @@ return function(G)
           local m0rx, m0rz = s0.wx + s0.rx * (pR * hw0), s0.wz + s0.rz * (pR * hw0)
           local m1lx, m1lz = s1.wx + s1.rx * (pL * hw1), s1.wz + s1.rz * (pL * hw1)
           local m1rx, m1rz = s1.wx + s1.rx * (pR * hw1), s1.wz + s1.rz * (pR * hw1)
-          if s0.puddle then
+          if s0.puddle and G.SHAPES.puddle(s0, s1, ln, y0 - s0.wy + 0.10, 165, { slot = 9, rim = gfx.rgb(38, 44, 56) }) then
+          elseif s0.puddle then
             R3H.addQuadTex(m1lx,y1+0.10,m1lz, m1rx,y1+0.10,m1rz, m0rx,y0+0.10,m0rz, m0lx,y0+0.10,m0lz, col.puddle, 165, 1, TX.WATER, 1.0, 1.0)
           else
             R3H.addQuadTex(m1lx,y1+0.12,m1lz, m1rx,y1+0.12,m1rz, m0rx,y0+0.12,m0rz, m0lx,y0+0.12,m0lz, C.white, 175, 3, TX.TURBO, 1.0, 1.0)
@@ -522,6 +594,28 @@ return function(G)
       end
     end
     Kicker.drawSides(segs, NUM_SEGS, kick, col.kerbR, col.kerbW)
+    G.ROUTES.paint(K9.shed, { col = col.gravel, tex = TX.GRAVEL, edge = col.stone, turbo = TX.TURBO })
+    G.ROUTES.paint(K9.maze, { col = col.gravel, tex = TX.GRAVEL, edge = col.stone, wall = { h = 3.4, col = col.lawn, tex = TX.HEDGE }, turbo = TX.TURBO })
+    G.ROUTES.paint(K9.lily, { col = col.wood, tex = TX.WOOD, edge = col.line })
+    -- Seerosenblaetter: ein langes Blatt je Insel, das letzte Stueck Wasser davor bleibt frei
+    for n = 2, #K9.lily.pads - 1 do
+      local p = K9.lily.pads[n]
+      local m = 6
+      local lx0, lz0, rx0, rz0
+      for j = 0, m do
+        local u = j / m
+        local x, y, z, _, _, _, rx, rz = G.ROUTES.eval(K9.lily, p[1] + (p[2] - p[1]) * u, 0)
+        local w = 3.5 * sqrt(max(0.02, 1 - (2 * u - 1) ^ 4))
+        local lx, lz, rxx, rzz = x - rx * w, z - rz * w, x + rx * w, z + rz * w
+        if j > 0 then
+          r3d.add_quad(lx, y + 0.30, lz, rxx, y + 0.30, rzz, rx0, y + 0.30, rz0, lx0, y + 0.30, lz0,
+                       (j % 2 == 0) and col.lily or col.lilyHi, 170, 1)
+        end
+        lx0, lz0, rx0, rz0 = lx, lz, rxx, rzz
+      end
+      local bx, by, bz = G.ROUTES.eval(K9.lily, p[2] - 300, (n % 2 == 0) and 0.95 or -0.95)
+      flatDisc(bx, by + 0.42, bz, 0.8, 0.8, C.pink, 120, 1)
+    end
 
     -- Kiesbett (Katzenklo) an der Aussenseite der Gurken-Kurve
     do
@@ -568,6 +662,8 @@ return function(G)
       r3d.add_quad(lx - fx, 12.8, lz - fz, rx_ - fx, 12.8, rz_ - fz, rx_ + fx, 12.8, rz_ + fz, lx + fx, 12.8, lz + fz, col.cartonDk, 260, 1)
       r3d.add_quad(lx - fx, 11.4, lz - fz, lx + fx, 11.4, lz + fz, rx_ + fx, 11.4, rz_ + fz, rx_ - fx, 11.4, rz_ - fz, col.cartonDk, 260, 1)
       R3H.addProp(spr.k9Banner, s.wx, 8.5, s.wz, 2.9, 260, false)
+      G.NIGHT.chain(lx - fx * 1.5, 11.2, lz - fz * 1.5, rx_ - fx * 1.5, 11.2, rz_ - fz * 1.5, 11, 0.7)
+      G.NIGHT.lamp(s.wx - fx * 1.5, 10.6, s.wz - fz * 1.5, "warm", 0.9, 17)
     end
 
     -- Kratzbaum-Tribuene links der Start-Ziel-Geraden: Sitzstufen, Kratzbaeume, Fans
@@ -577,9 +673,26 @@ return function(G)
       local k = 0
       local a, b = segAt(2.6), segAt(8.6)
       local i = a
+      --- Stirnseite: je Stufe eine Wand vom Boden bis zur Sitzflaeche, sonst schaut man unter die Baenke
+      local function endWall(s)
+        for step = 0, 2 do
+          local x0, z0 = sidePos(s, -1, 5.0 + step * 3.0)
+          local x1, z1 = sidePos(s, -1, 8.0 + step * 3.0)
+          local y = 0.9 + step * 1.6
+          r3d.add_quad(x0, y, z0, x1, y, z1, x1, -0.3, z1, x0, -0.3, z0, col.seatEnd, 200, 1)
+        end
+      end
+      local last
       while i ~= b do
         local s0, s1 = segs[i], segs[(i % NUM_SEGS) + 1]
         if i % 2 == 0 then
+          local sEnd = segs[((i + 1) % NUM_SEGS) + 1]
+          if not last then endWall(s0) end
+          last = sEnd
+          -- Rueckwand
+          local r0x, r0z = sidePos(s0, -1, 14.0)
+          local r1x, r1z = sidePos(sEnd, -1, 14.0)
+          r3d.add_quad(r1x, 4.1, r1z, r0x, 4.1, r0z, r0x, -0.3, r0z, r1x, -0.3, r1z, col.seatEnd, 200, 1)
           for step = 0, 2 do
             local inner, outer = 5.0 + step * 3.0, 8.0 + step * 3.0
             local y = 0.9 + step * 1.6
@@ -596,6 +709,14 @@ return function(G)
           k = k + 1
           local px, pz = sidePos(s0, -1, 6.5 + (k % 3) * 3.0)
           K9.fans[#K9.fans + 1] = { x = px, y = 0.9 + (k % 3) * 1.6, z = pz, spr = fanSpr[(k % 3) + 1], ph = k * 1.3 }
+          local f = K9.fans[#K9.fans]
+          for side = -1, 1, 2 do G.NIGHT.stick(f.x + s0.tx * side * 1.7, f.y + 2.3, f.z + s0.tz * side * 1.7, f.ph + side) end
+          -- Lichterkette ueber den Raengen bis zum naechsten Block
+          local n = segs[(i + 7) % NUM_SEGS + 1]
+          local x0, z0 = sidePos(s0, -1, 13.5)
+          local x1, z1 = sidePos(n, -1, 13.5)
+          G.NIGHT.chain(x0, 9.6, z0, x1, 9.6, z1, 6, 1.2)
+          if k % 2 == 0 then G.NIGHT.lamp(x0, 9.4, z0, "warm", 1.0, 17) end
         end
         if i % 14 == 3 then
           local px, pz = sidePos(s0, -1, 16.5)
@@ -603,6 +724,7 @@ return function(G)
         end
         i = (i % NUM_SEGS) + 1
       end
+      endWall(last)
     end
 
     -- Boxengasse rechts der Geraden: Asphaltstreifen, Karton-Garagen, Napf
@@ -618,7 +740,9 @@ return function(G)
         R3H.addQuadTex(a1x, 0.22, a1z, b1x, 0.22, b1z, b0x, 0.22, b0z, a0x, 0.22, a0z, col.pit, 180, 1, TX.ASPHALT, 1.0, 1.0)
         if i % 5 == 0 then
           local gx, gz = sidePos(s0, 1, 12.0)
-          R3H.addBoxTex(gx - 2.6, 0, gz - 2.6, gx + 2.6, 5.0, gz + 2.6, col.carton, col.carton, col.carton, col.cartonDk, 200, 61, 0, 0, TX.CARTON, 0.3)
+          G.SHAPES.boxTex("carton", nil, gx - 2.6, 0, gz - 2.6, gx + 2.6, 5.0, gz + 2.6, col.carton, col.carton, col.carton, col.cartonDk, 200, 61, 0, 0, TX.CARTON, 0.3)
+          local lx, lz = sidePos(s0, 1, 8.9)
+          G.NIGHT.lamp(lx, 4.4, lz, "warm", 0.9, 11)
         end
         i = (i % NUM_SEGS) + 1
       end
@@ -627,38 +751,41 @@ return function(G)
       R3H.addProp(spr.k9Bowl, nx, GROUND_Y + 0.2, nz, 1.8, 160, false)
     end
 
-    -- Gartenhuette ueber der rechten Fahrbahnhaelfte: Trennwand, Aussenwand, Dach, Front mit Klappe
+    -- Gartenhuette ueber der Route: zwei Waende, Satteldach, vorn und hinten ein Giebel mit Durchfahrt
     do
-      local first, last = K9.shedSegs[1], K9.shedSegs[#K9.shedSegs]
-      local H = 6.2
-      for n = 1, #K9.shedSegs - 1 do
-        local s0, s1 = segs[K9.shedSegs[n]], segs[K9.shedSegs[n + 1]]
-        local d0x, d0z = s0.wx + s0.rx * SHED_DIV * s0.hw, s0.wz + s0.rz * SHED_DIV * s0.hw
-        local d1x, d1z = s1.wx + s1.rx * SHED_DIV * s1.hw, s1.wz + s1.rz * SHED_DIV * s1.hw
-        local o0x, o0z = sidePos(s0, 1, 1.6)
-        local o1x, o1z = sidePos(s1, 1, 1.6)
-        R3H.addQuadTex(d1x, H, d1z, d0x, H, d0z, d0x, 0, d0z, d1x, 0, d1z, col.wood, 200, 1, TX.WOOD, 1.0, 1.0)
-        R3H.addQuadTex(o0x, H, o0z, o1x, H, o1z, o1x, 0, o1z, o0x, 0, o0z, col.wood, 200, 1, TX.WOOD, 1.0, 1.0)
-        -- Satteldach
-        local mx0, mz0 = (d0x + o0x) * 0.5, (d0z + o0z) * 0.5
-        local mx1, mz1 = (d1x + o1x) * 0.5, (d1z + o1z) * 0.5
-        r3d.add_quad(d1x - s1.rx * 0.6, H - 0.4, d1z - s1.rz * 0.6, mx1, H + 2.6, mz1, mx0, H + 2.6, mz0,
-                     d0x - s0.rx * 0.6, H - 0.4, d0z - s0.rz * 0.6, col.roof, 220, 1)
-        r3d.add_quad(mx1, H + 2.6, mz1, o1x + s1.rx * 0.6, H - 0.4, o1z + s1.rz * 0.6,
-                     o0x + s0.rx * 0.6, H - 0.4, o0z + s0.rz * 0.6, mx0, H + 2.6, mz0, col.roofDk, 220, 1)
+      local rs, H, top = K9.shed.segs, SHED_WALL_H, SHED_WALL_H + 3.0
+      local half = K9.shed.hw + 0.9
+      local function at(s, off) return s.wx + s.rx * off, s.wz + s.rz * off end
+      for i = K9.shedIn, K9.shedOut - 1 do
+        local s0, s1 = rs[i], rs[i + 1]
+        local l0x, l0z = at(s0, -half); local l1x, l1z = at(s1, -half)
+        local r0x, r0z = at(s0, half);  local r1x, r1z = at(s1, half)
+        local e0x, e0z = at(s0, -half - 0.8); local e1x, e1z = at(s1, -half - 0.8)
+        local f0x, f0z = at(s0, half + 0.8);  local f1x, f1z = at(s1, half + 0.8)
+        R3H.addQuadTex(l1x, H, l1z, l0x, H, l0z, l0x, 0, l0z, l1x, 0, l1z, col.wood, 200, 0, TX.WOOD, 1.0, 1.0)
+        R3H.addQuadTex(r0x, H, r0z, r1x, H, r1z, r1x, 0, r1z, r0x, 0, r0z, col.wood, 200, 0, TX.WOOD, 1.0, 1.0)
+        -- innen: Waende und Decke, damit man in der Huette auch wirklich in einer Huette ist
+        R3H.addQuadTex(l0x, H, l0z, l1x, H, l1z, l1x, 0, l1z, l0x, 0, l0z, col.woodDk, 120, 0, TX.WOOD, 1.0, 1.0)
+        R3H.addQuadTex(r1x, H, r1z, r0x, H, r0z, r0x, 0, r0z, r1x, 0, r1z, col.woodDk, 120, 0, TX.WOOD, 1.0, 1.0)
+        r3d.add_quad(l0x, H - 0.6, l0z, r0x, H - 0.6, r0z, r1x, H - 0.6, r1z, l1x, H - 0.6, l1z, col.woodDk, 120, 0)
+        r3d.add_quad(e1x, H - 0.5, e1z, s1.wx, top, s1.wz, s0.wx, top, s0.wz, e0x, H - 0.5, e0z, col.roof, 220, 0)
+        r3d.add_quad(s1.wx, top, s1.wz, f1x, H - 0.5, f1z, f0x, H - 0.5, f0z, s0.wx, top, s0.wz, col.roofDk, 220, 0)
       end
-      -- Frontwand mit Klappen-Oeffnung (Oeffnung zwischen Trennwand und Aussenwand, 3.6 hoch)
-      local function front(s, sign)
-        local d0x, d0z = s.wx + s.rx * SHED_DIV * s.hw, s.wz + s.rz * SHED_DIV * s.hw
-        local o0x, o0z = sidePos(s, 1, 1.6)
-        local mx, mz = (d0x + o0x) * 0.5, (d0z + o0z) * 0.5
-        r3d.add_quad(d0x, H, d0z, o0x, H, o0z, o0x, 3.6, o0z, d0x, 3.6, d0z, col.woodDk, 200, 1)
-        r3d.add_tri(d0x, H, d0z, mx, H + 2.6, mz, o0x, H, o0z, col.woodDk, 200, 1)
-        return { x = mx, z = mz, s = s, sign = sign }
+      for _, i in ipairs({ K9.shedIn, K9.shedOut }) do
+        local s = rs[i]
+        local lx, lz = at(s, -half); local rx, rz = at(s, half)
+        r3d.add_quad(lx, H, lz, rx, H, rz, rx, SHED_DOOR_H, rz, lx, SHED_DOOR_H, lz, col.woodDk, 200, 0)
+        r3d.add_tri(lx, H, lz, s.wx, top, s.wz, rx, H, rz, col.woodDk, 200, 0)
+        r3d.add_quad(rx, H, rz, lx, H, lz, lx, SHED_DOOR_H, lz, rx, SHED_DOOR_H, rz, col.woodDk, 200, 0)
+        r3d.add_tri(rx, H, rz, s.wx, top, s.wz, lx, H, lz, col.woodDk, 200, 0)
       end
-      K9.flapFront = front(segs[first], -1)
-      front(segs[last], 1)
-      R3H.addProp(spr.k9Sunflower, K9.flapFront.x + segs[first].rx * 7, GROUND_Y, K9.flapFront.z + segs[first].rz * 7, 5.0, 160, false)
+      local f = rs[K9.shedIn]
+      for k = 0, 2 do                                -- in der Huette haengen drei Lampen
+        local l = rs[K9.shedIn + 2 + k * 4]
+        G.NIGHT.lamp(l.wx, H - 1.4, l.wz, "warm", 0.9, 12)
+      end
+      local px, pz = at(f, half + 3)
+      R3H.addProp(spr.k9Sunflower, px, GROUND_Y, pz, 5.0, 160, false)
     end
 
     -----------------------------------------------------------------------
@@ -684,6 +811,7 @@ return function(G)
         local side = (i % 6 == 0) and -1 or 1
         local px, pz = sidePos(s, side, 2.2 + (i % 4))
         R3H.addProp(spr.k9Catnip, px, GROUND_Y, pz, 2.2, 150, (i % 2) == 0)
+        G.NIGHT.lamp(px, 2.4, pz, "firefly", 0.4, nil, "fly", i)
       end
     end)
     -- Yarn-Pylone an den Schikanen-Scheiteln (statisch)
@@ -698,6 +826,7 @@ return function(G)
       local s = segs[segAt(44.6)]
       local px, pz = sidePos(s, 1, 3.5)
       R3H.addProp(spr.k9Gnome, px, GROUND_Y, pz, 3.0, 180, false)
+      G.NIGHT.lamp(px, 3.4, pz, "warm", 0.8, 9)          -- der Zwerg hat eine Laterne
       for k = 0, 3 do
         local s2 = segs[segAt(43.0 + k * 0.35)]
         local qx, qz = sidePos(s2, -1, 3.0 + (k % 2) * 2)
@@ -739,6 +868,15 @@ return function(G)
       end
     end
 
+    -- Der Rasen darf befahren werden, bis zum Teich (Platsch!) und bis kurz vor die Gartenhecke
+    watch.stop()
+    G.VERGE.build(segs, {
+      from = 1, to = NUM_SEGS, reach = 11.0, solids = watch.solids, water = { { pond.x0, pond.z0, pond.x1, pond.z1 } },
+      use = function(s) return not s.wallL and not s.wallR end,
+      most = function(_, i, side) if side < 0 and i >= segAt(2.6) - 1 and i <= segAt(8.6) + 1 then return 3.8 end end,   -- Tribuene
+      inside = function(x, z) return x > GX0 + 8 and x < GX1 - 8 and z > GZ0 + 8 and z < GZ1 - 8 end,
+    })
+
     -----------------------------------------------------------------------
     -- 3g) Minimap, Nebel, Abschluss, Laufzeit-Zustand
     -----------------------------------------------------------------------
@@ -767,8 +905,7 @@ return function(G)
   --- Setzt alle Laufzeit-Zustaende zurueck (bei jedem Streckenbau, also auch bei Rennstart).
   function K9.resetRuntime()
     local SL = G.SEG_LEN
-    K9.lapState = 0
-    K9.flapOpen = false
+    K9.lapState, K9.stage = 0, 0
     K9.rain = false
     K9.worms = {}
     K9.announceAt, K9.announceTxt = nil, nil
@@ -789,16 +926,7 @@ return function(G)
       h = 1.5, hitKey = "yarnHit", okKey = "yarnOk", hitTxt = "Im Wollknaeuel verheddert!",
       okTxt = "Ueber das Wollknaeuel!", alertedLap = 0,
     }
-    K9.applyFlap(false)
-  end
-
-  --- Katzenklappe auf/zu: zu = Wand an der Trennspur (niemand kommt in die Huette),
-  --- auf = Schleichweg rechts frei (Trennwand haelt K9.update pro Kart ein).
-  function K9.applyFlap(open)
-    K9.flapOpen = open
-    for _, i in ipairs(K9.shedSegs or {}) do
-      G.segs[i].wallR = open and 1.05 or (SHED_DIV - 0.06)
-    end
+    K9.shed.open = false
   end
 
   local function hasDynObs(ob)
@@ -828,21 +956,24 @@ return function(G)
 
   --- Stellt die Zustaende fuer Runde `lap` her und kuendigt Wechsel an.
   function K9.setLapState(lap, now)
-    K9.lapState = lap
-    K9.laserZone = LASER_ZONES[clamp(lap, 1, #LASER_ZONES)]
-    K9.applyFlap(lap == 2)
-    if lap == 2 then
+    local stage, short = G.lapStage(lap)   -- 1 Anfang, 2 Mitte, 3 Finale (short: Rennen ohne Mitte)
+    local mid = (stage == 2) or short
+    local newStage = (stage ~= K9.stage)
+    K9.lapState, K9.stage = lap, stage
+    K9.laserZone = LASER_ZONES[(max(lap, 1) - 1) % #LASER_ZONES + 1]
+    K9.shed.open = mid
+    if mid then
       if not hasDynObs(K9.yarn) then G.dynObs[#G.dynObs + 1] = K9.yarn end
-      K9.announceTxt = "RUNDE 2: KATZENKLAPPE OFFEN! WOLLKNAEUEL ROLLT!"
+      K9.announceTxt = "KATZENKLAPPE OFFEN! WOLLKNAEUEL ROLLT!"
     else
       removeDynObs(K9.yarn)
     end
-    if lap >= 3 and not K9.rain then
+    if stage == 3 and not K9.rain then
       K9.rain = true
       spawnWorms()
       K9.announceTxt = "LETZTE RUNDE: SOMMERREGEN! DIE WUERMER KOMMEN!"
     end
-    if lap > 1 and K9.announceTxt then K9.announceAt = now + 1.8 end
+    if lap > 1 and newStage and K9.announceTxt then K9.announceAt = now + 1.8 end
   end
 
   local function segDist(a, b)
@@ -853,6 +984,7 @@ return function(G)
 
   --- Laserpunkt-Position (Spiel-z, Querlage) zur Zeit `now`.
   function K9.laserPos(now)
+    now = G.EVENTS.now(now)
     local zA, zB = segAt(K9.laserZone[1]), segAt(K9.laserZone[2])
     local n = (zB - zA) % NUM_SEGS
     local p = 0.5 + 0.5 * sin(now * 0.55)
@@ -864,7 +996,7 @@ return function(G)
   --- Je Physikschritt: Rundenwechsel, Dobby, Laser, Wuermer, Katzenklappe.
   function K9.update(dt, now, pl)
     if not G.segs then return end
-    local lap = pl and pl.lap or 1
+    local lap = G.ROUTES.raceLap()   -- der Fuehrende bestimmt, wann sich die Strecke verwandelt
     if lap ~= K9.lapState then K9.setLapState(lap, now) end
     if K9.announceAt and now >= K9.announceAt then
       G.showBubble(K9.announceTxt, 2.2, G.C.gold)
@@ -876,9 +1008,11 @@ return function(G)
     -- das langsam wieder anfahrende Kart gleich noch einmal).
     local db = K9.dobby
     if db then
-      if pl and (pl.spinTimer or 0) > 0 and segDist(pl.z, db.z) < 240 and (db.flee or 0) <= 0 then
-        db.dir = (db.z >= pl.z) and 1 or -1
-        db.flee = 2.5
+      for _, r in ipairs(G.racers or {}) do        -- egal wen: so flitzt er auf allen Geraeten gleich
+        if (r.spinTimer or 0) > 0 and segDist(r.z, db.z) < 240 and (db.flee or 0) <= 0 then
+          db.dir = (db.z >= r.z) and 1 or -1
+          db.flee = 2.5
+        end
       end
       local spd = DOBBY_SPEED
       if (db.flee or 0) > 0 then
@@ -895,7 +1029,7 @@ return function(G)
     if K9.laserCaughtLap ~= lap then
       local lz, lx = K9.laserPos(now)
       for _, r in ipairs(racers) do
-        if (r._k9LaserLap ~= lap) and segDist(r.z, lz) < 90 and abs(r.x - lx) < 0.26 and (r.spinTimer or 0) <= 0 then
+        if (r._k9LaserLap ~= lap) and not r.route and segDist(r.z, lz) < 90 and abs(r.x - lx) < 0.26 and (r.spinTimer or 0) <= 0 then
           r._k9LaserLap = lap
           r.boostTimer = max(r.boostTimer or 0, 2.15)
           if r.isPlayer then
@@ -914,7 +1048,7 @@ return function(G)
         if w.alive then
           w.x = w.x + w.vx * dt
           if w.x > 0.85 then w.x, w.vx = 0.85, -abs(w.vx) elseif w.x < -0.85 then w.x, w.vx = -0.85, abs(w.vx) end
-          if pl and segDist(pl.z, (w.seg - 0.5) * G.SEG_LEN) < 80 and abs(pl.x - w.x) < 0.22 then
+          if pl and not pl.route and segDist(pl.z, (w.seg - 0.5) * G.SEG_LEN) < 80 and abs(pl.x - w.x) < 0.22 then
             w.alive = false
             pl.boostTimer = max(pl.boostTimer or 0, 1.35)
             sfx.play("milk")
@@ -925,31 +1059,6 @@ return function(G)
       end
     end
 
-    -- Katzenklappe: offene Huette trennt Schleichweg und Hauptspur je Kart.
-    -- Zu: KI weicht rechtzeitig nach links aus. Auf: jede zweite KI nimmt den Schleichweg.
-    local shedA, shedB = K9.shedSegs[1], K9.shedSegs[#K9.shedSegs]
-    for ri, r in ipairs(racers) do
-      local si = (floor(r.z / G.SEG_LEN) % NUM_SEGS) + 1
-      local sg = G.segs[si]
-      if sg and sg.shed then
-        if K9.flapOpen then
-          if r._k9Side == nil then r._k9Side = (r.x > SHED_DIV) and 1 or -1 end
-          if r._k9Side > 0 then r.x = max(r.x, SHED_DIV + 0.10) else r.x = min(r.x, SHED_DIV - 0.08) end
-        end
-      else
-        r._k9Side = nil
-        if not r.isPlayer then
-          local ahead = (shedA - si) % NUM_SEGS
-          if ahead > 0 and ahead < 14 then
-            if not K9.flapOpen then
-              if (r.targetLane or 0) > -0.05 then r.targetLane = -0.45 end
-            elseif ri % 2 == 0 then
-              r.targetLane = 0.58
-            end
-          end
-        end
-      end
-    end
   end
 
   ---------------------------------------------------------------------------
@@ -962,7 +1071,7 @@ return function(G)
     local cFx, cFz = sin(G.cam3dYaw or 0), cos(G.cam3dYaw or 0)
     local function vis(x, z, maxD2)
       local dx, dz = x - camX, z - camZ
-      return (dx * cFx + dz * cFz) > 1.0 and (dx * dx + dz * dz) < maxD2
+      return (dx * cFx + dz * cFz) > 1.0 and (dx * dx + dz * dz) < maxD2 * G.view2
     end
     local lap = K9.lapState or 1
 
@@ -979,30 +1088,19 @@ return function(G)
     for _, f in ipairs(K9.fans or {}) do
       if f.spr and vis(f.x, f.z, 160 * 160) then
         local dx, dz = f.x - camX, f.z - camZ
-        local near = (dx * dx + dz * dz) < 45 * 45
+        local near = (dx * dx + dz * dz) < 45 * 45 or now < (G.FUN.fansUntil or 0)   -- Miau! macht das Publikum wach
         local hop = near and abs(sin(now * 9 + f.ph)) * 0.8 or abs(sin(now * 2 + f.ph)) * 0.15
         r3d.sprite(f.spr, f.x, f.y + hop, f.z, 4.2, 0, false)
       end
     end
 
-    -- Goldfische springen aus dem Teich
-    local pond = K9.pond
-    if spr.k9Fish and pond then
-      for k = 0, 2 do
-        local period = 2.6 + k * 0.7
-        local t = ((now + k * 1.1) % period) / period
-        if t < 0.45 then
-          local u = t / 0.45
-          local fx = pond.x0 + (pond.x1 - pond.x0) * (0.25 + 0.25 * k)
-          local fz = pond.z0 + (pond.z1 - pond.z0) * (0.3 + 0.2 * k) + (u - 0.5) * 6
-          local fy = POND_Y + 4.0 * u * (1 - u) * 3.0
-          if vis(fx, fz, 160 * 160) then r3d.sprite(spr.k9Fish, fx, fy, fz, 1.4, (u - 0.5) * 40, k % 2 == 0) end
-        end
-      end
+    -- Goldfische und Regenwuermer als Bilder, wo es keine 3D-Modelle gibt (sonst K9.pushMeshes)
+    if spr.k9Fish and not G.M3.has("goldfish") then
+      K9.eachFish(now, function(x, y, z, u, k)
+        if vis(x, z, 160 * 160) then r3d.sprite(spr.k9Fish, x, y, z, 1.4, (u - 0.5) * 40, k % 2 == 0) end
+      end)
     end
-
-    -- Regenwuermer
-    if K9.rain and spr.k9Worm then
+    if K9.rain and spr.k9Worm and not G.M3.has("worm") then
       for _, w in ipairs(K9.worms) do
         if w.alive then
           local x, y, z = G.evalTrack3D((w.seg - 0.5) * G.SEG_LEN, w.x)
@@ -1012,32 +1110,46 @@ return function(G)
         end
       end
     end
+  end
 
-    -- Katzenklappe an der Huettenfront
-    local ff = K9.flapFront
-    if ff and vis(ff.x, ff.z, 140 * 140) then
-      local img = K9.flapOpen and spr.k9FlapOpen or spr.k9FlapClosed
-      if img then
-        local s = ff.s
-        r3d.sprite(img, ff.x - s.tx * 0.3, 0.3, ff.z - s.tz * 0.3, 3.8, 0, false)
+  --- Ruft fn(x, y, z, u, k) fuer jeden Goldfisch auf, der gerade aus dem Teich springt (u = 0..1 im Bogen).
+  function K9.eachFish(now, fn)
+    local pond = K9.pond
+    if not pond then return end
+    for k = 0, 2 do
+      local period = 2.6 + k * 0.7
+      local u = ((now + k * 1.1) % period) / period / 0.45
+      if u < 1 then
+        fn(pond.x0 + (pond.x1 - pond.x0) * (0.25 + 0.25 * k),
+           POND_Y + 4.0 * u * (1 - u) * 3.0,
+           pond.z0 + (pond.z1 - pond.z0) * (0.3 + 0.2 * k) + (u - 0.5) * 6, u, k)
+      end
+    end
+  end
+
+  --- 3D-Modelle vor r3d.render(): springende Goldfische und Regenwuermer.
+  function K9.pushMeshes(now, near)
+    if G.M3.has("goldfish") then
+      K9.eachFish(now, function(x, y, z, u)
+        if near(x, y, z, 160) then r3d.mesh(G.M3.id.goldfish, x, y, z, 0, 1.4, (u - 0.5) * 2.2, sin(now * 20) * 0.1) end
+      end)
+    end
+    if K9.rain and G.M3.has("worm") then
+      for _, w in ipairs(K9.worms) do
+        if w.alive then
+          local x, y, z, _, _, _, rx, rz = G.evalTrack3D((w.seg - 0.5) * G.SEG_LEN, w.x)
+          if x and near(x, y, z, 110) then
+            local dir = (w.vx < 0) and -1 or 1
+            r3d.mesh(G.M3.id.worm, x, y + 0.55, z, math.atan(rx * dir, rz * dir) + sin(now * 6 + w.ph) * 0.25, 1.1 + sin(now * 8 + w.ph) * 0.08)
+          end
+        end
       end
     end
   end
 
   --- Bildschirm-Deko vor dem HUD: Sommerregen in der letzten Runde.
   function K9.drawDecorScreen(now)
-    if not K9.rain then return end
-    local W, H = G.W or 640, G.H or 332
-    if gfx.rect_alpha then gfx.rect_alpha(0, 0, W, H, gfx.rgb(70, 90, 120), 40) end
-    local cA = gfx.rgb(200, 220, 250)
-    local yawShift = (G.cam3dYaw or 0) * 220
-    for k = 1, 46 do
-      local sx = (k * 97) % W
-      local spd = 260 + (k % 5) * 40
-      local y = (k * 53 + now * spd) % (H + 20) - 10
-      local x = floor((sx - yawShift + y * 0.18) % W)
-      gfx.line(x, floor(y), x - 3, floor(y + 9), cA)
-    end
+    if K9.rain then G.EVENTS.drawRain(now) end
   end
 
   --- Minimap-Hintergrund: Teich, Huette, Tribuene, Dobby, Laser.
@@ -1049,10 +1161,10 @@ return function(G)
       local x1, y1 = K9.mapXf(pond.x1, pond.z0)
       gfx.rect(floor(x0), floor(y0), max(2, floor(x1 - x0)), max(2, floor(y1 - y0)), gfx.rgb(64, 140, 196))
     end
-    local ff = K9.flapFront
-    if ff then
-      local hx, hy = K9.mapXf(ff.x, ff.z)
-      gfx.rect(floor(hx) - 2, floor(hy) - 2, 4, 4, K9.flapOpen and C.green or gfx.rgb(170, 60, 56))
+    if K9.shed then
+      local f = K9.shed.segs[K9.shedIn]
+      local hx, hy = K9.mapXf(f.wx, f.wz)
+      gfx.rect(floor(hx) - 2, floor(hy) - 2, 4, 4, K9.shed.open and C.green or gfx.rgb(170, 60, 56))
     end
     local db = K9.dobby
     if db then

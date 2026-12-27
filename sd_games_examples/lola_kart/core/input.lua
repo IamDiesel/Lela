@@ -2,6 +2,118 @@ return function(G)
   local IN = {}
   G.IN = IN
 
+  -- Tastenbits aus input.pad() (nur Android/Linux mit aktueller App; auf dem Tab5 gibt es kein Pad)
+  local PAD_A, PAD_B, PAD_X, PAD_Y, PAD_L1, PAD_R1, PAD_L2, PAD_R2 = 1, 2, 4, 8, 16, 32, 64, 128
+  local GAS_BITS, BRAKE_BITS = PAD_A | PAD_R2, PAD_B | PAD_L2
+  local DRIFT_BITS, ITEM_BITS = PAD_R1, PAD_X | PAD_L1
+
+  local CALL_BIT = PAD_Y              -- Miau! (siehe core/fun.lua)
+  local CALL_ZONE = { x = 262, y = 176, w = 116, h = 104 }   -- Touch: Tipp aufs eigene Kart
+
+  IN.padApi    = (input.pad ~= nil)   -- kann die App einzelne Controller-Tasten melden?
+  IN.device    = nil                  -- "pad" oder "touch": was in AUTO zuletzt benutzt wurde
+  IN.manualGas = false                -- gibt der Fahrer gerade selbst Gas?
+  G.inGas, G.inGasEdge = true, false
+
+  -- Einstellung STEUERUNG (KV "ctrlmod")
+  IN.MODE_NAMES = { "Automatisch", "Touch", "Controller" }
+  function IN.cycleMode(dir)
+    G.ctrlMode = ((G.ctrlMode or 1) - 1 + (dir or 1)) % #IN.MODE_NAMES + 1
+    game.save_kv("ctrlmod", G.ctrlMode)
+  end
+
+  -- Nur Tab5: Tastatur und Bildlage. Beides gilt nur im Spiel; danach zaehlt wieder die Einstellung von
+  -- Lela OS. Wahl 1 laesst diese auch im Spiel stehen.
+  IN.TAB5 = {
+    kbd  = { key = "kbmode", names = { "Wie Lela OS", "An", "Aus" }, args = { -1, 1, 0 }, set = game.keyboard_mode },
+    turn = { key = "turnmode", names = { "Wie Lela OS", "Automatisch", "Normal", "Gedreht" }, args = { -1, 0, 1, 2 }, set = game.screen_turn },
+  }
+
+  local function applyTab5(o) if o.set then o.set(o.args[o.sel]) end end
+
+  function IN.loadTab5()
+    for _, o in pairs(IN.TAB5) do
+      o.sel = G.clamp(game.load_kv(o.key, 1), 1, #o.names)
+      applyTab5(o)
+    end
+  end
+
+  function IN.cycleTab5(o, dir)
+    o.sel = (o.sel - 1 + (dir or 1)) % #o.names + 1
+    game.save_kv(o.key, o.sel)
+    applyTab5(o)
+  end
+
+  --- Bedienhinweis passend zum zuletzt benutzten Geraet.
+  function IN.hint(pad, keys, touch)
+    if G.MP.hasPad then return pad end
+    return IN.usesKeys() and keys or touch
+  end
+
+  -- Tastatur gilt als benutzt, bis wieder jemand tippt
+  function IN.usesKeys() return IN.keysAt ~= nil and IN.keysAt > (G.MP.lastTouchAt or 0) end
+
+  --- Bestimmt, ob gerade per Controller oder per Touch gefahren wird.
+  -- AUTO merkt sich das zuletzt benutzte Geraet, bis das andere wirklich benutzt wird: So geht beim
+  -- Touch-Fahren mit angestecktem Controller nie ploetzlich das Gas weg.
+  local function pickDevice(hasPad, padUsed, touchActive)
+    if not hasPad then IN.device = "touch"
+    elseif G.ctrlMode == 2 then IN.device = "touch"
+    elseif G.ctrlMode == 3 then IN.device = "pad"
+    elseif padUsed then IN.device = "pad"
+    elseif touchActive and (G.state == "race" or G.state == "countdown") then IN.device = "touch"
+    elseif not IN.device then IN.device = "pad" end
+    return IN.device
+  end
+
+  --- Lenkt gerade die Neigung? Nie, solange der Fahrer einen Controller benutzt: Das Handy haengt dann daran,
+  -- liegt auf dem Tisch oder steckt in der Tasche. IN.padDrives merkt sich das unabhaengig von der Einstellung.
+  local function pickTilt(hasPad, padUsed, touchActive)
+    if not hasPad then IN.padDrives = nil                -- frisch verbunden gilt gleich als benutzt
+    elseif G.ctrlMode == 3 or padUsed or IN.padDrives == nil then IN.padDrives = true
+    elseif touchActive and (G.state == "race" or G.state == "countdown") then IN.padDrives = false end
+    IN.tilting = G.imuOn and G.hasImu and not IN.padDrives
+  end
+
+  -- Knopf "Nullen" ueber der Bremse; das Trefferfeld ist groesser als das Bild
+  IN.ZERO_BTN = { x = 10, y = 146, w = 76, h = 26 }
+  local ZERO_HIT = { x = 0, y = 138, w = 96, h = 38 }
+
+  --- Gibt es den Knopf gerade? Nur im eigenen Vollbild und nur, wenn die Neigung lenkt.
+  function IN.canZero()
+    return IN.tilting and (G.state == "race" or G.state == "countdown") and not G.MP.paused
+      and not G.FIN.active and #G.splitViews() < 2 and not G.MP.hideTouchButtons()
+  end
+
+  --- Die jetzige Haltung ist ab sofort geradeaus. Sie gilt, bis das Spiel neu startet: Ein Rennstart misst dann nicht neu.
+  function IN.zeroTilt()
+    imu.calibrate(true)
+    IN.zeroed, IN.zeroAt = true, game.time()
+    G.imuSteer, G.imuPitch, G.imuBraking, G.imuDriftHeld = 0, 0.0, false, false
+    sfx.play("click")
+  end
+
+  --- Rennstart: Haltung von selbst uebernehmen, ausser der Fahrer hat schon selbst genullt.
+  function IN.startTilt()
+    if G.imuOn and G.hasImu and not IN.zeroed then imu.calibrate() end
+  end
+
+  --- Kurz nach dem Nullen: Knopf und Menuezeile bestaetigen es.
+  function IN.justZeroed() return IN.zeroAt ~= nil and game.time() - IN.zeroAt < 1.5 end
+
+  --- Freundliche Erinnerung, wenn das Kart laenger ohne Gas herumsteht.
+  function IN.remindGas(pl, offGas, dt)
+    if not (offGas and pl and pl.speed < 60 and pl.spinTimer <= 0 and not pl.finished) then
+      IN.idleT = 0
+      return
+    end
+    IN.idleT = (IN.idleT or 0) + dt
+    if IN.idleT > 2.5 then
+      IN.idleT = -4
+      G.showBubble("Schon geparkt? Gas gibst du mit A!", 2.2, G.C.gold)
+    end
+  end
+
   function IN.pollFrame(touches)
     local src = (input.source and input.source()) or "touch"
     local hasPad = (input.has_gamepad and input.has_gamepad()) and true or false
@@ -15,6 +127,15 @@ return function(G)
     local drf = (input.drift and input.drift()) or input.jump()
     local itm = (input.item and input.item()) or input.action()
 
+    -- Das Steuerkreuz steht nicht in input.pad(), zaehlt aber genauso als benutzter Controller
+    local crossUsed = src == "gamepad" and (l or r or up or dn)
+
+    local call, zero = false, false
+    if src == "keyboard" then
+      IN.keysAt = game.time()
+      call = input.key ~= nil and input.key() == "q"
+    end
+
     -- Touch-Buttons ueberlagern
     local touchActive = (#touches > 0)
     if touchActive then
@@ -23,6 +144,8 @@ return function(G)
       local hideTouch = G.MP.hideTouchButtons and G.MP.hideTouchButtons()
       for i = 1, #touches do
         local tx, ty = touches[i].x, touches[i].y
+        if G.hitRect(CALL_ZONE, tx, ty) then call = true end
+        if G.hitRect(ZERO_HIT, tx, ty) then zero = true end
         if hideTouch then
           if tx >= 520 and tx <= 636 and ty >= 280 and ty <= 328 then itm = true end
         else
@@ -34,9 +157,33 @@ return function(G)
           end
         end
       end
-    elseif G.imuOn and G.hasImu and src ~= "gamepad" and src ~= "keyboard" then
-      src = "imu"
     end
+
+    -- Eigenes Gas: Die Tasten werden dann direkt gelesen, weil A sonst auch Drift waere
+    local bits = IN.padApi and input.pad() or 0
+    local padUsed = bits ~= 0 or math.abs(axis) > 0.25 or crossUsed
+    local dev = pickDevice(hasPad, padUsed, touchActive)
+    pickTilt(hasPad, padUsed, touchActive)
+    if IN.tilting and not touchActive and src ~= "gamepad" and src ~= "keyboard" then src = "imu" end
+    if zero and not IN.prevZero and IN.canZero() then IN.zeroTilt() end
+    IN.prevZero = zero
+    IN.manualGas = IN.padApi and G.gasManual and dev == "pad"
+    if IN.manualGas then
+      local function held(mask) return (bits & mask) ~= 0 end
+      if src ~= "keyboard" then
+        drf, brk = held(DRIFT_BITS), held(BRAKE_BITS)
+        itm = held(ITEM_BITS) or (touchActive and itm)
+        src = "gamepad"
+      end
+      local gas = held(GAS_BITS) or (src == "keyboard")
+      G.inGasEdge = gas and not G.inGas
+      G.inGas = gas
+    else
+      G.inGas, G.inGasEdge = true, false
+    end
+    if (bits & CALL_BIT) ~= 0 then call, itm = true, (bits & ITEM_BITS) ~= 0 end
+    G.inCallEdge = call and not G.prevCall
+    G.prevCall   = call
 
     G.MP.hasPad    = hasPad
     G.MP.steerAxis = axis
@@ -71,9 +218,11 @@ return function(G)
     end
 
     local tapItemEdge = false
-    if G.imuOn and G.hasImu then
+    if IN.tilting then
       if isFirstStep then
         local s, pitchBack, tapEdge = imu.read()
+        if not IN.wasTilting then tapEdge = false end      -- ein Klopfen von vorhin gilt nicht mehr
+        IN.wasTilting = true
         G.imuSteer = -s
         G.imuPitch = pitchBack or 0.0
         G.imuBraking = (pitchBack > 0.25)
@@ -88,6 +237,7 @@ return function(G)
         rawSteer = G.clamp(rawSteer + G.imuSteer, -1.0, 1.0)
       end
     else
+      IN.wasTilting = false
       G.imuSteer = 0
       G.imuPitch = 0.0
       G.imuBraking = false

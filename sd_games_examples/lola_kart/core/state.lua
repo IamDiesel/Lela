@@ -4,7 +4,8 @@ local G = {
   NUM_SEGS = 400,
   SEG_LEN = 135,
   TRACK_LEN = 400 * 135,
-  TOTAL_LAPS = 3,
+  TOTAL_LAPS = 3,       -- Runden des laufenden Rennens (setzt G.applyLaps beim Start)
+  lapMode = 0,          -- 0 = passend zur Strecke, 2..9 = feste Rundenzahl
   DRAW_DIST = 44,
   CAM_H = 260,
   FOV = 285,
@@ -16,6 +17,7 @@ local G = {
 
   C = {},
   sprDrv = {}, sprDrvSoft = {}, sprDrvTurn = {}, sprDrvDrift = {}, sprDrvSide = {}, sprDrvFrontTurn = {}, sprDrvFront = {}, sprPodium = {},
+  sprDrvMid1 = {}, sprDrvMid2 = {},
   sprDrvThumb = {}, drvLoaded = {}, drvSkinLoaded = {}, kartBaseLoaded = {},
   sprCeremony = {},
   sprCeremonyAnim = {},
@@ -26,6 +28,7 @@ local G = {
   devCheerCatIdx = 0,
   sprBody = {}, sprBodySoft = {}, sprBodyTurn = {}, sprBodyDrift = {}, sprBodySide = {}, sprBodyFrontTurn = {}, sprBodyFront = {},
   sprBodyLip = {}, sprBodySoftLip = {}, sprBodyTurnLip = {}, sprBodyDriftLip = {}, sprBodySideLip = {}, sprBodyFrontTurnLip = {}, sprBodyFrontLip = {},
+  sprBodyMid1 = {}, sprBodyMid2 = {}, sprBodyMid1Lip = {}, sprBodyMid2Lip = {},
   sprGliders = {},
   racerKartSpr = {},
   homingWarnCd = 0,
@@ -64,7 +67,7 @@ local G = {
     menu   = "audio/bgm_menu.wav",
     podium = "audio/bgm_podium.wav",
     retro  = "audio/bgm_retro.wav",  -- Strecken 1..4
-    home   = "audio/bgm_home.wav",   -- Strecken 5..6
+    home   = "audio/bgm_home.wav",   -- Strecken 5, 6, 12
     shop   = "audio/bgm_shop.wav",   -- Strecken 7, 11
     xmas   = "audio/bgm_xmas.wav",   -- Strecke 8
     gp     = "audio/bgm_gp.wav",     -- Strecken 9..10
@@ -111,6 +114,7 @@ local G = {
   vacuums = {},
   dynObs = {},
   gliderTimer = 0,
+  shortGlide = false,          -- kurzes Gleiten nach einer Kuppe oder kleinen Rampe
   balGlide = false,            -- Gleitschirm bei einem Rampensprung (seg.ballistic) offen
   balFlight = nil,             -- Sekunden seit Verlassen der Rampenkante (nil = kein Rampenflug)
   BAL_GLIDE_DELAY = 0.40,      -- so lange nach dem Absprung oeffnet der Schirm
@@ -118,6 +122,9 @@ local G = {
   gliderDustTimer = 0,
   airAlt = 0, airVy = 0, airPitch = 0, airRoll = 0, gliderOpen = 0,
   fallTimer = 0, fallSide = 0, fallDropY = 0, fallVy = 0, fallZ = 0,
+  finalLapBannerTimer = 0,
+  homingWarnX = 0,
+  stormCloudFx = {},
   onCurb = false, curbClickCd = 0,
   camFov3d = 268, camBack3d = 9.8, camH3d = 6.2,
 
@@ -166,6 +173,7 @@ local G = {
   -- TV Host Splitscreen (nur Android/Linux, wenn gfx.split_begin vorhanden)
   tvSplitAvail = (gfx and gfx.split_begin ~= nil) and true or false,
   tvSplitOn = (gfx and gfx.split_begin ~= nil and game.load_kv("tvsplit", 0) == 1) and true or false,
+  tvSplitSide = game.load_kv("tvside", 1) == 1,      -- zwei Spieler: nebeneinander (Vorgabe) oder untereinander
   tvSplitDevIdx = 1, -- 1=AUS, 2=2P, 3=4P
   splitCams = {},
 
@@ -198,7 +206,6 @@ local G = {
   menuTouchDown = false,
   touchCooldown = 0,
   lastHudTick = -1,
-  lastHudRank = -1,
 
   R3H = { props = {}, spr = {}, dupCars = {}, lookTy = 0.0, sprList = {}, sprPool = {}, sprN = 0 },
   MP = {},
@@ -214,7 +221,7 @@ function G.getTrackBgmTheme(tr)
   if tr == 8 then return "xmas"
   elseif tr == 9 or tr == 10 then return "gp"
   elseif tr == 7 or tr == 11 then return "shop"
-  elseif tr == 5 or tr == 6 then return "home"
+  elseif tr == 5 or tr == 6 or tr == 12 then return "home"
   else return "retro" end
 end
 
@@ -268,17 +275,6 @@ function G.spawnEmote(r, kind, dur)
   r.emoteUntil = game.time() + (dur or 1.1)
 end
 
-function G.getKartPerf(kIdx)
-  local krt = G.KARTS[kIdx]
-  local st = (krt and krt.stats) or {3, 3, 3, 3}
-  return {
-    spdMul = 1.0 + (st[1] - 3) * 0.035,
-    accMul = 1.0 + (st[2] - 3) * 0.08,
-    hndMul = 1.0 + (st[3] - 3) * 0.07,
-    offCap = 0.38 + (st[4] - 3) * 0.06,
-  }
-end
-
 function G.getRacerKartId(r)
   if r then
     local ks = G.racerKartSpr and G.racerKartSpr[r.kartSlot or 1]
@@ -299,10 +295,16 @@ local GLIDER_ANG_SUF = {
   front      = "_front",
 }
 
-function G.ensureGliderAngle(idx, angleKey)
+--- shape: Schirmform aus den Fahrzeugmods (render/kart_mods.lua), 1 oder nil = Rundkappe
+function G.ensureGliderAngle(idx, angleKey, shape)
   local n = (G.GLIDER_SKINS and #G.GLIDER_SKINS) or 5
   local gi = G.clamp(math.floor(idx or 1), 1, n)
+  if angleKey == "mid1" or angleKey == "mid2" then angleKey = "soft" end      -- Schirme haben keine Zwischenansichten
   local ak = (angleKey and GLIDER_ANG_SUF[angleKey] ~= nil) and angleKey or "rear"
+  if (shape or 1) > 1 then
+    local set = G.shapedGlider(gi, shape, { ak })
+    if set[ak] then return set[ak] end
+  end
   local bucket = G.sprGliders[gi]
   if type(bucket) ~= "table" then
     bucket = {}
@@ -324,10 +326,50 @@ function G.ensureGliderAngle(idx, angleKey)
   return sp
 end
 
-function G.ensureGliderSprite(idx)
-  return G.ensureGliderAngle(idx, "rear")
+local GLIDER_VIEWS = {}
+for key in pairs(GLIDER_ANG_SUF) do GLIDER_VIEWS[#GLIDER_VIEWS + 1] = key end
+
+local shaped = {}      -- [Motiv * 10 + Form][Ansicht], Schirmformen ausser der Rundkappe
+
+--- Bilder eines Motivs in einer Form; fehlende der gewuenschten Ansichten werden geladen
+function G.shapedGlider(gi, shape, views)
+  local key = gi * 10 + shape
+  local set, need = shaped[key] or {}, {}
+  shaped[key] = set
+  for _, v in ipairs(views) do if set[v] == nil then need[#need + 1] = v end end
+  if #need > 0 then
+    local got = G.KMODS.chute(G.GLIDER_SKINS[gi].id, shape, need)
+    for _, v in ipairs(need) do set[v] = got[v] or false end      -- false: fehlt, nicht jedes Bild neu versuchen
+  end
+  return set
 end
 
+--- Laedt alle Ansichten der Gleitschirme, die in diesem Rennen fliegen (Computergegner nehmen Motiv 1), und gibt andere
+--- Formen frei. Beim ersten Flug nachgeladen, kostete jede auf dem Tab5 einen Aussetzer von 120 ms.
+function G.preloadGliders()
+  if not G.use3d then return end
+  local used, forms = {}, {}
+  for _, r in ipairs(G.racers or {}) do
+    local shape, gi = G.KMODS.chuteOf(r.mods, r), G.clamp(r.glider or 1, 1, #G.GLIDER_SKINS)
+    if shape > 1 then forms[gi * 10 + shape] = true else used[gi] = true end
+  end
+  for key, set in pairs(shaped) do
+    if not forms[key] then
+      for _, spr in pairs(set) do if spr then gfx.free_sprite(spr) end end
+      shaped[key] = nil
+    end
+  end
+  for idx in pairs(used) do
+    for _, view in ipairs(GLIDER_VIEWS) do G.ensureGliderAngle(idx, view) end
+  end
+  for key in pairs(forms) do G.shapedGlider(key // 10, key % 10, GLIDER_VIEWS) end
+end
+
+function G.ensureGliderSprite(idx, shape)
+  return G.ensureGliderAngle(idx, "rear", shape)
+end
+
+-- { Schluessel im Kartplatz, Tabelle in G, Dateizusatz [, true = Zwischenansicht] }, siehe render/kart_anim.lua
 local KART_SLOT_ANGS = {
   { "rear",      "sprBody",          ""            },
   { "soft",      "sprBodySoft",      "_soft"       },
@@ -336,6 +378,8 @@ local KART_SLOT_ANGS = {
   { "side",      "sprBodySide",      "_side"       },
   { "frontTurn", "sprBodyFrontTurn", "_front_turn" },
   { "front",     "sprBodyFront",     "_front"      },
+  { "mid1",      "sprBodyMid1",      "_mid1", true },
+  { "mid2",      "sprBodyMid2",      "_mid2", true },
 }
 
 local DRV_ANG_TBLS = {
@@ -346,7 +390,12 @@ local DRV_ANG_TBLS = {
   { "sprDrvSide",      "_side"       },
   { "sprDrvFrontTurn", "_front_turn" },
   { "sprDrvFront",     "_front"      },
+  { "sprDrvMid1",      "_mid1", true },
+  { "sprDrvMid2",      "_mid2", true },
 }
+
+--- Zwischenansichten kosten je Kart rund 250 KB. Auf dem Tab5 bekommt sie deshalb nur das eigene Kart (Platz 1).
+local function wantsMids(isMine) return isMine or G.FOLK.capable end
 
 local function freeSprSlot(s)
   if s and gfx.free_sprite then gfx.free_sprite(s) end
@@ -377,19 +426,25 @@ function G.ensureDriverSprites(drvIdx, forceSkin)
   if G.drvLoaded[drvIdx] and (G.drvSkinLoaded[drvIdx] == wantSkin) and G.sprDrv[drvIdx] then
     return
   end
-  G.freeDriverSprites(drvIdx)
   local prefix = "sprites/drv_" .. def.id
+  local new, mids = {}, wantsMids(drvIdx == G.selDriver)
   for _, pair in ipairs(DRV_ANG_TBLS) do
-    local tbl, suf = G[pair[1]], pair[2]
-    local sp = nil
-    if wantSkin then
-      sp = gfx.load_sprite(prefix .. "_skin" .. suf .. ".png")
+    if mids or not pair[3] then
+      local tbl, suf = G[pair[1]], pair[2]
+      local sp = nil
+      if wantSkin then
+        sp = gfx.load_sprite(prefix .. "_skin" .. suf .. ".png")
+      end
+      if not sp then
+        sp = gfx.load_sprite(prefix .. suf .. ".png")
+      end
+      new[tbl] = sp
+      G.LOADER.pause()
     end
-    if not sp then
-      sp = gfx.load_sprite(prefix .. suf .. ".png")
-    end
-    tbl[drvIdx] = sp
   end
+  -- erst tauschen, wenn alles da ist: so bleibt im Menue bis dahin der bisherige Stand sichtbar
+  G.freeDriverSprites(drvIdx)
+  for tbl, sp in pairs(new) do tbl[drvIdx] = sp end
   G.drvLoaded[drvIdx] = true
   G.drvSkinLoaded[drvIdx] = wantSkin
 end
@@ -413,21 +468,29 @@ function G.freeKartBase(kartIdx)
   G.kartBaseLoaded[kartIdx] = false
 end
 
-function G.ensureKartBase(kartIdx)
+--- mids: auch die Zwischenansichten; sind nur sie noch nicht da, werden nur sie nachgeladen
+function G.ensureKartBase(kartIdx, mids)
   local kr = kartIdx and G.KARTS[kartIdx]
   if not kr then return end
-  if G.kartBaseLoaded[kartIdx] and G.sprBody[kartIdx] then return end
+  local loaded = G.kartBaseLoaded[kartIdx] and G.sprBody[kartIdx]
+  if loaded and (not mids or G.sprBodyMid1[kartIdx]) then return end
   local prefix = "sprites/body_" .. kr.id
   for _, pair in ipairs(KART_SLOT_ANGS) do
-    local tbl, suf = pair[2], pair[3]
-    G[tbl][kartIdx]          = gfx.load_sprite(prefix .. suf .. ".png")
-    G[tbl .. "Lip"][kartIdx] = gfx.load_sprite(prefix .. suf .. "_lip.png")
+    local tbl, suf, mid = pair[2], pair[3], pair[4]
+    if (mid and mids) or (not mid and not loaded) then
+      G[tbl][kartIdx]          = gfx.load_sprite(prefix .. suf .. ".png")
+      G.LOADER.pause()
+      G[tbl .. "Lip"][kartIdx] = gfx.load_sprite(prefix .. suf .. "_lip.png")
+      G.LOADER.pause()
+    end
   end
   G.kartBaseLoaded[kartIdx] = true
 end
 
-function G.pruneUnusedKartBases()
+--- keepKart: dieses Kart behalten (im Menue wechselt man oft nur die Farbe und braucht es gleich wieder)
+function G.pruneUnusedKartBases(keepKart)
   local shared = {}
+  if keepKart then shared[keepKart] = true end
   for _, cur in pairs(G.racerKartSpr) do
     if cur and (not cur.owned) and cur.kartIdx then
       shared[cur.kartIdx] = true
@@ -460,15 +523,30 @@ function G.freeRaceKartSlots()
   G.pruneUnusedKartBases()
 end
 
-function G.refreshKartSlot(slot, kartIdx, colIdx, skipPrune)
-  local cur = G.racerKartSpr[slot]
-  if cur and cur.kartIdx == kartIdx and cur.colIdx == colIdx and cur.rear then
+--- Alle Ansichten eines Karts in den Startplatz laden: Lack und Fahrzeugmods (code aus core/mods.lua).
+function G.refreshKartSlot(slot, kartIdx, colIdx, code, skipPrune)
+  local cur, look = G.racerKartSpr[slot], G.KMODS.look(code)
+  if cur and cur.kartIdx == kartIdx and cur.colIdx == colIdx and cur.look == look and cur.rear then
     return
   end
-  G.ensureKartBase(kartIdx)
-  cur = cur or {}
+  G.ensureKartBase(kartIdx, wantsMids(slot == 1))
+  -- Im Menue verteilt sich das Umfaerben ueber mehrere Bilder: dann in neue Bilder malen und am Ende
+  -- tauschen. Sonst (Rennstart) die vorhandenen uebermalen, das spart Speicher.
+  local old = G.LOADER.stepping() and cur or nil
+  cur = (not old) and cur or {}
   local reuse = (cur.owned == true)
-  if colIdx == 1 then
+  if look > 0 then
+    local parts = G.KMODS.open(kartIdx, look)
+    for _, pair in ipairs(KART_SLOT_ANGS) do
+      local k, tbl = pair[1], pair[2]
+      local body, lip = G.KMODS.dressed(parts, k, G[tbl][kartIdx], G[tbl .. "Lip"][kartIdx])
+      cur[k]          = G.KMODS.paint(body, colIdx, reuse and cur[k] or nil)
+      cur[k .. "Lip"] = G.KMODS.paint(lip, colIdx, reuse and cur[k .. "Lip"] or nil)
+      G.LOADER.pause()
+    end
+    G.KMODS.close(parts)
+    cur.owned = true
+  elseif colIdx == 1 then
     -- Base paint is already Kirschrot: share base sprites directly without extra slots.
     if reuse then
       for _, pair in ipairs(KART_SLOT_ANGS) do
@@ -491,34 +569,44 @@ function G.refreshKartSlot(slot, kartIdx, colIdx, skipPrune)
       local mB, mL = G[tbl][kartIdx], G[tbl .. "Lip"][kartIdx]
       cur[k]          = mB and gfx.recolor_paint(mB, r, g, b, reuse and cur[k] or nil) or nil
       cur[k .. "Lip"] = mL and gfx.recolor_paint(mL, r, g, b, reuse and cur[k .. "Lip"] or nil) or nil
+      G.LOADER.pause()
     end
     cur.owned = true
   end
   cur.kartIdx = kartIdx
   cur.colIdx  = colIdx
+  cur.look    = look
+  if old then G.freeKartSlot(slot) end
   G.racerKartSpr[slot] = cur
-  if not skipPrune then G.pruneUnusedKartBases() end
+  if not skipPrune then G.pruneUnusedKartBases(kartIdx) end
 end
 
 function G.prepareMenuSprites()
+  G.LOADER.finish()
+  G.ANIM.free()
   G.freeRaceKartSlots()
   G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
   G.pruneDriverSprites({ [G.selDriver] = true })
-  G.refreshKartSlot(1, G.selKart, G.selKartCol)
+  G.refreshKartSlot(1, G.selKart, G.selKartCol, G.MODS.code(G.selDriver))
+end
+
+--- Menuebilder freigeben. Muss VOR dem Laden der Strecke laufen: Am Tab5 passte sonst beides zusammen nicht ins
+--- PSRAM, zwei Kartbilder landeten im internen Speicher, und WLAN und Bildkopie hatten keinen Platz mehr.
+function G.freeMenuSprites()
+  G.GARAGE.freeThumbs()
+  G.MENU.free()
+  if collectgarbage then collectgarbage("collect") end
 end
 
 function G.prepareRaceSprites(racers)
+  -- Erst freigeben, dann laden: sonst liegen die Bilder zweier Rennen kurz gleichzeitig im Speicher
   local keepDrv = {}
-  for i = 1, #racers do
-    local r = racers[i]
-    if r and r.drv then
-      keepDrv[r.drv] = true
-      local wantSkin = r.isPlayer and G.getDriverSkinActive(r.drv) or false
-      G.ensureDriverSprites(r.drv, wantSkin)
-    end
-  end
+  for _, r in ipairs(racers) do if r.drv then keepDrv[r.drv] = true end end
   G.pruneDriverSprites(keepDrv)
   G.pruneUnusedKartBases()
+  G.ANIM.free()
+  for _, r in ipairs(racers) do if r.drv then G.ensureDriverSprites(r.drv, r.skin or false) end end
+  G.ANIM.prepare(racers)
 end
 
 function G.getModularAngleSprites(kartSlot, drvIdx, angleKey)
@@ -544,6 +632,15 @@ function G.getModularAngleSprites(kartSlot, drvIdx, angleKey)
     return ks.turn or ks.rear,
            G.sprDrvTurn[drvIdx] or G.sprDrv[drvIdx],
            ks.turnLip or ks.rearLip
+  elseif angleKey == "mid1" or (angleKey == "mid2" and G.ANIM.isEarly(ks)) then
+    -- mid2 der EARLY-Karts liegt vor soft: Dort passt der Fahrer aus soft
+    return ks[angleKey] or ks.soft or ks.rear,
+           angleKey == "mid1" and G.sprDrvMid1[drvIdx] or G.sprDrvSoft[drvIdx] or G.sprDrv[drvIdx],
+           ks[angleKey .. "Lip"] or ks.softLip or ks.rearLip
+  elseif angleKey == "mid2" then
+    return ks.mid2 or ks.turn or ks.rear,
+           G.sprDrvMid2[drvIdx] or G.sprDrvTurn[drvIdx] or G.sprDrv[drvIdx],
+           ks.mid2Lip or ks.turnLip or ks.rearLip
   elseif angleKey == "soft" then
     return ks.soft or ks.turn or ks.rear,
            G.sprDrvSoft[drvIdx] or G.sprDrvTurn[drvIdx] or G.sprDrv[drvIdx],
@@ -552,80 +649,27 @@ function G.getModularAngleSprites(kartSlot, drvIdx, angleKey)
   return ks.rear, G.sprDrv[drvIdx], ks.rearLip
 end
 
-local SPIN_RING = {
-  { "rear",       false },
-  { "soft",       false },
-  { "turn",       false },
-  { "drift",      false },
-  { "side",       false },
-  { "front_turn", false },
-  { "front",      false },
-  { "front_turn", true  },
-  { "side",       true  },
-  { "drift",      true  },
-  { "turn",       true  },
-  { "soft",       true  },
-}
-
-function G.selectKartAngle(r, now, relYaw3d)
-  if r.spinTimer > 0 then
-    local st = (math.floor(now * 24) % 12) + 1
-    local pair = SPIN_RING[st]
-    return pair[1], pair[2], 0
-  end
-  if r.isPlayer and G.drifting and G.driftDir ~= 0 then
-    return "drift", (G.driftDir < 0), G.driftDir * 2.2
-  end
-  if ((not r.isPlayer) or G.state == "intro") and relYaw3d ~= nil then
-    local ang = relYaw3d + (r.steerVis or 0) * 0.28
-    while ang > math.pi do ang = ang - 2 * math.pi end
-    while ang < -math.pi do ang = ang + 2 * math.pi end
-    if r.aiDrifting and (r.aiDriftDir or 0) ~= 0 and math.abs(relYaw3d) < 1.2 then
-      return "drift", (r.aiDriftDir < 0), r.aiDriftDir * 1.9
-    end
-    local a = math.abs(ang)
-    local flip = (ang < 0)
-    local drvLean = G.clamp((r.steerVis or 0), -1.0, 1.0) * 1.4
-    if a < 0.16 then
-      return "rear", false, drvLean
-    elseif a < 0.48 then
-      return "soft", flip, drvLean
-    elseif a < 0.84 then
-      return "turn", flip, drvLean
-    elseif a < 1.26 then
-      return "drift", flip, drvLean
-    elseif a < 1.92 then
-      return "side", flip, 0
-    elseif a < 2.68 then
-      return "front_turn", flip, 0
-    end
-    return "front", false, 0
-  end
-  if (not r.isPlayer) and r.aiDrifting and (r.aiDriftDir or 0) ~= 0 then
-    return "drift", (r.aiDriftDir < 0), r.aiDriftDir * 1.9
-  end
-  local tv = r.steerVis or 0
-  local atv = math.abs(tv)
-  local flip = (tv < 0)
-  local drvLean = G.clamp(tv, -1.0, 1.0) * 1.8
-  if atv >= 0.88 then
-    return "drift", flip, drvLean
-  elseif atv >= 0.46 then
-    return "turn", flip, drvLean
-  elseif atv >= 0.14 then
-    return "soft", flip, drvLean
-  end
-  return "rear", false, drvLean
-end
-
-function G.drawModularKart2D(kartSlot, drvIdx, cx, bottomY, scale, lean, clipY, angleKey, flip, drvLeanExtra)
-  if not G.drvLoaded[drvIdx] then G.ensureDriverSprites(drvIdx, false) end
+--- r (nur im Rennen): Raeder, Fahrerbewegung und Breite aus render/kart_anim.lua dazunehmen.
+function G.drawModularKart2D(kartSlot, drvIdx, cx, bottomY, scale, lean, clipY, angleKey, flip, drvLeanExtra, r, wide)
+  if not G.drvLoaded[drvIdx] and not G.LOADER.busy("driver") then G.ensureDriverSprites(drvIdx, false) end
   local spB, spD, spL = G.getModularAngleSprites(kartSlot, drvIdx, angleKey)
   if not spB then return end
   local dLean = lean + (drvLeanExtra or 0)
-  gfx.sprite_3d(spB, cx, bottomY, scale, lean, clipY, flip)
-  if spD then gfx.sprite_3d(spD, cx, bottomY, scale, dLean, clipY, flip) end
-  if spL then gfx.sprite_3d(spL, cx, bottomY, scale, lean, clipY, flip) end
+  local now, dH, dW, wheels, extra, exLean = game.time(), 1, 1, nil, nil, 0
+  wide = wide or 1
+  if r then
+    local sway
+    dH, dW, sway = G.ANIM.driver(r, now)
+    dLean = dLean + sway * (flip and -1 or 1)
+    wheels = G.ANIM.wheels(r, angleKey)
+    extra, exLean = G.ANIM.extra(r, angleKey, now)
+    if G.WEAR.isOut(r) then spD, extra = nil, nil end      -- er steht daneben und repariert
+  end
+  gfx.sprite_3d(spB, cx, bottomY, scale, lean, clipY, flip, wide)
+  if wheels then gfx.sprite_3d(wheels, cx, bottomY, scale, lean, clipY, flip, wide) end
+  if spD then gfx.sprite_3d(spD, cx, bottomY, scale * dH, dLean, clipY, flip, wide * dW) end
+  if extra then gfx.sprite_3d(extra, cx, bottomY, scale * dH, dLean + exLean, clipY, flip, wide * dW) end
+  if spL then gfx.sprite_3d(spL, cx, bottomY, scale, lean, clipY, flip, wide) end
 end
 
 function G.ensurePodiumSprite(drv)
@@ -700,6 +744,60 @@ function G.getGpRecord(cupIdx, tier)
   local pts = (G.gpBestPts[c] and G.gpBestPts[c][t]) or 0
   local med = (G.gpBestMedal[c] and G.gpBestMedal[c][t]) or 0
   return pts, med
+end
+
+-- ---------------------------------------------------------------------------
+-- Angefangener Cup (Einzelspieler): Zwischenstand fuer spaeter, gepackt in fuenf Zahlen
+-- ---------------------------------------------------------------------------
+local function pack(list, base)
+  local v = 0
+  for i = #list, 1, -1 do v = v * base + math.floor(list[i] or 0) end
+  return v
+end
+
+local function unpackNum(v, base, n)
+  local t = {}
+  for i = 1, n do t[i] = v % base; v = v // base end
+  return t
+end
+
+--- Sichert den Stand nach Rennen G.gpRaceIdx (nur wenn noch eins folgt).
+function G.saveCupProgress()
+  if G.MP.active or not G.gpActive or G.gpRaceIdx >= G.getActiveGpCount() then return end
+  local pts, ranks = {}, {}
+  for i = 1, 6 do
+    pts[i] = G.gpTotals[G.gpDrivers[i]] or 0
+    ranks[i] = G.gpLastRank[G.gpDrivers[i]] or i
+  end
+  game.save_kv("cup_a", pack({ G.gpCupIdx, G.gpRaceIdx, G.speedTier, G.aiDiff }, 16))
+  game.save_kv("cup_d", pack(G.gpDrivers, 16))
+  game.save_kv("cup_p", pack({ pts[1], pts[2], pts[3] }, 128))
+  game.save_kv("cup_q", pack({ pts[4], pts[5], pts[6] }, 128))
+  game.save_kv("cup_r", pack(ranks, 16))   -- letzter Zieleinlauf = naechste Startplaetze
+end
+
+function G.clearCupProgress()
+  if game.load_kv("cup_a", 0) ~= 0 then game.save_kv("cup_a", 0) end
+  G._cupSaveAt = nil
+end
+
+--- Gesicherter Stand fuer Cup `cupIdx` oder nil. Kurz gepuffert, weil das Menue ihn jedes Bild fragt.
+function G.getCupProgress(cupIdx)
+  local now = game.time()
+  if not G._cupSaveAt or now - G._cupSaveAt > 1.0 then
+    G._cupSaveAt, G._cupSave = now, nil
+    local a = unpackNum(game.load_kv("cup_a", 0), 16, 4)
+    local drv = unpackNum(game.load_kv("cup_d", 0), 16, 6)
+    local ok = a[1] >= 1 and a[1] <= #G.GP_CUPS and a[2] >= 1 and G.SPEED_TIERS[a[3]] and G.AI_DIFFS[a[4]]
+    for i = 1, 6 do ok = ok and G.DRIVERS[drv[i]] ~= nil end
+    if ok and a[2] < #G.getGpTracks(a[1]) then
+      local p, q = unpackNum(game.load_kv("cup_p", 0), 128, 3), unpackNum(game.load_kv("cup_q", 0), 128, 3)
+      G._cupSave = { cup = a[1], race = a[2], tier = a[3], ai = a[4], drivers = drv,
+                     ranks = unpackNum(game.load_kv("cup_r", 0), 16, 6), pts = { p[1], p[2], p[3], q[1], q[2], q[3] } }
+    end
+  end
+  local s = G._cupSave
+  return (s and s.cup == cupIdx) and s or nil
 end
 
 function G.saveGpRecord(cupIdx, tier, pts, rank)
@@ -781,6 +879,7 @@ function G.freeCeremonyAnim()
 end
 
 function G.loadCeremonySpritesForOrder(orderList, isGp)
+  G.ANIM.free()
   G.unloadUnusedTrackAssets(0)
   local anim = { drivers = {} }
   G.sprCeremonyAnim = anim
@@ -1159,10 +1258,57 @@ function G.sortGpStandingsOrder()
   end)
 end
 
+-- ---------------------------------------------------------------------------
+-- Runden: Vorgabe je Strecke (config.lua) oder feste Wahl im Menue, nie unter 2
+-- ---------------------------------------------------------------------------
+G.MIN_LAPS, G.MAX_LAPS = 2, 9
+
+--- Rundenzahl fuer Strecke/Tempostufe nach aktueller Einstellung.
+function G.lapsFor(track, tier)
+  if (G.lapMode or 0) >= G.MIN_LAPS then return G.clamp(G.lapMode, G.MIN_LAPS, G.MAX_LAPS) end
+  local t = G.TRACKS[track or G.trackIdx]
+  local l = t and t.laps
+  return G.clamp(l and l[tier or G.speedTier] or 3, G.MIN_LAPS, G.MAX_LAPS)
+end
+
+--- Setzt die Rundenzahl fuer das startende Rennen (im WLAN gibt sie der Host vor).
+function G.applyLaps(fromHost)
+  G.TOTAL_LAPS = G.clamp(fromHost or G.lapsFor(G.trackIdx, G.speedTier), G.MIN_LAPS, G.MAX_LAPS)
+end
+
+--- Schaltet die Rundenwahl weiter: AUTO, 2, 3 ... 9.
+function G.cycleLapMode(dir)
+  local m = G.lapMode or 0
+  if (dir or 1) > 0 then
+    m = (m == 0) and G.MIN_LAPS or ((m >= G.MAX_LAPS) and 0 or m + 1)
+  else
+    m = (m == 0) and G.MAX_LAPS or ((m <= G.MIN_LAPS) and 0 or m - 1)
+  end
+  G.lapMode = m
+  game.save_kv("laps", m)
+end
+
+--- Abschnitt des Rennens fuer Strecken-Ereignisse: 1 = erste, 3 = letzte, 2 = alle dazwischen.
+--- So passiert auf Strecke 9 bis 12 bei jeder Rundenzahl alles, das Finale immer am Schluss.
+--- Zweiter Wert: true bei nur 2 Runden. Dann gibt es keine Mitte, und das Finale bringt deren
+--- Ereignisse gleich mit.
+function G.lapStage(lap)
+  if lap >= G.TOTAL_LAPS then return 3, G.TOTAL_LAPS <= 2 end
+  return (lap <= 1) and 1 or 2, false
+end
+
+--- Bestzeiten stehen als "Zeit fuer 3 Runden" im Speicher (so waren es frueher alle Rennen).
+--- Angezeigt wird der Rundenschnitt, damit Rennen verschiedener Laenge vergleichbar bleiben.
+function G.lapAvg(finishTime) return (finishTime or 0) / math.max(1, G.TOTAL_LAPS) end
+
+function G.bestLapAvg(track, tier)
+  return (G.bestTenths[track] and G.bestTenths[track][tier or G.speedTier] or 0) / 30.0
+end
+
 function G.finishMenuSave()
   local pl = G.MP.localPlayer()
   if not pl then return end
-  local t10 = math.floor(pl.finishTime * 10 + 0.5)
+  local t10 = math.floor(G.lapAvg(pl.finishTime) * 30 + 0.5)
   local prevBest = G.bestTenths[G.trackIdx][G.speedTier]
   if t10 > 0 and (prevBest == 0 or t10 < prevBest) then
     G.bestTenths[G.trackIdx][G.speedTier] = t10
@@ -1201,6 +1347,9 @@ function R3H.endSpr()
 end
 function R3H.addProp(spr, wx, wy, wz, h, maxD, flip)
   if not spr then return end
+  if G.ROUTES.crosses(wx, wz, wx, wz, wy, wy, 0.8) then return end   -- keine Deko mitten auf einer Abkuerzung
+  if G.FOLK.place(spr, wx, wy, wz, h, maxD, flip) then return end   -- wird von nahem zur 3D-Figur
+  if G.M3.addScenery(spr, wx, wy, wz, h, maxD) then return end   -- auf starken Geraeten als echtes 3D-Modell
   if r3d and r3d.add_prop then
     r3d.add_prop(spr, wx, wy, wz, h, maxD or 130.0, flip and true or false)
   else
@@ -1248,9 +1397,10 @@ function R3H.initTextures(mode)
     if r3d.set_tex_scroll then
       r3d.set_tex_scroll(TEX.WATER,    0.35, 0.16)
       r3d.set_tex_scroll(TEX.PUDDLE,   0.25, 0.12)
-      r3d.set_tex_scroll(TEX.CONVEYOR, 0.0, -1.80)
-      r3d.set_tex_scroll(TEX.TURBO,    0.0, -2.60)
+      r3d.set_tex_scroll(TEX.CONVEYOR, 0.0, 1.80)
+      r3d.set_tex_scroll(TEX.TURBO,    0.0, 2.60)
     end
+    G.LIQUID.set(TEX.WATER, "basin")
   elseif mode == "outing" then
     r3d.gen_tex(TEX.ASPHALT,  "asphalt",       gfx.rgb(108,118,132), gfx.rgb(86,96,110))
     r3d.gen_tex(TEX.LAWN,     "lawn",          gfx.rgb(98,168,70),   gfx.rgb(82,148,58))
@@ -1271,8 +1421,9 @@ function R3H.initTextures(mode)
     if r3d.set_tex_scroll then
       r3d.set_tex_scroll(TEX.WATER,  0.42, 0.14)
       r3d.set_tex_scroll(TEX.PUDDLE, 0.25, 0.10)
-      r3d.set_tex_scroll(TEX.TURBO,  0.0, -2.50)
+      r3d.set_tex_scroll(TEX.TURBO,  0.0, 2.50)
     end
+    G.LIQUID.set(TEX.WATER, "river")
   else
     r3d.gen_tex(TEX.ASPHALT,  "asphalt",       gfx.rgb(108,118,132), gfx.rgb(86,96,110))
     r3d.gen_tex(TEX.LAWN,     "lawn",          gfx.rgb(98,168,70),   gfx.rgb(82,148,58))
@@ -1293,7 +1444,7 @@ function R3H.initTextures(mode)
     if r3d.set_tex_scroll then
       r3d.set_tex_scroll(TEX.WATER, 0.42, 0.14)
       r3d.set_tex_scroll(3,         0.25, 0.10)
-      r3d.set_tex_scroll(TEX.TURBO, 0.0, -2.50)
+      r3d.set_tex_scroll(TEX.TURBO, 0.0, 2.50)
     end
   end
 end
@@ -1314,9 +1465,37 @@ function R3H.addQuadTex(x1,y1,z1, x2,y2,z2, x3,y3,z3, x4,y4,z4, col, maxD, flg, 
   end
 end
 
-function R3H.addPitchedHouse(x0, z0, x1, z1, wallH, roofH, wallCol, wallSh, concDk, roofCol, roofColD, roofTex, gableAxis, maxD)
+local STOREY = 9.1         -- uebliche Hoehe eines Stockwerks
+local STOREYS_IN_TEX = 2   -- so viele Fensterreihen (und Fenster nebeneinander) hat TEX.FACADE
+local PLINTH = 1.6         -- Sockel ohne Fenster
+
+--- Vier Hauswaende aus ganzen Stockwerken, darunter ein glatter Sockel: So steckt keine Fensterreihe im Boden.
+-- floorAt: Hoehe, auf der ein Stockwerk beginnen muss (Balkon); sonst beginnt das unterste gleich ueber dem Sockel.
+local function houseWalls(x0, z0, x1, z1, wallH, wallCol, wallSh, plinthCol, maxD, floorAt)
+  local from = floorAt or PLINTH
+  local storey = (wallH - from) / math.max(1, math.floor((wallH - from) / STOREY + 0.5))
+  local base = from
+  while base - storey >= PLINTH do base = base - storey end
+  local rows = (wallH - base) / storey / STOREYS_IN_TEX
+  local o = 0.12                                                    -- der Sockel steht etwas vor
+  local function wall(ax, az, bx, bz, nx, nz, col)                  -- von aussen gesehen von a nach b
+    local cols = (math.abs(bx - ax) + math.abs(bz - az)) * 0.055
+    R3H.addQuadTex(ax, wallH, az, bx, wallH, bz, bx, base, bz, ax, base, az, col, maxD, 0, R3H.TEX.FACADE, cols, rows)
+    G.NIGHT.wall(ax, az, bx, bz, nx, nz, base, wallH, storey)
+    local px, pz, qx, qz = ax + (nx - nz) * o, az + (nz + nx) * o, bx + (nx + nz) * o, bz + (nz - nx) * o
+    r3d.add_quad(px, base, pz, qx, base, qz, qx, 0, qz, px, 0, pz, plinthCol, maxD, 1)
+    r3d.add_quad(ax, base, az, bx, base, bz, qx, base, qz, px, base, pz, plinthCol, maxD, 1)
+  end
+  wall(x0, z1, x0, z0, -1, 0, wallSh)
+  wall(x1, z0, x1, z1, 1, 0, wallSh)
+  wall(x0, z0, x1, z0, 0, -1, wallCol)
+  wall(x1, z1, x0, z1, 0, 1, wallCol)
+  r3d.add_box(x0, 0.0, z0, x1, wallH, z1, wallCol, wallCol, wallCol, wallCol, maxD, 0, 0)     -- unsichtbar, nur als Hindernis (VERGE.watch)
+end
+
+function R3H.addPitchedHouse(x0, z0, x1, z1, wallH, roofH, wallCol, wallSh, concDk, roofCol, roofColD, roofTex, gableAxis, maxD, floorAt)
   local TEX = R3H.TEX
-  R3H.addBoxTex(x0, 0.0, z0, x1, wallH, z1, wallCol, wallSh, wallCol, concDk, maxD, 60, 0, 0, TEX.FACADE, 0.055)
+  houseWalls(x0, z0, x1, z1, wallH, wallCol, wallSh, wallSh, maxD, floorAt)
   local ov = 2.4
   if r3d.add_tri then
     if gableAxis == "x" then

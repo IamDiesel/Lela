@@ -1,5 +1,10 @@
 return function(G)
-  function G.evalTrack3D(zPos, laneX)
+  --- Weltposition zu Streckenposition und Querlage; `route` = Abkuerzung, auf der sich das Ding befindet.
+  function G.evalTrack3D(zPos, laneX, route)
+    if route then
+      local x, y, z, tx, ty, tz, rx, rz, i0 = G.ROUTES.eval(route, zPos, laneX)
+      if x then return x, y, z, tx, ty, tz, rx, rz, i0 end
+    end
     if r3d and r3d.eval_track then
       local x, y, z, tx, ty, tz, rx, rz, i0 = r3d.eval_track(zPos, laneX)
       if x ~= nil then return x, y, z, tx, ty, tz, rx, rz, i0 end
@@ -22,7 +27,10 @@ return function(G)
     return wx + rx * (laneX * hw), wy, wz + rz * (laneX * hw), tx, ty, tz, rx, rz, i0
   end
 
+  --- Querlage eines beweglichen Hindernisses. Dinge aus core/events.lua liefern zusaetzlich ihren Zustand.
   function G.evalDynObsX(ob, now)
+    if ob.pose then return ob:pose() end
+    now = G.EVENTS.now(now)
     if ob.kind == "garageCar" then
       local cyc = (now * ob.spd + ob.phase) % 6.283185
       if cyc < 1.8 then return 1.05, true
@@ -36,6 +44,14 @@ return function(G)
 
   function G.buildTrack()
     G.segs = {}
+    G.roadTop, G.padTop = nil, nil       -- Hoehe von Belag und Turbofeldern ueber seg.wy, setzt die Strecke (render/kart3d_ground.lua)
+    G.ROUTES.clear()
+    if G.J8 then G.J8.releaseGround() end
+    G.VERGE.clear()
+    G.SPLASH.clear()
+    G.EVENTS.clear()
+    G.FOLK.begin()
+    G.CLASSIC.clear()
     G.R3H.props = {}
     if collectgarbage then collectgarbage("collect") end
     G.ensureTrackAssets(G.trackIdx)
@@ -247,5 +263,6 @@ return function(G)
     for i = 1, G.NUM_SEGS do
       G.mapPts[i] = { x = 556 + ((raw[i].x - minX + ox) / span) * 62, y = 12 + ((raw[i].y - minY + oy) / span) * 62 }
     end
+    G.CLASSIC.build()      -- Abkuerzungen und Rundenevents der 2D-Strecken
   end
 end

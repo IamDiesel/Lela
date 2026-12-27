@@ -1,16 +1,229 @@
 return function(G)
   local C, R3H = G.C, G.R3H
+  local floor, max, abs = math.floor, math.max, math.abs
+
+  -- Abkuerzungen (1 bis 3 Pfoten) und Rundenevents:
+  --   1 Pfote:  RUTSCHE       ueber das Klettergeruest neben dem Sandkasten
+  --   2 Pfoten: GARAGENKLAPPE innen um die Kurve und durch die Katzenklappe in die Tiefgarage
+  --   3 Pfoten: BAUMSTAMM     schmal ueber den Fluss statt ueber Schanze und Uferstrasse
+  --   Mitte:  Regen, die linke Haelfte der Flussbruecke steht unter Wasser
+  --   Finale: das Garagentor geht auf und zu, die Katzenklappe daneben geht immer
+  local K6 = {}
+  G.K6 = K6
+  local GARAGE_SEG = 384            -- hier beginnt die Decke der Tiefgarage
+  local GATE_H = 6.0                -- Hoehe des Garagentors
+  local FLAP_TOP = 5.7              -- Oberkante der Katzenklappe samt Balken
+  local DIG_IN = { 360, GARAGE_SEG }   -- offene Einfahrt: ab hier liegt die Fahrbahn unter der Wiese, bis zur Stirnwand
+  local DIG_OUT = { 428, 441 }         -- offene Ausfahrt: vom Ende der Decke, bis die Fahrbahn wieder oben ist
+  local BANK = 1.3                  -- Randstein und Boeschung neben der Fahrbahn: dort beginnt die Wiese
+
+  --- Punkt quer zur Strecke
+  local function across(s, off) return s.wx + s.rx * off, s.wz + s.rz * off end
+
+  --- Rand der offenen Einfahrt als Vieleck { {x, z} }: links die Boeschung, rechts die Aussenseite der Garagenklappe.
+  local function digInOutline(segs)
+    local pts, flap = {}, K6.flap.segs
+    for i = DIG_IN[1], DIG_IN[2] do pts[#pts + 1] = { across(segs[i], -(segs[i].hw + BANK)) } end
+    pts[#pts + 1] = { across(segs[GARAGE_SEG], segs[GARAGE_SEG].hw + 8.0) }        -- Ende der Stirnwand
+    for i = GARAGE_SEG - 3, DIG_IN[1] - 1, -1 do pts[#pts + 1] = { across(flap[i], flap[i].hw + 0.5) } end
+    return pts
+  end
+
+  --- So weit neben der Fahrbahnkante steht die Wand der Ausfahrt (side: -1 links, 1 rechts): unten breit wie die Garage,
+  -- oben eng am Randstein. Links holt sie weiter aus, weil die Kamera in der Linkskurve dort hinter dem Kart herfaehrt.
+  local DIG_WIDE = 6.4
+  local function digOutBank(i, side)
+    local last = DIG_OUT[2] - 1
+    if side > 0 then return BANK + (DIG_WIDE - BANK) * G.clamp((last - i) / (last - DIG_OUT[1]), 0, 1) end
+    return math.min(DIG_WIDE + (i - DIG_OUT[1]) * 0.7, 8.5, BANK + max(0, last - i) * 2.4)
+  end
+
+  --- Rand der offenen Ausfahrt
+  local function digOutOutline(segs)
+    local pts = {}
+    for i = DIG_OUT[1], DIG_OUT[2] do pts[#pts + 1] = { across(segs[i], -(segs[i].hw + digOutBank(i, -1))) } end
+    for i = DIG_OUT[2], DIG_OUT[1], -1 do pts[#pts + 1] = { across(segs[i], segs[i].hw + digOutBank(i, 1)) } end
+    return pts
+  end
+
+  --- Von wo bis wo reicht das Vieleck auf der Geraden "Koordinate axis = at"? nil = gar nicht
+  local function spanAt(pts, axis, at)
+    local lo, hi
+    for k = 1, #pts do
+      local a, b = pts[k], pts[k % #pts + 1]
+      local d = b[axis] - a[axis]
+      if d ~= 0 and (at - a[axis]) * (at - b[axis]) <= 0 then
+        local v = a[3 - axis] + (b[3 - axis] - a[3 - axis]) * (at - a[axis]) / d
+        lo, hi = math.min(lo or v, v), max(hi or v, v)
+      end
+    end
+    return lo, hi
+  end
+
+  --- Wiese im Rechteck x0..x1, z0..z1, ausgespart bleibt das Vieleck. Sie wird in Streifen quer zu `axis` gelegt
+  -- (1 = x, 2 = z), damit sie der Kante folgt; das Vieleck darf jeden Streifen nur einmal schneiden.
+  local function lawnAround(pts, axis, x0, z0, x1, z1, col, tex, dist)
+    local a0, a1, b0, b1 = x0, x1, z0, z1
+    if axis == 2 then a0, a1, b0, b1 = z0, z1, x0, x1 end
+    local function strip(p, q, p0, p1, q0, q1)       -- Trapez: bei a = p von p0 bis p1, bei a = q von q0 bis q1
+      if p1 - p0 < 0.01 and q1 - q0 < 0.01 then return end
+      q1 = max(q1, q0 + 0.05)                        -- aus Nullbreite laesst sich keine Richtung bestimmen
+      local along, wide = (q - p) * 0.06, (p1 - p0 + q1 - q0) * 0.03
+      if axis == 1 then G.R3H.addQuadTex(p, 0, p1, q, 0, q1, q, 0, q0, p, 0, p0, col, dist, 1, tex, along, wide)
+      else G.R3H.addQuadTex(q0, 0, q, q1, 0, q, p1, 0, p, p0, 0, p, col, dist, 1, tex, wide, along) end
+    end
+    local cuts = { a0, a1 }
+    for _, p in ipairs(pts) do if p[axis] > a0 and p[axis] < a1 then cuts[#cuts + 1] = p[axis] end end
+    table.sort(cuts)
+    local p = a0
+    for _, q in ipairs(cuts) do
+      if q - p > 0.5 or (q == a1 and q > p) then
+        local lo0, hi0 = spanAt(pts, axis, p + 0.001)
+        local lo1, hi1 = spanAt(pts, axis, q - 0.001)
+        if lo0 or lo1 then
+          lo0, hi0, lo1, hi1 = lo0 or lo1, hi0 or lo1, lo1 or lo0, hi1 or lo0
+          local function lim(v) return G.clamp(v, b0, b1) end
+          strip(p, q, b0, lim(lo0), b0, lim(lo1))
+          strip(p, q, lim(hi0), b1, lim(hi1), b1)
+        else strip(p, q, b0, b1, b0, b1) end
+        p = q
+      end
+    end
+  end
+
+  local function addRoutes(segs)
+    --- Punkt neben der Hauptstrecke auf deren Hoehe
+    local function beside(i, off, up)
+      local s = segs[i]
+      return { s.wx + s.rx * off, s.wz + s.rz * off, s.wy + (up or 0) }
+    end
+    K6.slide = G.ROUTES.add({
+      name = "Rutsche", paws = 1, from = 121, to = 150, side = -1, hw = 3.0, walls = true,
+      pts = { { 79, 155, 3.0 }, { 77.5, 144, 6.5 }, { 77, 132, 6.5 }, { 77, 117, 1.4 }, { 77.5, 109, 0.0 } },
+      boosts = { 141 }, winTxt = "HUIII! RUTSCHEN GEHT IMMER!",
+    })
+    K6.log = G.ROUTES.add({
+      name = "Baumstamm", paws = 3, from = 190, to = 244, side = 1, hw = 2.7,
+      pts = { { 251, 88, 2.6 }, { 259, 77, 4.5 }, { 261, 63, 4.7 }, { 260, 49, 4.7 }, { 257, 36, 4.4 }, { 249, 25, 1.6 } },
+      endBoost = 1.2, winTxt = "BALANCIERT WIE EIN EICHHOERNCHEN!",
+    })
+    K6.flap = G.ROUTES.add({
+      name = "Garagenklappe", paws = 2, from = 348, to = 394, side = 1, hw = 3.1, walls = true, task = "miau", gate = GARAGE_SEG,
+      pts = { beside(355, 9.5), beside(362, 10.8), beside(370, 11.2), beside(377, 10.4), beside(GARAGE_SEG, 9.2), beside(389, 8.0) },
+      boosts = { 360, 388 }, winTxt = "SCHNELLER ALS JEDES GARAGENTOR!",
+    })
+  end
+
+  --- Stirnwand der Tiefgarage: Oeffnung fuer das grosse Tor, rechts daneben die Katzenklappe.
+  local function buildGarageFront(segs, col, colDk)
+    local s = segs[GARAGE_SEG]
+    local w, o = s.hw + 6.5, s.hw + 0.4
+    local function panel(u0, u1, y0, y1, c)
+      r3d.add_quad(s.wx + s.rx * u0, y1, s.wz + s.rz * u0, s.wx + s.rx * u1, y1, s.wz + s.rz * u1,
+                   s.wx + s.rx * u1, y0, s.wz + s.rz * u1, s.wx + s.rx * u0, y0, s.wz + s.rz * u0, c, 200, 1)
+    end
+    local floorY = s.wy
+    panel(-w, -o, floorY, 0, col)                              -- links zu
+    panel(-o, o, floorY + GATE_H + 0.1, 0, colDk)              -- Sturz ueber dem Tor
+    panel(o, w + 1.5, floorY + FLAP_TOP, 0, col)               -- ueber der Klappe
+    for _, u in ipairs({ -o, o }) do
+      local x, z = s.wx + s.rx * u, s.wz + s.rz * u
+      r3d.add_box(x - 0.35, floorY, z - 0.35, x + 0.35, floorY + GATE_H + 0.4, z + 0.35, C.amber, C.amber, C.padDark, C.padDark, 190, 61, 0)
+    end
+  end
+
+  --- Waende der offenen Einfahrt und Ausfahrt bis hinauf zur Wiese
+  local function buildDigWalls(segs, col, under)
+    local flap = K6.flap.segs
+    for i = DIG_IN[1] - 1, GARAGE_SEG - 4 do                   -- Aussenseite der Garagenklappe
+      local a, b = flap[i], flap[i + 1]
+      local ax, az = across(a, a.hw + 0.45)
+      local bx, bz = across(b, b.hw + 0.45)
+      r3d.add_quad(ax, 0.02, az, bx, 0.02, bz, bx, b.wy - 0.4, bz, ax, a.wy - 0.4, az, col, 200, 1)
+    end
+    for i = DIG_OUT[1], DIG_OUT[2] - 1 do                      -- Ausfahrt, beide Seiten
+      local a, b = segs[i], segs[i + 1]
+      for side = -1, 1, 2 do
+        local ax, az = across(a, side * (a.hw + digOutBank(i, side) + 0.02))
+        local bx, bz = across(b, side * (b.hw + digOutBank(i + 1, side) + 0.02))
+        r3d.add_quad(ax, 0.02, az, bx, 0.02, bz, bx, b.wy - 0.1, bz, ax, a.wy - 0.1, az, col, 200, 1)
+      end
+    end
+    local s = segs[DIG_OUT[1]]                                 -- Sturz am Ende der Decke
+    local ax, az = across(s, -(s.hw + 6.7))
+    local bx, bz = across(s, s.hw + 6.7)
+    r3d.add_quad(ax, 0, az, bx, 0, bz, bx, -2.3, bz, ax, -2.3, az, under, 200, 1)
+  end
+
+  local function paintRoutes(segs, pal)
+    local TEX = R3H.TEX
+    -- Rutsche: Holzrampe hinauf, rote Rutschbahn hinunter, Stuetzen darunter
+    G.ROUTES.paint(K6.slide, { col = function(i) return (i >= 139) and C.red or pal.wood end,
+                               tex = function(i) return (i < 139) and TEX.WOOD or nil end, edge = C.amber, edge2 = C.blue,
+                               turbo = TEX.TURBO, wall = { h = 1.1, col = C.amber }, thick = 0.9, side = pal.woodDk })
+    G.ROUTES.paint(K6.log, { col = pal.wood, tex = TEX.WOOD, edge = pal.woodDk, lift = 0.40 })
+    G.ROUTES.paint(K6.flap, { col = pal.conc, tex = TEX.CONCRETE, edge = C.padCyan, edge2 = C.white, lift = 0.62, turbo = TEX.TURBO,
+                              wall = { h = 1.6, col = pal.conc } })
+    for _, rt in ipairs({ K6.slide, K6.log }) do
+      for i = rt.from + 2, rt.to - 2, (rt == K6.slide) and 4 or 1 do
+        local a, b = rt.segs[i], rt.segs[i + 1]
+        if rt == K6.slide and a.wy > 1.5 then
+          for side = -1, 1, 2 do
+            local x, z = a.wx + a.rx * (a.hw - 0.2) * side, a.wz + a.rz * (a.hw - 0.2) * side
+            r3d.add_box(x - 0.3, 0, z - 0.3, x + 0.3, a.wy + 0.2, z + 0.3, C.blue, C.blue, C.blue, C.blue, 150, 60, 0)
+          end
+        elseif rt == K6.log and a.apart > 0.5 then
+          -- runder Bauch des Stamms: zwei schraege Seiten bis zur Unterkante
+          for side = -1, 1, 2 do
+            local h = a.hw + 0.45
+            local x0, z0, x1, z1 = a.wx + a.rx * h * side, a.wz + a.rz * h * side, b.wx + b.rx * h * side, b.wz + b.rz * h * side
+            local c = (floor(i / 2) % 3 == 0) and pal.woodDk or pal.woodB
+            r3d.add_quad(x1, b.wy + 0.48, z1, x0, a.wy + 0.48, z0, a.wx, max(-1.4, a.wy - 3.2), a.wz, b.wx, max(-1.4, b.wy - 3.2), b.wz, c, 190, 1)
+          end
+        end
+      end
+    end
+    buildGarageFront(segs, pal.wall, pal.conc)
+    buildDigWalls(segs, pal.conc, pal.concDk)
+  end
+
+  local function planEvents()
+    local EV = G.EVENTS
+    EV.plan({
+      mid = {
+        say = "Hochwasser! Auf der Bruecke rechts halten!",
+        run = function()
+          EV.rain = true
+          EV.setFlood({ from = 303, to = 326, side = -1, hitTxt = "BLUBB! WASSER IM AUSPUFF!" })
+        end,
+        stop = function() EV.rain, EV.flood = false, nil end,
+      },
+      final = {
+        say = "Das Garagentor spinnt! Ab durch die Klappe!",
+        sayShort = "Regen und ein Garagentor, das spinnt!",
+        run = function() EV.setDoor({ seg = GARAGE_SEG, h = GATE_H, open = 3.4, shut = 1.3, waitTxt = "TOR ZU! GLEICH GEHT ES WIEDER AUF!" }) end,
+      },
+    })
+  end
+
+  function K6.drawDecorScreen(now)
+    if G.EVENTS.rain then G.EVENTS.drawRain(now) end
+  end
 
   function G.buildOuting3D()
     G.use3d = true
+    G.roadTop = 0.45
     G.SEG_LEN = 480
     G.NUM_SEGS = 480
     G.TRACK_LEN = G.NUM_SEGS * G.SEG_LEN
     G.boxSegs = { 16, 62, 108, 154, 198, 250, 294, 334, 382, 424, 456 }
     if r3d.set_res then r3d.set_res(G.res3dMode) end
     r3d.clear()
+    G.M3.applySun(G.TRACKS[G.trackIdx])
     R3H.initTextures("outing")
     local TEX = R3H.TEX
+    -- Sichtgrenzen fuer Boden und Garage: nur das Tab5 spart in der Ferne, sonst klafft dort bei kurzer Sichtweite ein Loch
+    local groundDist, tunnelDist = G.pipeAvail and 230 or 0, G.pipeAvail and 120 or 260
     R3H.props = {}
     if r3d.set_sky_pano and R3H.spr.pano6 then
       r3d.set_sky_pano(R3H.spr.pano6, C.skyTop6 or gfx.rgb(88,162,238), C.lawnBot6 or gfx.rgb(84,148,58), 0.02)
@@ -114,6 +327,8 @@ return function(G)
       local p2 = cps[((idx + 1) % m) + 1]
       local p3 = cps[((idx + 2) % m) + 1]
       local wx, wy, wz, hw = catmull(p0, p1, p2, p3, t)
+      -- Die Kurve durch die Stuetzpunkte schwingt nach dem Gefaelle kurz unter die Wiese: dort bleibt es eben
+      if i >= 62 and i <= 360 then wy = max(wy, 0) end
       local zId, tun = 1, 0
       if i <= 34 then zId = 1
       elseif i <= 68 then zId = 2
@@ -184,6 +399,8 @@ return function(G)
       segs[i].curve = G.clamp(dYaw * 24.0, -4.4, 4.4)
     end
     if r3d and r3d.set_track_spline then r3d.set_track_spline(segs, G.SEG_LEN) end
+    addRoutes(segs)
+    planEvents()
 
     for _, bi in ipairs(G.boxSegs) do segs[bi].hasBoxes = true end
     for _, bs in ipairs({
@@ -276,7 +493,7 @@ return function(G)
         end
 
         local cw = 0.72
-        local ch = (s0.zone == 2 or s0.zone == 6 or s0.zone == 1) and 0.95 or 0.36
+        local ch = (s0.zone == 1 or i <= 61 or (i >= 304 and i <= 326)) and 0.95 or 0.36
         local cuCol = ((math.floor(i / 2)) % 2 == 0) and zp.cA or zp.cB
         local lo0x, lo0z = l0x - s0.rx * cw, l0z - s0.rz * cw
         local ro0x, ro0z = r0x + s0.rx * cw, r0z + s0.rz * cw
@@ -285,12 +502,17 @@ return function(G)
         r3d.add_quad(lo1x,y1+ch,lo1z, l1x,y1,l1z, l0x,y0,l0z, lo0x,y0+ch,lo0z, cuCol, 100, 1)
         r3d.add_quad(r1x,y1,r1z, ro1x,y1+ch,ro1z, ro0x,y0+ch,ro0z, r0x,y0,r0z, cuCol, 100, 1)
 
-        if s0.wy < 0.2 and s0.tunnel == 0 then
-          local topY = 1.4
-          r3d.add_quad(lo1x,topY,lo1z, l1x,topY,l1z, l0x,y0,l0z, lo0x,y0,lo0z, concB, 145, 1)
-          r3d.add_quad(r1x,topY,r1z, ro1x,topY,ro1z, ro0x,y0,ro0z, r0x,y0,r0z, concB, 145, 1)
-          r3d.add_quad(lo1x,topY,lo1z, lo1x,y1,lo1z, lo0x,y0,lo0z, lo0x,topY,lo0z, concDk, 145, 1)
-          r3d.add_quad(ro1x,y1,ro1z, ro1x,topY,ro1z, ro0x,topY,ro0z, ro0x,y0,ro0z, concDk, 145, 1)
+        if s0.wy < 0.2 and s0.tunnel == 0 and i > 360 and i < DIG_OUT[1] - 1 then
+          -- Boeschung hinter dem Randstein, sonst schaut man von aussen unter ihn
+          local bw = 0.6
+          r3d.add_quad(lo1x-s1.rx*bw,0.02,lo1z-s1.rz*bw, lo1x,y1+ch,lo1z, lo0x,y0+ch,lo0z, lo0x-s0.rx*bw,0.02,lo0z-s0.rz*bw, concB, 145, 1)
+          r3d.add_quad(ro1x,y1+ch,ro1z, ro1x+s1.rx*bw,0.02,ro1z+s1.rz*bw, ro0x+s0.rx*bw,0.02,ro0z+s0.rz*bw, ro0x,y0+ch,ro0z, concB, 145, 1)
+        end
+
+        if s0.wy < -0.4 then     -- Garagenboden zwischen Randstein und Wand
+          local fw = (i >= DIG_OUT[1]) and 8.6 or 6.5
+          r3d.add_quad(l1x-s1.rx*fw,y1-0.15,l1z-s1.rz*fw, l1x,y1,l1z, l0x,y0,l0z, l0x-s0.rx*fw,y0-0.15,l0z-s0.rz*fw, concA, tunnelDist + 25, 0)
+          r3d.add_quad(r1x,y1,r1z, r1x+s1.rx*fw,y1-0.15,r1z+s1.rz*fw, r0x+s0.rx*fw,y0-0.15,r0z+s0.rz*fw, r0x,y0,r0z, concA, tunnelDist + 25, 0)
         end
 
         if (i % 8 == 0) and s0.wy > 2.0 and s0.zone == 8 then
@@ -305,34 +527,32 @@ return function(G)
         R3H.addQuadTex(lx0,ly1,s1.wz, rx0,ly1,s1.wz, rx0,ly,s0.wz, lx0,ly,s0.wz, woodA, 155, 1, TEX.WOOD, 1.0, 1.0)
       end
 
-      if (i % 4 == 0) and (math.abs(s0.dYaw) > 0.055 or s0.launchBoost) then
+      if (i % 4 == 0) and (i < 62 or i > 360 or s0.wy > 4.5) and (math.abs(s0.dYaw) > 0.055 or s0.launchBoost) then
         local side = (s0.dYaw > 0) and -1 or 1
         local cx = s0.wx + s0.rx * (side * (hw0 + 1.8))
         local cz = s0.wz + s0.rz * (side * (hw0 + 1.8))
-        local p0x, p0z = cx - s0.rx * 1.1, cz - s0.rz * 1.1
-        local p1x, p1z = cx + s0.rx * 1.1, cz + s0.rz * 1.1
         local chCol = ((math.floor(i / 4)) % 2 == 0) and C.amber or C.orange
-        r3d.add_quad(p0x, y0 + 3.4, p0z, p1x, y0 + 3.4, p1z, p1x, y0 + 0.8, p1z, p0x, y0 + 0.8, p0z, chCol, 130, 2)
+        G.SHAPES.curveSign(cx, cz, s0, y0 + 0.8, y0 + 3.4, 1.1, -side, chCol, 130)
       end
 
       if s0.tunnel == 3 and (i % 2 == 0) then
         local s2 = segs[((i + 1) % G.NUM_SEGS) + 1]
-        local tw = hw0 + 6.5
+        local tw, tw2 = hw0 + 6.5, s2.hw + 6.5
         local ceilY = -2.2
         local tl0x, tl0z = s0.wx - s0.rx * tw, s0.wz - s0.rz * tw
         local tr0x, tr0z = s0.wx + s0.rx * tw, s0.wz + s0.rz * tw
-        local tl1x, tl1z = s2.wx - s2.rx * tw, s2.wz - s2.rz * tw
-        local tr1x, tr1z = s2.wx + s2.rx * tw, s2.wz + s2.rz * tw
-        r3d.add_quad(tl0x, ceilY, tl0z, tr0x, ceilY, tr0z, tr1x, ceilY, tr1z, tl1x, ceilY, tl1z, concDk, 120, 1)
-        r3d.add_quad(tl0x, ceilY, tl0z, tl1x, ceilY, tl1z, tl1x, y0 - 0.5, tl1z, tl0x, y0 - 0.5, tl0z, concB, 120, 1)
-        r3d.add_quad(tr1x, ceilY, tr1z, tr0x, ceilY, tr0z, tr0x, y0 - 0.5, tr0z, tr1x, y0 - 0.5, tr1z, concB, 120, 1)
+        local tl1x, tl1z = s2.wx - s2.rx * tw2, s2.wz - s2.rz * tw2
+        local tr1x, tr1z = s2.wx + s2.rx * tw2, s2.wz + s2.rz * tw2
+        r3d.add_quad(tl0x, ceilY, tl0z, tr0x, ceilY, tr0z, tr1x, ceilY, tr1z, tl1x, ceilY, tl1z, concDk, tunnelDist, 1)
+        r3d.add_quad(tl0x, ceilY, tl0z, tl1x, ceilY, tl1z, tl1x, y0 - 0.5, tl1z, tl0x, y0 - 0.5, tl0z, concB, tunnelDist, 1)
+        r3d.add_quad(tr1x, ceilY, tr1z, tr0x, ceilY, tr0z, tr0x, y0 - 0.5, tr0z, tr1x, y0 - 0.5, tr1z, concB, tunnelDist, 1)
         if i % 8 == 0 then
           local nw = 2.6
           r3d.add_quad(s0.wx-s0.rx*nw, ceilY-0.18, s0.wz-s0.rz*nw, s0.wx+s0.rx*nw, ceilY-0.18, s0.wz+s0.rz*nw, s2.wx+s2.rx*nw, ceilY-0.18, s2.wz+s2.rz*nw, s2.wx-s2.rx*nw, ceilY-0.18, s2.wz-s2.rz*nw, C.white, 130, 3)
         end
         if i >= 376 and i <= 424 and (i % 12 == 0) then
           local carCols = { C.red, C.blue, C.amber, C.green, C.pink, C.white }
-          for side = -1, 1, 2 do
+          for side = -1, (i == GARAGE_SEG) and -1 or 1, 2 do     -- rechts vorn ist die Katzenklappe
             local px = s0.wx + s0.rx * (side * (hw0 + 3.6))
             local pz = s0.wz + s0.rz * (side * (hw0 + 3.6))
             local cBotIdx = ((math.floor(i / 12) + (side > 0 and 2 or 0)) % 5) + 1
@@ -362,7 +582,7 @@ return function(G)
         if s0.boost or s0.launchBoost then
           local mc = s0.launchBoost and C.gold or C.white
           R3H.addQuadTex(m1lx,y1+0.10,m1lz, m1rx,y1+0.10,m1rz, m0rx,y0+0.10,m0rz, m0lx,y0+0.10,m0lz, mc, 175, 3, TEX.TURBO, 1.0, 1.0)
-        else
+        elseif not G.SHAPES.puddle(s0, s1, ln, y0 - s0.wy + 0.10, 165, { slot = TEX.PUDDLE, rim = gfx.rgb(56, 66, 82), hole = true }) then
           R3H.addQuadTex(m1lx,y1+0.10,m1lz, m1rx,y1+0.10,m1rz, m0rx,y0+0.10,m0rz, m0lx,y0+0.10,m0lz, C.white, 165, 3, TEX.PUDDLE, 1.2, 1.2)
         end
       end
@@ -386,8 +606,11 @@ return function(G)
       end
     end
 
+    local watch = G.VERGE.watch()     -- ab hier merken, was neben der Strecke steht
+    paintRoutes(segs, { wood = woodA, woodB = woodB, woodDk = woodDk, conc = concA, concDk = concDk, wall = wallSd })
+
     -- Haupthaus + Balkon + Terassentuer-Fenster + Gelaender
-    R3H.addPitchedHouse(56.0, 362.0, 226.0, 404.0, 44.0, 13.5, wallLt, wallSd, concDk, roofBrn, roofBrnD, TEX.ROOF_BRN, "x", 260)
+    R3H.addPitchedHouse(56.0, 362.0, 226.0, 404.0, 44.0, 13.5, wallLt, wallSd, concDk, roofBrn, roofBrnD, TEX.ROOF_BRN, "x", 260, 24.0)
     r3d.add_box(164.0, 24.5, 361.4, 206.0, 40.5, 362.2, C.white, wallSd, gfx.rgb(54,84,122), concDk, 200, 61, 0)
     r3d.add_box(184.2, 25.0, 361.0, 185.8, 40.0, 361.6, C.white, C.white, C.white, concDk, 160, 61, 0)
     R3H.addBoxTex(124.0, 21.5, 328.0, 232.0, 24.0, 364.0, wallSd, wallLt, wallSd, concDk, 260, 63, 0, TEX.TILES, TEX.TILES, 0.08)
@@ -399,6 +622,9 @@ return function(G)
       r3d.add_box(rxp - 0.6, 24.0, 329.0, rxp + 0.6, 28.2, 330.2, steelC, steelC, concDk, concDk, 175, 61, 0)
     end
     r3d.add_box(150.0, 27.6, 329.0, 230.0, 28.6, 330.2, wallLt, steelC, steelC, concDk, 185, 61, 0)
+    for k = 0, 2 do G.NIGHT.chain(152 + k * 26, 30.6, 330, 178 + k * 26, 30.6, 330, 7, 1.0) end          -- Balkonparty
+    G.NIGHT.window(174.5, 32.5, 361.4, "s", 17, 13, "cat")
+    G.NIGHT.lamp(170, 30, 352, "warm", 1.2, 26)
     r3d.add_box(144.0, 24.0, 355.5, 160.0, 27.5, 361.5, gfx.rgb(30,64,132), gfx.rgb(24,48,104), gfx.rgb(36,76,154), concDk, 140, 61, 0)
     r3d.add_box(184.0, 24.0, 355.5, 196.0, 28.5, 361.5, wallLt, wallSd, wallLt, concDk, 140, 61, 0)
 
@@ -455,12 +681,36 @@ return function(G)
     r3d.add_box(90.0, 13.0, 144.0, 110.5, 15.0, 146.5, C.red, C.red, C.red, woodDk, 160, 61, 0)
 
     -- Fluss & Bruecke
-    for rx = 0, 340, 40 do
-      local wc = ((math.floor(rx / 40)) % 2 == 0) and waterA or waterB
-      R3H.addQuadTex(rx, -1.2, 74.0, rx + 40.0, -1.2, 74.0, rx + 40.0, -1.2, 42.0, rx, -1.2, 42.0, wc, 230, 1, TEX.WATER, 1.5, 1.5)
+    local bedC = gfx.rgb(176, 150, 104)
+    local function river(x0, x1, wc)
+      local n = (x1 - x0) / 40.0
+      R3H.addQuadTex(x0, -1.2, 74.0, x1, -1.2, 74.0, x1, -1.2, 42.0, x0, -1.2, 42.0, wc, groundDist, 1, TEX.WATER, 1.5 * n, 1.5)
+      -- Flussbett: am Ufer Erde, in der Mitte zu tief zum Hineinsehen
+      r3d.add_quad(x0, 0, 84.0, x1, 0, 84.0, x1, -5.0, 62.0, x0, -5.0, 62.0, bedC, groundDist, 1)
+      r3d.add_quad(x0, -5.0, 54.0, x1, -5.0, 54.0, x1, 0, 42.0, x0, 0, 42.0, bedC, groundDist, 1)
+    end
+    for rx = 0, 320, 40 do river(rx, rx + 40.0, (floor(rx / 40) % 2 == 0) and waterA or waterB) end
+    river(360.0, 378.0, waterB)
+    -- Land jenseits der Zaeune: Vom Balkon und aus der Luft schaut man darueber hinweg
+    if not G.pipeAvail then
+      local W, D = 189.0, 210.0
+      local function land(x0, z0, x1, z1)
+        R3H.addQuadTex(x0, 0, z1, x1, 0, z1, x1, 0, z0, x0, 0, z0, lawnB, 0, 0, TEX.LAWN, (x1 - x0) * 0.06, (z1 - z0) * 0.06)
+      end
+      for ix = -2, 3 do
+        local x0 = ix * W
+        for iz = -2, 3 do
+          local z0 = iz * D
+          if (ix < 0 or ix > 1) and iz == 0 then                -- hier fliesst der Fluss weiter
+            land(x0, 0, x0 + W, 42.0)
+            land(x0, 84.0, x0 + W, D)
+            river(x0, x0 + W, waterA)
+          elseif ix < 0 or ix > 1 or iz < 0 or iz > 1 then land(x0, z0, x0 + W, z0 + D) end
+        end
+      end
     end
     for _, bz in ipairs({ 48.0, 60.0, 72.0 }) do
-      local bh = (bz == 60.0) and 17.5 or 13.5
+      local bh = (bz == 60.0) and 23.5 or 19.5   -- hoch genug, dass die Kamera unter dem Querbalken durchpasst
       r3d.add_box(17.5, -1.2, bz - 1.0, 19.2, bh, bz + 1.0, C.white, steelC, C.white, concDk, 195, 61, 0)
       r3d.add_box(28.8, -1.2, bz - 1.0, 30.5, bh, bz + 1.0, C.white, steelC, C.white, concDk, 195, 61, 0)
       r3d.add_box(17.5, bh - 1.4, bz - 0.9, 30.5, bh, bz + 0.9, C.blue, steelC, C.blue, concDk, 195, 63, 0)
@@ -482,14 +732,19 @@ return function(G)
           or ((ix == 5 or ix == 6) and (iz >= 6 and iz <= 8))
         if not skip then
           local fc = (iz == 0) and (((ix + iz) % 2 == 0) and meadowA or meadowB) or (((ix + iz) % 2 == 0) and lawnA or lawnB)
-          R3H.addQuadTex(x0, 0, z1, x1, 0, z1, x1, 0, z0, x0, 0, z0, fc, 230, 0, TEX.LAWN, 2.5, 2.5)
+          R3H.addQuadTex(x0, 0, z1, x1, 0, z1, x1, 0, z0, x0, 0, z0, fc, groundDist, 0, TEX.LAWN, 2.5, 2.5)
         end
       end
     end
-    R3H.addQuadTex(0, 0, 194, 84, 0, 194, 84, 0, 168, 0, 0, 168, lawnA, 230, 0, TEX.LAWN, 2.5, 1.5)
+    -- Wiese rund um die offene Einfahrt und Ausfahrt der Tiefgarage und ueber ihrer Decke
+    local digIn, digOut = digInOutline(segs), digOutOutline(segs)
+    lawnAround(digIn, 1, 0, 194, 84, 252, lawnA, TEX.LAWN, groundDist)
+    lawnAround(digIn, 1, 84, 210, 126, 252, lawnA, TEX.LAWN, groundDist)
+    lawnAround(digOut, 2, 210, 252, 294, 378, lawnA, TEX.LAWN, groundDist)
+    R3H.addQuadTex(0, 0, 194, 84, 0, 194, 84, 0, 168, 0, 0, 168, lawnA, groundDist, 0, TEX.LAWN, 2.5, 1.5)
     for ix = 0, 8 do
       local x0, x1 = ix * 42.0, (ix + 1) * 42.0
-      R3H.addQuadTex(x0, 0, 84, x1, 0, 84, x1, 0, 74, x0, 0, 74, lawnA, 230, 0, TEX.LAWN, 2.5, 0.8)
+      R3H.addQuadTex(x0, 0, 84, x1, 0, 84, x1, 0, 74, x0, 0, 74, lawnA, groundDist, 0, TEX.LAWN, 2.5, 0.8)
     end
 
     -- Baeume & Randbaeume gegen Horizon-Leere
@@ -517,6 +772,7 @@ return function(G)
     if R3H.spr.lamp then
       for _, lp in ipairs({ {112,248}, {186,232}, {58,136}, {258,108}, {42,102}, {42,162} }) do
         R3H.addProp(R3H.spr.lamp, lp[1], 0.0, lp[2], 8.2, 110.0, false)
+        G.NIGHT.lamp(lp[1], 7.1, lp[2], "warm", 2.6, 17)
       end
     end
     if R3H.spr.bench then
@@ -527,6 +783,7 @@ return function(G)
     if R3H.spr.reed then
       for _, rp in ipairs({ {44,74}, {92,74}, {142,74}, {200,74}, {296,74}, {96,42}, {166,42}, {238,42}, {312,42} }) do
         R3H.addProp(R3H.spr.reed, rp[1], -0.8, rp[2], 4.4, 100.0, false)
+        for k = 0, 1 do G.NIGHT.lamp(rp[1] + k * 5, 2.6, rp[2], "firefly", 0.4, nil, "fly", rp[1] + k * 2) end
       end
     end
     if R3H.spr.flowerbox then
@@ -537,6 +794,28 @@ return function(G)
         R3H.addProp(R3H.spr.flowerbox, fx, 24.0, 357.5, 2.6, 95.0, false)
       end
     end
+
+    watch.stop()
+    -- Randstreifen: auf der Wiese darf man neben der Bahn fahren, auch neben den beiden Landezonen
+    G.VERGE.build(segs, {
+      from = 62, to = 360, solids = watch.solids, water = { { 0, 43, 380, 73 } },
+      use = function(s, i) return s.wy <= 4.6 and (i < 302 or i > 328) end,
+    })
+    G.VERGE.paint(segs, 62, 360, lawnB, TEX.LAWN)
+    -- Kurventafeln dahinter, wo man nicht hinkommt
+    for i = 64, 360, 4 do
+      local s = segs[i]
+      if s.verge and abs(s.dYaw) > 0.055 then
+        local side = (s.dYaw > 0) and -1 or 1
+        local lim = (side < 0) and (s.limL or s.wallL) or (s.limR or s.wallR)
+        local off = side * (s.hw + (lim and (lim - 1) * s.hw or 5.3) + 1.6)
+        local cx, cz = s.wx + s.rx * off, s.wz + s.rz * off
+        G.SHAPES.curveSign(cx, cz, s, 0.9, 3.6, 1.1, -side, (floor(i / 4) % 2 == 0) and C.amber or C.orange, 150)
+      end
+    end
+    -- Alles, was hoeher liegt, bekommt eine sichtbare Dicke
+    G.VERGE.deck(segs, 1, G.NUM_SEGS, { thick = 1.5, col = concB, under = concDk, curbH = 0.36,
+                                        use = function(s, i) return s.wy > 0.3 and not s.verge and not s.kicker and not (i >= 304 and i <= 326) end })
 
     local mapPts = {}
     G.mapPts = mapPts

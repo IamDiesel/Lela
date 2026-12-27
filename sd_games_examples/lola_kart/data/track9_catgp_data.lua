@@ -12,6 +12,8 @@ return function(G)
 
   G.TRACKS[#G.TRACKS + 1] = {
     id = 9, name = "Katzen-Grand-Prix", short = "Katzen-GP", gantry = "KATZEN-GRAND-PRIX",
+    laps = { 3, 3, 4 },   -- 3 Runden: Laser, Katzenklappe, Regen bekommen je eine eigene
+    sun = { 0.50, 0.75, -0.45, 0.32 },   -- Richtung zum Licht x, y, z und Staerke
     boostTxt = "FUTTERNAPF-TURBO!!", startTxt = "Pfoten an die Startlinie!",
     stallTxt = "Im Blumenbeet verheddert!", puddleTxt = "Platsch! Nasse Pfoten!",
     bgFile = "sprites/bg_track5.png",
@@ -40,6 +42,7 @@ return function(G)
     unloadAssets = function() if G.K9 then G.K9.unloadAssets() end end,
     update = function(dt, now, pl) if K9().update then K9().update(dt, now, pl) end end,
     drawDecorWorld = function(now) if K9().drawDecorWorld then K9().drawDecorWorld(now) end end,
+    pushMeshes = function(now, near) K9().pushMeshes(now, near) end,
     drawDecorScreen = function(now) if K9().drawDecorScreen then K9().drawDecorScreen(now) end end,
     drawMinimapDecor = function() if K9().drawMinimapDecor then K9().drawMinimapDecor() end end,
   }

@@ -1,0 +1,83 @@
+-- Lola-Kart 3D · Ausstattung eines Fahrers: Kostuem, Schirm-Motiv, Turbo-Farbe und Fahrzeugmods
+--
+-- Fahrer, Kart und Lack stehen in core/garage.lua. Hier kommt der Rest dazu, damit ihn auch die anderen Geraete und das
+-- geteilte Bild zeigen: Im WLAN reist er als eine Zahl ("look") im selben Feld wie der Lack mit.
+--
+--   OUTFIT.code()            look des eigenen Fahrers
+--   OUTFIT.pack / unpack     Lack und look <-> eine Zahl
+--   OUTFIT.wear(r, look)     auf ein Kart im Rennen uebertragen: r.skin, r.glider, r.fx, r.mods
+--   OUTFIT.cycle(key, dir)   im Raum durchschalten: die Felder aus FIELDS
+--   OUTFIT.label / describe  Beschriftung und Wert eines Felds
+--   OUTFIT.mods(look)        Fahrzeugmods, die in look stecken
+return function(G)
+  local OUTFIT = { FIELDS = { "drv", "skin", "kart", "col", "glider", "fx", "motor", "wheels", "tail", "chute" } }
+  G.OUTFIT = OUTFIT
+  local LABEL = { drv = "Fahrer", skin = "Kostüm", kart = "Kart", col = "Farbe", glider = "Schirm-Motiv", fx = "Turbo",
+    motor = "Motor", wheels = "Räder", tail = "Heck", chute = "Fallschirm" }
+
+  local MOD_AT = 128      -- ab hier stehen in look die Fahrzeugmods (core/mods.lua)
+
+  function OUTFIT.code()
+    local P = G.PROG
+    return (G.getDriverSkinActive(G.selDriver) and 1 or 0) + ((P and P.gliderSkin or 1) - 1) * 2 + ((P and P.fxSkin or 1) - 1) * 16
+      + G.MODS.code(G.selDriver) * MOD_AT
+  end
+  function OUTFIT.pack(kcol, look) return kcol + (look or 0) * 100 end
+  function OUTFIT.unpack(v)
+    v = math.floor(tonumber(v) or 1)
+    return G.clamp(v % 100, 1, #G.KART_COLORS), v // 100
+  end
+
+  --- Fahrzeugmods aus look: als Zahl / als Tabelle { motor, wheels, tail, chute }
+  function OUTFIT.modCode(look) return (look or 0) // MOD_AT end
+  function OUTFIT.mods(look) return G.MODS.decode(OUTFIT.modCode(look)) end
+
+  function OUTFIT.wear(r, look)
+    look = look or 0
+    r.skin = look % 2 == 1
+    r.glider = G.clamp(look // 2 % 8 + 1, 1, #G.GLIDER_SKINS)
+    r.fx = G.clamp(look // 16 % 8 + 1, 1, #G.EFFECT_SKINS)
+    r.mods = OUTFIT.mods(look)
+  end
+
+  function OUTFIT.label(key) return LABEL[key] end
+  --- Was ein Spieler in einem Feld gewaehlt hat; o = { drv, kart, col, look }
+  function OUTFIT.describe(key, o)
+    local KIT, d, w = G.KIT, G.DRIVERS[o.drv], {}
+    OUTFIT.wear(w, o.look)
+    if G.MODS.LIST[key] then return G.MODS.LIST[key][w.mods[key]].name
+    elseif key == "drv" then return KIT.name(d.name)
+    elseif key == "skin" then return w.skin and KIT.de(d.skinName) or "Original"
+    elseif key == "kart" then return KIT.name(G.KARTS[o.kart].name)
+    elseif key == "col" then return KIT.name(G.KART_COLORS[o.col].name)
+    elseif key == "glider" then return KIT.de(G.GLIDER_SKINS[w.glider].name)
+    else return KIT.de(G.EFFECT_SKINS[w.fx].name) end
+  end
+
+  --- Naechstes freigeschaltetes Stueck einer Liste.
+  local function nextFree(cur, n, dir, ok)
+    for _ = 1, n do
+      cur = (cur - 1 + dir) % n + 1
+      if ok(cur) then break end
+    end
+    return cur
+  end
+
+  --- Schaltet ein Feld weiter und meldet es dem Raum. Aendern nimmt "bereit" zurueck. Liefert bei einem
+  --- verschlossenen Kostuem den Hinweis, wofuer es das gibt.
+  function OUTFIT.cycle(key, dir)
+    local MP, P, hint = G.MP, G.PROG, nil
+    MP.cfgSentAt, MP.ready = game.time(), false
+    if key == "drv" then G.GARAGE.select(MP.freeDriver((G.selDriver - 1 + dir) % #G.DRIVERS + 1, MP.localLobbySlot(), dir))
+    elseif key == "kart" then G.GARAGE.setKart(nextFree(G.selKart, #G.KARTS, dir, function(k) return not P or P.isKartUnlocked(k) end))
+    elseif key == "col" then G.GARAGE.setCol(nextFree(G.selKartCol, #G.KART_COLORS, dir, function(c) return not P or P.isColorUnlocked(c) end))
+    elseif key == "skin" and P then
+      if not P.toggleDriverSkin(G.selDriver) then hint = P.getDriverSkinHint(G.selDriver) end
+    elseif G.MODS.LIST[key] then G.MODS.cycle(key, dir)
+    elseif key == "glider" and P then P.cycleGliderSkin(dir)
+    elseif key == "fx" and P then P.cycleEffectSkin(dir) end
+    MP.sendClientCfg()
+    sfx.play("click")
+    return hint
+  end
+end

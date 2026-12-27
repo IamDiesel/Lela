@@ -12,6 +12,8 @@ return function(G)
 
   G.TRACKS[#G.TRACKS + 1] = {
     id = 11, name = "Tierarztpraxis", short = "Tierarzt", gantry = "PRAXIS DR. PFOTE",
+    laps = { 2, 2, 3 },   -- lange Runde; bei 2 Runden bringt das Finale alle Ereignisse zusammen
+    sun = { 0.30, 0.90, -0.30, 0.18 },   -- Richtung zum Licht x, y, z und Staerke
     boostTxt = "PRAXIS-TURBO!!", startTxt = "Raus aus der Transportbox!",
     stallTxt = "Am Behandlungstisch festgekrallt!", puddleTxt = "Wassernapf umgekippt! Nasse Pfoten!",
     iceTxt = "Frisch gewischt! Rutschpartie!",
@@ -45,6 +47,7 @@ return function(G)
     unloadAssets = function() if G.Z11 then G.Z11.unloadAssets() end end,
     update = function(dt, now, pl) if Z11().update then Z11().update(dt, now, pl) end end,
     drawDecorWorld = function(now) if Z11().drawDecorWorld then Z11().drawDecorWorld(now) end end,
+    pushMeshes = function(now, near) Z11().pushMeshes(now, near) end,
     drawDecorScreen = function(now) if Z11().drawDecorScreen then Z11().drawDecorScreen(now) end end,
     drawMinimapDecor = function() if Z11().drawMinimapDecor then Z11().drawMinimapDecor() end end,
   }

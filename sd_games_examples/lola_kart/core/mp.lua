@@ -1,38 +1,21 @@
 return function(G)
   local MP = G.MP
-  -- Fokus-Indizes der Buttons in Menue-Schritt 4 (Strecken/Cups belegen 1..N)
-  MP.FOCUS_EDIT, MP.FOCUS_KART, MP.FOCUS_START = 100, 101, 102
+  -- Fokusnummern der Streckenwahl (render/track_picker.lua): eigenen Cup aendern, Cup fortsetzen, Start.
+  -- Strecken und Cups belegen 1..N, die Reiter oben 101..104.
+  MP.FOCUS_EDIT, MP.FOCUS_KART, MP.FOCUS_START = 300, 301, 302
   MP.customCupOpen = false
   MP.customDraft = {}
   MP.customFocus = 1
   MP.customWarnUntil = 0
   MP.progOpen = false
+  MP.PROG_ROW = 15.6   -- Zeilenhoehe der Streckenliste im Aufgabenfenster
   MP.progTab = 1       -- 1=STRECKEN, 2=KARRIERE, 3=BELOHNUNGEN
   MP.progScroll = 0
   MP.progTrack = 5
-  MP.gpPreviewPinIdx = nil
-  MP.gpPreviewPinCup = 0
   MP.customLastTrack = 1
 
-  --- Streckenkarte `tr` in Menue-Schritt 4 (Einzelrennen): x, y, Breite, Hoehe.
-  --- 2-spaltiges Raster; bei ungerader Anzahl ist die letzte Karte breit. Ab 9 Strecken
-  --- ruecken die Karten zusammen, damit der Tipp-Text darunter frei bleibt.
-  function MP.trackCardRect(tr, nTr)
-    local row, col = math.floor((tr - 1) / 2), (tr - 1) % 2
-    local step, h = 48, 42
-    if nTr > 8 then step, h = 41, 37 end
-    if nTr > 10 then step, h = 35, 32 end
-    local bw = (tr == nTr and nTr % 2 == 1) and 384 or 188
-    return 20 + col * 196, 58 + row * step, bw, h
-  end
-
-  --- Zeilen der Cup-Liste in Menue-Schritt 4: Zeilenhoehe und Textversatz je nach Streckenanzahl
-  --- (ab 10 Strecken enger, damit die Rekord-Zeile darunter frei bleibt).
-  function MP.gpRowMetrics(nTr)
-    local rowH = (nTr > 9) and 19 or ((nTr > 8) and 21 or ((nTr > 7) and 23 or 26))
-    return rowH, (rowH < 21) and 5 or ((rowH < 23) and 6 or 7)
-  end
   MP.PORT = 42110
+  MP.PROTO = 22        -- Paketformat; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
   MP.active = false
   MP.role = "none"
   MP.lobbyView = "search"
@@ -71,7 +54,9 @@ return function(G)
   MP.lastPacketAt = 0
   MP.maxResMode = 9
   MP.RES_NAMES = { "320p (Turbo)", "512p (Flott)", "640p (HD)", "800p (Fein)", "960p (Ultra)", "1280p Hybrid", "1280p CB", "1280p Nativ", "1080p (Full HD)" }
-  MP.VOL_NAMES = { "AUS", "LEISE", "NORMAL", "LAUT" }
+  -- Android und Linux: 6 bis 8 zeichnen dort dasselbe, angeboten wird nur 8
+  local RES_PLAIN = { "Sehr klein", "Klein", "Normal", "Mittel", "Fein", "HD", "HD", "HD", "Full HD" }
+  MP.VOL_NAMES = { "Aus", "Leise", "Normal", "Laut" }
   MP.VOL_GAINS = { 0.0, 0.35, 0.70, 1.0 }
   MP.overlayPage = "root" -- "root" | "settings" | "audio" | "gfx" | "ctrl"
 
@@ -79,6 +64,8 @@ return function(G)
     local bg = MP.VOL_GAINS[G.clamp(G.bgmVolIdx or 3, 1, 4)] or 0.70
     local eg = MP.VOL_GAINS[G.clamp(G.engVolIdx or 3, 1, 4)] or 0.70
     local sg = MP.VOL_GAINS[G.clamp(G.sfxVolIdx or 3, 1, 4)] or 0.70
+    local lv = G.TVSOUND.level()                       -- 0, wenn der Fernseher den Ton hat
+    bg, eg, sg = bg * lv, eg * lv, sg * lv
     if sfx.set_levels then sfx.set_levels(bg, eg, sg) end
     if (G.state == "race" or G.state == "countdown" or G.state == "intro") and sfx.bgm then
       sfx.bgm(bg > 0.01)
@@ -107,6 +94,25 @@ return function(G)
     MP.applyAudioLevels()
     sfx.play("click")
   end
+  -- Wo der Ton herauskommt (nur Handy-App, siehe AudioOut.java): 0 automatisch, 1 Fernseher, 2 Kopfhoerer, 3 Geraet
+  local OUT_NAMES = { [0] = "Automatisch", "Fernseher", "Kopfhörer", "Gerät" }
+  if game.audio_out then game.audio_out(G.clamp(game.load_kv("audio_out", 0), 0, 3)) end
+
+  --- Beschriftung: bei "Automatisch" steht dabei, wo der Ton gerade landet. Fehlt das gewaehlte Ziel, steht das da.
+  local function audioOutLabel()
+    local wish, now, have = game.audio_out()
+    if wish == 0 then return now > 0 and ("Auto: " .. OUT_NAMES[now]) or OUT_NAMES[0] end
+    return have & (1 << wish) ~= 0 and OUT_NAMES[wish] or (OUT_NAMES[wish] .. " fehlt")
+  end
+
+  --- Weiterschalten, nur ueber Ziele, die gerade da sind.
+  function MP.cycleAudioOut(dir)
+    local wish, _, have = game.audio_out()
+    repeat wish = (wish + (dir or 1)) % 4 until wish == 0 or have & (1 << wish) ~= 0
+    game.audio_out(wish)
+    game.save_kv("audio_out", wish)
+    sfx.play("click")
+  end
   MP.paused = false
   MP.pauseFocus = 1
   MP.pauseNavCd = 0
@@ -126,6 +132,14 @@ return function(G)
 
   -- Rising-Edge + Hold-Repeat Menu Navigation:
   -- Sofortige Reaktion auf neue Tipps (0 ms), kein Doppelsprung bei normalem Druck (360 ms Hold-Delay).
+  --- Y am ersten Controller, nur im Augenblick des Drueckens: oeffnet in den Menues "Mehr"
+  function MP.pollMore()
+    local on = input.pad ~= nil and input.pad() & 8 ~= 0
+    local edge = on and not MP.moreHeld
+    MP.moreHeld = on
+    return edge
+  end
+
   function MP.pollMenuNav(dt)
     if (MP.navGuard or 0) > 0 then
       MP.navGuard = math.max(0, MP.navGuard - dt)
@@ -177,12 +191,20 @@ return function(G)
     return (MP.active and MP.slot >= 1 and MP.slot <= 6) and MP.slot or 1
   end
 
+  -- Eigener Platz in der Lobby (dort ist MP.active noch nicht gesetzt)
+  function MP.localLobbySlot()
+    return (MP.role == "client") and MP.slot or 1
+  end
+
   function MP.localPlayer()
     return G.racers[MP.localSlot()]
   end
 
   function MP.hideTouchButtons()
-    return MP.hasPad and ((game.time() - MP.lastTouchAt) > 3.0)
+    if G.IN.usesKeys() then return true end
+    -- Alte App ohne input.pad(): wie bisher nach drei Sekunden ohne Beruehrung ausblenden
+    if not G.IN.padApi then return MP.hasPad and ((game.time() - MP.lastTouchAt) > 3.0) end
+    return MP.hasPad and G.IN.device == "pad"
   end
 
   function MP.openNet()
@@ -196,6 +218,64 @@ return function(G)
     MP.netOpen = false
   end
 
+  -- ===== Plaetze im Raum =====
+  -- Menschen sitzen immer lueckenlos auf 1, 2, 3 ... Was mit den uebrigen Plaetzen passiert, stellt der Gastgeber ein.
+
+  local AI, OPEN, OFF = 0, 1, 2                          -- Computer faehrt mit / frei fuer einen Spieler / bleibt leer
+  MP.PLACES = { [AI] = "KI", [OPEN] = "Spieler", [OFF] = "Aus" }
+  local places = {}
+
+  function MP.place(s)
+    if not places[s] then places[s] = G.clamp(game.load_kv("place" .. s, AI), AI, OFF) end
+    return places[s]
+  end
+  local function setPlace(s, kind) places[s] = kind; game.save_kv("place" .. s, kind) end
+  function MP.cyclePlace(s, dir) setPlace(s, (MP.place(s) + dir) % 3); sfx.play("click") end
+
+  --- Platz fuer jemanden, der gerade beitritt; nil = alles besetzt oder zu.
+  local function seatForGuest()
+    if G.state ~= "mp_lobby" and (G.state ~= "party" or G.PARTY.S) then      -- mitten im Spiel nur statt eines Computers
+      for s = 2, G.PARTY.S and #G.PARTY.S.field or #G.racers do if not MP.peers[s] then return s end end
+      return nil
+    end
+    local first
+    for s = 2, 6 do if not MP.peers[s] then first = first or s end end
+    for _, kind in ipairs({ OPEN, AI }) do
+      for s = first or 7, 6 do
+        if not MP.peers[s] and MP.place(s) == kind then
+          setPlace(s, MP.place(first)); setPlace(first, kind)                 -- der Neue rueckt an die Menschen heran
+          return first
+        end
+      end
+    end
+  end
+
+  --- Geht jemand, ruecken die anderen auf. Ihren neuen Platz erfahren sie mit dem naechsten LOBBY-Paket.
+  local function closeRanks()
+    if G.state ~= "mp_lobby" then return end
+    local to = 1
+    for s = 2, 6 do
+      local p = MP.peers[s]
+      if p then to = to + 1; MP.peers[s] = nil; MP.peers[to] = p end
+    end
+  end
+
+  --- So viele Karts fahren: alle Menschen und die Plaetze mit KI, mindestens zwei.
+  function MP.gridSize()
+    local top, n = 1, 1
+    for s = 2, 6 do
+      if MP.peers[s] then top, n = s, n + 1 elseif MP.place(s) == AI then n = n + 1 end
+    end
+    return math.max(2, top, n)
+  end
+
+  local function peerSlot(ip)
+    for s = 2, 6 do if MP.peers[s] and MP.peers[s].ip == ip then return s end end
+  end
+
+  --- Haelt die Pause das Rennen an? Ja, solange kein anderer Mensch mitfaehrt.
+  function MP.stopsTime() return not MP.active or (MP.role == "host" and MP.humanCount() == 1) end
+
   function MP.humanCount()
     if MP.role == "host" then
       local n = 1
@@ -207,6 +287,18 @@ return function(G)
       return math.max(1, n)
     end
     return 1
+  end
+
+  --- Ist ein anderes Geraet mit im Raum oder Rennen? Weitere Controller an diesem Geraet (Adresse "padN") zaehlen nicht.
+  --- Schweigt der Gastgeber 20 Sekunden, ist er weg.
+  function MP.hasCompany()
+    if not MP.netOpen then return false end
+    if MP.role == "client" then return game.time() - (MP.hostHeardAt or 0) < 20 end
+    for s = 2, 6 do
+      local peer = MP.role == "host" and MP.peers[s]
+      if peer and peer.ip:find(".", 1, true) then return true end
+    end
+    return false
   end
 
   function MP.resetToSingle()
@@ -232,10 +324,52 @@ return function(G)
     return t
   end
 
+  --- Kurzer Hinweis, der auch ausserhalb des Rennens zu sehen ist (Lobby, Menue).
+  --- Derselbe Hinweis erscheint nicht mehrfach hintereinander.
+  function MP.notice(title, sub)
+    local now = game.time()
+    if MP.lastNotice == title and (now - (MP.lastNoticeAt or 0)) < 4.0 then return end
+    MP.lastNotice, MP.lastNoticeAt = title, now
+    G.PROG.pushToast(title, sub, G.C.orange)
+  end
+
   function MP.cleanName(s)
     if not s or s == "" then return "Spieler" end
     return (string.gsub(tostring(s), "[|;:\r\n]", ""))
   end
+
+  --- Eigener Name fuer andere Geraete; ohne Eingabe leer, dann steht dort der Name der Katze.
+  function MP.myName() return G.NAMES.mine end
+
+  --- Name des Raums: der eigene, sonst das Geraet.
+  local function roomName()
+    if G.NAMES.mine ~= "" then return G.NAMES.mine end
+    return MP.cleanName((net and net.device_name) and net.device_name() or "Tab5")
+  end
+
+  --- Anzeigename des Fahrers auf Platz slot: eingegebener Name, sonst seine Katze.
+  function MP.nameOf(slot)
+    local r, g = G.racers[slot], MP.active and MP.gridCfg[slot]
+    if g and g.isHuman and (g.name or "") ~= "" then return g.name end
+    if slot == MP.localSlot() and G.NAMES.mine ~= "" then return G.NAMES.mine end
+    return r and G.KIT.name(G.DRIVERS[r.drv].name) or ""
+  end
+
+  --- Startplaetze der Menschen, die noch nicht im Ziel sind. Hinter jemandem, der weg ist, sitzt der Computer.
+  function MP.stillDriving()
+    local out = {}
+    for s, r in ipairs(G.racers) do if (r.isPlayer or r.isRemote) and not r.finished then out[#out + 1] = s end end
+    return out
+  end
+
+  --- Host im Ziel, aber noch nicht alle: dann darf er das Rennen von Hand beenden.
+  function MP.canEndRace()
+    local me = MP.localPlayer()
+    return MP.active and MP.role == "host" and G.state == "race" and me and me.finished and #MP.stillDriving() > 0
+  end
+
+  --- Wie nennen wir jemanden in der Lobby? Ohne eigenen Namen nach dem Platz.
+  function MP.guestName(name, slot) return (name or "") ~= "" and name or "Spieler " .. slot end
 
   function MP.getSortedFound()
     local list = {}
@@ -253,7 +387,7 @@ return function(G)
     elseif st == 2 then
       MP.mpFocus = (MP.role == "host") and 4 or 1
     elseif st == 3 then
-      MP.mpFocus = 1
+      MP.mpFocus = 6                                   -- gleich auf "Weiter": Wer nichts aendern will, drueckt nur A
     else
       MP.mpFocus = (G.gameMode == "gp") and G.clamp(G.selGpCup or 1, 1, #G.GP_CUPS) or G.clamp(G.trackIdx or 1, 1, #G.TRACKS)
     end
@@ -261,23 +395,68 @@ return function(G)
     if not silent then sfx.play("click") end
   end
 
+  -- Fahrer, die gerade ein anderer Mensch im Raum hat (jede Katze gibt es nur einmal)
+  local function takenDrivers(exceptSlot)
+    local t = {}
+    if MP.role == "host" then
+      if exceptSlot ~= 1 then t[G.selDriver] = true end
+      for s = 2, 6 do
+        if s ~= exceptSlot and MP.peers[s] then t[MP.peers[s].drv] = true end
+      end
+    elseif MP.role == "client" then
+      for s = 1, 6 do
+        local row = MP.lobbyRows[s]
+        if s ~= exceptSlot and row and row.isHuman then t[row.drv] = true end
+      end
+    end
+    return t
+  end
+
+  --- Naechster freier Fahrer ab `want` in Richtung `dir` (want selbst zuerst).
+  function MP.freeDriver(want, exceptSlot, dir)
+    local taken, n = takenDrivers(exceptSlot), #G.DRIVERS
+    local d = G.clamp(want or 1, 1, n)
+    for _ = 1, n do
+      if not taken[d] then return d end
+      d = ((d - 1 + (dir or 1)) % n) + 1
+    end
+    return d
+  end
+
+  --- Client: uebernimmt den Fahrer, den der Host zugeteilt hat, wenn die Wunschkatze schon weg war.
+  local function adoptAssignedDriver(now)
+    local row = MP.lobbyRows[MP.slot]
+    if not row or row.drv == G.selDriver or (now - (MP.cfgSentAt or 0)) < 1.2 then return end
+    MP.notice(G.DRIVERS[G.selDriver].name .. " ist schon vergeben", "Du faehrst mit " .. G.DRIVERS[row.drv].name)
+    G.GARAGE.take(row.drv)
+    MP.sendClientCfg()
+  end
+
   function MP.sendClientCfg()
     if MP.role == "client" and MP.hostIp ~= "" and MP.netOpen then
-      net.send(MP.hostIp, MP.PORT, string.format("LKM|CFG|%d|%d|%d|%d", MP.slot, G.selDriver, G.selKart, G.selKartCol))
+      net.send(MP.hostIp, MP.PORT, string.format("LKM|CFG|%d|%d|%d|%d|%d|%s|%d", MP.slot, G.selDriver, G.selKart, G.OUTFIT.pack(G.selKartCol, G.OUTFIT.code()), MP.ready and 1 or 0, MP.myName(), G.PARTY.teamPick))
     elseif MP.role == "host" then
       MP.sendLobbyState()
     end
   end
 
+  --- Mitspieler: eigene Zusage umschalten; jede Aenderung am Kart nimmt sie zurueck.
+  function MP.setReady(on)
+    MP.ready = on
+    MP.sendClientCfg()
+  end
+
   function MP.enterLobby()
     G.state = "mp_lobby"
+    G.MENU.garage = false
+    MP.ready = false
     MP.menuQuitConfirm = false
     MP.openNet()
-    MP.hostIp = (net and net.local_ip) and net.local_ip() or ""
+    if MP.role ~= "client" then MP.hostIp = (net and net.local_ip) and net.local_ip() or "" end    -- ein Mitspieler behaelt die Adresse seines Gastgebers
     if MP.role == "host" then
       MP.lobbyStep = 2; MP.mpFocus = 4
     elseif MP.role == "client" then
-      MP.lobbyStep = 2; MP.mpFocus = 1
+      MP.lobbyStep = 2; MP.mpFocus = MP.partyRoom and 4 or 1
     else
       MP.role = "search"; MP.slot = 1; MP.found = {}; MP.lobbyRows = {}
       MP.lobbyStep = 1; MP.mpFocus = 1
@@ -291,11 +470,15 @@ return function(G)
     game.set_hud("WLAN Multiplayer · IP: " .. (MP.hostIp ~= "" and MP.hostIp or "Offline"))
   end
 
+  function MP.joinPacket()
+    return string.format("LKM|JOIN|%s|%d|%d|%d|%d", MP.myName(), G.selDriver, G.selKart, G.OUTFIT.pack(G.selKartCol, G.OUTFIT.code()), MP.PROTO)
+  end
+
   function MP.startHosting()
     MP.openNet()
     MP.role = "host"; MP.slot = 1; MP.peers = {}; MP.found = {}
     MP.hostIp = (net and net.local_ip) and net.local_ip() or ""
-    MP.hostName = MP.cleanName((net and net.device_name) and net.device_name() or "Host")
+    MP.hostName = roomName()
     MP.lobbyStep = 2; MP.mpFocus = 4; MP.resetMenuNav(0.15)
     MP.advAccum = 1.0; MP.lobbyAccum = 1.0
     sfx.play("click")
@@ -313,12 +496,55 @@ return function(G)
     end
   end
 
-  function MP.sendItem(kind, z, x, tgt)
-    MP.sendToHostOrAll(string.format("LKM|ITEM|%d|%s|%.1f|%.2f|%d", MP.localSlot(), tostring(kind), z or 0, x or 0, tgt or 0))
+  --- Meldet ein Item an alle. srcSlot: wer es benutzt hat (der Host meldet auch die KI), vx: Seitwaerts-Tempo (Fussball).
+  function MP.sendItem(kind, z, x, tgt, srcSlot, vx)
+    MP.sendToHostOrAll(string.format("LKM|ITEM|%d|%s|%.1f|%.2f|%d|%.2f", srcSlot or MP.localSlot(), tostring(kind), z or 0, x or 0, tgt or 0, vx or 0))
   end
 
-  function MP.sendHit(targetSlot)
-    if targetSlot then MP.sendToHostOrAll(string.format("LKM|HIT|%d|%d", targetSlot, MP.localSlot())) end
+  --- Meldet einen Treffer. Ob Schild oder Stern schuetzen, entscheidet das Geraet des Getroffenen.
+  function MP.sendHit(targetSlot, srcSlot)
+    if targetSlot then MP.sendToHostOrAll(string.format("LKM|HIT|%d|%d", targetSlot, srcSlot or MP.localSlot())) end
+  end
+
+  --- Zustands-Bits eines Karts fuer die 30-Hz-Pakete.
+  local function racerFlags(r, drifting)
+    return (r.spinTimer > 0 and 1 or 0) + (r.starTimer > 0 and 2 or 0) + (r.boostTimer > 0 and 4 or 0) +
+           (drifting and 8 or 0) + (r.finished and 16 or 0) + (((r.shieldTimer or 0) > 0) and 32 or 0) +
+           (r.route and r.route.id * 64 or 0)
+  end
+
+  --- Gegenstueck zu racerFlags: uebernimmt die Bits (und ggf. die Zielzeit) auf ein entferntes Kart.
+  local function applyRacerFlags(r, flg, finTime)
+    local function bit(n) return (math.floor(flg / n) % 2) >= 1 end
+    if bit(1) and not r.netSpin and not r.finished then
+      G.spawnEmote(r, "dizzy", 1.2)
+      G.PHYS.playAt("spin", r)
+    end
+    r.netSpin     = bit(1)
+    r.spinTimer   = bit(1) and math.max(r.spinTimer, 0.25) or 0
+    r.starTimer   = bit(2) and math.max(r.starTimer, 0.25) or 0
+    r.boostTimer  = bit(4) and math.max(r.boostTimer, 0.25) or 0
+    r.netDrift    = bit(8)
+    r.shieldTimer = bit(32) and math.max(r.shieldTimer or 0, 0.25) or 0
+    if bit(16) and not r.finished then r.finished = true; r.finishTime = finTime or G.raceTime end
+  end
+
+  --- Funkloch vorbei: Der Mitspieler faehrt sein Kart wieder selbst, nicht mehr der Computer.
+  local function welcomeBack(r, slot, flg)
+    r.isRemote, r.lostGuest, r.glide = true, nil, nil
+    r.aiDrifting, r.rtGoal, r.camCut = nil, nil, true
+    if flg // 16 % 2 == 0 then r.finished, r.finishTime = false, nil end
+    if G.PARTY.on then G.PARTY.GATE.busy[slot] = nil end
+  end
+
+  --- Fahrdaten eines entfernten Karts ab Feld i (z, x, Tempo, Winkel, Lenkung, Runde, Hoehe, Bits, Zielzeit), sentAt = Uhr des Absenders
+  -- Ab Feld i: z, x, Tempo, Drehung, Lenkung, Runde, Huepfer, Merker, Zielzeit; skip Felder spaeter Flughoehe und Zustand (PHYS.airReport)
+  local function applyMotion(r, f, i, sentAt, skip)
+    local flg = tonumber(f[i + 7]) or 0
+    G.GLIDE.push(r, sentAt, tonumber(f[i]) or r.z, tonumber(f[i + 1]) or r.x, tonumber(f[i + 2]) or r.speed, tonumber(f[i + 3]) or 0,
+      tonumber(f[i + 4]) or 0, tonumber(f[i + 5]) or r.lap, tonumber(f[i + 6]) or 0, G.ROUTES.list[math.floor(flg / 64)],
+      tonumber(f[i + 9 + (skip or 0)]), tonumber(f[i + 10 + (skip or 0)]))
+    applyRacerFlags(r, flg, tonumber(f[i + 8]))
   end
 
   function MP.sendGpSync(nextState)
@@ -349,34 +575,38 @@ return function(G)
       local sl = sr.kartSlot or 1
       parts[#parts + 1] = string.format("%d:%d:%.2f:%d", sl, rk, sr.finishTime or 0, sr.finished and 1 or 0)
     end
-    local pkt = string.format("LKM|FINISH|%d|%d|%s", MP.raceSeq, G.gpActive and 1 or 0, table.concat(parts, ";"))
+    local pkt = string.format("LKM|FINISH|%d|%d|%s|%s", MP.raceSeq, G.gpActive and 1 or 0, table.concat(parts, ";"), G.FUN.packAwards())
     for _ = 1, 4 do MP.sendToHostOrAll(pkt) end
   end
 
   function MP.buildHostGrid(freshGp)
     MP.gridCfg = {}
-    local myName = MP.cleanName((net and net.device_name) and net.device_name() or "Host")
-    MP.gridCfg[1] = { drv = G.selDriver, kart = G.selKart, kcol = G.selKartCol, isHuman = true, name = myName }
+    MP.gridCfg[1] = { drv = G.selDriver, kart = G.selKart, kcol = G.selKartCol, look = G.OUTFIT.code(), isHuman = true, name = MP.myName() }
     local usedDrv = { [G.selDriver] = true }
     for s = 2, 6 do
       local p = MP.peers[s]
       if p then
-        MP.gridCfg[s] = { drv = p.drv, kart = p.kart, kcol = p.kcol, isHuman = true, name = p.name }
+        MP.gridCfg[s] = { drv = p.drv, kart = p.kart, kcol = p.kcol, look = p.look, isHuman = true, name = p.name }
         usedDrv[p.drv] = true
       end
     end
-    local nextAiDrv = 1
-    for s = 2, 6 do
+    -- KI-Plaetze: im laufenden Cup bleibt das Feld gleich, sonst wird frisch ausgelost
+    local pool, poolIdx = nil, 1
+    local n = (G.gameMode == "gp" and not freshGp and #(G.gpDrivers or {}) > 1) and #G.gpDrivers or MP.gridSize()
+    for s = 2, n do
       if not MP.gridCfg[s] then
-        while usedDrv[nextAiDrv] and nextAiDrv < #G.DRIVERS do nextAiDrv = nextAiDrv + 1 end
+        local keep = (G.gameMode == "gp") and (not freshGp) and G.gpDrivers and G.gpDrivers[s] or nil
+        local nextAiDrv
+        if keep and not usedDrv[keep] then
+          nextAiDrv = keep
+        else
+          pool = pool or G.shuffledDrivers(usedDrv)
+          while pool[poolIdx] and usedDrv[pool[poolIdx]] do poolIdx = poolIdx + 1 end
+          nextAiDrv = pool[poolIdx] or 1
+        end
         usedDrv[nextAiDrv] = true
-        local def = G.DRIVERS[nextAiDrv] or G.DRIVERS[1]
-        MP.gridCfg[s] = {
-          drv = nextAiDrv,
-          kart = def.defKart or (((s - 1) % #G.KARTS) + 1),
-          kcol = def.defCol  or (((s + 1) % #G.KART_COLORS) + 1),
-          isHuman = false, name = "KI-" .. def.name
-        }
+        local kart, kcol = G.GARAGE.of(nextAiDrv)
+        MP.gridCfg[s] = { drv = nextAiDrv, kart = kart, kcol = kcol, isHuman = false, name = "KI-" .. G.DRIVERS[nextAiDrv].name }
       end
     end
     if G.gameMode == "gp" then
@@ -386,7 +616,7 @@ return function(G)
         G.gpCupName = G.getGpCup(G.gpCupIdx).name
         G.gpActive = true; G.gpRaceIdx = 1; G.trackIdx = G.gpTrackList[1] or 1
         G.gpDrivers = {}; G.gpTotals = {}; G.gpLastPts = {}; G.gpLastRank = {}
-        for s = 1, 6 do
+        for s = 1, n do
           local d = MP.gridCfg[s].drv
           G.gpDrivers[s] = d; G.gpTotals[d] = 0; G.gpLastPts[d] = 0; G.gpLastRank[d] = 6
         end
@@ -403,15 +633,17 @@ return function(G)
     if MP.role ~= "host" then return end
     MP.active = true
     MP.buildHostGrid(freshGp)
+    MP.hostGrid = G.PHYS.drawGrid(MP.gridCfg)   -- einmal auslosen, alle Geraete bekommen dieselbe
+    for s = 2, 6 do if MP.peers[s] then MP.peers[s].ready = false end end
     MP.raceSeq = MP.raceSeq + 1
     local slotParts = {}
-    for s = 1, 6 do
+    for s = 1, #MP.gridCfg do
       local g = MP.gridCfg[s]
-      slotParts[s] = string.format("%d:%d:%d:%d:%s", g.drv, g.kart, g.kcol, g.isHuman and 1 or 0, g.name)
+      slotParts[s] = string.format("%d:%d:%d:%d:%s", g.drv, g.kart, G.OUTFIT.pack(g.kcol, g.look), g.isHuman and 1 or 0, g.name)
     end
     local gpListStr = (G.gpActive and G.gpTrackList and #G.gpTrackList > 0) and table.concat(G.gpTrackList, ",") or ""
-    local pkt = string.format("LKM|START|%d|%s|%d|%d|%d|%s|%d|%d|%s",
-      MP.raceSeq, G.gameMode, G.trackIdx, G.speedTier, G.gpActive and G.gpRaceIdx or 0, table.concat(slotParts, ";"), G.aiDiff or 2, G.gpCupIdx or G.selGpCup or 1, gpListStr)
+    local pkt = string.format("LKM|START|%d|%s|%d|%d|%d|%s|%d|%d|%s|%d|%s|%d|%d|%d",
+      MP.raceSeq, G.gameMode, G.trackIdx, G.speedTier, G.gpActive and G.gpRaceIdx or 0, table.concat(slotParts, ";"), G.aiDiff or 2, G.gpCupIdx or G.selGpCup or 1, gpListStr, G.lapsFor(G.trackIdx, G.speedTier), table.concat(MP.hostGrid, ","), G.OBST.mode, G.WEAR.mode, G.WEATHER.roll())
     for _ = 1, 4 do MP.sendToHostOrAll(pkt) end
     G.PHYS.startRace()
   end
@@ -419,95 +651,162 @@ return function(G)
   function MP.sendAdv(dstIp, dstPort)
     if MP.role ~= "host" or not MP.netOpen then return end
     local myIp = (net and net.local_ip) and net.local_ip() or MP.hostIp
-    local myName = MP.cleanName((net and net.device_name) and net.device_name() or "Tab5")
-    local pkt = string.format("LKM|ADV|%s|%d|%d|%s|%d|%s", myName, G.trackIdx, G.speedTier, G.gameMode, MP.humanCount(), myIp)
+    local pkt = string.format("LKM|ADV|%s|%d|%d|%s|%d|%s|%d", roomName(), G.trackIdx, G.speedTier, (MP.partyRoom or G.PARTY.on) and "party" or G.gameMode, MP.humanCount(), myIp, MP.PROTO)
     net.send(dstIp or "broadcast", dstPort or MP.PORT, pkt)
     if not dstIp then net.send("255.255.255.255", MP.PORT, pkt) end
   end
 
   function MP.sendLobbyState()
     if MP.role ~= "host" or not MP.netOpen then return end
-    local myName = MP.cleanName((net and net.device_name) and net.device_name() or "Tab5")
-    local parts = { string.format("1:%s:%d:%d:%d:1", myName, G.selDriver, G.selKart, G.selKartCol) }
+    closeRanks()
+    local parts = { string.format("1:%s:%d:%d:%d:1:%d:%d", MP.myName(), G.selDriver, G.selKart, G.OUTFIT.pack(G.selKartCol, G.OUTFIT.code()), MP.ready and 1 or 0, G.PARTY.teamPick) }
     for s = 2, 6 do
       local p = MP.peers[s]
-      if p then parts[#parts + 1] = string.format("%d:%s:%d:%d:%d:1", s, p.name, p.drv, p.kart, p.kcol) end
+      if p then parts[#parts + 1] = string.format("%d:%s:%d:%d:%d:1:%d:%d", s, p.name, p.drv, p.kart, G.OUTFIT.pack(p.kcol, p.look), p.ready and 1 or 0, p.team or 0) end
     end
-    MP.sendToHostOrAll(string.format("LKM|LOBBY|%s|%d|%d|%d|%s|%d|%d", G.gameMode, G.trackIdx, G.speedTier, G.gpRaceIdx, table.concat(parts, ";"), G.aiDiff or 2, G.selGpCup or 1))
+    local pkt = string.format("LKM|LOBBY|%s|%d|%d|%d|%s|%d|%d", G.gameMode, G.trackIdx, G.speedTier, G.gpRaceIdx, table.concat(parts, ";"), G.aiDiff or 2, G.selGpCup or 1)
+    for s = 2, 6 do                                      -- dazu fuer jeden sein eigener Platz und die Teams der Party
+      local p = MP.peers[s]
+      if p then net.send(p.ip, p.port, pkt .. "|" .. s .. "|" .. G.PARTY.teamChoices() .. "|" .. G.PARTY.teamCap()) end
+    end
   end
+
+  -- Item im Paket als Nummer: 0 = keins, -1 = Kiste dreht noch
+  local itemList, itemNo
+  local function itemTable()
+    if not itemList then
+      itemList, itemNo = {}, {}
+      for id in pairs(G.KIT.ITEMS) do itemList[#itemList + 1] = id end
+      table.sort(itemList)
+      for i, id in ipairs(itemList) do itemNo[id] = i end
+    end
+    return itemList, itemNo
+  end
+  local function itemCode(r)
+    if (r.rouletteTimer or 0) > 0 then return -1 end
+    local _, no = itemTable()
+    return r.item and no[r.item] or 0
+  end
+
+  --- Was der Fernseher zusaetzlich ueber einen Mitspieler wissen muss: Item, Driftladung, Drift-Tor verdient.
+  local function applyExtras(r, item, charge, proof)
+    r.rouletteTimer = item == -1 and 0.2 or 0
+    r.item = itemTable()[item]
+    r.padCharge = charge ~= 0 and math.abs(charge) or nil
+    r.padDir = charge < 0 and -1 or 1
+    r.driftProof = proof
+  end
+
+  -- Haengt ein Geraet kurz, fehlt ihm danach Rennzeit: Hindernisse und Zielzeit wuerden nicht mehr passen.
+  -- MP.raceGap = um so viel geht die eigene Rennuhr nach; massgeblich ist das schnellste Paket der letzten Zeit.
+  local function hearRaceClock(t)
+    if not t or t <= 0 or G.state ~= "race" then MP.raceGap = nil return end
+    local gap = t - G.raceTime
+    MP.raceGap = (not MP.raceGap or gap > MP.raceGap) and gap or MP.raceGap + (gap - MP.raceGap) * 0.02
+  end
+
+  --- Zusaetzliche Rennzeit fuer diesen Schritt (kann negativ sein, die Uhr laeuft aber nie rueckwaerts).
+  function MP.raceClockStep(dt)
+    local gap = MP.raceGap
+    if not gap or MP.role ~= "client" or math.abs(gap) < 0.01 then return 0 end
+    local most = (math.abs(gap) > 0.3 and 0.6 or 0.08) * dt
+    local step = G.clamp(gap, -most, most)
+    MP.raceGap = gap - step
+    return step
+  end
+
+  -- Abstand der Fahrdaten (s). Neben Bluetooth-Controllern geht im 2,4-GHz-WLAN des Gastgebers viel verloren. Seine Mitspieler
+  -- melden sich deshalb in jedem Bild; ihre Pakete sind klein. Das grosse Paket mit allen Karts bleibt bei rund 30 je Sekunde.
+  local TX_GUEST, TX_HOST = 0.016, 0.032
 
   function MP.sendPlayerFrame()
     if not MP.netOpen or not MP.active then return end
     local pl = MP.localPlayer()
     if not pl then return end
     MP.seq = MP.seq + 1
-    local flg = (pl.spinTimer > 0 and 1 or 0) + (pl.starTimer > 0 and 2 or 0) + (pl.boostTimer > 0 and 4 or 0) +
-                (G.drifting and 8 or 0) + (pl.finished and 16 or 0)
+    local flg = racerFlags(pl, G.drifting)
     if MP.role == "client" and MP.hostIp ~= "" then
-      net.send(MP.hostIp, MP.PORT, string.format("LKM|K|%d|%d|%.1f|%.3f|%.1f|%.3f|%.2f|%d|%.1f|%d|%.2f",
-        MP.slot, MP.seq, pl.z, pl.x, pl.speed, pl.relYaw or 0, pl.steerVis or 0, pl.lap or 1, G.hopZ or 0, flg, pl.finishTime or 0))
+      local alt, _, air = G.PHYS.airReport(pl)
+      net.send(MP.hostIp, MP.PORT, string.format("LKM|K|%d|%d|%.1f|%.3f|%.1f|%.3f|%.2f|%d|%.1f|%d|%.2f|%d|%.2f|%d|%.3f|%.2f|%d|%.2f|%d",
+        MP.slot, MP.seq, pl.z, pl.x, pl.speed, pl.relYaw or 0, pl.steerVis or 0, pl.lap or 1, G.hopZ or 0, flg, pl.finishTime or 0,
+        itemCode(pl), G.drifting and math.max(0.02, G.driftCharge) * (G.driftDir < 0 and -1 or 1) or 0, G.ROUTES.driftProof() and 1 or 0, G.GLIDE.clock,
+        G.engRpm or 0.14, G.engGear or 1, alt, air))
     elseif MP.role == "host" then
       local rows = {}
       for s = 1, #G.racers do
         local r = G.racers[s]
-        local rf = (r.spinTimer > 0 and 1 or 0) + (r.starTimer > 0 and 2 or 0) + (r.boostTimer > 0 and 4 or 0) +
-                   ((r.isPlayer and G.drifting or r.netDrift) and 8 or 0) + (r.finished and 16 or 0)
-        local hz = r.isPlayer and (G.hopZ or 0) or (r.netHopZ or 0)
-        rows[s] = string.format("%d:%.1f:%.3f:%.1f:%.3f:%.2f:%d:%.1f:%d:%.2f",
-          s, r.z, r.x, r.speed, r.relYaw or 0, r.steerVis or 0, r.lap or 1, hz, rf, r.finishTime or 0)
+        local rf = racerFlags(r, r.isPlayer and G.drifting or r.netDrift or r.aiDrifting)
+        local alt, hz, air = G.PHYS.airReport(r)
+        rows[s] = string.format("%d:%.1f:%.3f:%.1f:%.3f:%.2f:%d:%.1f:%d:%.2f:%.2f:%d",
+          s, r.z, r.x, r.speed, r.relYaw or 0, r.steerVis or 0, r.lap or 1, hz, rf, r.finishTime or 0, alt, air)
       end
-      MP.sendToHostOrAll(string.format("LKM|W|%d|%.2f|%s", MP.seq, G.raceTime, table.concat(rows, ";")))
+      MP.sendToHostOrAll(string.format("LKM|W|%d|%.3f|%s|%.3f", MP.seq, G.GLIDE.clock, table.concat(rows, ";"), G.state == "race" and G.raceTime or 0))
     end
   end
 
   function MP.pollNet(dt)
+    G.TVSOUND.update()
     if not MP.netOpen or not net or not net.recv then return end
     local now = game.time()
-    for _ = 1, 24 do
+    for _ = 1, 48 do
       local msg, rip, rport = net.recv()
       if not msg then break end
       local f = MP.split(msg, "|")
       if f[1] == "LKM" then
         local cmd = f[2]
-        if cmd == "PING" and MP.role == "host" and G.state == "mp_lobby" then
+        if rip == MP.hostIp then MP.hostHeardAt = now end
+        if G.FUN.onPacket(cmd, f, msg) then
+          -- Miauen, Treffermeldungen, Abstimmung: erledigt
+        elseif cmd == "HINT" then
+          if MP.role == "host" then G.HINTS.receive(f) end
+        elseif cmd == "PING" and MP.role == "host" and G.state == "mp_lobby" then
           MP.sendAdv(rip, rport)
         elseif cmd == "ADV" and MP.role == "search" then
           local ip = (f[8] and f[8] ~= "") and f[8] or rip
           MP.found[ip .. ":" .. tostring(rport or MP.PORT)] = {
             ip = ip, port = rport or MP.PORT, name = f[3] or "Host",
             tr = tonumber(f[4]) or 1, tier = tonumber(f[5]) or 1,
-            mode = f[6] or "single", humans = tonumber(f[7]) or 1, seen = now,
+            mode = f[6] or "single", humans = tonumber(f[7]) or 1, seen = now, proto = tonumber(f[9]) or 1,
           }
+        elseif cmd == "JOIN" and MP.role == "host" and (tonumber(f[7]) or 1) ~= MP.PROTO then
+          net.send(rip, MP.PORT, "LKM|DENY|" .. MP.PROTO)
+          MP.notice("Andere Spielversion", MP.guestName(G.NAMES.clean(f[3]), 2) .. " muss aktualisieren")
+        elseif cmd == "FULL" and MP.role == "search" then
+          MP.notice("Hier ist kein Platz mehr frei", "Der Gastgeber kann Plätze öffnen")
+        elseif cmd == "DENY" and MP.role == "search" then
+          MP.notice("Andere Spielversion", "Bitte beide Geraete aktualisieren")
         elseif cmd == "JOIN" and MP.role == "host" then
-          local freeSlot = nil
-          for s = 2, 6 do
-            local p = MP.peers[s]
-            if p and p.ip == rip then freeSlot = s; break end
-            if not p and not freeSlot then freeSlot = s end
-          end
+          local freeSlot = peerSlot(rip) or seatForGuest()
           if freeSlot then
+            local wish = MP.freeDriver(tonumber(f[4]) or 1, freeSlot)
             MP.peers[freeSlot] = {
-              ip = rip, port = MP.PORT, name = MP.cleanName(f[3]),
-              drv = G.clamp(tonumber(f[4]) or 1, 1, #G.DRIVERS),
+              ip = rip, port = MP.PORT, name = G.NAMES.clean(f[3]),
+              drv = wish,
               kart = G.clamp(tonumber(f[5]) or 1, 1, #G.KARTS),
-              kcol = G.clamp(tonumber(f[6]) or 1, 1, #G.KART_COLORS), lastRx = now,
+              lastRx = now,
             }
+            MP.peers[freeSlot].kcol, MP.peers[freeSlot].look = G.OUTFIT.unpack(f[6])
             net.send(rip, MP.PORT, string.format("LKM|WELCOME|%d|%s", freeSlot, MP.hostName or "Host"))
             MP.sendLobbyState(); sfx.play("click")
-          end
+          else net.send(rip, MP.PORT, "LKM|FULL") end
         elseif cmd == "WELCOME" and (MP.role == "search" or MP.role == "client") then
           MP.role = "client"; MP.slot = G.clamp(tonumber(f[3]) or 2, 2, 6)
           MP.hostIp = rip; MP.hostName = f[4] or "Host"; MP.lastPacketAt = now
-          MP.lobbyStep = 2; MP.mpFocus = 1; MP.resetMenuNav(0.15)
+          MP.lobbyStep = 2; MP.mpFocus = MP.partyRoom and 4 or 1; MP.resetMenuNav(0.15)
           sfx.play("click"); game.set_hud("Verbunden als Slot " .. MP.slot .. " · Warte auf Host")
         elseif cmd == "CFG" and MP.role == "host" then
-          local s = tonumber(f[3])
-          if s and MP.peers[s] then
-            MP.peers[s].drv  = G.clamp(tonumber(f[4]) or 1, 1, #G.DRIVERS)
+          local s = peerSlot(rip)                         -- nicht f[3]: Er weiss vielleicht noch nicht, dass er aufgerueckt ist
+          if s then
+            MP.peers[s].drv  = MP.freeDriver(tonumber(f[4]) or 1, s)
             MP.peers[s].kart = G.clamp(tonumber(f[5]) or 1, 1, #G.KARTS)
-            MP.peers[s].kcol = G.clamp(tonumber(f[6]) or 1, 1, #G.KART_COLORS)
+            MP.peers[s].kcol, MP.peers[s].look = G.OUTFIT.unpack(f[6])
+            MP.peers[s].ready = (f[7] == "1")
+            MP.peers[s].name = G.NAMES.clean(f[8])
+            G.PARTY.onTeamPick(MP.peers[s], tonumber(f[9]) or 0)
             MP.peers[s].lastRx = now; MP.sendLobbyState()
           end
+        elseif cmd == "TVS" and MP.role == "client" then G.TVSOUND.onPacket(f[3] == "1")
+        elseif cmd == "TEAM" and MP.role == "client" then G.PARTY.onTeamSet(tonumber(f[3]) or 0)
         elseif cmd == "LOBBY" and MP.role == "client" then
           MP.lastPacketAt = now
           G.gameMode  = (f[3] == "gp") and "gp" or "single"
@@ -516,22 +815,31 @@ return function(G)
           G.gpRaceIdx = tonumber(f[6]) or 1
           if f[8] then G.aiDiff = G.clamp(tonumber(f[8]) or G.aiDiff, 1, #G.AI_DIFFS) end
           if f[9] then G.selGpCup = G.clamp(tonumber(f[9]) or G.selGpCup or 1, 1, #G.GP_CUPS) end
+          MP.slot = G.clamp(tonumber(f[10]) or MP.slot, 2, 6)
+          MP.teamChoices, MP.teamCap = tonumber(f[11]) or 0, tonumber(f[12]) or 0
           MP.lobbyRows = {}
           for _, ent in ipairs(MP.split(f[7] or "", ";")) do
             local p = MP.split(ent, ":")
             local s = tonumber(p[1])
             if s and s >= 1 and s <= 6 then
-              MP.lobbyRows[s] = { name = p[2] or ("P" .. s), drv = tonumber(p[3]) or 1, kart = tonumber(p[4]) or 1, kcol = tonumber(p[5]) or 1, isHuman = (p[6] == "1") }
+              MP.lobbyRows[s] = { name = G.NAMES.clean(p[2]), drv = tonumber(p[3]) or 1, kart = tonumber(p[4]) or 1, isHuman = (p[6] == "1"), ready = (p[7] == "1"), team = tonumber(p[8]) or 0 }
+              MP.lobbyRows[s].kcol, MP.lobbyRows[s].look = G.OUTFIT.unpack(p[5])
             end
           end
+          adoptAssignedDriver(now)
         elseif cmd == "START" and MP.role == "client" then
           local seq = tonumber(f[3]) or 0
           if seq ~= MP.lastStartSeq then
-            MP.lastStartSeq = seq; MP.lastPacketAt = now
+            MP.lastStartSeq = seq; MP.lastPacketAt = now; MP.ready = false
             G.gameMode  = (f[4] == "gp") and "gp" or "single"
             G.trackIdx  = G.clamp(tonumber(f[5]) or 1, 1, #G.TRACKS)
             G.speedTier = G.clamp(tonumber(f[6]) or 1, 1, #G.SPEED_TIERS)
             if f[9] then G.aiDiff = G.clamp(tonumber(f[9]) or G.aiDiff, 1, #G.AI_DIFFS) end
+            MP.hostLaps = tonumber(f[12])
+            MP.hostObst, MP.hostWear, MP.hostSky = tonumber(f[14]), tonumber(f[15]), tonumber(f[16])
+            local grid = {}
+            for i, p in ipairs(MP.split(f[13] or "", ",")) do grid[i] = tonumber(p) end
+            MP.hostGrid = #grid > 1 and grid or nil
             local gpr = tonumber(f[7]) or 0
             MP.gridCfg = {}
             for _, ent in ipairs(MP.split(f[8] or "", ";")) do
@@ -541,12 +849,13 @@ return function(G)
                 MP.gridCfg[s] = {
                   drv = G.clamp(tonumber(p[1]) or 1, 1, #G.DRIVERS),
                   kart = G.clamp(tonumber(p[2]) or 1, 1, #G.KARTS),
-                  kcol = G.clamp(tonumber(p[3]) or 1, 1, #G.KART_COLORS),
-                  isHuman = (p[4] == "1"), name = p[5] or ("Spieler " .. s),
+                  isHuman = (p[4] == "1"), name = G.NAMES.clean(p[5]),
                 }
+                MP.gridCfg[s].kcol, MP.gridCfg[s].look = G.OUTFIT.unpack(p[3])
               end
             end
             MP.active = true
+            if MP.gridCfg[MP.slot] then G.selDriver = MP.gridCfg[MP.slot].drv end
             if gpr > 0 then
               G.gpActive = true; G.gpRaceIdx = gpr
               local cIdx = G.clamp(tonumber(f[10]) or G.selGpCup or 1, 1, #G.GP_CUPS)
@@ -566,43 +875,33 @@ return function(G)
               end
               if gpr == 1 then
                 G.gpDrivers = {}; G.gpTotals = {}; G.gpLastPts = {}; G.gpLastRank = {}
-                for s = 1, 6 do local d = MP.gridCfg[s].drv; G.gpDrivers[s] = d; G.gpTotals[d] = 0; G.gpLastPts[d] = 0; G.gpLastRank[d] = 6 end
+                for s = 1, #MP.gridCfg do local d = MP.gridCfg[s].drv; G.gpDrivers[s] = d; G.gpTotals[d] = 0; G.gpLastPts[d] = 0; G.gpLastRank[d] = 6 end
               end
             else
               G.gpActive = false
             end
             G.PHYS.startRace()
           end
-        elseif cmd == "K" and MP.role == "host" and #G.racers >= 6 then
+        elseif cmd == "K" and MP.role == "host" and #G.racers > 1 then
           local s = tonumber(f[3])
           if s and s >= 2 and s <= 6 and G.racers[s] then
             if MP.peers[s] then MP.peers[s].lastRx = now end
             local r = G.racers[s]
-            r.netZ = tonumber(f[5]) or r.z; r.netX = tonumber(f[6]) or r.x; r.netSpeed = tonumber(f[7]) or r.speed
-            r.netYaw = tonumber(f[8]) or 0; r.netSteerVis = tonumber(f[9]) or 0; r.netLap = tonumber(f[10]) or r.lap; r.netHopZ = tonumber(f[11]) or 0
-            local flg = tonumber(f[12]) or 0
-            r.spinTimer = ((flg % 2) >= 1) and math.max(r.spinTimer, 0.25) or 0
-            r.starTimer = ((math.floor(flg / 2) % 2) >= 1) and math.max(r.starTimer, 0.25) or 0
-            r.boostTimer = ((math.floor(flg / 4) % 2) >= 1) and math.max(r.boostTimer, 0.25) or 0
-            r.netDrift = ((math.floor(flg / 8) % 2) >= 1)
-            if (math.floor(flg / 16) % 2) >= 1 and not r.finished then r.finished = true; r.finishTime = tonumber(f[13]) or G.raceTime end
+            if r.lostGuest and MP.peers[s] and MP.peers[s].ip == rip then welcomeBack(r, s, tonumber(f[12]) or 0) end
+            applyMotion(r, f, 5, tonumber(f[17]) or now, 6)
+            applyExtras(r, tonumber(f[14]) or 0, tonumber(f[15]) or 0, f[16] == "1")
+            r.netRpm, r.netGear = tonumber(f[18]), tonumber(f[19])
             r.netRxAt = now
           end
-        elseif cmd == "W" and MP.role == "client" and #G.racers >= 6 then
+        elseif cmd == "W" and MP.role == "client" and #G.racers > 1 then
           MP.lastPacketAt = now
+          hearRaceClock(tonumber(f[6]))
           for _, ent in ipairs(MP.split(f[5] or "", ";")) do
             local p = MP.split(ent, ":")
             local s = tonumber(p[1])
             if s and s ~= MP.slot and G.racers[s] then
               local r = G.racers[s]
-              r.netZ = tonumber(p[2]) or r.z; r.netX = tonumber(p[3]) or r.x; r.netSpeed = tonumber(p[4]) or r.speed
-              r.netYaw = tonumber(p[5]) or 0; r.netSteerVis = tonumber(p[6]) or 0; r.netLap = tonumber(p[7]) or r.lap; r.netHopZ = tonumber(p[8]) or 0
-              local flg = tonumber(p[9]) or 0
-              r.spinTimer = ((flg % 2) >= 1) and math.max(r.spinTimer, 0.25) or 0
-              r.starTimer = ((math.floor(flg / 2) % 2) >= 1) and math.max(r.starTimer, 0.25) or 0
-              r.boostTimer = ((math.floor(flg / 4) % 2) >= 1) and math.max(r.boostTimer, 0.25) or 0
-              r.netDrift = ((math.floor(flg / 8) % 2) >= 1)
-              if (math.floor(flg / 16) % 2) >= 1 and not r.finished then r.finished = true; r.finishTime = tonumber(p[10]) or G.raceTime end
+              applyMotion(r, p, 2, tonumber(f[4]) or now)
               r.netRxAt = now
             end
           end
@@ -610,12 +909,28 @@ return function(G)
           local srcSlot = tonumber(f[3])
           if srcSlot ~= MP.localSlot() then
             local kind, iz, ix, itgt = f[4], tonumber(f[5]) or 0, tonumber(f[6]) or 0, tonumber(f[7]) or 0
-            if kind == "napf" then G.traps[#G.traps + 1] = { z = iz, x = ix, life = 18.0 }
-            elseif kind == "bricks" then G.traps[#G.traps + 1] = { z = iz, x = ix, life = 22.0, kind = "bricks" }
-            elseif kind == "soccer" then G.yarns[#G.yarns + 1] = { z = iz, x = ix, vx = (ix > 0) and -0.55 or 0.55, kind = "soccer", owner = srcSlot, life = 5.2 }
+            local ivx = tonumber(f[8]) or ((ix > 0) and -0.55 or 0.55)
+            local road = G.racers[srcSlot] and G.racers[srcSlot].route   -- faellt auf dieselbe Fahrbahn
+            if kind == "napf" then G.traps[#G.traps + 1] = { z = iz, x = ix, owner = srcSlot, life = 18.0, route = G.ROUTES.at(road, iz) }
+            elseif kind == "bricks" then G.traps[#G.traps + 1] = { z = iz, x = ix, owner = srcSlot, life = 22.0, kind = "bricks", route = G.ROUTES.at(road, iz) }
+            elseif kind == "fake_box" then G.traps[#G.traps + 1] = { z = iz, x = ix, owner = srcSlot, life = 26.0, kind = "fake_box", route = G.ROUTES.at(road, iz) }
+            elseif kind == "ice_patch" then G.traps[#G.traps + 1] = { z = iz, x = ix, owner = srcSlot, life = 20.0, kind = "ice_patch", route = G.ROUTES.at(road, iz) }
+            elseif G.LASSO.receive(kind, iz, srcSlot, itgt) then
+            elseif G.BEACH.place(kind, iz, ix, ivx, srcSlot, road) then      -- Strand-Items
+            elseif kind == "soccer" then G.yarns[#G.yarns + 1] = { z = iz, x = ix, vx = ivx, kind = "soccer", owner = srcSlot, life = 5.2, route = G.ROUTES.at(road, iz) }
+            elseif kind == "snowball" then
+              local tSl = (itgt >= 1 and itgt <= 6) and itgt or nil
+              G.yarns[#G.yarns + 1] = { z = iz, x = ix, target = tSl, owner = srcSlot, kind = "snowball", life = 5.2, route = G.ROUTES.at(road, iz) }
+              if tSl == MP.localSlot() then sfx.play("homing_warn") end
+            elseif kind == "storm" then
+              local tSl = (itgt >= 1 and itgt <= 6) and itgt or nil
+              if tSl then
+                G.stormCloudFx[#G.stormCloudFx + 1] = { target = tSl, timer = 1.45, zapped = false, owner = srcSlot }
+                if tSl == MP.localSlot() then sfx.play("homing_warn") end
+              end
             elseif kind == "yarn" then
               local tSl = (itgt >= 1 and itgt <= 6) and itgt or nil
-              G.yarns[#G.yarns + 1] = { z = iz, x = ix, target = tSl, owner = srcSlot, life = 5.5 }
+              G.yarns[#G.yarns + 1] = { z = iz, x = ix, target = tSl, owner = srcSlot, life = 5.5, route = G.ROUTES.at(road, iz) }
               if tSl == MP.localSlot() then sfx.play("homing_warn") end
             end
             if MP.role == "host" and srcSlot then
@@ -626,11 +941,11 @@ return function(G)
           local tgtSlot = tonumber(f[3])
           if tgtSlot == MP.localSlot() then
             local pl = MP.localPlayer()
-            if pl and pl.starTimer <= 0 and pl.spinTimer <= 0 then
-              pl.spinTimer = 1.4; pl.speed = pl.speed * 0.4; sfx.play("spin"); G.showBubble("Getroffen!", 1.3, G.C.pink)
-            end
+            if pl then G.PHYS.applyNetHit(pl, tonumber(f[4])) end
           elseif MP.role == "host" and tgtSlot and MP.peers[tgtSlot] then
             net.send(MP.peers[tgtSlot].ip, MP.peers[tgtSlot].port, msg)
+          elseif MP.role == "host" and tgtSlot and G.racers[tgtSlot] and G.PHYS.ownsRacer(G.racers[tgtSlot]) then
+            G.PHYS.applyNetHit(G.racers[tgtSlot], tonumber(f[4]))  -- Mitspieler trifft ein KI-Kart
           end
         elseif cmd == "READY" and MP.role == "host" then
           local seq = tonumber(f[3]) or 0
@@ -654,6 +969,7 @@ return function(G)
           if seq ~= G.lastFinishSeq then
             G.lastFinishSeq = seq
             local isGp = (f[4] == "1")
+            G.FUN.unpackAwards(f[6])
             local ordered = {}
             for _, ent in ipairs(MP.split(f[5] or "", ";")) do
               local p = MP.split(ent, ":")
@@ -672,6 +988,7 @@ return function(G)
             for rk = 1, #ordered do
               if ordered[rk] then G.raceOrder[rk] = ordered[rk].drv end
             end
+            G.PHYS.creditRace(MP.localPlayer())
             G.finishMenuSave()
             if sfx.engine then sfx.engine(1, 0, 0, 0, 0, 0, false) end
             if isGp then
@@ -710,18 +1027,27 @@ return function(G)
           end
         elseif cmd == "LEAVE" then
           if MP.role == "host" then
-            local s = tonumber(f[3])
-            if s and MP.peers[s] then MP.peers[s] = nil; MP.sendLobbyState() end
-          elseif cmd == "LEAVE" and G.state == "mp_lobby" then
+            local s = peerSlot(rip)
+            if s then
+              MP.peers[s] = nil
+              for o = 2, 6 do                      -- mit dem Handy gehen auch seine weiteren Controller
+                if MP.peers[o] and MP.peers[o].ip:sub(1, #rip + 1) == rip .. "#" then MP.peers[o] = nil end
+              end
+              MP.sendLobbyState()
+            end
+          elseif G.state == "finish" or G.state == "gp_standings" or G.state == "podium" then
+            MP.notice("Runde beendet", "Der Host ist gegangen")
+          elseif G.state == "mp_lobby" then
             MP.role = "search"; MP.found = {}; MP.lobbyRows = {}
             MP.lobbyStep = 1; MP.mpFocus = 1; MP.resetMenuNav(0.15)
-            G.showBubble("Host hat Raum geschlossen", 1.8, G.C.red)
+            MP.notice("Raum geschlossen", "Der Host ist weg")
           end
         end
       end
     end
 
-    if G.state == "mp_lobby" then
+    -- Der Raum lebt weiter, waehrend der Gastgeber schon die Party einstellt
+    if G.state == "mp_lobby" or (MP.role == "host" and G.state == "party" and not G.PARTY.S) then
       if MP.role == "host" then
         MP.advAccum = MP.advAccum + dt
         if MP.advAccum >= 0.55 then MP.advAccum = 0; MP.sendAdv() end
@@ -770,18 +1096,35 @@ return function(G)
         end
       end
       MP.txAccum = MP.txAccum + dt
-      if MP.txAccum >= 0.033 then MP.txAccum = 0; MP.sendPlayerFrame() end
+      local every = MP.role == "client" and TX_GUEST or TX_HOST
+      if MP.txAccum >= every then MP.txAccum = math.min(MP.txAccum - every, every * 0.5); MP.sendPlayerFrame() end
+      G.HINTS.send(dt)
     end
+    G.GLIDE.tick(dt)      -- erst nach dem Senden: die gemeldete Uhrzeit gehoert zum gemeldeten Stand
+  end
+
+  --- Name der eingestellten Auflösung, wie er im Menue steht
+  function MP.resName() return (G.pipeAvail and MP.RES_NAMES or RES_PLAIN)[G.res3dMode] or "?" end
+
+  --- Stellt die Auflösung ein. Sie gilt fuer das einzelne Bild und fuer das geteilte am Fernseher (HUD.outputSize).
+  function MP.setResMode(mode)
+    G.res3dMode, G.drsEffMode = mode, mode
+    G.drsTimer, G.drsHighTime = 0, 0
+    game.save_kv("res3d", mode)
+    if r3d and r3d.set_res then r3d.set_res(mode) end
   end
 
   function MP.cycleResMode(dir)
     local d = dir or 1
-    G.res3dMode = ((G.res3dMode - 1 + d) % MP.maxResMode) + 1
-    G.drsEffMode = G.res3dMode
-    G.drsTimer = 0
-    G.drsHighTime = 0
-    game.save_kv("res3d", G.res3dMode)
-    if r3d and r3d.set_res then r3d.set_res(G.res3dMode) end
+    -- set_res meldet den Modus, der wirklich gilt: passt einer nicht in den Speicher, bleibt der alte.
+    -- Dann weitersuchen (aufwaerts landet man so nach dem hoechsten moeglichen wieder bei 320p).
+    local mode = G.res3dMode
+    for _ = 1, MP.maxResMode do
+      mode = ((mode - 1 + d) % MP.maxResMode) + 1
+      local got = r3d and r3d.set_res and r3d.set_res(mode)
+      if (not got or got == mode) and (G.pipeAvail or RES_PLAIN[mode] ~= RES_PLAIN[mode + 1]) then break end
+    end
+    MP.setResMode(mode)
     sfx.play("click")
   end
 
@@ -794,19 +1137,9 @@ return function(G)
 
   function MP.setMenuStep(step)
     G.menuStep = G.clamp(step or 1, 1, 4)
-    if G.menuStep == 1 then
-      MP.menuFocus = (G.gameMode == "single") and 2 or 1
-      game.set_hud("1/4: Modus & Tempo waehlen")
-    elseif G.menuStep == 2 then
-      MP.menuFocus = G.clamp(G.selDriver or 1, 1, #G.DRIVERS)
-      game.set_hud("2/4: Fahrer waehlen & mit A einloggen")
-    elseif G.menuStep == 3 then
-      MP.menuFocus = G.clamp(G.selKart or 1, 1, #G.KARTS)
-      game.set_hud("3/4: Kart & Lackfarbe waehlen")
-    else
-      MP.menuFocus = (G.gameMode == "gp") and G.clamp(G.selGpCup or 1, 1, #G.GP_CUPS) or G.clamp(G.trackIdx or 1, 1, #G.TRACKS)
-      game.set_hud((G.gameMode == "gp") and ("4/4: " .. G.getGpCup(G.selGpCup).name .. " waehlen!") or "4/4: Strecke waehlen & los!")
-    end
+    if G.menuStep ~= 2 then G.GARAGE.freeThumbs() end
+    MP.menuFocus = G.MENU.enter(G.menuStep)
+    game.set_hud(({ "Willkommen bei Lola Kart!", "Wer faehrt heute?", "Womit faehrst du?", (G.gameMode == "gp") and "Welcher Cup?" or "Welche Strecke?" })[G.menuStep])
     MP.resetMenuNav(0.12)
   end
 
@@ -839,7 +1172,7 @@ return function(G)
 
   function MP.updateCustomCupEditor(dt, touches, confEdge, backEdge)
     local nTr = #G.TRACKS
-    local maxF = nTr + 3 -- 11=LEEREN, 12=ABBRECHEN, 13=SPEICHERN
+    local maxF = nTr + 3 -- LEEREN, ABBRECHEN, SPEICHERN
     MP.customFocus = G.clamp(MP.customFocus or 1, 1, maxF)
 
     local function saveDraft()
@@ -848,6 +1181,7 @@ return function(G)
         sfx.play("click")
         return
       end
+      if G.getCupProgress(5) then G.clearCupProgress() end  -- alter Zwischenstand passt nicht mehr
       G.saveCustomGp(MP.customDraft)
       G.selGpCup = 5
       game.save_kv("gpcup", 5)
@@ -864,23 +1198,23 @@ return function(G)
     end
 
     if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
-      G.menuTouchDown = true; G.touchCooldown = 0.16
+      G.menuTouchDown = true; G.touchCooldown = 0.05
       local tx, ty = touches[1].x, touches[1].y
-      -- 2x5 Strecken-Raster links (x=28, y=52, bw=184, bh=34, stepX=192, stepY=38)
+      -- Strecken links in zwei Spalten, Knoepfe darunter: Lage wie in render/overlays.lua
       for tr = 1, nTr do
         local row = math.floor((tr - 1) / 2)
         local col = (tr - 1) % 2
         local bx = 28 + col * 192
-        local by = 52 + row * 38
-        if tx >= bx and tx <= bx + 184 and ty >= by and ty <= by + 34 then
+        local by = 52 + row * 34
+        if tx >= bx and tx <= bx + 184 and ty >= by and ty <= by + 30 then
           MP.customFocus = tr
           MP.customLastTrack = tr
           MP.toggleCustomDraftTrack(tr)
           return
         end
       end
-      -- Aktions-Leiste unten (y=260..298)
-      if ty >= 260 and ty <= 298 then
+      -- Aktions-Leiste unten
+      if ty >= 262 and ty <= 306 then
         if tx >= 28 and tx <= 148 then
           MP.customFocus = nTr + 1; MP.customDraft = {}; sfx.play("click"); return
         elseif tx >= 158 and tx <= 304 then
@@ -957,15 +1291,15 @@ return function(G)
   function MP.updateProgressModal(dt, touches, confEdge, backEdge)
     local nTr = #G.TRACKS
     if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
-      G.menuTouchDown = true; G.touchCooldown = 0.14
+      G.menuTouchDown = true; G.touchCooldown = 0.05
       local tx, ty = touches[1].x, touches[1].y
       if ty >= 46 and ty <= 72 then
         if tx >= 32 and tx <= 214 then MP.progTab = 1; sfx.play("click"); return
         elseif tx >= 229 and tx <= 411 then MP.progTab = 2; sfx.play("click"); return
         elseif tx >= 426 and tx <= 608 then MP.progTab = 3; sfx.play("click"); return end
       end
-      if MP.progTab == 1 and tx >= 32 and tx <= 242 and ty >= 80 and ty <= 80 + nTr * 17 then
-        local idx = math.floor((ty - 80) / 17) + 1
+      if MP.progTab == 1 and tx >= 32 and tx <= 242 and ty >= 80 and ty <= 80 + nTr * MP.PROG_ROW then
+        local idx = math.floor((ty - 80) / MP.PROG_ROW) + 1
         if idx >= 1 and idx <= nTr then
           MP.progTrack = idx
           sfx.play("click")
@@ -1000,6 +1334,7 @@ return function(G)
     MP.verTapAt = 0
     MP.pauseFocus = 1
     MP.pauseNavCd = 0.18
+    G.menuTouchDown, G.touchCooldown = true, 0.2         -- der Tipp, der hierher fuehrte, zaehlt nicht noch einmal
   end
 
   function MP.launchDevCelebration(mode)
@@ -1036,67 +1371,105 @@ return function(G)
 
   function MP.getSubmenuItems(page)
     if page == "audio" then
-      return {
-        { id = "engvol", kind = "cycle", label = "MOTOR-SOUND: " .. (MP.VOL_NAMES[G.engVolIdx or 3] or "NORMAL") },
-        { id = "bgmvol", kind = "cycle", label = "MUSIK: " .. (MP.VOL_NAMES[G.bgmVolIdx or 3] or "NORMAL") },
-        { id = "sfxvol", kind = "cycle", label = "SOUNDS & UI: " .. (MP.VOL_NAMES[G.sfxVolIdx or 3] or "NORMAL") },
-        { id = "back",   kind = "back",  label = "< ZURUECK" },
+      local items = {
+        { id = "engvol", kind = "cycle", label = "Motoren", value = (MP.VOL_NAMES[G.engVolIdx or 3] or "Normal") },
+        { id = "bgmvol", kind = "cycle", label = "Musik", value = (MP.VOL_NAMES[G.bgmVolIdx or 3] or "Normal") },
+        { id = "sfxvol", kind = "cycle", label = "Geräusche", value = (MP.VOL_NAMES[G.sfxVolIdx or 3] or "Normal") },
+        { id = "back",   kind = "back",  label = "Zurück" },
       }
+      if game.audio_out then table.insert(items, 1, { id = "audioout", kind = "cycle", label = "Ausgabe", value = audioOutLabel() }) end
+      if G.TVSOUND.canChoose() then table.insert(items, 1, { id = "ear", kind = "cycle", label = "Ton hier", value = G.TVSOUND.earOn() and "An" or "Am Fernseher" }) end
+      return items
     elseif page == "gfx" then
       local items = {
-        { id = "res", kind = "cycle", label = "AUFLOESUNG: " .. (MP.RES_NAMES[G.res3dMode] or "640p (HD)") },
-        { id = "drs", kind = "cycle", label = "AUTO-FPS (DRS): " .. (G.drsOn and "AN" or "AUS") },
+        { id = "res", kind = "cycle", label = "Auflösung", value = MP.resName() },
+        { id = "drs", kind = "cycle", label = "Bei Ruckeln verkleinern", value = (G.drsOn and "An" or "Aus") },
       }
       if not G.pipeAvail then
-        items[#items + 1] = { id = "filter", kind = "cycle", label = "TV-FILTER: " .. (G.sharpFilter and "SCHARF" or "WEICH") }
+        items[#items + 1] = { id = "filter", kind = "cycle", label = "Bild glätten", value = (G.sharpFilter and "Aus" or "An") }
       end
       if G.tvSplitAvail then
-        items[#items + 1] = { id = "tvsplit", kind = "cycle", label = "TV-SPLITSCREEN: " .. (G.tvSplitOn and "AN" or "AUS") }
+        items[#items + 1] = { id = "tvsplit", kind = "cycle", label = "Geteilter Bildschirm", value = (G.tvSplitOn and "An" or "Aus") }
+        items[#items + 1] = { id = "tvside", kind = "cycle", label = "Bei 2 Spielern", value = (G.tvSplitSide and "Nebeneinander" or "Untereinander") }
       end
-      items[#items + 1] = { id = "back", kind = "back", label = "< ZURUECK" }
+      items[#items + 1] = { id = "view", kind = "cycle", label = "Sichtweite", value = G.M3.VIEW_NAMES[G.viewMode] }
+      if G.M3.on then
+        items[#items + 1] = { id = "det3d", kind = "cycle", label = "3D-Details", value = G.M3.DETAIL_NAMES[G.detailMode or 0] }
+        items[#items + 1] = { id = "obs2d", kind = "cycle", label = "Tiere und Hindernisse", value = (G.flatObstacles and "2D" or "3D") }
+      end
+      if G.SURF.offered() then
+        items[#items + 1] = { id = "fx", kind = "cycle", label = "Effekte", value = G.SURF.NAMES[G.SURF.mode] }
+      end
+      if G.ATMO.offered() then
+        items[#items + 1] = { id = "wfx", kind = "cycle", label = "Himmel und Wetter", value = G.ATMO.NAMES[G.ATMO.mode] }
+      end
+      if G.K3D.available() then
+        items[#items + 1] = { id = "kart3d", kind = "cycle", label = "Karts", value = G.K3D.NAMES[G.K3D.mode] }
+      end
+      if G.TRAIL.available() then
+        items[#items + 1] = { id = "driftfx", kind = "cycle", label = "Drift und Spuren", value = G.TRAIL.NAMES[G.TRAIL.mode] }
+      end
+      items[#items + 1] = { id = "back", kind = "back", label = "Zurück" }
       return items
+    elseif page == "sky" then
+      local W = G.WEATHER
+      return {
+        { id = "wtime", kind = "cycle", label = "Tageszeit", value = W.timeLabel() },
+        { id = "wsky",  kind = "cycle", label = "Wetter", value = W.SKIES[W.sky] },
+        { id = "back",  kind = "back",  label = "Zurück" },
+      }
     elseif page == "ctrl" then
       local items = {}
       if G.hasImu then
-        items[#items + 1] = { id = "imu", kind = "cycle", label = "IMU-NEIGUNG: " .. (G.imuOn and "AN" or "AUS") }
+        items[#items + 1] = { id = "imu", kind = "cycle", label = "Lenken durch Neigen", value = (G.imuOn and "An" or "Aus") }
+        if G.imuOn then
+          items[#items + 1] = { id = "imuzero", kind = "sub", label = G.IN.justZeroed() and "Genullt! So geht es geradeaus" or "Neigung nullen" }
+        end
       end
-      items[#items + 1] = { id = "assist", kind = "cycle", label = "LENKHILFE: " .. (G.assistOn and "AN" or "AUS") }
-      items[#items + 1] = { id = "back",   kind = "back",  label = "< ZURUECK" }
+      if G.IN.padApi then
+        items[#items + 1] = { id = "ctrlmod", kind = "cycle", label = "Steuerung", value = G.IN.MODE_NAMES[G.ctrlMode] }
+        items[#items + 1] = { id = "gasman", kind = "cycle", label = "Gas am Controller", value = (G.gasManual and "Selbst geben" or "Von allein") }
+      end
+      local T = G.IN.TAB5
+      if T.kbd.set then items[#items + 1] = { id = "kbd", kind = "cycle", label = "Tastatur", value = T.kbd.names[T.kbd.sel] } end
+      if T.turn.set then items[#items + 1] = { id = "turn", kind = "cycle", label = "Bildschirm drehen", value = T.turn.names[T.turn.sel] } end
+      items[#items + 1] = { id = "assist", kind = "cycle", label = "Lenkhilfe", value = (G.assistOn and "An" or "Aus") }
+      items[#items + 1] = { id = "back",   kind = "back",  label = "Zurück" }
       return items
     elseif page == "info" then
       local ip = (net and net.local_ip) and net.local_ip() or ""
-      local sysNm = G.pipeAvail and "M5STACK TAB5" or "ANDROID"
+      local sysNm = G.pipeAvail and "M5Stack Tab5" or "Android"
       return {
-        { id = "info_ver",   kind = "info", label = "VERSION: " .. (G.APP_VERSION or "3.0") .. " (LOLA-KART 3D)" },
-        { id = "info_sys",   kind = "info", label = "SYSTEM: " .. sysNm .. ((ip ~= "") and (" · " .. ip) or "") },
-        { id = "info_stats", kind = "info", label = string.format("%d STRECKEN · %d FAHRER · %d CUPS", #G.TRACKS, #G.DRIVERS, #G.GP_CUPS) },
-        { id = "back",       kind = "back", label = "< ZURUECK" },
+        { id = "info_ver",   kind = "info", label = "Version", value = (G.APP_VERSION or "3.0") },
+        { id = "info_sys",   kind = "info", label = "Gerät", value = sysNm .. ((ip ~= "") and (" · " .. ip) or "") },
+        { id = "info_stats", kind = "info", label = string.format("%d Strecken  ·  %d Fahrer  ·  %d Cups", #G.TRACKS, #G.DRIVERS, #G.GP_CUPS) },
+        { id = "back",       kind = "back", label = "Zurück" },
       }
     elseif page == "dev" then
       local items = {
-        { id = "dev_cheer",    kind = "primary", label = "SIEGEREHRUNG: JUBEL (KATZE)" },
-        { id = "dev_boo",      kind = "warn",    label = "SIEGEREHRUNG: BUUH (PROTEST)" },
-        { id = "sub_dev_prog", kind = "sub",     label = "FORTSCHRITT & ITEMS  >" },
-        { id = "dev_shot",     kind = "sub",     label = "KAMERA / SCREENSHOT-MODUS" },
+        { id = "dev_cheer",    kind = "primary", label = "Siegerehrung mit Jubel" },
+        { id = "dev_boo",      kind = "warn",    label = "Siegerehrung mit Buhrufen" },
+        { id = "sub_dev_prog", kind = "sub",     label = "Fortschritt und Items" },
+        { id = "dev_shot",     kind = "sub",     label = "Kamera-Modus" },
       }
       if G.tvSplitAvail then
-        local spNames = { "AUS", "2P (1x2)", "4P (2x2)" }
+        local spNames = { "Aus", "2 Fenster", "4 Fenster" }
         local si = G.clamp(G.tvSplitDevIdx or 1, 1, 3)
-        items[#items + 1] = { id = "dev_split", kind = "cycle", label = "TV-SPLIT TEST: " .. spNames[si] }
+        items[#items + 1] = { id = "dev_split", kind = "cycle", label = "Test geteilter Bildschirm", value = spNames[si] }
       end
-      items[#items + 1] = { id = "back", kind = "back", label = "< ZURUECK" }
+      items[#items + 1] = { id = "back", kind = "back", label = "Zurück" }
       return items
     elseif page == "dev_prog" then
       local ulOn = G.PROG and G.PROG.devUnlockAll
       local fIdx = (G.PROG and G.PROG.devForceItem) or 0
-      local fNm  = (G.PROG and G.PROG.DEV_ITEM_NAMES and G.PROG.DEV_ITEM_NAMES[fIdx + 1]) or "ZUFALL"
+      local fNm  = (G.PROG and G.PROG.DEV_ITEM_NAMES and G.PROG.DEV_ITEM_NAMES[fIdx + 1]) or "Zufall"
       return {
-        { id = "dev_unlock",      kind = "cycle",   label = "FREISCHALT-TEST: " .. (ulOn and "AN" or "AUS") },
-        { id = "dev_grant_step",  kind = "primary", label = "+5 MISSIONEN & +3 LECKERLIS" },
-        { id = "dev_unlock_perm", kind = "primary", label = "ALLES DAUERHAFT FREISCHALTEN" },
-        { id = "dev_item",        kind = "cycle",   label = "DEV-ITEM: " .. fNm },
-        { id = "dev_reset_prog",  kind = "danger",  label = "FORTSCHRITT ZURUECKSETZEN" },
-        { id = "back",            kind = "back",    label = "< ZURUECK" },
+        { id = "dev_unlock",      kind = "cycle",   label = "Alles offen (Test)", value = (ulOn and "An" or "Aus") },
+        { id = "dev_grant_step",  kind = "primary", label = "5 Aufgaben und 3 Leckerlis schenken" },
+        { id = "dev_unlock_perm", kind = "primary", label = "Alles dauerhaft freischalten" },
+        { id = "dev_item",        kind = "cycle",   label = "Item erzwingen", value = fNm },
+        { id = "dev_reset_prog",  kind = "danger",  label = "Fortschritt löschen" },
+        { id = "back",            kind = "back",    label = "Zurück" },
       }
     end
     return {}
@@ -1105,85 +1478,124 @@ return function(G)
   function MP.getOverlayHeader(isPause)
     local p = MP.overlayPage or "root"
     if isPause then
-      if p == "settings" then return "EINSTELLUNGEN", "PAUSE > EINSTELLUNGEN"
-      elseif p == "audio" then return "AUDIO", "PAUSE > AUDIO"
-      elseif p == "gfx" then return "GRAFIK", "PAUSE > GRAFIK"
-      elseif p == "ctrl" then return "STEUERUNG", "PAUSE > STEUERUNG"
+      if p == "settings" then return "Einstellungen"
+      elseif p == "audio" then return "Ton"
+      elseif p == "gfx" then return "Bild"
+      elseif p == "ctrl" then return "Steuerung"
+      elseif p == "sky" then return "Tageszeit und Wetter", "Nur für " .. G.WEATHER.WHERE
       end
-      local sub = (G.TRACKS[G.trackIdx] and G.TRACKS[G.trackIdx].name or "") .. " · " .. (G.SPEED_TIERS[G.speedTier] and G.SPEED_TIERS[G.speedTier].short or "")
-      return "PAUSE", sub
+      local sub = (G.TRACKS[G.trackIdx] and G.TRACKS[G.trackIdx].name or "") .. " · " .. G.PICK.valueOf(G.PICK.TIER)
+      return "Pause", sub
     else
-      if p == "audio" then return "AUDIO", "OPTIONEN > AUDIO"
-      elseif p == "gfx" then return "GRAFIK", "OPTIONEN > GRAFIK"
-      elseif p == "ctrl" then return "STEUERUNG", "OPTIONEN > STEUERUNG"
-      elseif p == "info" then return "INFO", "OPTIONEN > INFO"
-      elseif p == "dev" then return "ENTWICKLER", "INFO > ENTWICKLERMODUS"
-      elseif p == "dev_prog" then return "FORTSCHRITT & ITEMS", "ENTWICKLER > FORTSCHRITT"
+      if p == "audio" then return "Ton"
+      elseif p == "gfx" then return "Bild"
+      elseif p == "ctrl" then return "Steuerung"
+      elseif p == "sky" then return "Tageszeit und Wetter", "Nur für " .. G.WEATHER.WHERE
+      elseif p == "info" then return "Info"
+      elseif p == "dev" then return "Werkstatt", "Zum Ausprobieren"
+      elseif p == "dev_prog" then return "Fortschritt und Items"
       end
-      return "OPTIONEN", "AUDIO · GRAFIK · STEUERUNG · INFO"
+      return "Optionen"
     end
+  end
+
+  -- Tageszeit und Wetter gibt es nur, wo die App sie malen kann (nicht auf dem Tab5)
+  local function withSky(items, at)
+    if G.ATMO.available() then table.insert(items, at, { id = "sub_sky", kind = "sub", label = "Tageszeit und Wetter" }) end
+    return items
   end
 
   function MP.getPauseItems()
     local p = MP.overlayPage or "root"
     if p == "settings" then
-      return {
-        { id = "sub_audio", kind = "sub",  label = "AUDIO  >" },
-        { id = "sub_gfx",   kind = "sub",  label = "GRAFIK  >" },
-        { id = "sub_ctrl",  kind = "sub",  label = "STEUERUNG  >" },
-        { id = "back",      kind = "back", label = "< ZURUECK" },
-      }
-    elseif p == "audio" or p == "gfx" or p == "ctrl" then
+      return withSky({
+        { id = "sub_audio", kind = "sub",  label = "Ton" },
+        { id = "sub_gfx",   kind = "sub",  label = "Bild" },
+        { id = "sub_ctrl",  kind = "sub",  label = "Steuerung" },
+        { id = "obst",      kind = "cycle", label = "Hindernisse", value = G.OBST.label() },
+        { id = "wear",      kind = "cycle", label = "Verschleiß", value = G.WEAR.label() },
+        game.app_menu and { id = "app", kind = "sub", label = "Anderes Spiel, neu laden" } or { id = "back", kind = "back", label = "Zurück" },
+        game.app_menu and { id = "back", kind = "back", label = "Zurück" } or nil,
+      }, 6)
+    elseif p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" then
       return MP.getSubmenuItems(p)
     end
     if MP.active then
+      if MP.canEndRace() then
+        return {
+          { id = "resume",       kind = "primary", label = "Weiter zuschauen" },
+          { id = "endrace",      kind = "warn",    label = "Rennen jetzt beenden" },
+          { id = "sub_settings", kind = "sub",     label = "Einstellungen" },
+          { id = "menu",         kind = "warn",    label = "Zum Hauptmenü" },
+        }
+      end
       return {
-        { id = "resume",       kind = "primary", label = "WEITERFAHREN" },
-        { id = "sub_settings", kind = "sub",     label = "EINSTELLUNGEN  >" },
-        { id = "menu",         kind = "warn",    label = "ZURUECK ZUM HAUPTMENUE" },
-        { id = "exit",         kind = "danger",  label = "APP BEENDEN" },
+        { id = "resume",       kind = "primary", label = "Weiterfahren" },
+        { id = "sub_settings", kind = "sub",     label = "Einstellungen" },
+        { id = "menu",         kind = "warn",    label = "Zum Hauptmenü" },
+        { id = "exit",         kind = "danger",  label = "Spiel beenden" },
       }
     end
     return {
-      { id = "resume",       kind = "primary", label = "WEITERFAHREN" },
-      { id = "restart",      kind = "sub",     label = "RENNEN NEUSTARTEN" },
-      { id = "sub_settings", kind = "sub",     label = "EINSTELLUNGEN  >" },
-      { id = "menu",         kind = "warn",    label = "ZURUECK ZUM HAUPTMENUE" },
-      { id = "exit",         kind = "danger",  label = "APP BEENDEN" },
+      { id = "resume",       kind = "primary", label = "Weiterfahren" },
+      { id = "restart",      kind = "sub",     label = "Rennen neu starten" },
+      { id = "sub_settings", kind = "sub",     label = "Einstellungen" },
+      { id = "menu",         kind = "warn",    label = "Zum Hauptmenü" },
+      { id = "exit",         kind = "danger",  label = "Spiel beenden" },
     }
   end
 
   function MP.getMenuOptionsItems()
     local p = MP.overlayPage or "root"
-    if p == "audio" or p == "gfx" or p == "ctrl" or p == "info" or p == "dev" or p == "dev_prog" then
+    if p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" or p == "info" or p == "dev" or p == "dev_prog" then
       return MP.getSubmenuItems(p)
     end
-    return {
-      { id = "sub_audio", kind = "sub",    label = "AUDIO  >" },
-      { id = "sub_gfx",   kind = "sub",    label = "GRAFIK  >" },
-      { id = "sub_ctrl",  kind = "sub",    label = "STEUERUNG  >" },
-      { id = "sub_info",  kind = "sub",    label = "INFO  >" },
-      { id = "exit",      kind = "danger", label = "APP BEENDEN" },
-      { id = "close",     kind = "back",   label = "< ZURUECK" },
+    local items = {
+      { id = "sub_audio", kind = "sub",    label = "Ton" },
+      { id = "sub_gfx",   kind = "sub",    label = "Bild" },
+      { id = "sub_ctrl",  kind = "sub",    label = "Steuerung" },
+      { id = "obst",      kind = "cycle",  label = "Hindernisse", value = G.OBST.label() },
+      { id = "wear",      kind = "cycle",  label = "Verschleiß", value = G.WEAR.label() },
+      { id = "name",      kind = "cycle",  label = "Dein Name", value = G.NAMES.mine ~= "" and G.NAMES.mine or "Keiner" },
+      { id = "sub_info",  kind = "sub",    label = "Info" },
+      { id = "exit",      kind = "danger", label = "Spiel beenden" },
+      { id = "close",     kind = "back",   label = "Zurück" },
     }
+    withSky(items, 6)
+    if G.PARTY and G.PARTY.on then table.remove(items, 6) end      -- der Name steht waehrend einer Party fest
+    -- Handy-App: Spiel wechseln und neu laden liegen in ihrem eigenen Menue
+    if game.app_menu then table.insert(items, #items - 1, { id = "app", kind = "sub", label = "Anderes Spiel, neu laden" }) end
+    return items
   end
 
-  -- Grosszuegige, touch- und D-Pad-freundliche Geometrie (max. 5 Buttons je Screen).
+  -- Grosszuegige, touch- und D-Pad-freundliche Geometrie (ab 8 Buttons enger, darunter steht der Hinweis).
   function MP.overlayLayout(count)
     if count <= 4 then return 160, 320, 42, 74, 52 end
     if count == 5 then return 160, 320, 36, 68, 44 end
-    return 160, 320, 32, 64, 38
+    if count == 6 then return 160, 320, 32, 64, 38 end
+    if count == 7 then return 160, 320, 28, 64, 32 end
+    local step = 226 // count
+    return 160, 320, step - 3, 64, step
   end
   MP.pauseLayout = MP.overlayLayout
   MP.optionsLayout = MP.overlayLayout
 
   local function execSharedSetting(id, dir)
+    if id == "app" then game.app_menu(); sfx.play("click"); return true
+    elseif id == "name" then
+      MP.editName(function() if G.state == "mp_lobby" then MP.sendClientCfg() end end)
+      return true
+    end
     if id == "engvol" then
       MP.cycleEngVol(dir or 1); return true
     elseif id == "bgmvol" then
       MP.cycleBgmVol(dir or 1); return true
     elseif id == "sfxvol" then
       MP.cycleSfxVol(dir or 1); return true
+    elseif id == "ear" then
+      G.TVSOUND.toggleEar(); G.TVSOUND.update(); sfx.play("click"); return true
+    elseif id == "audioout" then
+      MP.cycleAudioOut(dir or 1); return true
     elseif id == "res" then
       MP.cycleResMode(dir or 1); return true
     elseif id == "drs" then
@@ -1199,8 +1611,43 @@ return function(G)
         game.save_kv("tvsplit", G.tvSplitOn and 1 or 0)
       end
       sfx.play("click"); return true
+    elseif id == "tvside" then
+      G.tvSplitSide = not G.tvSplitSide
+      game.save_kv("tvside", G.tvSplitSide and 1 or 0)
+      sfx.play("click"); return true
     elseif id == "imu" then
       if G.hasImu then G.imuOn = not G.imuOn; game.save_kv("imu", G.imuOn and 1 or 0) end
+      sfx.play("click"); return true
+    elseif id == "imuzero" then
+      G.IN.zeroTilt(); return true
+    elseif id == "kbd" or id == "turn" then
+      G.IN.cycleTab5(G.IN.TAB5[id], dir); sfx.play("click"); return true
+    elseif id == "obs2d" then
+      G.M3.toggleObstacles(); sfx.play("click"); return true
+    elseif id == "fx" then
+      G.SURF.cycle(dir); sfx.play("click"); return true
+    elseif id == "wfx" then
+      G.ATMO.cycle(dir); sfx.play("click"); return true
+    elseif id == "wtime" then
+      G.WEATHER.cycleTime(dir); sfx.play("click"); return true
+    elseif id == "wsky" then
+      G.WEATHER.cycleSky(dir); sfx.play("click"); return true
+    elseif id == "kart3d" then
+      G.K3D.cycle(dir); sfx.play("click"); return true
+    elseif id == "driftfx" then
+      G.TRAIL.cycle(dir); sfx.play("click"); return true
+    elseif id == "det3d" then
+      G.M3.cycleDetail(dir); sfx.play("click"); return true   -- Kulisse aendert sich ab dem naechsten Streckenstart
+    elseif id == "view" then
+      G.M3.cycleView(dir); sfx.play("click"); return true
+    elseif id == "obst" then
+      G.OBST.cycle(dir); sfx.play("click"); return true   -- gilt ab dem naechsten Rennstart
+    elseif id == "wear" then
+      G.WEAR.cycle(); sfx.play("click"); return true      -- ebenso
+    elseif id == "ctrlmod" then
+      G.IN.cycleMode(dir); sfx.play("click"); return true
+    elseif id == "gasman" then
+      G.gasManual = not G.gasManual; game.save_kv("gasman", G.gasManual and 1 or 0)
       sfx.play("click"); return true
     elseif id == "assist" then
       G.assistOn = not G.assistOn; game.save_kv("assist3", G.assistOn and 1 or 0)
@@ -1211,7 +1658,7 @@ return function(G)
 
   local function stepPauseBack()
     local p = MP.overlayPage or "root"
-    if p == "audio" or p == "gfx" or p == "ctrl" then
+    if p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" then
       MP.overlayPage = "settings"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return "settings"
     elseif p == "settings" then
       MP.overlayPage = "root"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return "root"
@@ -1225,8 +1672,10 @@ return function(G)
     elseif act == "sub_audio" then MP.overlayPage = "audio"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return act
     elseif act == "sub_gfx" then MP.overlayPage = "gfx"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return act
     elseif act == "sub_ctrl" then MP.overlayPage = "ctrl"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return act
+    elseif act == "sub_sky" then MP.overlayPage = "sky"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return act
     elseif execSharedSetting(act, dir) then return act
     elseif act == "resume" then sfx.play("click"); MP.paused = false; MP.overlayPage = "root"; G.menuTouchDown = true; G.touchCooldown = 0.2; return "resume"
+    elseif act == "endrace" then sfx.play("click"); MP.paused = false; MP.overlayPage = "root"; MP.endNow = MP.canEndRace(); return "endrace"
     elseif act == "restart" then sfx.play("click"); MP.paused = false; MP.overlayPage = "root"; G.PHYS.startRace(); return "restart"
     elseif act == "menu" then sfx.play("click"); MP.returnToMainMenu(); return "menu"
     elseif act == "exit" then sfx.play("click"); MP.paused = false; MP.overlayPage = "root"; sfx.bgm(false); sfx.stop(); game.exit(); return "exit" end
@@ -1239,14 +1688,16 @@ return function(G)
     MP.pauseFocus = G.clamp(MP.pauseFocus, 1, count)
     MP.pauseNavCd = math.max(0, MP.pauseNavCd - dt)
     if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
-      G.menuTouchDown = true; G.touchCooldown = 0.16
+      G.menuTouchDown = true; G.touchCooldown = 0.05
       local tx, ty = touches[1].x, touches[1].y
       local bx, bw, bh, by0, step = MP.overlayLayout(count)
       local hit = false
       for i = 1, count do
         local by = by0 + (i - 1) * step
         if tx >= bx and tx <= bx + bw and ty >= by and ty <= by + bh then
-          MP.pauseFocus = i; hit = true; return MP.execPauseAction(items[i].id, 1)
+          -- Umschalter "< WERT >": links antippen = zurueck, rechts = weiter
+          local dir = (items[i].kind == "cycle" and tx < bx + 235) and -1 or 1
+          MP.pauseFocus = i; hit = true; return MP.execPauseAction(items[i].id, dir)
         end
       end
       if not hit and (tx < 136 or tx > 504 or ty < 20 or ty > 312) then
@@ -1278,7 +1729,7 @@ return function(G)
       MP.overlayPage = "dev"; MP.pauseFocus = 3; MP.resetMenuNav(0.10); sfx.play("click")
     elseif p == "dev" then
       MP.overlayPage = "info"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click")
-    elseif p == "audio" or p == "gfx" or p == "ctrl" or p == "info" then
+    elseif p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" or p == "info" then
       MP.overlayPage = "root"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click")
     else
       MP.menuQuitConfirm = false; MP.overlayPage = "root"; sfx.play("click")
@@ -1291,6 +1742,7 @@ return function(G)
     elseif id == "sub_audio" then MP.overlayPage = "audio"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
     elseif id == "sub_gfx" then MP.overlayPage = "gfx"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
     elseif id == "sub_ctrl" then MP.overlayPage = "ctrl"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
+    elseif id == "sub_sky" then MP.overlayPage = "sky"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
     elseif id == "sub_info" then MP.overlayPage = "info"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
     elseif id == "info_ver" then
       local now = game.time()
@@ -1318,8 +1770,7 @@ return function(G)
       if G.PROG then
         G.PROG.devUnlockAll = not G.PROG.devUnlockAll
         if (not G.PROG.devUnlockAll) then
-          if not G.PROG.isKartUnlocked(G.selKart) then G.selKart = 1 end
-          if not G.PROG.isColorUnlocked(G.selKartCol) then G.selKartCol = 1 end
+          G.GARAGE.sync()
           if not G.PROG.isEffectUnlocked(G.PROG.fxSkin) then G.PROG.fxSkin = 1 end
           if not G.PROG.isGliderUnlocked(G.PROG.gliderSkin) then G.PROG.gliderSkin = 1 end
         end
@@ -1364,14 +1815,15 @@ return function(G)
     MP.pauseFocus = G.clamp(MP.pauseFocus, 1, count)
     MP.pauseNavCd = math.max(0, MP.pauseNavCd - dt)
     if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
-      G.menuTouchDown = true; G.touchCooldown = 0.16
+      G.menuTouchDown = true; G.touchCooldown = 0.05
       local tx, ty = touches[1].x, touches[1].y
       local bx, bw, bh, by0, step = MP.overlayLayout(count)
       local hit = false
       for i = 1, count do
         local by = by0 + (i - 1) * step
         if tx >= bx and tx <= bx + bw and ty >= by and ty <= by + bh then
-          MP.pauseFocus = i; execMenuOption(items[i].id, 1); hit = true; break
+          local dir = (items[i].kind == "cycle" and tx < bx + 235) and -1 or 1
+          MP.pauseFocus = i; execMenuOption(items[i].id, dir); hit = true; break
         end
       end
       if not hit and (tx < 136 or tx > 504 or ty < 20 or ty > 312) then
@@ -1395,438 +1847,9 @@ return function(G)
     elseif backEdge then stepOptionsBack() end
   end
 
-  function MP.handleMenuTouch(tx, ty)
-    -- Obere 4-Schritt-Leiste direkt antippbar
-    if ty >= 4 and ty <= 28 then
-      for s = 1, 4 do
-        local sx = 12 + (s - 1) * 156
-        if tx >= sx and tx <= sx + 148 then
-          MP.setMenuStep(s); return
-        end
-      end
-    end
-    -- Aufgaben-Button & Optionen-Button unten rechts
-    if G.menuStep == 1 and tx >= 366 and tx <= 518 and ty >= 306 and ty <= 332 then
-      MP.openProgressModal(1); return
-    end
-    if tx >= 522 and tx <= 630 and ty >= 308 and ty <= 332 then
-      MP.openOptionsOverlay(); sfx.play("click"); return
-    end
-
-    local step = G.menuStep or 1
-    if step == 1 then
-      if ty >= 38 and ty <= 184 then
-        for i = 1, 3 do
-          local cx = 12 + (i - 1) * 208
-          if tx >= cx and tx <= cx + 200 then
-            MP.menuFocus = i
-            if i == 1 then
-              G.gameMode = "gp"; game.save_kv("mode", 1); MP.setMenuStep(2)
-            elseif i == 2 then
-              G.gameMode = "single"; game.save_kv("mode", 2); MP.setMenuStep(2)
-            else
-              sfx.play("click"); MP.enterLobby()
-            end
-            return
-          end
-        end
-      elseif ty >= 196 and ty <= 262 then
-        for i = 1, 3 do
-          local cx = 12 + (i - 1) * 208
-          if tx >= cx and tx <= cx + 200 then
-            MP.menuFocus = 3 + i
-            if i == 1 then
-              G.speedTier = (G.speedTier % #G.SPEED_TIERS) + 1; game.save_kv("tier", G.speedTier); sfx.play("click")
-            elseif i == 2 then
-              G.aiDiff = (G.aiDiff % #G.AI_DIFFS) + 1; game.save_kv("aidiff", G.aiDiff); sfx.play("click")
-            else
-              MP.openOptionsOverlay(); sfx.play("click")
-            end
-            return
-          end
-        end
-      elseif tx >= 180 and tx <= 460 and ty >= 270 and ty <= 304 then
-        MP.setMenuStep(2)
-      end
-
-    elseif step == 2 then
-      local gx0, gy0, cw, ch, gap = 12, 36, 92, 84, 6
-      for i = 1, 12 do
-        local r = math.floor((i - 1) / 4); local c = (i - 1) % 4
-        local x = gx0 + c * (cw + gap); local y = gy0 + r * (ch + gap)
-        if tx >= x and tx <= x + cw and ty >= y and ty <= y + ch then
-          if i <= #G.DRIVERS then
-            local wasSame = (G.selDriver == i)
-            G.selDriver = i; MP.menuFocus = i; game.save_kv("drv", G.selDriver)
-            G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
-            G.pruneDriverSprites({ [G.selDriver] = true })
-            if wasSame then MP.setMenuStep(3) else sfx.play("click") end
-          else
-            local pick = math.random(1, #G.DRIVERS)
-            G.selDriver = pick; MP.menuFocus = pick; game.save_kv("drv", pick)
-            G.ensureDriverSprites(pick, G.getDriverSkinActive(pick))
-            G.pruneDriverSprites({ [pick] = true })
-            sfx.play("victory")
-          end
-          return
-        end
-      end
-      if tx >= 418 and tx <= 618 and ty >= 216 and ty <= 248 then
-        MP.menuFocus = 13
-        if G.PROG and G.PROG.toggleDriverSkin(G.selDriver) then
-          G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
-          sfx.play("victory")
-        else
-          sfx.play("click")
-        end
-        return
-      elseif tx >= 416 and tx <= 620 and ty >= 254 and ty <= 294 then
-        MP.setMenuStep(3)
-      elseif tx >= 416 and tx <= 620 and ty >= 36 and ty <= 214 then
-        MP.setMenuStep(3)
-      end
-
-    elseif step == 3 then
-      -- 3x3 Kart-Raster (alle 9 Karts)
-      for k = 1, #G.KARTS do
-        local row = math.floor((k - 1) / 3); local colI = (k - 1) % 3
-        local bx = 282 + colI * 114; local by = 55 + row * 28
-        if tx >= bx and tx <= bx + 110 and ty >= by and ty <= by + 25 then
-          MP.menuFocus = k
-          if (not G.PROG) or G.PROG.isKartUnlocked(k) then
-            G.selKart = k; game.save_kv("kart", G.selKart)
-            G.refreshKartSlot(1, G.selKart, G.selKartCol)
-          end
-          sfx.play("click"); return
-        end
-      end
-      -- 2x7 Lackfarben (14 Farben)
-      for cI = 1, #G.KART_COLORS do
-        local r = math.floor((cI - 1) / 7); local c = (cI - 1) % 7
-        local bx = 282 + c * 48; local by = 154 + r * 20
-        if tx >= bx and tx <= bx + 44 and ty >= by and ty <= by + 18 then
-          MP.menuFocus = 9 + cI
-          if (not G.PROG) or G.PROG.isColorUnlocked(cI) then
-            G.selKartCol = cI; game.save_kv("kcol", G.selKartCol)
-            G.refreshKartSlot(1, G.selKart, G.selKartCol)
-          end
-          sfx.play("click"); return
-        end
-      end
-      -- Boost-Effekt- & Gleitschirm-Auswahl (linke Pfeilzone = zurueck, Rest = weiter)
-      if ty >= 212 and ty <= 242 then
-        if tx >= 282 and tx <= 442 then
-          MP.menuFocus = 24
-          if G.PROG then G.PROG.cycleEffectSkin((tx < 330) and -1 or 1) end
-          sfx.play("click"); return
-        elseif tx >= 458 and tx <= 620 then
-          MP.menuFocus = 25
-          if G.PROG then G.PROG.cycleGliderSkin((tx < 508) and -1 or 1) end
-          sfx.play("click"); return
-        end
-      end
-      if tx >= 282 and tx <= 392 and ty >= 252 and ty <= 292 then
-        MP.setMenuStep(2)
-      elseif tx >= 400 and tx <= 620 and ty >= 252 and ty <= 292 then
-        MP.setMenuStep(4)
-      end
-
-    else -- step == 4
-      if G.gameMode == "gp" then
-        for ci = 1, #G.GP_CUPS do
-          local cy = 58 + (ci - 1) * 42
-          if tx >= 20 and tx <= 206 and ty >= cy and ty <= cy + 38 then
-            local wasSame = (G.selGpCup == ci)
-            if not wasSame then
-              MP.gpPreviewPinIdx = nil
-              MP.gpPreviewPinCup = 0
-            end
-            G.selGpCup = ci; MP.menuFocus = ci; game.save_kv("gpcup", ci)
-            game.set_hud("4/4: " .. G.getGpCup(ci).name .. " gewaehlt!")
-            if wasSame then
-              if ci == 5 then MP.openCustomCupEditor()
-              else sfx.play("click"); G.PHYS.startGrandPrix() end
-            else
-              sfx.play("click")
-            end
-            return
-          end
-        end
-        if tx >= 218 and tx <= 404 and ty >= 93 and ty <= 220 then
-          local pvTracks = G.getGpTracks(G.selGpCup)
-          local nTr = #pvTracks
-          local pvCup = G.getGpCup(G.selGpCup)
-          local maxH = (pvCup.isCustom or nTr <= 6) and 126 or 132
-          local stepY = (nTr > 7) and 13 or ((nTr > 5) and 16 or 21)
-          if 93 + nTr * stepY > 93 + maxH then stepY = math.max(12, math.floor(maxH / math.max(1, nTr))) end
-          local rowIdx = math.floor((ty - 93) / math.max(1, stepY)) + 1
-          if rowIdx >= 1 and rowIdx <= nTr then
-            MP.gpPreviewPinCup = G.selGpCup
-            MP.gpPreviewPinIdx = rowIdx
-            sfx.play("click")
-            return
-          end
-        end
-        if G.selGpCup == 5 and tx >= 220 and tx <= 402 and ty >= 224 and ty <= 258 then
-          MP.menuFocus = MP.FOCUS_EDIT
-          MP.openCustomCupEditor()
-          return
-        end
-      else
-        local nTr = #G.TRACKS
-        for tr = 1, nTr do
-          local bx, by, bw, bh = MP.trackCardRect(tr, nTr)
-          if tx >= bx and tx <= bx + bw and ty >= by and ty <= by + bh then
-            local wasSame = (G.trackIdx == tr)
-            G.trackIdx = tr; MP.menuFocus = tr; game.save_kv("track", G.trackIdx)
-            if wasSame then sfx.play("click"); G.gpActive = false; G.PHYS.startRace() else sfx.play("click") end
-            return
-          end
-        end
-      end
-      if tx >= 434 and tx <= 618 and ty >= 206 and ty <= 238 then
-        MP.setMenuStep(3)
-      elseif tx >= 434 and tx <= 618 and ty >= 246 and ty <= 292 then
-        sfx.play("click")
-        if G.gameMode == "gp" then G.PHYS.startGrandPrix() else G.gpActive = false; G.PHYS.startRace() end
-      end
-    end
-  end
-
-  -- 4-Schritt-Menue-Navigation fuer Gamepad / Steuerkreuz (100% Touch-frei!)
-  -- Fokus-IDs: 101..104 = obere Tabs | 201 = AUFGABEN (Step 1) | 202 = OPTIONEN (alle Steps)
-  function MP.handleMenuPad(dt, confEdge, backEdge)
-    local mvL, mvR, mvU, mvD = MP.pollMenuNav(dt)
-    local step = G.menuStep or 1
-    local f = MP.menuFocus or 1
-
-    if mvL or mvR or mvU or mvD then
-      -- Obere Schritt-Tabs (101..104)
-      if f >= 101 and f <= 104 then
-        if mvL and f > 101 then f = f - 1
-        elseif mvR and f < 104 then f = f + 1
-        elseif mvD then
-          if step == 1 then f = 1
-          elseif step == 2 then f = G.clamp(G.selDriver or 1, 1, 12)
-          elseif step == 3 then f = G.clamp(G.selKart or 1, 1, #G.KARTS)
-          else f = (G.gameMode == "gp") and G.clamp(G.selGpCup or 1, 1, #G.GP_CUPS) or G.clamp(G.trackIdx or 1, 1, #G.TRACKS) end
-        end
-      -- Fusszeilen-Buttons (201 = AUFGABEN, 202 = OPTIONEN)
-      elseif f == 201 or f == 202 then
-        if step == 1 and mvL and f == 202 then f = 201
-        elseif step == 1 and mvR and f == 201 then f = 202
-        elseif mvU then
-          if step == 1 then f = 7
-          elseif step == 2 then f = 14
-          elseif step == 3 then f = #G.KARTS + #G.KART_COLORS + 4
-          else f = MP.FOCUS_START end
-        end
-      elseif step == 1 then
-        if f <= 3 then
-          if mvL and f > 1 then f = f - 1
-          elseif mvR and f < 3 then f = f + 1
-          elseif mvU then f = 100 + step
-          elseif mvD then f = f + 3 end
-        elseif f <= 6 then
-          -- D-Pad bewegt nur den Cursor (kein Blockieren von Links/Rechts!) — [A] wechselt Werte.
-          if mvL and f > 4 then f = f - 1
-          elseif mvR and f < 6 then f = f + 1
-          elseif mvU then f = f - 3
-          elseif mvD then f = 7 end
-        else
-          if mvU then f = 4
-          elseif mvD then f = 201 end
-        end
-      elseif step == 2 then
-        if f <= 12 then
-          local r = math.floor((f - 1) / 4); local c = (f - 1) % 4
-          if mvL and c > 0 then f = f - 1
-          elseif mvR then
-            if c < 3 then f = f + 1
-            else f = (r <= 1) and 13 or 14 end
-          elseif mvU then
-            if r > 0 then f = f - 4 else f = 100 + step end
-          elseif mvD then
-            if r < 2 then f = f + 4 else f = 202 end
-          end
-        elseif f == 13 then
-          if mvL then f = G.clamp(G.selDriver or 4, 1, 8)
-          elseif mvU then f = 100 + step
-          elseif mvD then f = 14 end
-        else -- f == 14
-          if mvL then f = 12
-          elseif mvU then f = 13
-          elseif mvD then f = 202 end
-        end
-      elseif step == 3 then
-        local nK = #G.KARTS
-        local nC = #G.KART_COLORS
-        local cBase = nK
-        local fxF, glF, bkF, nxF = cBase + nC + 1, cBase + nC + 2, cBase + nC + 3, cBase + nC + 4
-        if f <= nK then
-          local r = math.floor((f - 1) / 3); local c = (f - 1) % 3
-          if mvL and c > 0 then f = f - 1
-          elseif mvR and c < 2 then f = f + 1
-          elseif mvU then if r > 0 then f = f - 3 else f = 100 + step end
-          elseif mvD then f = (r < 2) and math.min(nK, f + 3) or (cBase + G.clamp(G.selKartCol or 1, 1, nC)) end
-        elseif f <= cBase + nC then
-          local ci = f - cBase
-          local r = math.floor((ci - 1) / 7); local c = (ci - 1) % 7
-          if mvL then ci = (c > 0) and (ci - 1) or math.min(nC, r * 7 + 7)
-          elseif mvR then ci = (c < 6 and ci < nC) and (ci + 1) or (r * 7 + 1)
-          elseif mvU then if r > 0 then ci = ci - 7 else f = 7 + math.min(2, math.floor(c / 3)); ci = nil end
-          elseif mvD then if r == 0 and ci + 7 <= nC then ci = ci + 7 else f = (c <= 3) and fxF or glF; ci = nil end end
-          if ci then
-            f = cBase + ci
-            if (not G.PROG) or G.PROG.isColorUnlocked(ci) then
-              G.selKartCol = ci; game.save_kv("kcol", G.selKartCol); G.refreshKartSlot(1, G.selKart, G.selKartCol)
-            end
-          end
-        elseif f == fxF or f == glF then
-          if mvL and f == glF then f = fxF
-          elseif mvR and f == fxF then f = glF
-          elseif mvU then f = cBase + math.min(nC, (f == fxF) and 9 or 13)
-          elseif mvD then f = (f == fxF) and bkF or nxF end
-        else
-          if mvL and f == nxF then f = bkF
-          elseif mvR and f == bkF then f = nxF
-          elseif mvU then f = (f == bkF) and fxF or glF
-          elseif mvD then f = 202 end
-        end
-      else -- step == 4
-        local FE, FK, FS = MP.FOCUS_EDIT, MP.FOCUS_KART, MP.FOCUS_START
-        local nTr = #G.TRACKS
-        if G.gameMode == "gp" then
-          local nCups = #G.GP_CUPS
-          if f >= 1 and f <= nCups then
-            if mvU then
-              if f > 1 then f = f - 1; G.selGpCup = f; MP.gpPreviewPinIdx = nil; MP.gpPreviewPinCup = 0; game.save_kv("gpcup", f); game.set_hud("4/4: " .. G.getGpCup(f).name .. " gewaehlt!")
-              else f = 100 + step end
-            elseif mvD then
-              if f < nCups then f = f + 1; G.selGpCup = f; MP.gpPreviewPinIdx = nil; MP.gpPreviewPinCup = 0; game.save_kv("gpcup", f); game.set_hud("4/4: " .. G.getGpCup(f).name .. " gewaehlt!")
-              else f = 202 end
-            elseif mvR then f = (G.selGpCup == 5) and FE or FS end
-          elseif f == FE then
-            if mvL or mvU then f = 5
-            elseif mvR or mvD then f = FS end
-          elseif f == FK then
-            if mvL then f = G.clamp(G.selGpCup or 1, 1, nCups)
-            elseif mvU then f = 100 + step
-            elseif mvD then f = FS end
-          else
-            if mvL then f = (G.selGpCup == 5) and FE or G.clamp(G.selGpCup or 1, 1, nCups)
-            elseif mvU then f = FK
-            elseif mvD then f = 202 end
-          end
-        else
-          if f <= nTr then
-            local r = math.floor((f - 1) / 2); local c = (f - 1) % 2
-            local lastRow = math.floor((nTr - 1) / 2)
-            local wide = (f == nTr) and (nTr % 2 == 1)
-            if mvL and c == 1 then f = f - 1
-            elseif mvR then f = (c == 0 and not wide and f < nTr) and (f + 1) or FS
-            elseif mvU then if r > 0 then f = f - 2 else f = 100 + step end
-            elseif mvD then if r < lastRow then f = math.min(nTr, f + 2) else f = 202 end end
-            if f <= nTr then G.trackIdx = f; game.save_kv("track", G.trackIdx) end
-          elseif f == FK then
-            if mvL then f = G.clamp(G.trackIdx or 2, 1, nTr)
-            elseif mvU then f = 100 + step
-            elseif mvD then f = FS end
-          else
-            if mvL then f = G.clamp(G.trackIdx or 2, 1, nTr)
-            elseif mvU then f = FK
-            elseif mvD then f = 202 end
-          end
-        end
-      end
-      MP.menuFocus = f
-      sfx.play("click")
-    end
-
-    if confEdge then
-      if f >= 101 and f <= 104 then
-        MP.setMenuStep(f - 100); sfx.play("click")
-      elseif f == 201 then
-        MP.openProgressModal(1)
-      elseif f == 202 then
-        MP.openOptionsOverlay(); sfx.play("click")
-      elseif step == 1 then
-        if f == 1 then G.gameMode = "gp"; game.save_kv("mode", 1); MP.setMenuStep(2)
-        elseif f == 2 then G.gameMode = "single"; game.save_kv("mode", 2); MP.setMenuStep(2)
-        elseif f == 3 then sfx.play("click"); MP.enterLobby()
-        elseif f == 4 then G.speedTier = (G.speedTier % #G.SPEED_TIERS) + 1; game.save_kv("tier", G.speedTier); sfx.play("click")
-        elseif f == 5 then G.aiDiff = (G.aiDiff % #G.AI_DIFFS) + 1; game.save_kv("aidiff", G.aiDiff); sfx.play("click")
-        elseif f == 6 then MP.openOptionsOverlay(); sfx.play("click")
-        else MP.setMenuStep(2) end
-      elseif step == 2 then
-        if f >= 1 and f <= #G.DRIVERS then
-          G.selDriver = f; game.save_kv("drv", G.selDriver)
-          MP.setMenuStep(3)
-        elseif f == 12 then
-          local pick = math.random(1, #G.DRIVERS)
-          G.selDriver = pick; MP.menuFocus = pick; game.save_kv("drv", pick)
-          G.ensureDriverSprites(pick, G.getDriverSkinActive(pick))
-          G.pruneDriverSprites({ [pick] = true })
-          sfx.play("victory")
-        elseif f == 13 then
-          if G.PROG and G.PROG.toggleDriverSkin(G.selDriver) then
-            G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
-            sfx.play("victory")
-          else
-            sfx.play("click")
-          end
-        else
-          MP.setMenuStep(3)
-        end
-      elseif step == 3 then
-        local nK = #G.KARTS
-        local nC = #G.KART_COLORS
-        local cBase = nK
-        local fxF, glF, bkF, nxF = cBase + nC + 1, cBase + nC + 2, cBase + nC + 3, cBase + nC + 4
-        if f >= 1 and f <= nK then
-          if (not G.PROG) or G.PROG.isKartUnlocked(f) then
-            G.selKart = f; game.save_kv("kart", G.selKart); G.refreshKartSlot(1, G.selKart, G.selKartCol)
-            MP.menuFocus = nxF
-          end
-          sfx.play("click")
-        elseif f > cBase and f <= cBase + nC then
-          local ci = f - cBase
-          if (not G.PROG) or G.PROG.isColorUnlocked(ci) then
-            G.selKartCol = ci; game.save_kv("kcol", G.selKartCol); G.refreshKartSlot(1, G.selKart, G.selKartCol)
-            MP.menuFocus = nxF
-          end
-          sfx.play("click")
-        elseif f == fxF then
-          if G.PROG then G.PROG.cycleEffectSkin(1) end; sfx.play("click")
-        elseif f == glF then
-          if G.PROG then G.PROG.cycleGliderSkin(1) end; sfx.play("click")
-        elseif f == bkF then
-          MP.setMenuStep(2)
-        else
-          MP.setMenuStep(4)
-        end
-      else
-        if f == MP.FOCUS_KART then
-          MP.setMenuStep(3)
-        elseif G.gameMode == "gp" and f == MP.FOCUS_EDIT then
-          MP.openCustomCupEditor()
-        else
-          if G.gameMode == "gp" then
-            if f >= 1 and f <= #G.GP_CUPS then G.selGpCup = f; game.save_kv("gpcup", f) end
-            sfx.play("click"); G.PHYS.startGrandPrix()
-          else
-            if f >= 1 and f <= #G.TRACKS then G.trackIdx = f; game.save_kv("track", G.trackIdx) end
-            sfx.play("click"); G.gpActive = false; G.PHYS.startRace()
-          end
-        end
-      end
-    elseif backEdge then
-      if step > 1 then
-        MP.setMenuStep(step - 1)
-      else
-        MP.openOptionsOverlay(); sfx.play("click")
-      end
-    end
+  --- Eigenen Namen eintippen; done laeuft danach (z. B. um die anderen zu informieren).
+  function MP.editName(done)
+    G.NAMEPAD.open({ text = G.NAMES.mine, done = function(text) G.NAMES.save(text); if done then done() end end })
   end
 
   function MP.updateLobby(dt, touches, confEdge, backEdge)
@@ -1841,15 +1864,21 @@ return function(G)
     end
 
     local function leaveToSearch()
+      local party = MP.partyRoom
       MP.resetToSingle()
-      MP.enterLobby()
+      if party then G.PARTY.openSetup() else MP.enterLobby() end        -- jeder zurueck dorthin, wo er herkam
       sfx.play("click")
     end
 
     local function joinHost(h)
       if not h then return end
-      local nm = MP.cleanName((net and net.device_name) and net.device_name() or "RG353V")
-      net.send(h.ip, h.port or MP.PORT, string.format("LKM|JOIN|%s|%d|%d|%d", nm, G.selDriver, G.selKart, G.selKartCol))
+      if (h.proto or 1) ~= MP.PROTO then
+        sfx.play("spin")
+        MP.notice("Andere Spielversion", "Bitte beide Geraete aktualisieren")
+        return
+      end
+      MP.partyRoom = h.mode == "party"
+      net.send(h.ip, h.port or MP.PORT, MP.joinPacket())
       sfx.play("click")
     end
 
@@ -1859,178 +1888,63 @@ return function(G)
       sfx.play("click")
     end
 
-    local function cycleDrv(dir)
-      G.selDriver = ((G.selDriver - 1 + dir) % #G.DRIVERS) + 1
-      game.save_kv("drv", G.selDriver)
-      G.ensureDriverSprites(G.selDriver, G.getDriverSkinActive(G.selDriver))
-      G.pruneDriverSprites({ [G.selDriver] = true })
-      MP.sendClientCfg()
+    -- Strecke, Tempo, Runden usw. gehen bei jeder Aenderung an die Mitspieler
+    local host = { changed = MP.sendLobbyState, start = function() MP.hostStartRace(true) end }
+
+    local function search()
+      MP.found = {}
+      if MP.netOpen then net.send("broadcast", MP.PORT, "LKM|PING"); net.send("255.255.255.255", MP.PORT, "LKM|PING") end
       sfx.play("click")
     end
 
-    local function cycleKart(dir)
-      local n = #G.KARTS
-      local cur = G.selKart or 1
-      for _ = 1, n do
-        cur = ((cur - 1 + dir) % n) + 1
-        if (not G.PROG) or G.PROG.isKartUnlocked(cur) then break end
-      end
-      G.selKart = cur
-      game.save_kv("kart", G.selKart)
-      G.refreshKartSlot(1, G.selKart, G.selKartCol)
-      MP.sendClientCfg()
-      sfx.play("click")
-    end
+    local function toMainMenu() MP.resetToSingle(); G.state = "menu"; G.MENU.garage = false; MP.setMenuStep(1) end
 
-    local function cycleCol(dir)
-      local n = #G.KART_COLORS
-      local cur = G.selKartCol or 1
-      for _ = 1, n do
-        cur = ((cur - 1 + dir) % n) + 1
-        if (not G.PROG) or G.PROG.isColorUnlocked(cur) then break end
+    --- Schritt 2: was der Bereich des ersten Spielers nicht selbst erledigt (render/lobby_seats.lua)
+    local function ownSeat(act)
+      if act == "next" and MP.role == "host" then MP.setLobbyStep(3)
+      elseif act == "tabs" then MP.mpFocus = G.LOBBY.TAB + 2
+      elseif act == "leave" then
+        if MP.humanCount() < 2 or (MP.role == "client" and #G.extraSeats() == 0) then leaveToSearch()
+        else MP.mpFocus = G.LOBBY.TAB + 1 end          -- erst auf "Verlassen" zeigen: Sonst fliegen alle aus dem Raum
       end
-      G.selKartCol = cur
-      game.save_kv("kcol", G.selKartCol)
-      G.refreshKartSlot(1, G.selKart, G.selKartCol)
-      MP.sendClientCfg()
-      sfx.play("click")
+    end
+    local seated = G.SEATS.on()
+    if seated and G.SEATS.justReady() then MP.mpFocus = 1 end
+
+    --- Fokus f ausloesen; dir = Richtung in Zeilen zum Durchschalten.
+    local function activate(f, dir)
+      MP.mpFocus = f
+      if f == G.LOBBY.OPTIONS then openOptions()
+      elseif f > G.LOBBY.TAB and f < G.LOBBY.OPTIONS then
+        if f == G.LOBBY.TAB + 1 then if step > 1 then leaveToSearch() end else MP.setLobbyStep(f - G.LOBBY.TAB) end
+      elseif step == 1 then
+        if f == 1 then MP.startHosting()
+        elseif f == 2 then search()
+        elseif f == 3 then openOptions()
+        elseif f == 4 then toMainMenu()
+        else joinHost(list[f - 4]) end
+      elseif step == 3 then
+        if f == 1 then
+          G.gameMode = (G.gameMode == "gp") and "single" or "gp"
+          game.save_kv("mode", (G.gameMode == "gp") and 1 or 2); MP.sendLobbyState(); sfx.play("click")
+        elseif f <= 4 then G.PICK.cycle(G.LOBBY.SETUP[f], dir, host)
+        else MP.setLobbyStep(f == 5 and 2 or 4) end
+      end
     end
 
     -- 1) Touch-Steuerung
     if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
-      G.menuTouchDown = true; G.touchCooldown = 0.16
+      G.menuTouchDown = true; G.touchCooldown = 0.05
       local tx, ty = touches[1].x, touches[1].y
-
-      -- Obere Schritt-Leiste (Host: 1..4, Client: 1..2)
-      if ty >= 4 and ty <= 28 then
-        if MP.role == "host" then
-          for s = 1, 4 do
-            local sx = 12 + (s - 1) * 156
-            if tx >= sx and tx <= sx + 148 then
-              if s == 1 then leaveToSearch() else MP.setLobbyStep(s) end
-              return
-            end
-          end
-        elseif MP.role == "client" then
-          if tx >= 12 and tx <= 316 then leaveToSearch(); return
-          elseif tx >= 324 and tx <= 628 then MP.setLobbyStep(2); return end
-        end
-      end
-
-      -- Optionen-Button unten rechts (in allen Schritten)
-      if tx >= 522 and tx <= 630 and ty >= 306 and ty <= 332 then
-        openOptions(); return
-      end
-
-      if step == 1 then
-        if tx >= 16 and tx <= 228 then
-          if ty >= 54 and ty <= 108 then MP.startHosting(); return
-          elseif ty >= 118 and ty <= 172 then
-            MP.mpFocus = 2; MP.found = {}
-            if MP.netOpen then net.send("broadcast", MP.PORT, "LKM|PING"); net.send("255.255.255.255", MP.PORT, "LKM|PING") end
-            sfx.play("click"); return
-          elseif ty >= 180 and ty <= 232 then MP.mpFocus = 3; openOptions(); return
-          elseif ty >= 242 and ty <= 290 then
-            MP.resetToSingle(); G.state = "menu"; MP.setMenuStep(1); game.set_hud("Cup oder Strecke & Fahrer waehlen"); return
-          end
-        elseif tx >= 244 and tx <= 618 then
-          for idx, h in ipairs(list) do
-            if idx <= 4 then
-              local ry = 66 + (idx - 1) * 56
-              if ty >= ry and ty <= ry + 48 then
-                MP.mpFocus = 4 + idx; joinHost(h); return
-              end
-            end
-          end
-        end
-
-      elseif step == 2 then
-        if tx >= 342 and tx <= 616 then
-          if ty >= 124 and ty <= 156 then MP.mpFocus = 1; cycleDrv(1); return
-          elseif ty >= 160 and ty <= 192 then MP.mpFocus = 2; cycleKart(1); return
-          elseif ty >= 196 and ty <= 228 then MP.mpFocus = 3; cycleCol(1); return
-          elseif ty >= 234 and ty <= 264 then
-            MP.mpFocus = 4
-            if MP.role == "host" then MP.setLobbyStep(3) else openOptions() end
-            return
-          elseif ty >= 268 and ty <= 294 then MP.mpFocus = 5; leaveToSearch(); return end
-        end
-
-      elseif step == 3 and MP.role == "host" then
-        if tx >= 24 and tx <= 616 then
-          if ty >= 58 and ty <= 98 then
-            MP.mpFocus = 1; G.gameMode = (G.gameMode == "gp") and "single" or "gp"
-            game.save_kv("mode", (G.gameMode == "gp") and 1 or 2); MP.sendLobbyState(); sfx.play("click"); return
-          elseif ty >= 106 and ty <= 146 then
-            MP.mpFocus = 2; G.speedTier = (G.speedTier % #G.SPEED_TIERS) + 1
-            game.save_kv("tier", G.speedTier); MP.sendLobbyState(); sfx.play("click"); return
-          elseif ty >= 154 and ty <= 194 then
-            MP.mpFocus = 3; G.aiDiff = (G.aiDiff % #G.AI_DIFFS) + 1
-            game.save_kv("aidiff", G.aiDiff); MP.sendLobbyState(); sfx.play("click"); return
-          elseif ty >= 202 and ty <= 242 then
-            MP.mpFocus = 4; openOptions(); return
-          elseif ty >= 252 and ty <= 294 then
-            if tx <= 216 then MP.setLobbyStep(2); return
-            elseif tx >= 228 then MP.setLobbyStep(4); return end
-          end
-        end
-
-      elseif step == 4 and MP.role == "host" then
-        if G.gameMode == "gp" then
-          for ci = 1, #G.GP_CUPS do
-            local cy = 58 + (ci - 1) * 42
-            if tx >= 20 and tx <= 206 and ty >= cy and ty <= cy + 38 then
-              local wasSame = (G.selGpCup == ci)
-              if not wasSame then
-                MP.gpPreviewPinIdx = nil
-                MP.gpPreviewPinCup = 0
-              end
-              G.selGpCup = ci; MP.mpFocus = ci; game.save_kv("gpcup", ci); MP.sendLobbyState()
-              if wasSame then
-                if ci == 5 then MP.openCustomCupEditor()
-                else sfx.play("click"); MP.hostStartRace(true) end
-              else
-                sfx.play("click")
-              end
-              return
-            end
-          end
-          if tx >= 218 and tx <= 404 and ty >= 93 and ty <= 220 then
-            local pvTracks = G.getGpTracks(G.selGpCup)
-            local nTr = #pvTracks
-            local pvCup = G.getGpCup(G.selGpCup)
-            local maxH = (pvCup.isCustom or nTr <= 6) and 126 or 132
-            local stepY = (nTr > 7) and 13 or ((nTr > 5) and 16 or 21)
-            if 93 + nTr * stepY > 93 + maxH then stepY = math.max(12, math.floor(maxH / math.max(1, nTr))) end
-            local rowIdx = math.floor((ty - 93) / math.max(1, stepY)) + 1
-            if rowIdx >= 1 and rowIdx <= nTr then
-              MP.gpPreviewPinCup = G.selGpCup
-              MP.gpPreviewPinIdx = rowIdx
-              sfx.play("click")
-              return
-            end
-          end
-          if G.selGpCup == 5 and tx >= 220 and tx <= 402 and ty >= 224 and ty <= 258 then
-            MP.mpFocus = MP.FOCUS_EDIT
-            MP.openCustomCupEditor()
-            return
-          end
-        else
-          local nTr = #G.TRACKS
-          for tr = 1, nTr do
-            local bx, by, bw, bh = MP.trackCardRect(tr, nTr)
-            if tx >= bx and tx <= bx + bw and ty >= by and ty <= by + bh then
-              local wasSame = (G.trackIdx == tr)
-              G.trackIdx = tr; MP.mpFocus = tr; game.save_kv("track", G.trackIdx); MP.sendLobbyState()
-              if wasSame then sfx.play("click"); MP.hostStartRace(true) else sfx.play("click") end
-              return
-            end
-          end
-        end
-        if tx >= 434 and tx <= 616 then
-          if ty >= 186 and ty <= 220 then MP.setLobbyStep(3); return
-          elseif ty >= 228 and ty <= 292 then sfx.play("click"); MP.hostStartRace(true); return end
-        end
+      local tab = G.LOBBY.tabAt(tx, ty)
+      if tab == 1 then leaveToSearch()
+      elseif tab then MP.setLobbyStep(tab)
+      elseif G.LOBBY.onOptions(tx, ty) then openOptions()
+      elseif seated then ownSeat(G.SEATS.touch(tx, ty))
+      elseif step == 4 then MP.mpFocus = G.PICK.touch(tx, ty, host) or MP.mpFocus
+      else
+        local f, dir = G.LOBBY.hit(step, tx, ty)
+        if f then activate(f, dir or 1) end
       end
       return
     elseif #touches == 0 then
@@ -2040,139 +1954,51 @@ return function(G)
     -- 2) Gamepad / D-Pad / Analog-Stick / Tastatur-Steuerung
     local mvL, mvR, mvU, mvD = MP.pollMenuNav(dt)
     local f = MP.mpFocus or 1
-
+    if seated and f < G.LOBBY.TAB then
+      ownSeat(G.SEATS.input(G.SEATS.me(), mvL, mvR, mvU, mvD, confEdge, backEdge, MP.pollMore()))
+      return
+    end
     if mvL or mvR or mvU or mvD then
-      if step == 1 then
+      local was, dir = f, mvR and 1 or -1
+      local first = ({ 1, MP.role == "host" and 4 or 1, 1, G.PICK.current and G.PICK.current() or 1 })[step]
+      if f == G.LOBBY.OPTIONS then
+        if mvU then f = ({ 4, 5, 6, MP.FOCUS_START })[step] end
+      elseif f > G.LOBBY.TAB and f < G.LOBBY.OPTIONS then
+        if mvD then f = first
+        elseif mvL or mvR then f = G.LOBBY.TAB + G.clamp(f - G.LOBBY.TAB + dir, 1, G.LOBBY.tabCount()) end
+      elseif step == 1 then
         if f <= 4 then
-          if mvU and f > 1 then f = f - 1
-          elseif mvD and f < 4 then f = f + 1
+          if mvU then f = (f > 1) and f - 1 or "tabs"
+          elseif mvD then f = (f < 4) and f + 1 or "foot"
           elseif mvR and #list > 0 then f = 5 end
-        else
-          if mvL then f = 1
-          elseif mvU and f > 5 then f = f - 1
-          elseif mvD and f < maxListF then f = f + 1 end
-        end
-      elseif step == 2 then
-        if f < 1 or f > 5 then f = 1 end
-        if mvU and f > 1 then f = f - 1
-        elseif mvD and f < 5 then f = f + 1
-        elseif mvL or mvR then
-          local dir = mvR and 1 or -1
-          if f == 1 then cycleDrv(dir); MP.mpFocus = f; return
-          elseif f == 2 then cycleKart(dir); MP.mpFocus = f; return
-          elseif f == 3 then cycleCol(dir); MP.mpFocus = f; return end
-        end
-      elseif step == 3 and MP.role == "host" then
-        if f < 1 or f > 6 then f = 1 end
+        elseif mvL then f = 1
+        elseif mvU then f = (f > 5) and f - 1 or "tabs"
+        elseif mvD then f = (f < maxListF) and f + 1 or "foot" end
+      elseif step == 3 then
+        f = G.clamp(f, 1, 6)
         if f <= 4 then
-          if mvU and f > 1 then f = f - 1
-          elseif mvD then f = (f < 4) and (f + 1) or 6
-          elseif mvL or mvR then
-            local dir = mvR and 1 or -1
-            if f == 1 then
-              G.gameMode = (G.gameMode == "gp") and "single" or "gp"
-              game.save_kv("mode", (G.gameMode == "gp") and 1 or 2); MP.sendLobbyState()
-              MP.mpFocus = f; sfx.play("click"); return
-            elseif f == 2 then
-              G.speedTier = ((G.speedTier - 1 + dir) % #G.SPEED_TIERS) + 1
-              game.save_kv("tier", G.speedTier); MP.sendLobbyState()
-              MP.mpFocus = f; sfx.play("click"); return
-            elseif f == 3 then
-              G.aiDiff = ((G.aiDiff - 1 + dir) % #G.AI_DIFFS) + 1
-              game.save_kv("aidiff", G.aiDiff); MP.sendLobbyState()
-              MP.mpFocus = f; sfx.play("click"); return
-            end
-          end
-        else
-          if mvL and f == 6 then f = 5
-          elseif mvR and f == 5 then f = 6
-          elseif mvU then f = 4 end
-        end
-      elseif step == 4 and MP.role == "host" then
-        local FE, FK, FS = MP.FOCUS_EDIT, MP.FOCUS_KART, MP.FOCUS_START
-        local nTr = #G.TRACKS
-        if G.gameMode == "gp" then
-          local nCups = #G.GP_CUPS
-          if f >= 1 and f <= nCups then
-            if mvU and f > 1 then f = f - 1; G.selGpCup = f; MP.gpPreviewPinIdx = nil; MP.gpPreviewPinCup = 0; game.save_kv("gpcup", f); MP.sendLobbyState()
-            elseif mvD and f < nCups then f = f + 1; G.selGpCup = f; MP.gpPreviewPinIdx = nil; MP.gpPreviewPinCup = 0; game.save_kv("gpcup", f); MP.sendLobbyState()
-            elseif mvR then f = (G.selGpCup == 5) and FE or FS end
-          elseif f == FE then
-            if mvL or mvU then f = 5
-            elseif mvR or mvD then f = FS end
-          else
-            if mvL then f = (G.selGpCup == 5) and FE or G.clamp(G.selGpCup or 1, 1, nCups)
-            elseif mvU then f = FK
-            elseif mvD then f = FS end
-          end
-        else
-          if f <= nTr then
-            local r = math.floor((f - 1) / 2); local c = (f - 1) % 2
-            local lastRow = math.floor((nTr - 1) / 2)
-            local wide = (f == nTr) and (nTr % 2 == 1)
-            if mvL and c == 1 then f = f - 1
-            elseif mvR then f = (c == 0 and not wide and f < nTr) and (f + 1) or FS
-            elseif mvU and r > 0 then f = f - 2
-            elseif mvD and r < lastRow then f = math.min(nTr, f + 2) end
-            if f <= nTr then G.trackIdx = f; game.save_kv("track", G.trackIdx); MP.sendLobbyState() end
-          else
-            if mvL then f = G.clamp(G.trackIdx or 1, 1, nTr)
-            elseif mvU then f = FK
-            elseif mvD then f = FS end
-          end
-        end
+          if mvU then f = (f > 1) and f - 1 or "tabs"
+          elseif mvD then f = (f < 4) and f + 1 or 6
+          else activate(f, dir) return end
+        elseif mvU then f = 4
+        elseif mvD then f = "foot"
+        elseif mvL then f = 5
+        elseif mvR then f = 6 end
+      else
+        f = G.PICK.move(f, mvL, mvR, mvU, mvD, host)
       end
+      if f == "tabs" then f = G.LOBBY.TAB + step elseif f == "foot" then f = G.LOBBY.OPTIONS end
       MP.mpFocus = f
-      sfx.play("click")
+      if f ~= was then sfx.play("click") end
     end
 
     if confEdge then
-      if step == 1 then
-        if f == 1 then MP.startHosting()
-        elseif f == 2 then
-          MP.found = {}
-          if MP.netOpen then net.send("broadcast", MP.PORT, "LKM|PING"); net.send("255.255.255.255", MP.PORT, "LKM|PING") end
-          sfx.play("click")
-        elseif f == 3 then openOptions()
-        elseif f == 4 then MP.resetToSingle(); G.state = "menu"; MP.setMenuStep(1); game.set_hud("Cup oder Strecke & Fahrer waehlen")
-        elseif f >= 5 then joinHost(list[f - 4]) end
-      elseif step == 2 then
-        if f == 1 then cycleDrv(1)
-        elseif f == 2 then cycleKart(1)
-        elseif f == 3 then cycleCol(1)
-        elseif f == 4 then
-          if MP.role == "host" then MP.setLobbyStep(3) else openOptions() end
-        elseif f == 5 then leaveToSearch() end
-      elseif step == 3 and MP.role == "host" then
-        if f == 1 then
-          G.gameMode = (G.gameMode == "gp") and "single" or "gp"
-          game.save_kv("mode", (G.gameMode == "gp") and 1 or 2); MP.sendLobbyState(); sfx.play("click")
-        elseif f == 2 then
-          G.speedTier = (G.speedTier % #G.SPEED_TIERS) + 1
-          game.save_kv("tier", G.speedTier); MP.sendLobbyState(); sfx.play("click")
-        elseif f == 3 then
-          G.aiDiff = (G.aiDiff % #G.AI_DIFFS) + 1
-          game.save_kv("aidiff", G.aiDiff); MP.sendLobbyState(); sfx.play("click")
-        elseif f == 4 then openOptions()
-        elseif f == 5 then MP.setLobbyStep(2)
-        else MP.setLobbyStep(4) end
-      elseif step == 4 and MP.role == "host" then
-        if f == MP.FOCUS_KART then MP.setLobbyStep(3)
-        elseif G.gameMode == "gp" and f == MP.FOCUS_EDIT then MP.openCustomCupEditor()
-        else
-          if G.gameMode == "gp" and f >= 1 and f <= #G.GP_CUPS then
-            G.selGpCup = f; game.save_kv("gpcup", f); MP.sendLobbyState()
-          elseif G.gameMode == "single" and f >= 1 and f <= #G.TRACKS then
-            G.trackIdx = f; game.save_kv("track", G.trackIdx); MP.sendLobbyState()
-          end
-          sfx.play("click"); MP.hostStartRace(true)
-        end
-      end
+      if step == 4 and (f < G.LOBBY.TAB or f > G.LOBBY.OPTIONS) then MP.mpFocus = G.PICK.confirm(f, host) or f
+      else activate(f, 1) end
     elseif backEdge then
-      if step == 1 then MP.resetToSingle(); G.state = "menu"; MP.setMenuStep(1); game.set_hud("Cup oder Strecke & Fahrer waehlen")
-      elseif step == 2 then leaveToSearch()
-      elseif step == 3 then MP.setLobbyStep(2)
-      elseif step == 4 then MP.setLobbyStep(3) end
+      if step == 1 then toMainMenu()
+      elseif step == 2 then MP.mpFocus = 1             -- von den Reitern zurueck in den eigenen Bereich
+      else MP.setLobbyStep(step - 1) end
     end
   end
 end

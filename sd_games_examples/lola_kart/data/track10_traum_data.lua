@@ -12,6 +12,8 @@ return function(G)
 
   G.TRACKS[#G.TRACKS + 1] = {
     id = 10, name = "Lolas Traum", short = "Traum", gantry = "LOLAS TRAUM",
+    laps = { 3, 3, 4 },   -- 3 Runden: Einschlummern, Tiefschlaf, Wecker
+    sun = { -0.35, 0.85, 0.40, 0.20 },   -- Richtung zum Licht x, y, z und Staerke
     boostTxt = "STERNEN-TURBO!!", startTxt = "Gaaaehn... 3... 2... 1... SCHNARCH!",
     stallTxt = "In der Bettdecke verheddert!", puddleTxt = "Milchkrater! Erst mal schlecken...",
     bgFile = "sprites/bg_track5.png",
@@ -40,6 +42,7 @@ return function(G)
     unloadAssets = function() if G.Z10 then G.Z10.unloadAssets() end end,
     update = function(dt, now, pl) if Z10().update then Z10().update(dt, now, pl) end end,
     drawDecorWorld = function(now) if Z10().drawDecorWorld then Z10().drawDecorWorld(now) end end,
+    pushMeshes = function(now, near) Z10().pushMeshes(now, near) end,
     drawDecorScreen = function(now) if Z10().drawDecorScreen then Z10().drawDecorScreen(now) end end,
     drawMinimapDecor = function() if Z10().drawMinimapDecor then Z10().drawMinimapDecor() end end,
   }

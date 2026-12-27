@@ -4,48 +4,53 @@ return function(G)
   G.PIPE_DEFAULT = 1
   G.APP_VERSION = "3.0"
 
+  -- laps: empfohlene Runden je Tempostufe (50/100/150cc), Ziel etwa 2 bis 5 Minuten.
+  -- Strecken 9 bis 12 setzen ihre Werte selbst, weil dort in bestimmten Runden etwas passiert.
   G.TRACKS = {
     {
-      id = 1, name = "Pfoten-Ring", short = "Ring", gantry = "PFOTEN-RING",
+      id = 1, name = "Pfoten-Ring", laps = { 5, 6, 7 }, short = "Ring", gantry = "PFOTEN-RING",
       boostTxt = "MILCH-TURBO!!", startTxt = "Pfoten ans Lenkrad!",
       stallTxt = "Zurueck auf die Strecke!", puddleTxt = "Baaah! Nasse Pfoten!",
       bgFile = "sprites/bg_track1.png",
     },
     {
-      id = 2, name = "Garten-Rallye", short = "Garten", gantry = "GARTEN-RALLYE",
+      id = 2, name = "Garten-Rallye", laps = { 5, 6, 7 }, short = "Garten", gantry = "GARTEN-RALLYE",
       boostTxt = "KATZENMINZE-TURBO!!", startTxt = "Achtung, nasses Gras!",
       stallTxt = "Nasses Gras! Hochheben!", puddleTxt = "Baaah! Nasse Pfoten!",
       bgFile = "sprites/bg_track2.png",
     },
     {
-      id = 3, name = "Wohnzimmer-Drift", short = "Wohnz.", gantry = "WOHNZIMMER-DRIFT",
+      id = 3, name = "Wohnzimmer-Drift", laps = { 5, 6, 7 }, short = "Wohnz.", gantry = "WOHNZIMMER-DRIFT",
       boostTxt = "VINYL-BEAT & SCHNURR-TURBO!", startTxt = "Vorsicht, Saugroboter!",
       stallTxt = "Im Teppich verheddert!", puddleTxt = "Huch! Verschuettete Milch!",
       bgFile = "sprites/bg_track3.png",
     },
     {
-      id = 4, name = "Mondschein-Daecher", short = "Mond", gantry = "MONDSCHEIN-DAECHER",
+      id = 4, name = "Mondschein-Daecher", laps = { 5, 6, 7 }, short = "Mond", gantry = "MONDSCHEIN-DAECHER",
       boostTxt = "STERNENSTAUB-TURBO!!", startTxt = "Ab ueber die Daecher!",
       stallTxt = "Vorsicht, Dachrinne!", puddleTxt = "Uii, kalter Nachttau!",
       bgFile = "sprites/bg_track4.png",
     },
     {
-      id = 5, name = "Wohnzimmer-Zoomies", short = "Zoomies", gantry = "WOHNZIMMER-ZOOMIES",
+      id = 5, name = "Wohnzimmer-Zoomies", laps = { 2, 3, 3 }, short = "Zoomies", gantry = "WOHNZIMMER-ZOOMIES",
       boostTxt = "ZOOMIES-TURBO!!", startTxt = "Ab durchs ganze Wohnzimmer!",
       stallTxt = "Unterm Moebel verheddert!", puddleTxt = "Huch! Umgekipptes Wasserglas!",
       bgFile = "sprites/bg_track5.png",
     },
     {
-      id = 6, name = "Lolas grosser Ausflug", short = "Ausflug", gantry = "LOLAS GROSSER AUSFLUG",
+      id = 6, name = "Lolas grosser Ausflug", laps = { 2, 3, 3 }, short = "Ausflug", gantry = "LOLAS GROSSER AUSFLUG",
       boostTxt = "BALKON-TURBO!!", startTxt = "Ab ueber die Katzenleiter!",
       stallTxt = "In der Hecke verheddert!", puddleTxt = "Platsch! Nass geworden!",
       bgFile = "sprites/bg_track5.png",
+      drawDecorScreen = function(now) G.K6.drawDecorScreen(now) end,
     },
     {
-      id = 7, name = "Katzen-Supermarkt", short = "Markt", gantry = "LACHS-RAUBZUG",
+      id = 7, name = "Katzen-Supermarkt", laps = { 2, 3, 3 }, short = "Markt", gantry = "LACHS-RAUBZUG",
       boostTxt = "LACHS-EXPRESS-TURBO!!", startTxt = "Rein in die Lachs-Allee!",
       stallTxt = "Zwischen den Regalen verheddert!", puddleTxt = "Platsch! Milch verschuettet!",
       bgFile = "sprites/bg_track5.png",
+      update = function(dt, now) G.K7.update(dt, now) end,
+      drawDecorScreen = function(now) G.K7.drawDecorScreen(now) end,
     },
   }
 
@@ -126,33 +131,57 @@ return function(G)
   G.GP_CUPS = {
     { id = "retro",   name = "Retro-Cup",       short = "Retro",     tag = "4x 2D Klassiker",          tracks = { 1, 2, 3, 4 } },
     { id = "alltag",  name = "Abenteuer-Cup",   short = "Abenteuer", tag = "4x 3D Zuhause & Stadt",    tracks = { 5, 6, 7, 11 } },
-    { id = "spezial", name = "Traum-Cup",       short = "Traum",     tag = "3x 3D Winter, GP & Traum", tracks = { 8, 9, 10 } },
-    { id = "all",     name = "Alle Grand Prix", short = "Alle Cups", tag = "Alle 11 Rennen!",          isAll = true, tracks = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } },
+    { id = "spezial", name = "Traum-Cup",       short = "Traum",     tag = "4x 3D Winter, GP, Traum, Strand", tracks = { 8, 9, 10, 12 } },
+    { id = "all",     name = "Alle Grand Prix", short = "Alle Cups", tag = "Alle 12 Rennen!",          isAll = true, tracks = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 } },
     { id = "custom",  name = "Eigener Cup",     short = "Eigener",   tag = "Frei zusammenstellbar",   isCustom = true, tracks = { 5, 8, 9, 10 } },
   }
 
   G.SPEED_TIERS = {
-    { name = "1: Gemuetlich", short = "50cc",  maxSpd = 1930, accel = 600,  curvePush = 0.58, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.052, yarnSpd = 4400 },
-    { name = "2: Flott",      short = "100cc", maxSpd = 2780, accel = 855,  curvePush = 0.64, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.056, yarnSpd = 6100 },
-    { name = "3: Turbo",      short = "150cc", maxSpd = 3710, accel = 1130, curvePush = 0.70, aiSkills = {0.94, 0.96, 0.98, 0.99, 1.00}, kmhScale = 0.059, yarnSpd = 8200 },
+    { name = "1: Gemuetlich", short = "50cc",  maxSpd = 1930, accel = 600,  curvePush = 0.58, aiSkills = {0.96, 0.97, 0.98, 0.99, 1.00}, kmhScale = 0.052, yarnSpd = 4400 },
+    { name = "2: Flott",      short = "100cc", maxSpd = 2780, accel = 855,  curvePush = 0.64, aiSkills = {0.96, 0.97, 0.98, 0.99, 1.00}, kmhScale = 0.056, yarnSpd = 6100 },
+    { name = "3: Turbo",      short = "150cc", maxSpd = 3710, accel = 1130, curvePush = 0.70, aiSkills = {0.96, 0.97, 0.98, 0.99, 1.00}, kmhScale = 0.059, yarnSpd = 8200 },
   }
 
+  -- driftTurbo: Chance, einen sauber zu Ende gefahrenen Drift in einen Mini-Turbo zu verwandeln.
+  -- draftGain: wie schnell sich die KI im Windschatten auflaedt (1 = wie der Spieler, 0 = gar nicht).
   G.AI_DIFFS = {
-    { id = "easy",   name = "KI: Leicht", short = "Leicht", spdMul = 0.92, dodgeMul = 0.55, boostMul = 0.35, driftChance = 0.20, itemChance = 0.35 },
-    { id = "normal", name = "KI: Normal", short = "Normal", spdMul = 1.00, dodgeMul = 0.82, boostMul = 0.65, driftChance = 0.60, itemChance = 0.65 },
-    { id = "pro",    name = "KI: Profi",  short = "Profi",  spdMul = 1.00, dodgeMul = 0.96, boostMul = 0.95, driftChance = 0.92, itemChance = 0.92 },
+    { id = "easy",   name = "KI: Leicht", short = "Leicht", spdMul = 0.92, dodgeMul = 0.55, boostMul = 0.35, driftChance = 0.20, driftTurbo = 0.10, draftGain = 0.00, itemChance = 0.35 },
+    { id = "normal", name = "KI: Normal", short = "Normal", spdMul = 1.00, dodgeMul = 0.82, boostMul = 0.65, driftChance = 0.60, driftTurbo = 0.45, draftGain = 0.50, itemChance = 0.65 },
+    { id = "pro",    name = "KI: Profi",  short = "Profi",  spdMul = 1.00, dodgeMul = 0.96, boostMul = 0.95, driftChance = 0.92, driftTurbo = 0.95, draftGain = 1.00, itemChance = 0.92 },
   }
 
+  -- exhaust: Muendung(en) des Auspuffs je Ansicht als { x, y [, x, y] } in Sprite-Pixeln, gemessen ab
+  -- der unteren Mitte des Kart-Sprites (y nach oben). Gespiegelte Ansichten spiegeln auch die Punkte.
+  -- Von vorn (front, front_turn) ist der Auspuff verdeckt und fehlt deshalb.
+  -- pts: Punkte fuer Tempo, Antritt, Drift, Gelaende, zusammen immer 0 (Wirkung eines Punkts: core/mods.lua).
+  -- steer: wie willig das Kart einlenkt (3 = normal), weight: Gewicht beim Rempeln.
   G.KARTS = {
-    { id = "classic", name = "Klassik-Flitzer", tag = "Ausgewogener Allrounder",   stats = {3, 3, 3, 3}, soundBank = 1, exhaust = { mode = "twin",       dx = 14,  dy = 13 } },
-    { id = "zoomie",  name = "Zoomie-GT",       tag = "Max-Tempo & Windschatten",  stats = {5, 3, 3, 2}, soundBank = 2, exhaust = { mode = "twin",       dx = 12,  dy = 13 } },
-    { id = "karton",  name = "Karton-Racer",    tag = "Blitz-Start & Enge Kurven", stats = {2, 5, 4, 2}, soundBank = 3, exhaust = { mode = "single",     dx = -11, dy = 14 } },
-    { id = "buggy",   name = "Kratzbaum-Buggy", tag = "Stark im Sand & Offroad",   stats = {3, 2, 4, 5}, soundBank = 4, exhaust = { mode = "twin",       dx = 11,  dy = 15 } },
-    { id = "gokart",  name = "Turbo-Gokart",    tag = "Pures Rennkart-Feeling",    stats = {4, 4, 4, 2}, soundBank = 1, exhaust = { mode = "twin",       dx = 12,  dy = 34 } },
-    { id = "cart",    name = "Lachs-Wagen",     tag = "Supermarkt-Sprinter!",      stats = {3, 5, 3, 3}, soundBank = 3, exhaust = { mode = "twin",       dx = 11,  dy = 16 } },
-    { id = "sauger",  name = "Saug-Jet",        tag = "Drift- & Kurven-Koenig",    stats = {3, 4, 5, 3}, soundBank = 2, exhaust = { mode = "twin_jet",   dx = 10,  dy = 32 } },
-    { id = "sled",    name = "Kufen-Express",   tag = "Stark auf Eis & Offroad",   stats = {4, 3, 4, 5}, soundBank = 4, exhaust = { mode = "single",     dx = -23, dy = 66, rise = true } },
-    { id = "rocket",  name = "Traum-Rakete",    tag = "Mega-Speed & Luftkontrolle",stats = {5, 4, 4, 1}, soundBank = 2, exhaust = { mode = "center_jet", dx = 0,   dy = 22 } },
+    { id = "classic", name = "Klassik-Flitzer", tag = "Ausgewogener Allrounder",   pts = { 0, 0, 0, 0 }, steer = 3, weight = 1.00, soundBank = 1, exhaust = { mode = "twin",
+      rear = { -16, 13, 16, 13 }, soft = { -27, 14, 1, 12 }, turn = { -37, 21, -16, 19 }, drift = { -45, 27, -41, 20 }, side = { -49, 24 } } },
+    { id = "zoomie",  name = "Zoomie-GT",       tag = "Schnell auf der Geraden",  pts = { 3, -1, -1, -1 }, steer = 3, weight = 0.95, soundBank = 2, exhaust = { mode = "twin",
+      rear = { -16, 12, 16, 12 }, soft = { -28, 14, 1, 11 }, turn = { -37, 19, -18, 16 }, drift = { -45, 24, -32, 19 }, side = { -50, 21 } } },
+    { id = "karton",  name = "Karton-Racer",    tag = "Blitz-Start, oben zahm", pts = { -3, 3, 1, -1 }, steer = 4, weight = 0.70, soundBank = 3, exhaust = { mode = "single",
+      rear = { -15, 16 }, soft = { -25, 19 }, turn = { -35, 23 }, drift = { -45, 30 }, side = { -50, 30 } } },
+    { id = "buggy",   name = "Kratzbaum-Buggy", tag = "Schwer, im Gelaende zuhause",   pts = { -1, -2, 0, 3 }, steer = 4, weight = 1.25, soundBank = 4, exhaust = { mode = "twin",
+      rear = { -12, 19, 11, 19 }, soft = { -22, 21, -2, 19 }, turn = { -34, 26, -17, 25 }, drift = { -42, 31, -30, 27 }, side = { -50, 32 } } },
+    { id = "gokart",  name = "Turbo-Gokart",    tag = "Pures Rennkart-Feeling",    pts = { 1, 1, 1, -3 }, steer = 4, weight = 0.90, soundBank = 5, exhaust = { mode = "twin",
+      rear = { -17, 34, 17, 34 }, soft = { -34, 42, -6, 37 }, turn = { -39, 44, -15, 38 }, drift = { -43, 49, -25, 41 }, side = { -49, 53, -49, 43 } } },
+    { id = "cart",    name = "Lachs-Wagen",     tag = "Supermarkt-Sprinter!",      pts = { -2, 3, -1, 0 }, steer = 3, weight = 1.20, soundBank = 6, exhaust = { mode = "twin",
+      rear = { -19, 12, 19, 12 }, soft = { -32, 20, 3, 17 }, turn = { -32, 22, -3, 17 }, drift = { -38, 30, -17, 20 }, side = { -39, 29 } } },
+    { id = "sauger",  name = "Saug-Jet",        tag = "Drift- & Kurven-Koenig",    pts = { -1, 0, 3, -2 }, steer = 5, weight = 0.85, soundBank = 7, exhaust = { mode = "twin_jet",
+      rear = { -14, 33, 14, 33 }, soft = { -38, 41, -18, 34 }, turn = { -42, 43, -22, 35 }, drift = { -48, 50, -36, 40 }, side = { -47, 59, -51, 48 } } },
+    { id = "sled",    name = "Kufen-Express",   tag = "Robust und schnell, driftet ungern",   pts = { 1, -2, -2, 3 }, steer = 4, weight = 1.15, soundBank = 8, exhaust = { mode = "single", rise = true,
+      rear = { -24, 70 }, soft = { -43, 73 }, turn = { -46, 73 }, drift = { -48, 74 }, side = { -50, 67 } } },
+    { id = "rocket",  name = "Traum-Rakete",    tag = "Schnell, aber zart besaitet",pts = { 3, 1, -1, -3 }, steer = 4, weight = 1.05, soundBank = 9, exhaust = { mode = "center_jet",
+      rear = { 0, 19 }, soft = { -31, 29 }, turn = { -35, 31 }, drift = { -42, 37 }, side = { -51, 44 } } },
+    -- Das Kart der Ente: quakt statt zu knallen (core/quack.lua), Seifenblasen statt Rauch (bubbles)
+    { id = "tub",     name = "Kaiserwanne",     tag = "Goldene Wanne mit Quak-Auspuff", pts = { -1, 0, 2, -1 }, steer = 4, weight = 1.10, soundBank = 10, bubbles = true,
+      exhaust = { mode = "twin",
+      rear = { -14, 31, 14, 31 }, soft = { -29, 36, -3, 33 }, turn = { -43, 41, -21, 36 }, drift = { -51, 46, -37, 40 }, side = { -52, 52, -52, 44 } } },
+    -- Speedboot auf Raedern mit Haifischgrinsen, blubbert statt zu rauchen (tools/build_speedboat_sprites.py)
+    { id = "boat",    name = "Moewenschreck",   tag = "Speedboot mit Biss",        pts = { 3, -2, -3, 2 }, steer = 2, weight = 1.15, soundBank = 11, bubbles = true,
+      exhaust = { mode = "twin",
+      rear = { -18, 24, 18, 24 }, soft = { -32, 29, 3, 26 }, turn = { -44, 35, -15, 28 }, drift = { -50, 40, -31, 31 }, side = { -48, 45, -48, 35 } } },
   }
 
   G.KART_COLORS = {
