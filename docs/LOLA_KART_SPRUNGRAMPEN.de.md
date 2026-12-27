@@ -9,7 +9,7 @@
 | 5 Wohnzimmer | Bücher-Kicker → Kratzbaum, Kratzbaum → Sofa, TV-Bank → Boden | – | echte Rampensprünge ohne Gleiter (`seg.ballistic`) |
 | 6 Ausflug | Balkon, Fluss, Balkon-Sprung | Gleiter startet auf flachem Turbo-Streifen, Kart schnellt hoch (Trampolin) | Absprung-Keil, Gleiter erst an der Kante |
 | 7 Supermarkt | Fischtheke | wie 6, zusätzlich Fehler (siehe unten) | Absprung-Keil, Gleiter erst an der Kante |
-| 8 Jägerstüble | Stüble-Schanze | Schanzentisch fast flach | Schanzentisch mit Kicker, Gleiter erst an der Kante |
+| 8 Schnurrstüble | Stüble-Schanze | Schanzentisch fast flach | Schanzentisch mit Kicker, Gleiter erst an der Kante |
 
 ### Gefundener Fehler (Strecken 6 und 7)
 

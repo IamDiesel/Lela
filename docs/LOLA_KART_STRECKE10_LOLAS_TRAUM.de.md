@@ -90,3 +90,11 @@ ihre 5 Geräusche deshalb nur einmal pro Spielsitzung (`G.z10Wav`).
   - `r3dRejectNonL2()` gibt Blöcke außerhalb des L2-SRAM sofort zurück.
   - Der Renderer weicht dann auf kleinere Bänder bzw. PSRAM aus, wie schon vorgesehen.
   - Das gilt für Band-, Z- und Ausgangspuffer.
+
+## Abkürzungen (22.12.2026)
+
+`addRoutes()` in `tracks/track10_traum.lua`, Technik siehe `LOLA_KART_SPIELREGELN.de.md`.
+
+- WOLKENSPUR (1 Pfote, Segment 40 bis 74): Wolkenweg mit Rand.
+- WOLLFADEN (3 Pfoten, 84 bis 160): schmal und ohne Geländer, der größte Gewinn.
+- STERNENSPRUNG (2 Pfoten, 344 bis 390): Absprung genau mittig bei 363, sonst reicht es nicht über die Lücke.

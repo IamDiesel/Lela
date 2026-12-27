@@ -150,3 +150,10 @@ gezeichnet.
 - Geprüft: Host-Trace aller drei Sprünge (Schirm öffnet 0,4 s nach der Kante, Landung schließt ihn),
   Kratzbrett-Trace (Absprung vor dem Kamm), alle 8 Strecken ohne Fehler, eine volle Runde Strecke 5;
   am Tab5 Foto mit offenem Schirm und Ballon-Spur über der TV-Bank.
+
+## Vierte Runde (22.12.2026, Abkürzungen und Rundenevents)
+
+- Drei Wege (`addRoutes`): STUHLBEINE (Segment 48 bis 106), SOFA-DRIFT (132 bis 180, Drift-Tor bei 168),
+  REGALBRETT (266 bis 336, ohne Geländer; der Sprung am Ende zielt in die Landezone). Belag und Möbel dazu malt `paintRoutes`.
+- Rundenevents (`planEvents`): Kissenschlacht in der Mitte, Pantoffeln am Schluss.
+- Regeln und Felder stehen in `LOLA_KART_SPIELREGELN.de.md`.

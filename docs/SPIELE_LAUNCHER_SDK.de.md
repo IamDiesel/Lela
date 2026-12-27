@@ -56,7 +56,7 @@ Beispiel-Spiele liegen fertig im Repository unter [sd_games_examples](file:///C:
 ---
 
 ## 4. Lua 5.4 API (Direct-PPA 2D-Engine)
-Alle Spiele laufen in einer gesandboxten Lua 5.4.7 VM im PSRAM (max. 4 MB RAM, 500.000 Instruktionen Watchdog pro Frame) und zeichnen in einen doppelt gepufferten `640×336`-RGB565-Puffer, der per Hardware-PPA (`2,0×` DMA) auf `1280×672` skaliert wird.
+Alle Spiele laufen in einer gesandboxten Lua 5.4.7 VM im PSRAM (max. 5 MB RAM, 500.000 Instruktionen Watchdog pro Frame) und zeichnen in einen doppelt gepufferten `640×336`-RGB565-Puffer, der per Hardware-PPA (`2,0×` DMA) auf `1280×672` skaliert wird.
 
 ### Lebenszyklus-Callbacks
 - `on_init()`: Wird einmalig beim Start aufgerufen (Sprites/WAVs laden, Zustand initialisieren).
@@ -77,6 +77,8 @@ Alle Spiele laufen in einer gesandboxten Lua 5.4.7 VM im PSRAM (max. 4 MB RAM, 5
 - `gfx.text_width(text [, scale])`
 - `gfx.load_sprite("pfad.png")` → Sprite-ID (max. `256` Sprites inkl. umgefärbter Kopien, bis 512×256 PNG mit Alpha)
 - `gfx.recolor_paint(srcId, r, g, b [, dstId])` → erstellt bzw. aktualisiert eine im PSRAM umgefärbte Sprite-Kopie (`dstId` zur leckfreien Wiederverwendung) auf Basis karmesinroter Lackflächen (`#E11D48`) unter Erhalt neutraler Teile (Reifen, Chrom, Pappe, Highlights)
+- `gfx.cut(srcId, x, y, w, h)` → neues Bild mit diesem Ausschnitt, `nil` wenn es nicht geht
+- `gfx.stamp(dstId, srcId, x, y [, covered])` → legt den Ausschnitt von `srcId` ab (x, y) fest auf `dstId`; `covered`: nur wo `dstId` schon deckt. Nur für Bilder, die noch nicht gezeichnet wurden
 - `gfx.builtin_sprite(name)` → Built-in-Sprites (`"lola_sit"`, `"lola_sit_wink"`, `"lola_walk_0"`..`"lola_walk_5"`, `"lola_jump"`, `"lola_climb"`, `"lola_sleep"`, `"lola_snooty"`, `"baby_sleep"`, `"baby_chase_0"`, `"baby_chase_1"`, `"salmon"`, `"kibble"`, `"milk"`, `"cat_flap"`, `"basket"`, `"catmat"`)
 - `gfx.sprite(id, x, y [, flipX, scale])`
 - `gfx.sprite_size(id)` → `w, h`
@@ -109,10 +111,16 @@ Dual-Core Software-3D-Renderer (`LuaRenderer3D`, Core 0 + Core 1 parallel, `MAX_
 - `input.jump_pressed()`, `input.action_pressed()` (nur Flanke im aktuellen Frame)
 - `input.touches()` → Lua-Liste `{ {x=..., y=...}, ... }` in `640×332`-Koordinaten
 - `input.key()` → Letzte gedrückte Taste der Tab5-Tastatur (oder `nil`)
+- `input.source()` → `"keyboard"`, solange zuletzt die Tab5-Tastatur benutzt wurde. Belegung: `kKbKeys` in `ViewLuaGame.cpp`; Tasten sind echt gehalten und kombinierbar.
+- `input.confirm_pressed()` → Auswählen im Menü (Leertaste, Enter, Tipp), anders als `jump_pressed()` ohne „Hoch“
+- `input.back_pressed()` → Rücktaste oder Entf
+- `game.keyboard_mode(n)` → nur Tab5: `-1` wie Lela OS, `0` aus, `1` an; Rückgabe `true`, wenn die Tastatur steckt
+- `game.screen_turn(n)` → nur Tab5: `-1` wie Lela OS, `0` automatisch, `1` normal, `2` gedreht (180°). Beide gelten nur, solange das Spiel läuft; vorher mit `if game.screen_turn then` prüfen.
 
 ### Lagesensor / Lenkrad (`imu.*`)
 - `imu.available()` → `true`, wenn der Tab5-IMU aktiv ist
 - `imu.calibrate()` → Übernimmt die aktuelle Haltung als Neutralpunkt und lädt `lela_remote` (`apx/apy/apz`, `tapTh`)
+- `imu.calibrate(true)` → Nullen auf Wunsch des Spielers: Die jetzige Haltung gilt immer, auch schräg und statt der gespeicherten
 - `imu.read()` → `steer (-1..1), pitchBack, tapEdge (bool)` (Lenken durch Kippen, Bremsen bei Rückwärtsneigung, Back-Tap-Flanke zum Driften)
 
 ### Ton (`sfx.*`)
@@ -126,6 +134,8 @@ Dual-Core Software-3D-Renderer (`LuaRenderer3D`, Core 0 + Core 1 parallel, `MAX_
 ### System, Einstellungen & Highscore (`game.*`)
 - `game.time()` → Laufzeit in Sekunden
 - `game.fps()` → aktuelle Bildrate
+- `game.fast(a, b, ...)` → nur Tab5: legt Tabellen und Lua-Funktionen, die in jedem Bild gebraucht werden, ins schnelle interne SRAM (Rückgabe: KB). Knapp, deshalb das Wichtigste zuerst; beim Verlassen des Spiels wird alles frei. Vorher mit `if game.fast then` prüfen.
+- `gfx.begin_ui(farbe)` → nur Tab5, als Erstes in `on_draw`: reines Menübild ohne 3D, wird gesammelt und mit beiden Kernen gezeichnet. Vorher mit `if gfx.begin_ui then` prüfen.
 - `game.high_score()`, `game.save_score(n)` → dauerhafter Rekord im NVS je Spiel-ID
 - `game.load_kv(key [, defaultInt])`, `game.save_kv(key, intVal)` → persistente Ganzzahl-Einstellungen im NVS (`lua_kv`) je Spiel-ID
 - `game.set_hud(text)` → Statuszeile oben in der HUD-Leiste

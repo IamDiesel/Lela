@@ -7,18 +7,18 @@ Nachmittag im Garten. Flacher Rundkurs, ca. 1330 Welteinheiten, 440 Segmente, 3 
 
 1. **Start-Ziel-Gerade**: Schachbrett-Startraster, Karton-Startportal mit Banner. Links die
    Kratzbaum-Tribüne mit Fan-Katzen („MIAU!“, „LOLA 4 EVER“, „GO GO GO!“), die hüpfen, wenn
-   man vorbeifährt. Rechts die Boxengasse mit Karton-Garagen und Lolas Napf: Napf-Turbo auf der
+   man vorbeifährt oder miaut. Rechts die Boxengasse mit Karton-Garagen und Lolas Napf: Napf-Turbo auf der
    rechten Spur.
 2. **Schnurr-Schikane**: links-rechts-links, Wollknäuel als Pylonen an den Scheiteln.
 3. **Gurken-Kurve**: Haarnadel. Eine Gurke am Innenrand: Wer dicht vorbeifährt, macht einen
    Schreck-Hopser („IIIH! EINE GURKE!“). Außen ein Kiesbett im Katzenklo-Look.
-4. **Katzenminze-Wiese**: Fahrbahn aus Katzenminze, zwei Turbo-Felder, danach rutschig
+4. **Katzenminze-Wiese**: schlägt einen Haken ins Infield. Fahrbahn aus Katzenminze, zwei Turbo-Felder, danach rutschig
    („KATZENMINZE-RAUSCH!“).
 5. **Goldfisch-Schanze**: Absprung-Keil, Gleitschirm-Flug über den Goldfischteich (Seerosen,
    springende Goldfische).
-6. **Gartenhütte**: Die Hütte steht über der rechten Fahrbahnhälfte; in der Hüttenfront sitzt die
-   Katzenklappe.
-7. **Dobby-Allee**: Der Saugroboter Dobby (weiß, Glubschaugen) fährt hin und her.
+6. **Gartenhütte**: Die Hütte steht rechts neben der Straße auf einem eigenen Weg (Abkürzung, 1 Pfote);
+   in der Hüttenfront sitzt die Katzenklappe, davor eine Schranke.
+7. **Dobby-Allee**: schlängelt sich. Der Saugroboter Dobby (weiß, Glubschaugen) fährt hin und her.
 8. **Zielkurve**: Gartenzwerg mit Zielflagge, Sonnenblumen.
 
 ## Was sich bewegt und je Runde wechselt
@@ -26,7 +26,7 @@ Nachmittag im Garten. Flacher Rundkurs, ca. 1330 Welteinheiten, 440 Segmente, 3 
 | | Runde 1 | Runde 2 | Runde 3 |
 |---|---|---|---|
 | Laserpunkt | Start-Ziel-Gerade | Dobby-Allee | Katzenminze-Wiese |
-| Katzenklappe | zu (Wand) | **offen**: Schleichweg mit 2 Turbo-Feldern | zu |
+| Katzenklappe | zu (Schranke, Weg gesperrt) | **offen**: Schleichweg mit Turbo-Feld | zu |
 | Wollknäuel | – | rollt quer durch die Schikane (überhüpfbar) | – |
 | Wetter | Sonne | Sonne | **Sommerregen**, 12 Regenwürmer auf der Strecke |
 
@@ -34,9 +34,8 @@ Nachmittag im Garten. Flacher Rundkurs, ca. 1330 Welteinheiten, 440 Segmente, 3 
   wenn der Spieler ihn hat, verschwindet er bis zur nächsten Runde.
 - **Dobby**: dynamisches Hindernis (`G.dynObs`), das sich entlang der Strecke bewegt. Nach einem
   Treffer erschrickt er und flitzt 2,5 s davon (sonst trifft er das anfahrende Kart gleich wieder).
-- **Katzenklappe**: zu = `wallR` an der Trennspur. Offen = rechts frei; ein Kart bleibt auf der
-  Seite der Trennwand, auf der es in die Hütte gefahren ist. Die KI weicht bei geschlossener
-  Klappe aus, bei offener nimmt jede zweite den Schleichweg.
+- **Katzenklappe**: eine Route aus `core/routes.lua` (`K9.shed`), `open` schaltet sie je Rennabschnitt. Zu: Man
+  bleibt einfach auf der Straße. Die Kamera sinkt vor der Tür unter den Sturz (`camMaxY`).
 - **Regenwürmer**: kriechen quer über die Fahrbahn. Lola fängt sie: kleiner Turbo und „WURM!“.
 - Wechsel werden kurz nach der Runden-Anzeige angesagt.
 - Eigene Sprüche je Fahrer (u. a. Laser, Wurm, Dobby, Wollknäuel); Dobby als Fahrer trifft auf

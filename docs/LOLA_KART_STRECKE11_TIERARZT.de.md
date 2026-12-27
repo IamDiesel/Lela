@@ -18,7 +18,7 @@ Ende zu, in Runde 3 steht sie offen („FREIHEIT!“).
 - **Dr. Pfote fehlte:** Sie winkt am Empfang, steht ab Runde 2 mit dem Riesen-Thermometer am
   Behandlungstisch und jagt in Runde 3 mit dem Kescher durch den Flur.
 - **Sprites verschwanden vor dem Vorbeifahren (Hund, Aquarium, Stühle):**
-  - Ursache: `prepareSprite3D` im Renderer verwirft jedes Sprite, das mehr als 4,5-fach vergrößert würde.
+  - Ursache: `prepareSprite3D` im Renderer verwirft jedes Sprite, das mehr als 4,5-fach vergrößert würde (heute `SPRITE_MAX_SCALE`: 6 auf dem Tab5, 10 in der App).
   - Die kleinen Bilder standen nah an der Fahrbahn und überschritten diese Grenze, solange sie noch im Bild waren.
   - Abhilfe ohne Firmware-Änderung:
     - Möbel sind echte 3D-Kästen.
@@ -29,9 +29,11 @@ Ende zu, in Runde 3 steht sie offen („FREIHEIT!“).
   die Kamera hing dann in der Wand. Grundriss, Wände und Möbel sind jetzt Daten. Der Prüfer
   testet Fahrbahnrand, Kart und Kamera gegen jede Wand.
 - **Haustür am Start glitchte:** Sie war ein riesiges Billboard, das sich zur Kamera drehte. Jetzt
-  ist sie ein flaches Wandbild. Die offene Tür in Runde 3 besteht aus vier waagerechten Streifen:
-  Ein Billboard hat nur eine Tiefe an seinem Fuß, und bei leicht geneigter Kamera verdeckte die
-  Wand sonst die obere Hälfte.
+  ist sie ein flaches Wandbild. In Runde 3 wird nur das Bild getauscht (`r3d.swap_quad_sprite`).
+- **Schilder halb in der Wand, aufblitzende Bilder:** Schilder, Poster und Käfigfronten sind flache Wandbilder mit
+  eigenem Tiefenvorsprung (`decal`). Gebaut werden sie von `tools/build_vet_wallpics.py`.
+- **Weiße Flächen und Streifen aus der Ferne:** Jenseits der Texturgrenze zeigt die Engine die mittlere Farbe der
+  Textur statt Weiß.
 
 ## Grundriss und Route (im Uhrzeigersinn)
 
@@ -76,7 +78,8 @@ Gebäude 620 × 560, Decke 96, Durchgänge 64 hoch mit Holzzarge.
 - **Leckerli-Glas:**
   - Wer dicht am Tresen entlangfährt (Kart oder KI), stößt das Glas um. Einmal je Runde.
   - Sechs Leckerli kullern über die Bahn, jedes gibt kurz Turbo.
-- **Waage:** meldet jedem Fahrer sein Gewicht.
+- **Waage:** Platte am Anfang des Tisches, die Anzeige hängt vorn an einem Bügel über der Bahn und zählt auf das Gewicht hoch.
+- **Laufbänder:** Pfeile zeigen die Laufrichtung, grün läuft mit, orange dagegen.
 - **Wassernäpfe:** Hindernis über `G.dynObs` (einmal je Durchfahrt, überspringbar). Segment-Pfützen ließen auf den 5 Einheiten langen Segmenten mehrfach schleudern.
 - **Patient des Tages:** pro Rennen zufällig, im Mehrspieler fest die Hamsterkugel.
   - Papagei: im Empfang.
@@ -124,3 +127,13 @@ Gebäude 620 × 560, Decke 96, Durchgänge 64 hoch mit Holzzarge.
 
 Die Absprung-Sprechblase erscheint mehrfach hintereinander, einmal je Segment mit `launchBoost`.
 Das ist allgemeines Verhalten der Physik und betrifft auch das Wohnzimmer.
+
+## Abkürzungen (22.12.2026)
+
+`addRoutes()`, `buildCatDoor()` und `buildTube()` in `tracks/track11_tierarzt.lua`, Technik siehe
+`LOLA_KART_SPIELREGELN.de.md`.
+
+- Express-Laufband (1 Pfote): die vorhandene Spur, jetzt mit Schild.
+- MIAU-TÜR (2 Pfoten, Segment 226 bis 260): Die Klappe zum OP öffnet, wenn man miaut. Die Kamera duckt sich
+  unter dem Türsturz mit (`CAM_DUCK` in `core/routes.lua`).
+- RÖNTGENRÖHRE (3 Pfoten, 431 bis 472): Absprung mittig bei 443, Flug durch die offene Röhre, danach kurzer Turbo.
