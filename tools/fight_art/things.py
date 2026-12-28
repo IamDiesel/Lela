@@ -142,8 +142,41 @@ def hat():
     return p.image()
 
 
-THINGS = {f.__name__: f for f in (gun, ducky, staff, turner, lid, lidfly, yarn, ball, salmon, sock, hat)}
-FLYING = ("ducky", "lidfly", "yarn", "ball", "salmon", "sock", "hat")         # fliegen im Spiel als eigenes Bild
+def guitar():
+    """Gitarre in V-Form, der Griff liegt in der Bildmitte."""
+    p = Pen(120, 130)
+    p.line([(60, 88), (60, 40)], 5, WOOD); p.poly([(53, 92), (67, 92), (66, 106), (54, 106)], (60, 54, 72))
+    p.poly([(54, 44), (66, 44), (84, 8), (74, 4), (60, 24), (46, 4), (36, 8)], RED)
+    for x in (58.6, 61.4):
+        p.line([(x, 98), (x, 30)], 0.9, (240, 236, 224), False)
+    p.line([(54, 34), (66, 34)], 3, INK, False); p.gloss(44, 13, 2, 4, (255, 160, 166)); p.dot(50, 96, 2, 2, GOLD); p.dot(70, 96, 2, 2, GOLD)
+    return p.image()
+
+
+def bug():
+    """Programmfehler: ein Kaefer mit gruenem Panzer."""
+    p = Pen(48, 40)
+    for x in (14, 23, 32):
+        p.line([(x, 28), (x - 3, 36)], 2, INK, False); p.line([(x, 12), (x - 3, 5)], 2, INK, False)
+    p.dot(22, 20, 14, 11, (123, 210, 62)); p.dot(37, 20, 6, 7, (52, 58, 70)); p.line([(9, 20), (31, 20)], 1.6, (52, 110, 30), False)
+    for x, y in ((16, 14), (25, 14), (16, 26), (25, 26)):
+        p.gloss(x, y, 2.4, 2, (52, 110, 30))
+    p.gloss(39, 17, 2.4, 2.4, WHITE); p.gloss(40, 17, 1.2, 1.2, INK); p.line([(40, 13), (45, 7)], 1.6, INK, False)
+    return p.image()
+
+
+def die():
+    """Wuerfel, natuerlich eine Sechs."""
+    p = Pen(38, 38)
+    p.poly([(8, 11), (27, 7), (31, 26), (12, 30)], (255, 252, 244))
+    for a in (0.24, 0.5, 0.76):
+        for b in (0.28, 0.72):
+            p.gloss(8 + 19 * b + 4 * a, 11 - 4 * b + 19 * a, 2.1, 2.1, RED)
+    return p.image()
+
+
+THINGS = {f.__name__: f for f in (gun, ducky, staff, turner, lid, lidfly, yarn, ball, salmon, sock, hat, guitar, bug, die)}
+FLYING = ("ducky", "lidfly", "yarn", "ball", "salmon", "sock", "hat", "bug", "die")         # fliegen im Spiel als eigenes Bild
 _store = {}
 
 

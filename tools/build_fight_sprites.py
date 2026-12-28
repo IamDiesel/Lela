@@ -60,8 +60,11 @@ def main(args):
     for t in things.FLYING:
         im = things.thing(t)
         save(im.resize((im.width // 4, im.height // 4), Image.LANCZOS), f"x_{t}")
-    if len(names) == len(LOOK):
-        (GAME / "party" / "fight_frames.lua").write_text("\n".join(out + ["}", ""]), encoding="utf-8", newline="\n")
+    target = GAME / "party" / "fight_frames.lua"
+    if len(names) < len(LOOK):                           # nur einzelne Figuren: die Zeilen der anderen bleiben
+        own = tuple(f"  {n}_" for n in names)
+        out[3:3] = [z for z in target.read_text(encoding="utf-8").splitlines() if z.startswith("  ") and not z.startswith(own)]
+    target.write_text("\n".join(out + ["}", ""]), encoding="utf-8", newline="\n")
     big = list((GAME / "sprites" / "fight").glob("*.png"))
     print(len(big), "Bilder,", sum(p.stat().st_size for p in big) // 1024, "KB")
 

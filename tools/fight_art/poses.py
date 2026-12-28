@@ -26,9 +26,9 @@ def common(name):
     }
     if name == "baby":
         out["guard"]["props"] = [("lid", (17, 38), 0, 0.86, "front")]
-    if name in ("peng_m", "peng_f", "duck"):                     # Fluegel und Flossen haengen weiter aussen
+    if name in ("peng_m", "peng_f", "duck", "owl"):                     # Fluegel und Flossen haengen weiter aussen
         for k in ("idle1", "idle2"):
-            out[k].update(fh=(-9, -14) if name == "duck" else (13, 2))
+            out[k].update(fh=(-9, -14) if name in ("duck", "owl") else (13, 2))
     if name == "dobby":
         out = {
             "idle1": P(hip=(0, 26), lean=0, fh=(18, -3), bh=(-9, 6)), "idle2": P(hip=(0, 24), lean=0, fh=(18, -7), bh=(-9, 3), puff=0.97),
@@ -183,6 +183,30 @@ def attacks(n):
             P(hip=(1, 25), lean=-14, ff=(36, 17), ffa=22, bf=(-4, 0), fh=(-11, 6), bh=(15, 12), head=8, legup=True, fx=[("swoosh", 0, 26, 48, -120, -14, 10), ("flash", 50, 24, 12)]),
             P(hip=(2, 27), lean=-22, ff=(37, 43), ffa=48, bf=(-4, 0), fh=(-10, 10), bh=(14, 14), head=14, legup=True, fx=[("swoosh", 0, 26, 50, -70, 22, 8)]),
             P(hip=(0, 27), lean=-4, ff=(9, 0), bf=(-9, 0), fh=(-4, 22), bh=(9, 22), head=8),
+        ]
+    if n == "owl":
+        return [
+            P(hip=(-4, 25), lean=-14, fh=(-8, 17), bh=(12, 2), head=6, props=[("guitar", "fh", 48, 0.92, "mid")]),
+            P(hip=(8, 25), lean=18, fh=(22, 7), bh=(-6, -6), ff=(19, 0), bf=(-9, 1), bfa=-20, head=-8, props=[("guitar", "fh", -52, 0.92, "mid")], fx=[("swoosh", 14, 48, 62, 108, 22, 13, Y)]),
+            P(hip=(9, 24), lean=22, fh=(23, -8), bh=(-7, -4), ff=(20, 0), bf=(-9, 1), bfa=-20, head=-14, props=[("guitar", "fh", -98, 0.92, "mid")], fx=[("swoosh", 14, 44, 64, 70, -16, 12, Y), ("flash", 82, 24, 11)]),
+            P(hip=(3, 25), lean=8, fh=(17, -6), bh=(8, 0), ff=(14, 0), props=[("guitar", "fh", -60, 0.92, "mid")]),
+        ], [
+            P(hip=(-4, 24), lean=-10, fh=(-13, 13), bh=(16, 4), head=6, props=[("bug", (-33, 66), 10, 0.86, "mid")]),
+            P(hip=(6, 24), lean=17, fh=(24, 5), bh=(-9, -4), ff=(18, 0), bf=(-12, 2), bfa=-30, fx=[("swoosh", 6, 50, 60, 95, 14, 7)]),
+            P(hip=(6, 23), lean=21, fh=(21, -7), bh=(-10, 0), ff=(18, 0), bf=(-12, 2), bfa=-30),
+            P(hip=(1, 25), lean=0, fh=(16, 14), bh=(-8, -10), head=8),
+        ]
+    if n == "ferret":
+        return [
+            P(hip=(-1, 20), lean=4, ff=(14, 0), bf=(-13, 0), fh=(-6, -8), bh=(18, 8), tail=4),
+            P(hip=(5, 21), lean=9, ff=(19, 0), bf=(-13, 0), fh=(27, 0), bh=(3, -9), tail=-6, fx=[("flash", 42, 42, 10, (255, 95, 122)), ("speed", 20, 42, 3, 22, 6)]),
+            P(hip=(6, 21), lean=11, ff=(19, 0), bf=(-13, 0), fh=(-5, -9), bh=(26, 5), tail=8, fx=[("flash", 53, 49, 10, (242, 182, 50)), ("speed", 28, 48, 3, 22, 6)]),
+            P(hip=(1, 23), lean=2, ff=(14, 0), fh=(13, 6), bh=(15, 3)),
+        ], [
+            P(hip=(-5, 24), lean=-13, fh=(-14, 12), bh=(17, 8), ff=(12, 8), ffa=20, head=4, tail=10, props=[("die", (-34, 65), -12, 0.95, "mid")]),
+            P(hip=(6, 24), lean=20, fh=(23, 4), bh=(-8, -6), ff=(18, 0), bf=(-12, 2), bfa=-30, tail=-8, fx=[("swoosh", 6, 50, 60, 95, 14, 7)]),
+            P(hip=(6, 23), lean=24, fh=(20, -9), bh=(-9, -5), ff=(18, 0), bf=(-12, 2), bfa=-30, tail=-10),
+            P(hip=(0, 27), lean=-4, ff=(9, 0), bf=(-9, 0), fh=(-4, 21), bh=(9, 21), head=6),
         ]
     raise KeyError(n)
 

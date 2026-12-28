@@ -25,6 +25,8 @@ HEADS = {
     "peng_f": ([(32, 8), (66, 8), (65, 32), (62, 37), (52, 39.5), (42, 38), (36, 36), (33, 30)], (49, 37), 1.44),
     "girl": ([(28, 6), (74, 6), (74, 38), (68, 41), (62, 43), (56, 43), (50, 41), (47, 41), (45, 50), (36, 51), (28, 44)], (57, 41), 1.38),
     "boy": ([(30, 8), (70, 8), (66, 35), (62, 41), (57, 44.5), (50, 44.5), (44, 42), (38, 40), (31, 32)], (52, 42), 1.42),
+    "owl": ([(36, 7), (70, 7), (70, 34), (66, 39.5), (60, 42.3), (52, 42.8), (45, 41.5), (40, 38), (36, 32)], (53, 41), 1.44),
+    "ferret": ([(36, 10), (71, 10), (71, 34), (66, 38.5), (60, 40.6), (52, 40.4), (45, 39.5), (40, 36.5), (36, 31)], (53, 39), 1.46),
     "dobby": ([(20, 20), (90, 20), (90, 70), (20, 70)], (51, 52), 1.75),
 }
 
@@ -40,6 +42,8 @@ LOOK = {
     "peng_f": dict(fur=(58, 58, 74), dark=(40, 40, 54), belly=WHITE, hand=(58, 58, 74), foot=(250, 156, 40), wide=1.12, flipper=True, stripes=((36, 158, 142), (244, 112, 140)), shorts=((240, 92, 140), (255, 255, 255))),
     "girl": dict(fur=(140, 212, 196), dark=(104, 180, 166), belly=None, arm=(196, 164, 220), hand=SKIN, leg=(70, 62, 98), foot=(250, 250, 250), skirt=(74, 96, 140), sash=(40, 38, 54)),
     "boy": dict(fur=(250, 250, 252), dark=(40, 104, 208), belly=None, arm=(40, 104, 208), fore=SKIN, hand=SKIN, leg=SKIN, sock=(250, 250, 252), foot=(40, 60, 120), jersey=True, pants=(250, 250, 252)),
+    "owl": dict(fur=(46, 48, 58), dark=(30, 31, 38), belly=None, arm=(141, 103, 72), hand=(141, 103, 72), bird=True, sleeve=(46, 48, 58), wide=1.1, lanyard=(123, 210, 62)),
+    "ferret": dict(fur=(38, 180, 168), dark=(23, 133, 127), belly=None, hand=(107, 70, 48), foot=(107, 70, 48), tail="fox", brush=(243, 224, 194), brushtip=(107, 70, 48), scarf=(28, 149, 140), wide=0.94),
     "dobby": dict(fur=(196, 204, 216), dark=(120, 130, 148), hand=(84, 92, 112)),
 }
 
@@ -137,6 +141,8 @@ class Body:
             a = math.atan2(hand[1] - elbow[1], hand[0] - elbow[0])
             tips = [t for o in (-0.55, 0, 0.55) for t in tube([hand, (hand[0] + math.cos(a + o) * 6, hand[1] + math.sin(a + o) * 6)], [3.4, 2.2])]
             sh.part(tube([root, elbow, hand], [5.6, 5.4, 4.6]) + tips, tone(top))
+            if L.get("sleeve"):                                 # kurzer Shirtaermel
+                sh.part(tube([root, along(root, elbow, 0.8)], [6.6, 7.0]), tone(L["sleeve"]))
             return elbow
         marks = bands(root, elbow, tone(L["dark"]), (0.5, 0.85)) + bands(elbow, hand, tone(L["dark"]), (0.35,)) if L.get("tail") == "cat" else []
         sh.part(tube([root, elbow, hand], [4.9, 4.4, 3.9]), tone(top), marks)
@@ -217,7 +223,8 @@ class Body:
             sh.part(tube(path, [4.4 - 0.6 * i / m for i in range(m)]), L["fur"], [(rings(path, 7.5, 7, 3, 6, 9), L["dark"]), (tube(path[-6:], [6] * 6), L["tip"])])
         elif kind == "fox":
             rad = [3.6 + 6.4 * math.sin(math.pi * min(1, (i / m) * 1.02) ** 1.5) for i in range(m)]
-            sh.part(tube(path, rad), L["fur"], [(tube(path[-10:], [12] * 10), (255, 246, 232))])
+            tip = 5 if L.get("brush") else 10
+            sh.part(tube(path, rad), L.get("brush", L["fur"]), [(tube(path[-tip:], [12] * tip), L.get("brushtip", (255, 246, 232)))])
         elif kind == "duck":
             sh.part([[(hip[0] - 6, hip[1] + 8), (hip[0] - 21, hip[1] + 12), (hip[0] - 17, hip[1] + 4), (hip[0] - 20, hip[1] - 1), (hip[0] - 5, hip[1] - 6)]], L["fur"])
 
@@ -245,6 +252,12 @@ class Body:
         if self.n == "girl":                                    # Bauchtasche
             x, y = along(hip, chest, 0.2)
             marks.append(([ellipse(x + 4, y, 6.5, 4.2)], (196, 164, 220)))
+        if self.n == "owl":                                     # Bandlogo: Eulengesicht mit roten Augen
+            x, y = along(hip, chest, 0.42)
+            marks += [([ellipse(x + 5, y, 4.6, 5.2)], (233, 226, 210)), ([ellipse(x + 3.2, y + 0.8, 1.5, 1.6), ellipse(x + 7, y + 0.8, 1.5, 1.6)], (200, 34, 54))]
+        if self.n == "ferret":                                  # Herz und Bauchtasche
+            x, y = along(hip, chest, 0.55)
+            marks += [([ellipse(x + 3.6, y + 1, 2.4, 2.4), ellipse(x + 7, y + 1, 2.4, 2.4), [(x + 1.6, y), (x + 9, y), (x + 5.3, y - 5)]], (255, 95, 122)), ([ellipse(hip[0] + 5, hip[1] - 1, 6.5, 4)], (28, 149, 140))]
         if self.n == "baby":                                    # Knopfleiste
             marks += [([ellipse(*along((hip[0] + 5, hip[1]), (chest[0] + 5, chest[1]), t), 1.1, 1.1)], (236, 226, 255)) for t in (0.1, 0.45, 0.8)]
         if L.get("shorts") or L.get("pants"):
@@ -269,6 +282,9 @@ class Body:
         if L.get("collar"):
             sh.part(tube([(x - 8, y), (x + 1, y - 2.4), (x + 10, y - 0.6)], [1.8, 1.8, 1.8]), L["collar"], shade=0.7)
             sh.part([ellipse(x + 4, y - 5, 2.4, 2.4)], (255, 206, 54), shade=0.7)
+        if L.get("lanyard"):                                    # Schluesselband mit USB-Stick
+            sh.lines([[(x - 7, y - 1), (x + 3, y - 7), (x + 10, y - 1)]], 1.6, L["lanyard"])
+            sh.part([[(x + 1, y - 6), (x + 5, y - 6), (x + 5, y - 13), (x + 1, y - 13)]], L["lanyard"], shade=0.6)
         if L.get("scarf"):
             k = self.p.get("tail", 0)
             sh.part([[(x - 9, y + 1), (x - 21 - k * 0.2, y + 4 + k * 0.4), (x - 17, y - 1 + k * 0.2), (x - 21, y - 5 + k * 0.4), (x - 8, y - 3)]], darker(L["scarf"], 0.88), shade=1)
