@@ -129,10 +129,26 @@ Gilt in der Partyregel „Schrottkart“ und mit dem Schalter „Verschleiß“ 
 ## Fahrer, Fahrzeuge, Skins
 
 - **Garage** (`core/garage.lua`): Jeder Fahrer hat sein eigenes Fahrzeug in eigener Farbe. Was man einstellt, bleibt für
-  diesen Fahrer gespeichert (Schlüssel `gar1` bis `gar11`). Computergegner benutzen dieselbe Garage.
+  diesen Fahrer gespeichert (Schlüssel `gar1` bis `gar13`). Computergegner benutzen dieselbe Garage.
 - Vorschläge stehen in `data/drivers.lua`: `defKart`, `defCol`, dazu `altKart`, `altCol`, solange das Fahrzeug noch gesperrt ist.
 - **Zweite Skins** behalten Kopf, Fell und Gesicht des ersten, nur Kleidung und Zubehör wechseln. Gebaut werden sie mit
   `tools/build_costume_skins.py` aus den Originalen und den Kleidungsteilen in `tools/costume_parts/`.
+- **Kostüme** stehen je Fahrer in `skins` (`data/drivers.lua`). Überall gilt dieselbe Angabe: `false` = Original, sonst die
+  Nummer in dieser Liste, `G.skinSuffix` macht daraus die Nachsilbe der Bilder und Modelle (`_skin`, `_skin2`). Bedingungen
+  stehen in `SKIN_RULES` (`core/progress.lua`), gespeichert wird in zwei Bitmasken (`prg_sk`, `prg_sk2`). Im WLAN hat `look`
+  zwei Bit für das Kostüm, mehr als drei Kostüme je Fahrer passen nicht hinein.
+- **Krachkauz** (Eule, Fahrer 12): Informatiker mit Bandshirt, hört Metal, weiß alles besser, trägt keine Brille. Zieht oft
+  Zauberbuch oder Gewitter. Er hebt immer den ganzen Flügel mit vier Federn, nie eine einzelne Feder.
+- **Frettchen** (Fahrer 13): lieb, spielt alles, vom Brettspiel bis zur Konsole. Zieht oft Bausteine oder Flausch.
+- **Falsches Küken** (Fuchs, 8 Hupen-Treffer oder 7 Aufgaben) macht sich über das Entenküken lustig, **Dino-Baby** (Baby,
+  10 Stunt-Tricks oder 8 Leckerlis) steckt noch in der Eierschale.
+- Diese vier Figuren sind Zeichnungen aus `tools/figure_art/figures.py`. `bake_figures.py` legt sie auf die 3D-Modelle,
+  `build_podium.py` macht Podiumbilder und Köpfe. Die gemalten Fahrerbilder `drv_*` sind Aufnahmen der 3D-Modelle in den neun
+  Ansichten, im Maßstab von Mr. Snuggles. Danach `build_kart_anim.py` (Pfoten), `build_fight_sprites.py`,
+  `build_repair_sprites.py` (beide nehmen Fahrernamen an) und `gen_raw_sprites.py`.
+- Ein weiterer Fahrer braucht Einträge in `data/drivers.lua` (Werte und Sprüche), `core/fun.lua` (Ruf), `core/wear.lua` (Panne),
+  `core/mods.lua` (`AI_FIT`), `core/physics.lua` (Lieblingsitem), `render/ui.lua` (Kurzname), `party/fight_moves.lua` und, wenn er
+  dort etwas sagen soll, in den Sprüchen der Strecken 8 bis 12. Die Fahrerwahl rechnet ihr Raster selbst aus.
 - `tools/lift_cart_spoiler.py` legt den Heckspoiler des Lachs-Wagens in die Ebene vor dem Fahrer.
 - **Kaiserwanne** (Kart 10, Vorschlag für die Ente, für alle von Anfang an frei): goldene Badewanne mit Entenschnabel, Seifenblasen
   statt Rauch (`bubbles` in `data/config.lua`). Der Motor ist eine Entenstimme (`core/quack.lua`): Jeder Gang ist ein langes
@@ -153,7 +169,7 @@ Gilt in der Partyregel „Schrottkart“ und mit dem Schalter „Verschleiß“ 
   an derselben Stelle, egal wie schnell seine Teile es machen. Ein Motor-Mod bringt eine vorhandene Motorstimme mit (`bank`, `gears`,
   `pitch`). Die Kaiserwanne quakt mit jedem Motor.
 - **Freischalten**: Je Art sind drei Teile sofort frei (das Serienteil mitgezählt), die übrigen drei über Aufgaben oder Leckerlis (`need`).
-  Gespeichert wird je Fahrer unter `mod1` bis `mod11`. Computergegner fahren mit den Teilen aus der Garage, sonst mit `AI_FIT`.
+  Gespeichert wird je Fahrer unter `mod1` bis `mod13`. Computergegner fahren mit den Teilen aus der Garage, sonst mit `AI_FIT`.
 - Im WLAN reisen die Teile in der Zahl `look` mit (`core/outfit.lua`, ab Faktor 128, Werte bis rund 166.000, nicht kürzen).
 - Ein neuer Motorklang braucht Platz in `kMaxEngBanks` (`LolaGameAudio.h` und `LelaHostAudio.cpp`), also neue Firmware und App.
 
@@ -200,6 +216,7 @@ Hauptstrecke, damit Runden, Plätze und Items unverändert gelten. Auf der kürz
 | 10 Lolas Traum | Wolkenspur | Sternensprung | Wollfaden: schmal und ohne Geländer |
 | 11 Tierarzt | Express-Laufband | Miau-Tür zum OP | Röntgenröhre: Sprung durch die offene Röhre |
 | 12 Schnurrstrand | – | Pommesbude: ein Item als Pfand abgeben; Sandbank (offen bei Ebbe); Sandburg: Miau rufen | Walrücken: von Wal zu Wal hüpfen; Schatzgleis im Vulkan (nur letzte Runde): schmal, ohne Geländer, über Lava |
+| 13 Burg Schnurrstein | Hühnerhof: Miau rufen (ab Runde 2) | Geheimgang: ein Item als Wegezoll (ab Runde 2) | Mutprobe: vom Biketrail über Straße und Bach springen (nur Runde 1) |
 | 1 bis 4 (2D) | Turbo-Gasse: schmale Randspur mit zwei Pfeilen | Drift-Tor: öffnet nur, wenn der Drift funkelt | – |
 
 ### Schwierigkeit messen
@@ -241,6 +258,10 @@ bergab über die Kante), `camMinY` und `camMaxY` (Grenzen der Kamera, zum Beispi
   Abfahrt und erster Kreis in der Lore, die steht wie das Kart darin (`ANIM.yaw`) und fliegt danach in die Lava; Sprung über den
   Lava-Abhang (wer die Landebahn verfehlt, landet in der Lava und startet kurz davor neu); zweiter Kreis hinauf zum
   Krater, oben hinaus und im Gleitflug bis zum Katzenklo. Beide Sprünge sind feste Flugbahnen (`flight()`). Lagune, Sandbank und Sandburg entfallen in dieser Runde. Im Berg zweigt das Schatzgleis ab.
+- Burg Schnurrstein (`tracks/track13_*.lua`): Runde 1 führt über eine Umleitung durch die Ruine und den Biketrail. Sobald der Führende
+  auf dem Weinberg ist, schließt die Umleitung (`REBUILD_AT`). Die Burg wächst auf jedem Gerät erst aus der Staubwolke, wenn der
+  eigene Spieler auf sie zufährt (`RAISE_AT`). Danach geht es durch Rittersaal, Küche und Schatzturm. Am Schluss Belagerung: Drei Katapulte
+  werfen Kohlköpfe und Wolle, Takt nach der Rennzeit.
 - 2D-Strecken (`tracks/classic_life.lua`), jeweils Mitte und Schluss: 1 Rasensprenger und Maulwurfshügel,
   2 Gartenschlauch und Bienen, 3 Licht aus und freies Parkett als Innenspur, 4 Schornsteinrauch und Windböen.
 - Bei zwei Runden rutscht das Ereignis der Mitte mit in die letzte Runde.
@@ -260,10 +281,10 @@ Strecken hängen eigene bewegte Figuren über `pushMeshes(now, dist2, cx, cy, cz
 
 ### Karts als Modell (`render/kart3d.lua`)
 
-Schalter „Karts“ in den Bildoptionen: Gemalt (ab Werk), 3D einfach, 3D fein. Alle elf Fahrer, alle elf Karts und alle Fahrzeugmods gibt es als Modell, in jeder Kombination und jedem Lack. Das gilt auch für die Zweitoutfits, die Garage und den Raum. Gemalt bleiben die 2D-Strecken 1 bis 4, die Schirme, das Startbild und das Podium (dort sind die Figuren mit Beinen und eigenen Posen gezeichnet, das kann das Modell nicht).
+Schalter „Karts“ in den Bildoptionen: Gemalt (ab Werk), 3D einfach, 3D fein. Alle dreizehn Fahrer, alle elf Karts und alle Fahrzeugmods gibt es als Modell, in jeder Kombination und jedem Lack. Das gilt auch für die Zweitoutfits, die Garage und den Raum. Gemalt bleiben die 2D-Strecken 1 bis 4, die Schirme, das Startbild und das Podium (dort sind die Figuren mit Beinen und eigenen Posen gezeichnet, das kann das Modell nicht).
 
 - Nur Anzeige: Fahrverhalten, Trefferflächen und WLAN sind gleich, jedes Gerät stellt es für sich ein.
-- Dateien: `kart3d_kit.lua` (Baukasten für Formen und Lagen), `kart3d_karts.lua` (Karosserien), `kart3d_painted.lua` (Karosserien mit der Originalzeichnung), `kart3d_mods.lua` (Räder, Lenkrad, Heck, Motor), `kart3d_drivers.lua` (Fahrer und Bewegungen), `kart3d_skins.lua` (Zweitoutfits: erben den Fahrer und überschreiben Kleidung und Zubehör), `kart3d_repair.lua` (Fahrer neben dem Kart: Beine, Hammer, Reparatur), `kart3d_ground.lua` (Höhe und Neigung des Belags), `kart3d.lua` (Rennen, Speicher, Entfernungsstufen).
+- Dateien: `kart3d_kit.lua` (Baukasten für Formen und Lagen), `kart3d_karts.lua` (Karosserien), `kart3d_painted.lua` (Karosserien mit der Originalzeichnung), `kart3d_mods.lua` (Räder, Lenkrad, Heck, Motor), `kart3d_drivers.lua` (Fahrer und Bewegungen), `kart3d_skins.lua` (Zweitoutfits: erben den Fahrer und überschreiben Kleidung und Zubehör), `kart3d_figures.lua` (Eule, Frettchen, Falsches Küken, Dino-Baby), `kart3d_repair.lua` (Fahrer neben dem Kart: Beine, Hammer, Reparatur), `kart3d_ground.lua` (Höhe und Neigung des Belags), `kart3d.lua` (Rennen, Speicher, Entfernungsstufen).
 - Aufstellen: Jede Strecke zeichnet ihren Belag etwas über `seg.wy`. Ihr `build()` nennt diese Höhe in `G.roadTop` (abweichende Abschnitte in `seg.top`, hohe Turbofelder in `G.padTop`), Abkürzungen bekommen `route.top` von `ROUTES.paint`. Ohne diese Angabe versinken oder schweben 3D-Karts auf einer neuen Strecke. Die Neigung kommt aus den Höhen an Achsen und Radspuren.
 - Köpfe und Rümpfe tragen die Originalzeichnung (`sprites/k3d_*.png`, Kennwerte in `data/kart3d_art.lua`). Beides erzeugt `tools/build_kart3d_art.py` aus den großen Vorlagen (vorn, Seite, hinten). Dobby ist ganz aus Flächen gebaut.
 - Zoomie-GT und Buggy tragen ebenfalls die Originalzeichnung (`sprites/k3k_*.png`, `data/kart3d_body_art.lua`, erzeugt von `tools/build_kart3d_body_art.py`). Vorder-, Seiten- und Rückansicht werden auf eine glatte Karosserie projiziert, den Lack färbt `gfx.recolor_paint` wie bei den gemalten Karts. Das kostet je Kart und Farbe einen Bildplatz.
@@ -292,6 +313,12 @@ Die Strecken stellen Hindernisse weiter als einfache Kästen auf. Bei „3D-Deta
 - Auf der Fahrbahn: `SHAPES.puddle` macht aus dem rechteckigen Feld eine unregelmäßige Pfütze mit durchsichtigem Wasser (freier Texturplatz, Art `puddle` in `liquids.lua`), einen Milchfleck oder einen Schneehaufen. Der Fleck deckt die rechteckige Trefferfläche ab. Turbo-Felder bleiben eckig.
 - Trefferflächen und Randstreifen sind in beiden Fassungen gleich, `VERGE.watch` merkt sich die Maße des Kastens. `SHAPES.pillar` meldet nichts an, das muss die Strecke selbst tun.
 - Feste Flächen auf Android bei „Voll“: höchstens rund 23200 (Strecke 12) von 26000, dazu 34000 für Bewegliches. Je Bild sind 64000 Dreiecke möglich (`MAX_TRIS`), sechs 3D-Karts samt Klarlack brauchen am Start bis zu 39000. Ist eine Liste voll, fehlen zuerst Teile der nahen Karts.
+
+### Was nicht gezeichnet wird
+
+- Bildrand: `outsideView` (LuaRenderer3D.cpp) prüft erst Zellen der Strecke, dann jede Fläche gegen den Sichtkegel, passend zur Breite des Bilds.
+- Entfernung: Jede Fläche hat eine eigene Grenze, der Schalter „Sichtweite“ vervielfacht sie (1, 1,5 oder 2,2). Bei „Sehr weit“ verschwindet auf den Strecken nichts sichtbar, bei „Normal“ fehlen ferne Bäume und Rasen.
+- Wände an Abkürzungen (`ROUTES.paint`, `wall`): ohne `thick` nur von innen zu sehen, mit `thick` ein Körper mit Oberseite, Außenwand und Stirnseiten (nicht auf dem Tab5).
 
 ### Beläge und Effekte (`render/surfaces.lua`, `src/gui/game/LuaRenderer3DFx.h`)
 
@@ -361,6 +388,26 @@ Schalter „Drift und Spuren“ in den Bildoptionen, nur auf Android und Linux. 
   (erzeugt von `tools/build_skylines.py`), die Farben je Uhrzeit in `data/skies.lua`.
 - Neue Strecke im Freien: Eintrag in `W.TRACKS`, in `PANO` (atmosphere.lua) und eine Regel in `build_skylines.py`. Lichter meldet die Strecke bei `G.NIGHT` an.
 - Tab5: nur leere Aufrufe, dort bleibt alles beim Alten.
+
+### Burg Schnurrstein (Strecke 13)
+
+- Vorbild ist die Dischinger Burg bei Stuttgart-Weilimdorf. Der Grundriss folgt der Infotafel vor Ort, das Gelände dem
+  Höhenmodell DGM1. Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0. Maßstab 1 m = 3,5 Einheiten, -z ist Osten.
+- Dateien: `data/track13_burg_data.lua` (Anmeldung, Zonen, Sprüche), `tracks/track13_burg.lua` (Verlauf, Wege, Laufzeit),
+  `track13_castle.lua` (Gelände, Ruine, Burg), `track13_halle.lua` (Innenräume), `track13_leben.lua` (Figuren, Hühner, Belagerung, Fackeln),
+  `track13_kit.lua` (Zeichenhilfen), `render/folk_castle.lua` (Figuren), `render/models3d_castle.lua` (Huhn, Kohl, Staub).
+- Alles, was nur zur fertigen Burg gehört, steht zwischen `r3d.interior(true)` und `r3d.interior(false)`; in Runde 1 blendet
+  `r3d.view_group(0)` es aus. Die Innenräume liegen 1000 Einheiten tiefer. An `trackCuts` springt die Strecke dorthin, die Kamera springt mit.
+- `FOLK.stage(name, x, y, z, h, { yaw, when, move, near })` stellt eine Figur ohne Bild auf: `when()` sagt, ob sie da ist,
+  `move(f, now)` bewegt sie. Ohne 3D-Figuren (Tab5) stehen dort gemalte Gruppen.
+- Texturierte Flächen nehmen nur die Helligkeit der Farbe an. Wer eine andere Farbe braucht, braucht eine eigene Textur.
+- Feste Flächen: rund 25500 (gesamt mit Beweglichem) auf Android, 6000 von 6800 auf dem Tab5. Gerade Straßenstücke (`paintRoad`) und fast ebener Boden
+  (`buildGround`) werden zusammengefasst. Auf dem Tab5 bleiben höchstens rund 3800 von 4200 Dreiecken je Bild (gemalte Karts).
+- `KIT.solid = true`: Flächen mit Normale werden einseitig gezeichnet, die Rückseite kostet dann nichts. Nur für geschlossene Körper
+  und Boden, nicht für Fahnen und Zäune. Verdrehte Vierecke teilt der Baukasten selbst in zwei Dreiecke.
+- `G.ROUTES.compact(segs, from, to)` (`core/routes.lua`) legt Werte, die viele Segmente gemeinsam haben, nur einmal ab und spart
+  so Lua-Speicher. Erst aufrufen, wenn der Weg fertig ist, danach solche Felder nicht mehr auf `nil` setzen.
+- Aufgaben: Sieg, Mutprobe geschafft (`PROG.run.brook`), Geheimgang gefunden und Sieg (`PROG.run.secret`).
 
 ### Innenräume (`r3d.interior`, `r3d.view_group`)
 
@@ -517,7 +564,7 @@ Der Schirm hat je Form ein eigenes Bild in jedem Motiv; die Rundkappe ist das bi
 
 ## WLAN-Protokoll
 
-- UDP, Pakete `LKM|…`. `MP.PROTO` = 22: Nur gleiche Stände spielen zusammen, ältere werden mit
+- UDP, Pakete `LKM|…`. `MP.PROTO` = 24: Nur gleiche Stände spielen zusammen, ältere werden mit
   einem Hinweis abgewiesen. Bei Änderungen am Paketformat erhöhen.
 - `WEAR|slot|abschnitt|zustand %|schläge|x Kart|x Fahrer`: Verschleiß und Reparatur, jedes Gerät meldet seine eigenen Karts. Der Schalter des Hosts steht in Feld 15 von `START`. Feld 16 ist das Wetter (`core/weather.lua`): Startwert mal 100, Tageszeit mal 10, Wetter.
 - Über einen Treffer entscheidet immer das Gerät, dem das getroffene Kart gehört; KI-Karts gehören dem Host.
