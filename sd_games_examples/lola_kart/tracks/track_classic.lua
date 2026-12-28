@@ -5,6 +5,12 @@ return function(G)
       local x, y, z, tx, ty, tz, rx, rz, i0 = G.ROUTES.eval(route, zPos, laneX)
       if x then return x, y, z, tx, ty, tz, rx, rz, i0 end
     end
+    local cut = G.trackCuts and G.trackCuts[(math.floor(zPos / G.SEG_LEN) % G.NUM_SEGS) + 1]
+    if cut then                           -- Tor in einen Innenraum: bis zur Schwelle geradeaus, das naechste Segment liegt woanders
+      local d, off = (zPos / G.SEG_LEN % 1) * cut.ds, laneX * cut.hw
+      return cut.wx + cut.tx * d + cut.rx * off, cut.wy + cut.ty * d, cut.wz + cut.tz * d + cut.rz * off, cut.tx, cut.ty, cut.tz, cut.rx, cut.rz,
+             (math.floor(zPos / G.SEG_LEN) % G.NUM_SEGS) + 1
+    end
     if r3d and r3d.eval_track then
       local x, y, z, tx, ty, tz, rx, rz, i0 = r3d.eval_track(zPos, laneX)
       if x ~= nil then return x, y, z, tx, ty, tz, rx, rz, i0 end

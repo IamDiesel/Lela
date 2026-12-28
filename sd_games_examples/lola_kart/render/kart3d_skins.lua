@@ -1,4 +1,4 @@
--- Lola-Kart 3D · Zweitoutfits der elf Fahrer als 3D-Modell
+-- Lola-Kart 3D · Zweitoutfits der elf ersten Fahrer als 3D-Modell
 --
 -- Wie im gemalten Spiel bleibt der Kopf, nur Kleidung und Zubehoer wechseln. Ein Outfit ist ein eigener Fahrer "<id>_skin":
 -- Er erbt den Steckbrief aus kart3d_drivers.lua und ueberschreibt, was anders ist. Den Rumpf malt tools/build_kart3d_art.py.

@@ -44,6 +44,7 @@ return function(G)
     [8]  = { mark = { 96, 118, 156 }, smoke = { 250, 252, 255 } },      -- Schnee
     [10] = { mark = { 62, 44, 92 },   smoke = { 232, 222, 250 } },      -- Traumwelt
     [12] = { mark = { 78, 52, 30 },  smoke = { 236, 212, 164 } },      -- Sand
+    [13] = { mark = { 58, 42, 28 },  smoke = { 214, 186, 146 } },      -- Waldboden und Pflaster
   }
   local RUBBER = { mark = { 24, 22, 26 }, smoke = { 226, 226, 232 } }
   local HOT = { 255, 128, 24 }

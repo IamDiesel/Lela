@@ -312,7 +312,7 @@ return function(G)
 
   -- ===== WLAN =====
 
-  local ARTS = { "yarn", "hat", "ducky", "salmon", "lidfly", "sock", "ball" }
+  local ARTS = { "yarn", "hat", "ducky", "salmon", "lidfly", "sock", "ball", "bug", "die" }
   local ART_NO = {}
   for n, a in ipairs(ARTS) do ART_NO[a] = n end
   local WORDS = {}

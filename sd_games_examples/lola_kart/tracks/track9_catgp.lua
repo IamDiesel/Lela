@@ -421,23 +421,31 @@ return function(G)
         pts[k] = { s.wx + s.rx * 13.0, s.wz + s.rz * 13.0, GROUND_Y }
       end
       -- Blaetter: das erste und letzte sind das Ufer, dazwischen Blatt - Wasser - Blatt
-      local pads, L = {}, G.SEG_LEN
+      local L = G.SEG_LEN
       local z0, z1 = a * L, (b - 1) * L
-      local wa, wb = segAt(KICK_LIP) * L, segAt(GAP_END) * L     -- Teichufer
-      local n = 5
-      local gap = 1.15 * L
-      local leaf = (wb - wa - gap * (n + 1)) / n
-      pads[1] = { z0, wa }
-      for k = 0, n - 1 do
-        local s0 = wa + gap + k * (leaf + gap)
-        pads[#pads + 1] = { s0, s0 + leaf }
-      end
-      pads[#pads + 1] = { wb, z1 }
+      local wa = segAt(KICK_LIP) * L                             -- Ufer am Absprung
+      local pads = { { z0, wa } }
       K9.lily = G.ROUTES.add({
         name = "Seerosen", paws = 3, from = a, to = b, back = segAt(KICK_START) - 4, side = 1, hw = 3.2, pts = pts, pads = pads,
         winTxt = "FROSCHKOENIG! TROCKENEN FUSSES!",
         missTxt = "PLATSCH! DIE GOLDFISCHE LACHEN!",
       })
+      -- Das andere Ufer liegt dort, wo die Route das Teichbecken verlaesst: Der Teich endet frueher als die Flugphase
+      -- der Hauptstrecke (GAP_END). Gerechnet bis dorthin gaelte der Rasen dahinter noch als Wasser.
+      local wb = wa
+      while wb < z1 do
+        local _, _, zl = G.ROUTES.eval(K9.lily, wb, -1)
+        local _, _, zr = G.ROUTES.eval(K9.lily, wb, 1)
+        if min(zl, zr) <= pond.z0 then break end
+        wb = wb + 0.05 * L
+      end
+      local n, gap = 5, 1.15 * L
+      local leaf = (wb - wa - gap * (n + 1)) / n
+      for k = 0, n - 1 do
+        local s0 = wa + gap + k * (leaf + gap)
+        pads[#pads + 1] = { s0, s0 + leaf }
+      end
+      pads[#pads + 1] = { wb, z1 }
     end
 
     -----------------------------------------------------------------------
@@ -595,7 +603,7 @@ return function(G)
     end
     Kicker.drawSides(segs, NUM_SEGS, kick, col.kerbR, col.kerbW)
     G.ROUTES.paint(K9.shed, { col = col.gravel, tex = TX.GRAVEL, edge = col.stone, turbo = TX.TURBO })
-    G.ROUTES.paint(K9.maze, { col = col.gravel, tex = TX.GRAVEL, edge = col.stone, wall = { h = 3.4, col = col.lawn, tex = TX.HEDGE }, turbo = TX.TURBO })
+    G.ROUTES.paint(K9.maze, { col = col.gravel, tex = TX.GRAVEL, edge = col.stone, wall = { h = 3.4, col = col.lawn, tex = TX.HEDGE, thick = 1.3 }, turbo = TX.TURBO })
     G.ROUTES.paint(K9.lily, { col = col.wood, tex = TX.WOOD, edge = col.line })
     -- Seerosenblaetter: ein langes Blatt je Insel, das letzte Stueck Wasser davor bleibt frei
     for n = 2, #K9.lily.pads - 1 do

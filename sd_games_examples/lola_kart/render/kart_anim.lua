@@ -179,7 +179,7 @@ return function(G)
   function ANIM.free() drop(spin) drop(paws) drop(blink) end
 
   local function driverFile(d, skin, kind)
-    return "sprites/drv_" .. G.DRIVERS[d].id .. (skin and "_skin" or "") .. "_" .. kind .. ".png"
+    return "sprites/drv_" .. G.DRIVERS[d].id .. G.skinSuffix(skin) .. "_" .. kind .. ".png"
   end
 
   -- Ente und Baby lachen ohnehin mit geschlossenen Augen

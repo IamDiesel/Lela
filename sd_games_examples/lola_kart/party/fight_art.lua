@@ -157,7 +157,7 @@ return function(G)
     for _, s in ipairs(st.shots) do
       local art, dir = s.art or s.a.shot.art, s.vx >= 0 and 1 or -1
       for k = 1, 3 do pen.dot(s.x - dir * (4 + k * 3), s.y, 1.6 - k * 0.35, c.white, 200 - k * 40) end
-      thing(pen, art, s.x, s.y + math.sin(st.t * 30) * 0.4, ({ ducky = 11, yarn = 10, ball = 9, salmon = 16, lidfly = 14, hat = 14, sock = 11 })[art], dir < 0)
+      thing(pen, art, s.x, s.y + math.sin(st.t * 30) * 0.4, ({ ducky = 11, yarn = 10, ball = 9, salmon = 16, lidfly = 14, hat = 14, sock = 11, bug = 11, die = 9 })[art], dir < 0)
     end
     for i, p in ipairs(st.p) do
       if p.hurt > 0 and p.out <= 0 and not p.doneAt then

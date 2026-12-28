@@ -221,7 +221,7 @@ function G.getTrackBgmTheme(tr)
   if tr == 8 then return "xmas"
   elseif tr == 9 or tr == 10 then return "gp"
   elseif tr == 7 or tr == 11 then return "shop"
-  elseif tr == 5 or tr == 6 or tr == 12 then return "home"
+  elseif tr == 5 or tr == 6 or tr == 12 or tr == 13 then return "home"
   else return "retro" end
 end
 
@@ -402,10 +402,14 @@ local function freeSprSlot(s)
   return nil
 end
 
-function G.getDriverSkinActive(drvIdx)
-  if not G.PROG then return false end
-  return G.PROG.isDriverSkinUnlocked(drvIdx) and G.PROG.isDriverSkinEnabled(drvIdx)
+--- Kostueme heissen ueberall gleich: false = Original, sonst die Nummer in G.DRIVERS[d].skins.
+--- Nachsilbe fuer Bilder (drv_<id>_skin2) und Modelle.
+function G.skinSuffix(skin)
+  if not skin then return "" end
+  return skin > 1 and "_skin" .. skin or "_skin"
 end
+
+function G.getDriverSkinActive(drvIdx) return G.PROG and G.PROG.driverSkin(drvIdx) or false end
 
 function G.freeDriverSprites(drvIdx)
   if not drvIdx then return end
@@ -433,7 +437,7 @@ function G.ensureDriverSprites(drvIdx, forceSkin)
       local tbl, suf = G[pair[1]], pair[2]
       local sp = nil
       if wantSkin then
-        sp = gfx.load_sprite(prefix .. "_skin" .. suf .. ".png")
+        sp = gfx.load_sprite(prefix .. G.skinSuffix(wantSkin) .. suf .. ".png")
       end
       if not sp then
         sp = gfx.load_sprite(prefix .. suf .. ".png")

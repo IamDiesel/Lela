@@ -64,6 +64,7 @@ return function(G)
   -- Insel: Hauptteil und die Nordost-Ecke, auf der man nach dem Sprung landet
   local WX0, WX1, WZ0, WZ1 = 92, 492, 98, 456
   local NX0, NZ1 = 384, 522
+  local SHORE_DRY = 2.0     -- so weit vor der Inselkante schaut der flache Strand noch aus dem Wasser
   local SEA_Y, SEABED_Y = -0.85, -2.6
   local LAG = { x0 = 322, z0 = 192, x1 = 416, z1 = 282, cut = 26 }     -- Lagune (Rechteck mit schraegen Ecken)
   local LAG_HIGH, LAG_LOW = -0.35, -2.45                                -- Wasserstand normal und bei Ebbe
@@ -668,21 +669,29 @@ return function(G)
     })
     do    -- Wale neben der Schanze: Steg - Wasser - Ruecken - Wasser ... - Insel
       local a, b, L = segAt(16.6), segAt(21.4), G.SEG_LEN
-      local z0, z1, wa, wb = a * L, (b - 1) * L, segAt(KICK_LIP) * L, segAt(GAP_END) * L
-      local n, gap, pads = 4, 1.2 * L, nil
-      local back = (wb - wa - gap * (n + 1)) / n
-      pads = { { z0, wa } }
-      for k = 0, n - 1 do
-        local s0 = wa + gap + k * (back + gap)
-        pads[#pads + 1] = { s0, s0 + back }
-      end
-      pads[#pads + 1] = { wb, z1 }
+      local z0, z1, wa = a * L, (b - 1) * L, segAt(KICK_LIP) * L
+      local pads = { { z0, wa } }
       S12.whaleRoute = G.ROUTES.add({
         name = "Walruecken", paws = 3, from = a, to = b, back = segAt(KICK_START) - 4, side = -1, hw = 3.4, pads = pads,
         pts = { off(17.4, -1, 12.5), off(18.5, -1, 14), off(19.7, -1, 14), off(20.7, -1, 12.5) },
         boosts = { segAt(17.1), segAt(19.1), segAt(20.9) }, endBoost = 2.0,
         winTxt = "WAL-ZER GETANZT!", missTxt = "BLUBB! DER WAL HAT GENIEST!",
       })
+      -- Das Wasser endet am Ufer der Insel (NX0), lange vor dem Ende der Flugphase (GAP_END). Bis dorthin gerechnet
+      -- laege der letzte Wal auf dem Strand, und der Sand dahinter gaelte noch als Wasser.
+      local wb = wa
+      while wb < z1 do
+        local xl, xr = G.ROUTES.eval(S12.whaleRoute, wb, -1), G.ROUTES.eval(S12.whaleRoute, wb, 1)
+        if max(xl, xr) >= NX0 - SHORE_DRY then break end
+        wb = wb + 0.05 * L
+      end
+      local n, gap = 3, 1.2 * L
+      local back = (wb - wa - gap * (n + 1)) / n
+      for k = 0, n - 1 do
+        local s0 = wa + gap + k * (back + gap)
+        pads[#pads + 1] = { s0, s0 + back }
+      end
+      pads[#pads + 1] = { wb, z1 }
     end
     S12.bank = G.ROUTES.add({
       name = "Sandbank", paws = 2, from = segAt(27.55), to = segAt(36.0), side = 1, hw = 3.7, walls = true, open = false,
@@ -702,7 +711,7 @@ return function(G)
     P(S12.fries, { col = C.white, tex = TX.BOARDS, edge = C.red, edge2 = col.white, turbo = TX.TURBO })
     P(S12.whaleRoute, { col = C.white, tex = TX.BOARDS, edge = col.wood, edge2 = col.rope, thick = 0.9, side = col.wood })
     P(S12.bank, { col = C.white, tex = TX.TRACK, edge = col.sandDk, edge2 = col.shell, skirt = col.sandDk, wall = { h = 0.9, col = C.white, tex = TX.WET }, turbo = TX.TURBO })
-    P(S12.castle, { col = C.white, tex = TX.TRACK, edge = col.sandDk, edge2 = col.turq, wall = { h = 3.6, col = C.white, tex = TX.CASTLE }, turbo = TX.TURBO })
+    P(S12.castle, { col = C.white, tex = TX.TRACK, edge = col.sandDk, edge2 = col.turq, wall = { h = 3.6, col = C.white, tex = TX.CASTLE, thick = 1.0 }, turbo = TX.TURBO })
   end
 
   --- Alles, was herumsteht, liegt, sonnt und zuschaut. S12.crowd huepft (drawDecorWorld).

@@ -11,7 +11,7 @@ return function(G)
 
   local HIP, HIP_DOBBY = 0.44, 0.24
   local WEB, WEB2, WHITE = rgb(255, 162, 40), rgb(226, 122, 22), rgb(250, 250, 252)
-  -- Beinkleid: { Bein, Strumpf, Schuh }; wer fehlt, hat Fell und Pfoten
+  -- Beinkleid: { Bein, Strumpf, Schuh }; wer fehlt, hat Fell und Pfoten. Kostueme bringen es als r.legs mit
   local CLOTHES = {
     baby = { rgb(136, 132, 214), rgb(108, 104, 192), rgb(252, 205, 172) },
     girl = { rgb(70, 62, 98), rgb(70, 62, 98), WHITE },
@@ -31,7 +31,7 @@ return function(G)
       for i = -1, 1 do K.tube(m, { { 0, -HIP + 0.05, -0.03, 0.045 }, { i * 0.08, -HIP + 0.035, 0.13, 0.05 }, { i * 0.13, -HIP + 0.025, 0.25, 0.02 } }, 6, i == 0 and WEB or WEB2, WEB, WEB) end
       return K.outline(m, 0.014)
     end
-    local c = CLOTHES[r.id]
+    local c = r.legs or CLOTHES[r.id]
     local leg, sock, foot = r.upper, r.ring or r.lower, r.tip
     if c then leg, sock, foot = c[1], c[2], c[3] end
     K.tube(m, { { 0, 0.06, 0, 0.10 }, { 0, -0.02, 0, 0.135 }, { 0, -0.16, 0, 0.125 }, { 0, -0.25, 0, 0.11 }, { 0, -HIP + 0.07, 0, 0.10 } }, seg(9), function(k) return k >= 3 and sock or leg end, leg, sock)

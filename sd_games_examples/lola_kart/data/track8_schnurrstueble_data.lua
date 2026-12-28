@@ -151,6 +151,28 @@ return function(G)
       rodlerHit = "Vorsicht mit dem Rodel, Liebes!", rodlerOk = "Elegant ueber den Rodel getanzt!",
       win = "Koenigin des Schnurrstueble!", lose = "Ein Punsch waermt auch den Verlierer.",
     },
+    owl = {
+      start = "Kein Kristall gleicht dem anderen. Los!",
+      pass = { "Reibung? Alles Kopfrechnen!", "Stille Nacht? Nicht mit mir!", "Eine Schneeeule waere jetzt neidisch!" },
+      boost = "STROMGITARREN-GLOECKCHEN-TURBO!", jump = "K-PUNKT GENAU BERECHNET!",
+      puddle = "Schnee ist auch nur Wasser. Leider.", ice = "Haftreibung null! Faszinierend!",
+      stall = "System eingefroren!", wall = "Die Planke ist nicht normgerecht!",
+      snowballHit = "Treffer! Ein Zufallswert!", snowballOk = "Flugbahn vorhergesagt!",
+      reindeerHit = "Rentiere fliegen? Dieses jedenfalls nicht!", reindeerOk = "Gruesst mir die Rentier-Band!",
+      rodlerHit = "Rodler haben hier Nachrang!", rodlerOk = "Ueberfluegelt! Wortwoertlich!",
+      win = "Zugabe unterm Tannenbaum!", lose = "Der Schnee war falsch gerundet!",
+    },
+    ferret = {
+      start = "Schneetag! Danach Brettspiele am Ofen?",
+      pass = { "Hihi, ich rutsch mal vorbei!", "Zwei Felder vor! Juhu!", "Frohes Fest, bis gleich!" },
+      boost = "ZIMTSTERN-KOMBO!", jump = "SPRUNGLEVEL! HUI!",
+      puddle = "Uiuiui, Pulverschnee im Pulli!", ice = "Eislevel! Die sind immer schwer!",
+      stall = "Nur schnell einen Schneetunnel graben!", wall = "Ups, Planke! Tschuldigung!",
+      snowballHit = "Hihi, du hast mich!", snowballOk = "Ausgewichen! Nochmal, nochmal!",
+      reindeerHit = "Oh, bist du flauschig!", reindeerOk = "Hallo Rentier! Tschuess Rentier!",
+      rodlerHit = "Entschuldige! Alles heil?", rodlerOk = "Hops! Weiterrodeln!",
+      win = "Gewonnen! Ich geb Kakao aus!", lose = "Macht nix, der Kakao ist warm!",
+    },
   }
 
   --- Strecken-spezifischer Spruch; faellt auf G.getQuip bzw. `fallback` zurueck.

@@ -311,17 +311,17 @@ return function(G)
 
   --- Figur im Kart auf dem Drehteller; am Schirm haengt oder zuendet sie, solange Zeile key davon handelt.
   local function drawFigure(a, L, fig, key, now)
-    local t = G.GARAGE.look("lobby" .. a.slot, a.drv, a.kart, a.col, (a.look or 0) % 2 == 1, G.OUTFIT.modCode(a.look), true)
+    local wear = {}
+    G.OUTFIT.wear(wear, a.look)
+    local t = G.GARAGE.look("lobby" .. a.slot, a.drv, a.kart, a.col, wear.skin, G.OUTFIT.modCode(a.look), true)
     local bob = a.ready and 0 or math.floor(math.sin(now * 5 + a.slot) * 2 + 0.5) / 2      -- wer noch waehlt, wippt
     -- Bis alle Ansichten da sind, dreht sich das vorige Kart weiter. Dauert es laenger, zeigt sich das neue schon von vorn.
     if not t.done and t.old and (now - t.at < 0.25 or not t.drv) then t = t.old end
     if not t.done then G.ANIM.seated(t, fig.cx, fig.by + bob, fig.scale, now, a.slot) return end      -- das erste Kart laedt noch
-    local wear = {}
-    G.OUTFIT.wear(wear, a.look)
     G.SHOW.draw({
       what = (key == "chute" or key == "glider") and "glide" or key == "fx" and "turbo" or "turn",
       cx = fig.cx, by = fig.by + bob, scale = fig.scale, now = now, wind = fig.cx - L.x - 4,
-      model = G.K3D.on and { kart = G.KARTS[a.kart].id, driver = G.DRIVERS[a.drv].id .. (wear.skin and "_skin" or ""),
+      model = G.K3D.on and { kart = G.KARTS[a.kart].id, driver = G.DRIVERS[a.drv].id .. G.skinSuffix(wear.skin),
         col = G.KART_COLORS[a.col].c565, mods = wear.mods } or nil,
       glider = wear.glider, chute = G.KMODS.chuteOf(wear.mods), fx = wear.fx, kart = t.kart,
       paint = function(view, flip, x, y, scale, lean, wide)

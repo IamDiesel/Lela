@@ -462,7 +462,7 @@ return function(G)
     sandball = "beachball", ball = "beachball", yarn = "yarn", beetle = "beetle", ducks = "ducks",
     smCart = "cart", garageCar = "car",
     pillow = "pillow", slipper = "slipper", snowman = "snowman", parcel = "parcel",
-    coconut = "coconut", icecream = "icecream",
+    coconut = "coconut", icecream = "icecream", kraut = "kraut",
   }
   --- true, wenn dieses Hindernis hier als Mesh gezeichnet wird (der Sprite-Renderer laesst es dann aus).
   -- Was aus core/events.lua kommt (ob.pose), gibt es nur als Modell.

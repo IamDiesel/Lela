@@ -67,9 +67,9 @@ return function(G)
     local sel = G.clamp(MP.progTrack or 1, 1, #G.TRACKS)
     for i, tr in ipairs(G.TRACKS) do
       local y, on, n = 80 + floor((i - 1) * MP.PROG_ROW), i == sel, P.trackMissionCount(i)
-      KIT.panel(32, y, 210, 14.5, 5, on and KIT.YELLOW or KIT.CARD)
-      KIT.text(40, y + 4, de(tr.name), 7, on and KIT.INK or KIT.WHITE)
-      for k = 1, 3 do KIT.panel(200 + (k - 1) * 12, y + 3, 8, 8, 4, k <= n and (on and KIT.GREEN or KIT.YELLOW) or KIT.INK) end
+      KIT.panel(32, y, 210, 13.4, 5, on and KIT.YELLOW or KIT.CARD)
+      KIT.text(40, y + 3.4, de(tr.name), 7, on and KIT.INK or KIT.WHITE)
+      for k = 1, 3 do KIT.panel(200 + (k - 1) * 12, y + 2.7, 8, 8, 4, k <= n and (on and KIT.GREEN or KIT.YELLOW) or KIT.INK) end
     end
     KIT.panel(252, 80, 356, 187, 10, KIT.CARD)
     KIT.panel(260, 88, 144, 68, 6, KIT.WHITE)
@@ -134,7 +134,9 @@ return function(G)
     for i = 9, #G.KART_COLORS do colors[#colors + 1] = { G.KART_COLORS[i].name, P.isColorUnlocked(i), P.getColorUnlockHint(i) } end
     for i = 2, #G.EFFECT_SKINS do extras[#extras + 1] = { "Turbo " .. G.EFFECT_SKINS[i].name, P.isEffectUnlocked(i) } end
     for i = 2, #G.GLIDER_SKINS do extras[#extras + 1] = { "Schirm " .. G.GLIDER_SKINS[i].name, P.isGliderUnlocked(i) } end
-    for i, d in ipairs(G.DRIVERS) do skins[i] = { d.name .. ": " .. d.skinName, P.isDriverSkinUnlocked(i) } end
+    for i, d in ipairs(G.DRIVERS) do
+      for n, name in ipairs(d.skins) do skins[#skins + 1] = { d.name .. ": " .. name, P.isDriverSkinUnlocked(i, n) } end
+    end
     rewardColumn(32, 150, "Karts", karts)
     rewardColumn(188, 142, "Farben", colors)
     rewardColumn(336, 128, "Turbo und Schirm", extras)
@@ -162,19 +164,19 @@ return function(G)
     local n, f = #G.TRACKS, MP.customFocus or 1
     local count = #MP.customDraft
     board(18, 6, 604, 314, "Dein eigener Cup")
-    KIT.text(320, 42, "Wähle 2 bis 10 Strecken. Gefahren wird in der Reihenfolge, in der du sie antippst.", 7, KIT.SOFT, 0.5)
+    KIT.text(320, 38, "Wähle 2 bis 10 Strecken. Gefahren wird in der Reihenfolge, in der du sie antippst.", 7, KIT.SOFT, 0.5)
     for tr = 1, n do
-      local x, y = 28 + (tr - 1) % 2 * 192, 52 + (tr - 1) // 2 * 34
+      local x, y = 28 + (tr - 1) % 2 * 192, 50 + (tr - 1) // 2 * 30.5
       local at, foc = MP.customDraftIndex(tr), f == tr
-      if foc then KIT.panel(x - 3, y - 2, 190, 34, 8, KIT.WHITE) end
-      KIT.panel(x, y, 184, 30, 7, at and KIT.PINK or KIT.CARD)
-      PICK.thumb(tr, x + 2, y + 2, 55)
+      if foc then KIT.panel(x - 3, y - 2, 190, 32, 8, KIT.WHITE) end
+      KIT.panel(x, y, 184, 28, 7, at and KIT.PINK or KIT.CARD)
+      PICK.thumb(tr, x + 2, y + 2, 51)
       local name, size = de(G.TRACKS[tr].name), 7.5
       while size > 5.5 and KIT.titleWidth(name, size) > 93 do size = size - 0.25 end      -- lange Namen kleiner statt gekuerzt
-      KIT.title(x + 64, y + 15 - size / 2, name, size, KIT.WHITE)
+      KIT.title(x + 64, y + 14 - size / 2, name, size, KIT.WHITE)
       if at then
-        KIT.panel(x + 160, y + 5, 20, 20, 10, KIT.WHITE)
-        KIT.title(x + 170, y + 10.5, tostring(at), 9, KIT.PINK_DK, nil, 0.5)
+        KIT.panel(x + 160, y + 4, 20, 20, 10, KIT.WHITE)
+        KIT.title(x + 170, y + 9.5, tostring(at), 9, KIT.PINK_DK, nil, 0.5)
       end
     end
 

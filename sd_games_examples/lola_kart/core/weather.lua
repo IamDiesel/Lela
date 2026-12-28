@@ -22,6 +22,7 @@ return function(G)
     [8]  = { times = { 1, 1, 3, 5 }, snow = true },
     [9]  = { times = { 3, 4, 3, 3 } },
     [12] = { times = { 0, 6, 1, 1 }, dusk = true }, -- wer dort mittags startet, faehrt in den Sonnenuntergang
+    [13] = { times = { 0, 6, 1, 1 }, dusk = true }, -- die Belagerung am Schluss bei Fackellicht
   }
   local SKY_ODDS = { 34, 26, 30, 10 }
 
@@ -53,7 +54,7 @@ return function(G)
   function W.skyLabel(track)
     return W.sky == RAIN and track and (W.TRACKS[track] or {}).snow and "Schnee" or W.SKIES[W.sky]
   end
-  W.WHERE = "Ausflug, Stüble, Grand Prix, Strand"   -- fuer Menues: die Strecken aus W.TRACKS
+  W.WHERE = "Ausflug, Stüble, Grand Prix, Strand, Burg"   -- fuer Menues: die Strecken aus W.TRACKS
 
   local function pick(odds)
     local sum = 0

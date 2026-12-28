@@ -119,6 +119,22 @@ return function(G)
       turtleHit = "Verzeihung, kleine Freundin!", turtleOk = "Wie putzig!", sandballHit = "Oh! Ein Ball!", sandballOk = "Wie im Ballett!",
       congaHit = "Tanzen! Endlich!", congaOk = "Ich komme gleich nach!", win = "Miss Schnurrstrand, das bin ich!", lose = "Ein Zitroneneis troestet.",
     },
+    owl = {
+      start = "Nachtaktiv, und dann mittags am Strand!", pass = { "Lichtschutzfaktor 50, Tempo 100!", "Ebbe und Flut? Reine Mathematik!", "Meine Band spielt am Steg!" },
+      boost = "BRANDUNGS-RIFF! WUMMS!", jump = "WELLENGLEICHUNG GELOEST!", stall = "Sand im Lueftungsschlitz!",
+      wall = "Das war in keiner Karte!", puddle = "Salzwasser! Meine Elektronik!",
+      crabHit = "Gezwickt! Seitlich, wie unlogisch!", crabOk = "Krabbe korrekt umfahren!", gullHit = "Moewe! Das ist mein Luftraum!", gullOk = "Amateurfliegerin!",
+      turtleHit = "Schildkroete im Hauptspeicher!", turtleOk = "Achtung, ein langsamer Download!", sandballHit = "Den Winkel hatte ich anders!", sandballOk = "Pariert! Mit Trigonometrie!",
+      congaHit = "Conga? Nur mit Doppelbass!", congaOk = "Falscher Takt, Leute!", win = "Ein Sieg fuer die Wissenschaft!", lose = "Sonne im Auge. Wissenschaftlich belegt!",
+    },
+    ferret = {
+      start = "Strandtag! Ich hab Karten dabei!", pass = { "Hihi, ich hol schon mal Eis!", "Sandkastenrennen! Juhu!", "Bis gleich an der Eisbude!" },
+      boost = "SURF-KOMBO!", jump = "WASSERLEVEL VON OBEN! HUI!", stall = "Ich bau nur schnell eine Burg!",
+      wall = "Ups! War das deine Burg?", puddle = "Platsch! Der Pulli trocknet wieder!",
+      crabHit = "Autsch! Magst du Schere, Stein, Papier?", crabOk = "Huhu, Krabbe!", gullHit = "Nimm ruhig das Broetchen!", gullOk = "Hallo Moewe!",
+      turtleHit = "Entschuldige, Schildi!", turtleOk = "Du schaffst das, Schildi!", sandballHit = "Hihi, Punkt fuer dich!", sandballOk = "Zurueckgespielt!",
+      congaHit = "Oh ja, ich tanze mit!", congaOk = "Haltet mir einen Platz frei!", win = "Gewonnen! Eis fuer alle!", lose = "Egal, wer gewinnt: Eis!",
+    },
   }
 
   --- Strecken-spezifischer Spruch; faellt auf den vorherigen G.trackQuip zurueck.

@@ -52,6 +52,14 @@ return function(G)
     { name = "Schienbeintritt", short = "Tritt", wind = 0.07, act = 0.1, rec = 0.15, reach = 14, dy = 4, tall = 6, dmg = 8, kx = 24, ky = -16, stun = 0.5, word = "AUTSCH!" },
     { name = "Ballschuss", short = "Schuss", wind = 0.15, act = 0.05, rec = 0.18, cd = 1.3, dmg = 10, kx = 82, ky = -45, stun = 0.28, word = "TOOOR!",
       shot = { art = "ball", x = 11, y = 5, v = 132, vy = -38, g = 170, life = 1.7, r = 5, bounce = 0.75 } } }
+  M.owl = { speed = 51, weight = 1.02,
+    { name = "Gitarrensolo", short = "Solo", wind = 0.13, act = 0.14, rec = 0.2, reach = 18, dy = 12, tall = 11, dmg = 11, kx = 66, ky = -62, stun = 0.3, word = "RIFF!" },
+    { name = "Bugwurf", short = "Bug", wind = 0.16, act = 0.05, rec = 0.19, cd = 1.6, dmg = 7, kx = 28, ky = -24, stun = 0.75, word = "FEHLER 404!",
+      shot = { art = "bug", v = 84, vy = -30, g = 150, life = 1.9, r = 5.5, bounce = 0.35 } } }
+  M.ferret = { speed = 62, weight = 0.88,
+    { name = "Knöpfchen-Kombo", short = "Kombo", wind = 0.05, act = 0.34, rec = 0.12, reach = 13, dy = 12, tall = 9, dmg = 3, hits = 4, kx = 22, ky = -10, stun = 0.16, word = "KOMBO!" },
+    { name = "Glückswurf", short = "Würfel", wind = 0.14, act = 0.05, rec = 0.18, cd = 1.3, dmg = 12, kx = 74, ky = -48, stun = 0.28, word = "SECHSER!",
+      shot = { art = "die", v = 104, vy = -52, g = 190, life = 1.8, r = 5, bounce = 0.7 } } }
 
   --- Eigenschaften der Figur drv
   function M.of(drv) return M[G.DRIVERS[drv] and G.DRIVERS[drv].id] or M.lola end

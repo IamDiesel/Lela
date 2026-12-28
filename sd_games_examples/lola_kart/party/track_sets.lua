@@ -5,7 +5,7 @@
 --
 --   PARTY.allowedTracks()    Liste der erlaubten Streckennummern, nie leer
 --   PICKER.items(y, h)       Knoepfe fuer die Seite; y, h = Zeile mit den Sets. Darueber Tageszeit und Wetter
---   PICKER.summary()         "8 von 12"
+--   PICKER.summary()         "8 von 13"
 --   PICKER.free()            Bilder freigeben, sobald die Seite zu ist
 --   PICKER.tile(...)         Bild mit Name und Rand, auch fuer die Streckenwahl des Siegers (screens.lua)
 return function(G)
@@ -69,11 +69,11 @@ return function(G)
 
   -- ===== Seite =====
 
-  local COLS, PIC_W = 4, 368                             -- Breite der Vorschaubilder in Pixeln
+  local COLS, PIC_W = 5, 368                             -- Breite der Vorschaubilder in Pixeln
   local SKY = G.ATMO.available()                         -- dann brauchen Tageszeit und Wetter eine Zeile, die Bilder sind kleiner
   local function tileRect(i)
-    if SKY then return { x = 20 + (i - 1) % COLS * 156, y = 31 + (i - 1) // COLS * 69, w = 132, h = 65 } end
-    return { x = 12 + (i - 1) % COLS * 156, y = 31 + (i - 1) // COLS * 79, w = 148, h = 74 }
+    if SKY then return { x = 12 + (i - 1) % COLS * 124, y = 31 + (i - 1) // COLS * 69, w = 119, h = 65 } end
+    return { x = 12 + (i - 1) % COLS * 124, y = 31 + (i - 1) // COLS * 79, w = 119, h = 74 }
   end
 
   --- Strecke i im Rechteck r; pic = Bild mit Breite picW oder nil, on = hell
@@ -85,7 +85,7 @@ return function(G)
     if not on then KIT.panel(r.x, r.y, r.w, r.h, 5, KIT.INK, 165) end
     KIT.panel(r.x, r.y + r.h - 16, r.w, 16, 5, on and KIT.YELLOW or KIT.CARD)
     local size = 8.5
-    while size > 6 and KIT.titleWidth(name, size) > r.w - 8 do size = size - 0.25 end
+    while size > 4.75 and KIT.titleWidth(name, size) > r.w - 8 do size = size - 0.25 end
     KIT.title(r.x + r.w / 2, r.y + r.h - 8 - size / 2, KIT.fit(name, size, r.w - 6), size, on and KIT.INK or KIT.SOFT, nil, 0.5)
   end
 
@@ -112,6 +112,6 @@ return function(G)
     return out
   end
 
-  --- "8 von 12"
+  --- "8 von 13"
   function PICKER.summary() return #PARTY.allowedTracks() .. " von " .. #G.TRACKS end
 end

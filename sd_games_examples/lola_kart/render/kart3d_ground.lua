@@ -65,6 +65,7 @@ return function(G)
     if len < 0.5 then return mid, 0, 0 end
     local dz, dx = AXLE * G.SEG_LEN / len, TRACK / ((r.route and r.route.hw or s.hw) or 6)
     local back, front = height(r, z - dz, x), height(r, z + dz, x)
+    if abs(back - mid) > 8 then back = 2 * mid - front end                    -- Tor in einen Innenraum: dahinter liegt ein anderer Ort
     if abs(front + back - 2 * mid) > 1.2 then front = 2 * mid - back end      -- Kante: gerade weiter, nicht hineinkippen
     local left, right = mid, mid
     if not r.low then left, right = height(r, z, x - dx), height(r, z, x + dx) end

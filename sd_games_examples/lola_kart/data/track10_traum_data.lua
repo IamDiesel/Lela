@@ -170,6 +170,32 @@ return function(G)
       wake = "Oh nein, der Wecker! Schnell ins Ziel!",
       win = "Koenigin der Traeume!", lose = "Ein Fischbroetchen und weiterschlafen.",
     },
+    owl = {
+      start = "Eulen traeumen tagsueber. Bitte leise!",
+      pass = { "Selbst im Traum habe ich recht!", "Logisch ueberholt!", "Das ist mein Solo!" },
+      boost = "TRAUMTHEATER-SOLO! VOLLGAS!", jump = "ZUENDUNG! ALLE WERTE NORMAL!",
+      stall = "Endlosschleife... gleich hab ich's!", wall = "Weiche Wand? Physikalisch Unfug!",
+      puddle = "Milch im Orbit? Unlogisch!", fall = "Absturz! Speichern nicht vergessen!",
+      basket = "BOING! Elastischer Stoss, klar!", sheepHit = "Schaf Nummer 404!", sheepOk = "Schafe zaehlen? Schon erledigt!",
+      pillowHit = "Pfff! Alles Federn von Kollegen!", pillowOk = "Kissen abgefangen, theoretisch!",
+      star = "Eigentlich ist das ein Meteor!", fish = "Fischregen, Wahrscheinlichkeit null!",
+      mouse = "Eine Maus! Ganz ohne Kabel!", moonSuck = "DER MOND HAT KEINEN SAUGMODUS!",
+      wake = "Wecker? Ich habe Schlummern programmiert!",
+      win = "Luzides Fahren. Kann nicht jeder.", lose = "War ja nur ein Traum. Zaehlt nicht!",
+    },
+    ferret = {
+      start = "Traumlevel! Ich hab mein Kissen dabei!",
+      pass = { "Hihi, Wolkenabkuerzung!", "Bonuslevel, bis gleich!", "Schoenen Traum noch!" },
+      boost = "STERNCHEN-MODUS!", jump = "RAKETENLEVEL! HUI!",
+      stall = "Nur kurz einkuscheln...", wall = "Uff! Zum Glueck flauschig!",
+      puddle = "Kekse! Wo sind die Kekse dazu?", fall = "Huch! Ein Leben weniger!",
+      basket = "BOING! Darf ich nochmal?", sheepHit = "Entschuldige, Schaefchen!", sheepOk = "Gute Nacht, Schaefchen!",
+      pillowHit = "Kissenschlacht! Ich spiel mit!", pillowOk = "Daneben! Hihi!",
+      star = "Ich wuensch mir: alle spielen mit!", fish = "Es regnet Bonuspunkte!",
+      mouse = "Willst du mitspielen, Maus?", moonSuck = "DER MOND IST DER ENDGEGNER!",
+      wake = "Nur noch ein Level! Bitte!",
+      win = "Highscore! Und jetzt kuscheln!", lose = "Schoen war's! Gleich nochmal traeumen!",
+    },
   }
 
   --- Strecken-spezifischer Spruch; faellt auf den vorherigen G.trackQuip zurueck.

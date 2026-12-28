@@ -4492,6 +4492,18 @@ static int clipGuardPlane(const CamVert* in, int n, CamVert* out, float k, float
     return cnt;
 }
 
+// Sichtkegel: Liegt eine Kugel ganz ausserhalb des linken, rechten, oberen oder unteren Bildrands? Der Abstand zur schraegen
+// Randebene ist (|x| - z * tan) / sqrt(1 + tan^2). Ein fester Zuschlag reicht nicht: Auf breiten Schirmen (Handy, 2,2 zu 1)
+// fehlten damit am Bildrand Hecken und Boden, die noch zu sehen waren.
+static float s_viewTanX = 1.0f, s_viewTanY = 1.0f, s_viewPadX = 1.42f, s_viewPadY = 1.42f;
+static void setViewCone(float tanX, float tanY) {
+    s_viewTanX = tanX; s_viewPadX = sqrtf(1.0f + tanX * tanX);
+    s_viewTanY = tanY; s_viewPadY = sqrtf(1.0f + tanY * tanY);
+}
+static inline bool outsideView(float vx, float vy, float vz, float rad) {
+    return fabsf(vx) > vz * s_viewTanX + rad * s_viewPadX || fabsf(vy) > vz * s_viewTanY + rad * s_viewPadY;
+}
+
 R3D_HOT static void projectQuad(const Quad3D& q, int liqShade, float camX, float camY, float camZ,
                                     float halfWR, float halfHR, float fovRX, float fovRY,
                                     float tanX, float tanY, int rw, int rh, float timeSec,
@@ -4516,8 +4528,7 @@ R3D_HOT static void projectQuad(const Quad3D& q, int liqShade, float camX, float
     const float cvx = cdx * s_rx + cdy * s_ry + cdz * s_rz;
     const float cvy = cdx * s_ux + cdy * s_uy + cdz * s_uz;
     const float maxDepth = (cvz > 0.0f) ? cvz : 0.0f;
-    if (fabsf(cvx) - q.rad * 1.15f > maxDepth * tanX + q.rad * 0.25f && fabsf(cvx) > q.rad * 1.35f) return;
-    if (fabsf(cvy) - q.rad * 1.15f > maxDepth * tanY + q.rad * 0.25f && fabsf(cvy) > q.rad * 1.35f) return;
+    if (outsideView(cvx, cvy, cvz, q.rad)) return;
 
     const int nv = (q.flags & 4) ? 3 : 4;
     uint8_t useTex = q.texId;
@@ -5100,6 +5111,7 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
     const float fovRY   = outFov * ((float)rh / (float)outH);
     const float tanX    = halfWR / fovRX;
     const float tanY    = halfHR / fovRY;
+    setViewCone(tanX, tanY);
     const float timeSec = (float)millis() * 0.001f;
 
 #ifndef ESP_PLATFORM
@@ -5165,9 +5177,7 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
                 if (cvz + rad < Z_NEAR) continue;
                 const float cvx = cdx * s_rx + cdy * s_ry + cdz * s_rz;
                 const float cvy = cdx * s_ux + cdy * s_uy + cdz * s_uz;
-                const float maxD = (cvz > 0.0f) ? cvz : 0.0f;
-                if (fabsf(cvx) - rad * 1.15f > maxD * tanX + rad * 0.25f && fabsf(cvx) > rad * 1.35f) continue;
-                if (fabsf(cvy) - rad * 1.15f > maxD * tanY + rad * 0.25f && fabsf(cvy) > rad * 1.35f) continue;
+                if (outsideView(cvx, cvy, cvz, rad)) continue;
 
                 for (int ri = i0; ri < i1 && ri < s_gridRefCnt; ri++) {
                     const int qi = s_gridRefs[ri];

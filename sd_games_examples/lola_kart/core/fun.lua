@@ -24,8 +24,9 @@ return function(G)
     fox  = { "RING-DING-DING!", "hop" }, duck   = { "QUAK QUAK!", "quack" }, baby   = { "DADA! BRUMM!", "milk" },
     dobby = { "BZZZT! SOCKE!", "purr" }, peng_m = { "NOOT NOOT!", "quack" }, peng_f = { "NOOT, SCHATZ!", "quack" },
     girl = { "HIIIA!", "jump" },       boy = { "TOOOR!", "jump" },
+    owl  = { "SCHUHU! LAUTER!", "horn" }, ferret = { "DUK DUK DUK!", "trick" },
   }
-  local SHORT = { snuggles = "Snuggles", orange = "Oranger", duck = "Ente", peng_m = "Hr. Pinguin", peng_f = "Fr. Pinguin" }
+  local SHORT = { snuggles = "Snuggles", orange = "Oranger", duck = "Ente", peng_m = "Hr. Pinguin", peng_f = "Fr. Pinguin", owl = "Krachkauz" }
   local CHEERS = { "HOPP HOPP!", "GIB GUMMI!", "PFOTEN HOCH!", "LAUF, LAUF!" }
 
   -- Womit getroffen wurde: { "<Name> ... <Opfer>", "Du ... <Opfer>" }

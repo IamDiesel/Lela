@@ -26,7 +26,7 @@ return function(G)
   local sin, cos, atan, sqrt, floor = math.sin, math.cos, math.atan, math.sqrt, math.floor
   local min, max, pi, clamp = math.min, math.max, math.pi, G.clamp
   local HEAD, TAIL, TURBO = 1, 2, 4          -- Lampenarten der Engine
-  local PANO = { [6] = "6", [8] = "8", [9] = "6", [12] = "12" }
+  local PANO = { [6] = "6", [8] = "8", [9] = "6", [12] = "12", [13] = "6" }
 
   local KEY = { "wfxau", "wfxas" }
   local view = 1                                      -- 1 ein Bild, 2 geteiltes Bild

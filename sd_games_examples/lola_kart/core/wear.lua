@@ -40,7 +40,7 @@ return function(G)
   local CALM = {
     lola = "Passiert den Besten.", snuggles = "Haben wir gleich.", fox = "Nur eine Kleinigkeit.", orange = "Halb so wild.",
     baby = "Heile, heile!", peng_m = "Ganz ruhig, Frack sitzt.", peng_f = "Atmen, Schatz.", girl = "Tief einatmen.",
-    boy = "Weiter geht's gleich.", dobby = "Socke hoch, weiter.",
+    boy = "Weiter geht's gleich.", dobby = "Socke hoch, weiter.", owl = "Ein Konstruktionsfehler.", ferret = "Das puzzeln wir zusammen.",
   }
   local RANT = { "Quaaak! Was ist DAS?!", "Du elende Rostlaube!", "So ein Mistkarren!", "Wer hat das gebaut?!", "Quak! Quak! QUAAAK!",
     "Schrott! Alles Schrott!", "Ich will den Chef!", "Bei meiner Krone!", "Unerhört! Quak!" }

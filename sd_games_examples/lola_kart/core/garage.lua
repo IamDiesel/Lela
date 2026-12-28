@@ -142,7 +142,7 @@ return function(G)
     into.body = G.KMODS.paint(into.body, t.col)
     into.lip = G.KMODS.paint(into.lip, t.col)
     G.LOADER.pause()
-    into.drv = t.skin and gfx.load_sprite(drv .. "_skin" .. suf .. ".png") or gfx.load_sprite(drv .. suf .. ".png")
+    into.drv = t.skin and gfx.load_sprite(drv .. G.skinSuffix(t.skin) .. suf .. ".png") or gfx.load_sprite(drv .. suf .. ".png")
     G.LOADER.pause()
   end
 

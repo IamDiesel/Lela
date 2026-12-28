@@ -15,11 +15,11 @@ return function(G)
   local LABEL = { drv = "Fahrer", skin = "Kostüm", kart = "Kart", col = "Farbe", glider = "Schirm-Motiv", fx = "Turbo",
     motor = "Motor", wheels = "Räder", tail = "Heck", chute = "Fallschirm" }
 
-  local MOD_AT = 128      -- ab hier stehen in look die Fahrzeugmods (core/mods.lua)
+  local MOD_AT = 256      -- ab hier stehen in look die Fahrzeugmods (core/mods.lua)
 
   function OUTFIT.code()
     local P = G.PROG
-    return (G.getDriverSkinActive(G.selDriver) and 1 or 0) + ((P and P.gliderSkin or 1) - 1) * 2 + ((P and P.fxSkin or 1) - 1) * 16
+    return (G.getDriverSkinActive(G.selDriver) or 0) + ((P and P.gliderSkin or 1) - 1) * 4 + ((P and P.fxSkin or 1) - 1) * 32
       + G.MODS.code(G.selDriver) * MOD_AT
   end
   function OUTFIT.pack(kcol, look) return kcol + (look or 0) * 100 end
@@ -34,9 +34,9 @@ return function(G)
 
   function OUTFIT.wear(r, look)
     look = look or 0
-    r.skin = look % 2 == 1
-    r.glider = G.clamp(look // 2 % 8 + 1, 1, #G.GLIDER_SKINS)
-    r.fx = G.clamp(look // 16 % 8 + 1, 1, #G.EFFECT_SKINS)
+    r.skin = look % 4 > 0 and look % 4 or false
+    r.glider = G.clamp(look // 4 % 8 + 1, 1, #G.GLIDER_SKINS)
+    r.fx = G.clamp(look // 32 % 8 + 1, 1, #G.EFFECT_SKINS)
     r.mods = OUTFIT.mods(look)
   end
 
@@ -47,7 +47,7 @@ return function(G)
     OUTFIT.wear(w, o.look)
     if G.MODS.LIST[key] then return G.MODS.LIST[key][w.mods[key]].name
     elseif key == "drv" then return KIT.name(d.name)
-    elseif key == "skin" then return w.skin and KIT.de(d.skinName) or "Original"
+    elseif key == "skin" then return KIT.de(d.skins[w.skin] or "Original")
     elseif key == "kart" then return KIT.name(G.KARTS[o.kart].name)
     elseif key == "col" then return KIT.name(G.KART_COLORS[o.col].name)
     elseif key == "glider" then return KIT.de(G.GLIDER_SKINS[w.glider].name)
@@ -72,7 +72,10 @@ return function(G)
     elseif key == "kart" then G.GARAGE.setKart(nextFree(G.selKart, #G.KARTS, dir, function(k) return not P or P.isKartUnlocked(k) end))
     elseif key == "col" then G.GARAGE.setCol(nextFree(G.selKartCol, #G.KART_COLORS, dir, function(c) return not P or P.isColorUnlocked(c) end))
     elseif key == "skin" and P then
-      if not P.toggleDriverSkin(G.selDriver) then hint = P.getDriverSkinHint(G.selDriver) end
+      if not P.cycleDriverSkin(G.selDriver, dir) then
+        local name, need = P.nextDriverSkin(G.selDriver)
+        hint = name and need or "Trägt nur das Original"
+      end
     elseif G.MODS.LIST[key] then G.MODS.cycle(key, dir)
     elseif key == "glider" and P then P.cycleGliderSkin(dir)
     elseif key == "fx" and P then P.cycleEffectSkin(dir) end

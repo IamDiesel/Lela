@@ -151,6 +151,28 @@ return function(G)
       laser = "Punkt gefangen, wie im Ballett!", worm = "Oh, ein Wurm! Wie putzig!",
       win = "Koenigin des Katzen-Grand-Prix!", lose = "Ein Fischbroetchen troestet.",
     },
+    owl = {
+      start = "Grand Prix! Ich kenne alle Paragraphen!",
+      pass = { "Regelkonform ueberholt!", "Windschatten, Kapitel drei!", "Mein Funkspruch lautet: tschuess!" },
+      boost = "NAPF-VERSTAERKER AUF ELF!", jump = "TEICH UEBERFLOGEN! ROUTINE!",
+      ice = "Katzenminze wirkt nicht auf... oooh, Sterne!", stall = "Boxenstopp wegen Denkpause!",
+      wall = "Ein Reifenstapel. Wie analog!",
+      dobbyHit = "Dobby braucht dringend ein Update!", dobbyOk = "Dobbys Wegfindung ist ausbaufaehig!",
+      yarnHit = "Ein Knoten im Programm!", yarnOk = "Knoten geloest, bevor er da war!",
+      laser = "650 Nanometer! Trotzdem erwischt!", worm = "Ein Wurm im System! Lecker!",
+      win = "Pole, Sieg und recht behalten!", lose = "Ich lege Protest ein. Schriftlich!",
+    },
+    ferret = {
+      start = "Grosser Preis! Kleiner Pulli!",
+      pass = { "Hihi, ich flitz mal vorbei!", "Zieh! Du bist dran!", "Rueck vor bis zur Boxengasse!" },
+      boost = "NAPF-KOMBO! WUSCH!", jump = "HUI! HALLO GOLDFISCHE!",
+      ice = "Alles dreht sich! Nochmal!", stall = "Ich hab einen Tunnel gefunden!",
+      wall = "Ups! Turm umgeworfen!",
+      dobbyHit = "Sorry, Dobby! Alles gut?", dobbyOk = "Huhu, Dobby! Spaeter zocken?",
+      yarnHit = "Wolle! Die behalt ich!", yarnOk = "Rolle, rolle, tschuess!",
+      laser = "Gefangen! Bonuspunkt!", worm = "Hallo Wurm! Magst du mitfahren?",
+      win = "Gewonnen! Wir teilen den Pokal!", lose = "Tolles Rennen! Alle abklatschen!",
+    },
   }
 
   --- Strecken-spezifischer Spruch; faellt auf den vorherigen G.trackQuip zurueck.

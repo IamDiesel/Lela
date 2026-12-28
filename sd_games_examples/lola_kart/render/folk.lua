@@ -6,6 +6,7 @@
 --
 --   FOLK.add(name, art)      Figur anmelden, siehe unten
 --   FOLK.map[schluessel]     Name in R3H.spr -> Figur (FOLK.extra: weitere Bilder, die nicht in R3H.spr stehen)
+--   FOLK.stage(name, ...)    Figur ohne gemaltes Bild hinstellen
 --   FOLK.begin()             vor dem Aufbau einer Strecke
 --   FOLK.push(now, ...)      je Kamera vor r3d.render()
 --
@@ -96,6 +97,17 @@ return function(G)
     return true
   end
 
+  --- Figur ohne gemaltes Bild aufstellen. o.yaw = Blickrichtung (sonst nach art.face), o.when() = nur dann zu sehen,
+  --- o.move(f, now) setzt je Bild x, y, z, yaw, lean. Weitere Felder aus o stehen der Zeichenfunktion in f zur Verfuegung.
+  function F.stage(name, x, y, z, h, o)
+    if not F.active() then return end
+    local f = { art = F.art[name], x = x, y = y, z = z, h = h, ph = (x * 1.7 + z * 2.3) % 6.28 }
+    for k, v in pairs(o or {}) do f[k] = v end
+    prepare(f.art)
+    still[#still + 1] = f
+    return f
+  end
+
   local function toTrack(f)
     local best, yaw = 1e18, 0
     for i = 1, #G.segs, 2 do
@@ -143,7 +155,8 @@ return function(G)
     shown = {}
     local fx, fz, list = sin(yaw), cos(yaw), {}
     for _, f in ipairs(still) do
-      f.d2 = on and near2(f, cx, cy, cz, fx, fz) or nil
+      if f.move then f.move(f, now) end
+      f.d2 = on and (not f.when or f.when()) and near2(f, cx, cy, cz, fx, fz) or nil
       if f.d2 then list[#list + 1] = f elseif f.hid then r3d.hide_prop(f.prop, false); f.hid = false end
     end
     for _, f in ipairs(seen) do

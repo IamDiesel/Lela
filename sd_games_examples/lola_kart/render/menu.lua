@@ -185,27 +185,38 @@ return function(G)
 
   -- ===== Schritt 2: Fahrer =====
 
-  local SKIN, NEXT2 = 13, 14
+  local nD, COLS = #G.DRIVERS, 5
+  local RANDOM, SKIN, NEXT2 = nD + 1, nD + 2, nD + 3
+  local ROWS = nD // COLS + 1      -- "Zufall" steht hinter dem letzten Fahrer und fuellt den Rest der Reihe
   local R_SKIN = { x = 418, y = 224, w = 200, h = 26 }
   local R_NEXT2 = { x = 418, y = 257, w = 200, h = 42 }
   local R_SHOW = { x = 408, y = 34, w = 220, h = 186 }
 
-  local function tile(i) return { x = 12 + (i - 1) % 4 * 98, y = 34 + (i - 1) // 4 * 91, w = 92, h = 86 } end
+  local function tile(i)
+    local col, row = (i - 1) % COLS, (i - 1) // COLS
+    return { x = 12 + col * 78.5, y = 34 + row * 91, w = i == RANDOM and (COLS - col) * 78.5 - 5 or 73.5, h = 86 }
+  end
+
+  --- Schriftgroesse, mit der txt in die Breite w passt, hoechstens size
+  local function sizeFor(width, txt, size, w)
+    while size > 5 and width(txt, size) > w do size = size - 0.2 end
+    return size
+  end
 
   local function drawDrivers(f, now)
-    local n = #G.DRIVERS
-    for i = 1, 12 do
+    for i = 1, RANDOM do
       local r, foc, sel = tile(i), f == i, i == G.selDriver
       if foc then KIT.panel(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 12, KIT.WHITE) end
-      local rgb = i <= n and G.DRIVERS[i].col
+      local rgb = i <= nD and G.DRIVERS[i].col
       local col = foc and KIT.YELLOW or (rgb and gfx.rgb(rgb[1] * 6 // 10 + 14, rgb[2] * 6 // 10 + 14, rgb[3] * 6 // 10 + 22) or KIT.PINK)
       KIT.panel(r.x, r.y, r.w, r.h, 10, col)
-      if i <= n then
+      if i <= nD then
         local t = G.GARAGE.thumb(i)
         local up = foc and floor(sin(now * 8) * 2 + 0.5) / 2 or 0
-        G.ANIM.seated(t, r.x + r.w / 2, r.y + 72 + up, 0.76, now, i)
+        G.ANIM.seated(t, r.x + r.w / 2, r.y + 72 + up, 0.66, now, i)
         KIT.panel(r.x + 3, r.y + r.h - 16, r.w - 6, 13, 5, KIT.INK, 170)
-        KIT.title(r.x + r.w / 2, r.y + r.h - 13, KIT.fit(de(G.DRIVERS[i].name), 7.5, r.w - 12), 7.5, KIT.WHITE, nil, 0.5)
+        local name = de(G.DRIVERS[i].name)
+        KIT.title(r.x + r.w / 2, r.y + r.h - 12.5, name, sizeFor(KIT.titleWidth, name, 7, r.w - 9), KIT.WHITE, nil, 0.5)
         if sel then
           KIT.panel(r.x + r.w - 34, r.y + 4, 30, 12, 5, KIT.WHITE)
           KIT.text(r.x + r.w - 19, r.y + 7, "Dabei", 6, KIT.GREEN_DK, 0.5)
@@ -217,61 +228,73 @@ return function(G)
     end
 
     -- Rechts gross: der angewaehlte Fahrer in seinem Fahrzeug
-    local d = f <= n and f or G.selDriver
+    local d = f <= nD and f or G.selDriver
     local drv = G.DRIVERS[d]
     KIT.panel(408, 34, 220, 272, 12, KIT.PANEL, 225)
     KIT.title(518, 43, de(drv.name), 15, KIT.YELLOW, nil, 0.5)
     local t = G.GARAGE.thumb(d)
     G.ANIM.seated(t, 518, 198 + floor(sin(now * 6) * 2 + 0.5) / 2, 1.4, now, d)
-    KIT.text(518, 206, KIT.fit(de(G.getQuip(d, "start")), 7.5, 206), 7.5, KIT.WHITE, 0.5)
-
-    if G.PROG and G.PROG.isDriverSkinUnlocked(d) then
-      KIT.choice(R_SKIN, "Kostüm", G.getDriverSkinActive(d) and de(drv.skinName) or "Original", f == SKIN)
+    -- Kostueme: durchschalten, sobald eines frei ist. Was noch fehlt, steht im Feld oder, wenn es angewaehlt ist, darueber.
+    local missing, need
+    if G.PROG then missing, need = G.PROG.nextDriverSkin(d) end
+    local some = G.PROG and G.PROG.isDriverSkinUnlocked(d, 1) or G.PROG and G.PROG.isDriverSkinUnlocked(d, 2)
+    if some and missing and f == SKIN then
+      local txt = de(missing) .. ": " .. need
+      KIT.text(518, 206, txt, sizeFor(KIT.textWidth, txt, 6.5, 208), KIT.YELLOW, 0.5)
+    else
+      KIT.text(518, 206, KIT.fit(de(G.getQuip(d, "start")), 7.5, 206), 7.5, KIT.WHITE, 0.5)
+    end
+    if some then
+      KIT.choice(R_SKIN, "Kostüm", de(drv.skins[G.getDriverSkinActive(d)] or "Original"), f == SKIN)
     else
       if f == SKIN then KIT.panel(R_SKIN.x - 2, R_SKIN.y - 2, R_SKIN.w + 4, R_SKIN.h + 4, 8, KIT.WHITE) end
       KIT.panel(R_SKIN.x, R_SKIN.y, R_SKIN.w, R_SKIN.h, 7, KIT.INK, 200)
-      KIT.text(518, 227, "Kostüm „" .. de(drv.skinName) .. "“ gibt es für", 6.5, KIT.SOFT, 0.5)
-      KIT.text(518, 238, KIT.fit(de(G.PROG and G.PROG.getDriverSkinHint(d) or ""), 6.5, 190), 6.5, KIT.YELLOW, 0.5)
+      if missing then
+        KIT.text(518, 227, "Kostüm „" .. de(missing) .. "“ gibt es für", 6.5, KIT.SOFT, 0.5)
+        KIT.text(518, 238, KIT.fit(de(need), 6.5, 190), 6.5, KIT.YELLOW, 0.5)
+      else
+        KIT.text(518, 233, "Trägt nur das Original", 6.5, KIT.SOFT, 0.5)
+      end
     end
     KIT.button(R_NEXT2, "Weiter", 16, KIT.YELLOW, KIT.AMBER_DK, KIT.INK, f == NEXT2)
   end
 
   local function driversHit(x, y)
-    for i = 1, 12 do if inside(tile(i), x, y) then return i end end
-    if inside(R_SKIN, x, y) then return SKIN end
+    for i = 1, RANDOM do if inside(tile(i), x, y) then return i end end
+    if inside(R_SKIN, x, y) then return SKIN, x < R_SKIN.x + R_SKIN.w / 2 and -1 or 1 end
     if inside(R_NEXT2, x, y) or inside(R_SHOW, x, y) then return NEXT2 end
   end
 
-  local function driversConfirm(f, touched)
-    if f <= #G.DRIVERS then
+  local function driversConfirm(f, touched, dir)
+    if f <= nD then
       local same = G.selDriver == f
       MP.menuFocus = f
       G.GARAGE.select(f)
       if same or not touched then goTo(3) else sfx.play("click") end      -- erster Tipp waehlt, zweiter geht weiter
-    elseif f == 12 then
-      local pick = math.random(1, #G.DRIVERS)
+    elseif f == RANDOM then
+      local pick = math.random(1, nD)
       MP.menuFocus = pick
       G.GARAGE.select(pick)
       sfx.play("victory")
     elseif f == SKIN then
-      local ok = G.PROG and G.PROG.toggleDriverSkin(G.selDriver)
+      local ok = G.PROG and G.PROG.cycleDriverSkin(G.selDriver, dir)
       if ok then G.GARAGE.loadDriver() end
       sfx.play(ok and "victory" or "click")
     else goTo(3) end
   end
 
   local function driversMove(f, l, r, u, d)
-    if f <= 12 then
-      local row, col = (f - 1) // 4, (f - 1) % 4
+    if f <= RANDOM then
+      local row, col = (f - 1) // COLS, (f - 1) % COLS
       if l then return col > 0 and f - 1 or f end
-      if r then return col < 3 and f + 1 or (row < 2 and SKIN or NEXT2) end
-      if u then return row > 0 and f - 4 or "tabs" end
-      return row < 2 and f + 4 or "foot"
+      if r then return f < RANDOM and col < COLS - 1 and f + 1 or (row < ROWS - 1 and SKIN or NEXT2) end
+      if u then return row > 0 and f - COLS or "tabs" end
+      return row < ROWS - 1 and min(RANDOM, f + COLS) or "foot"
     end
-    if l then return f == SKIN and 8 or 12 end
+    if l and f == NEXT2 then return RANDOM end
     if u then return f == SKIN and "tabs" or SKIN end
     if d then return f == SKIN and NEXT2 or "foot" end
-    if f == SKIN then driversConfirm(SKIN) end
+    if f == SKIN then driversConfirm(SKIN, false, l and -1 or 1) end
     return f
   end
 
@@ -299,7 +322,7 @@ return function(G)
     G.SHOW.draw({
       what = f == GLIDER and "glide" or f == FX and "turbo" or behind and "swing" or "turn",
       cx = 140, by = 172 + sin(now * 6.5) * 1.3, scale = 1.12, now = now, wind = 114, kart = kart,
-      model = G.K3D.on and { kart = G.KARTS[kart].id, driver = G.DRIVERS[G.selDriver].id .. (G.getDriverSkinActive(G.selDriver) and "_skin" or ""),
+      model = G.K3D.on and { kart = G.KARTS[kart].id, driver = G.DRIVERS[G.selDriver].id .. G.skinSuffix(G.getDriverSkinActive(G.selDriver)),
         col = G.KART_COLORS[(G.racerKartSpr[slot] or {}).colIdx or G.selKartCol].c565, mods = G.MODS.of(G.selDriver) } or nil,
       glider = G.PROG and G.PROG.gliderSkin or 1, fx = G.PROG and G.PROG.fxSkin or 1, chute = G.KMODS.chuteOf(G.MODS.of(G.selDriver)),
       paint = function(view, flip, x, y, scale, lean, wide)
@@ -451,12 +474,13 @@ return function(G)
       KIT.text(r.x + r.w - 24, r.y + 16, KIT.fit(G.MODS.effect(key, mods[key]), 7, 215), 7, col, 1)
       KIT.text(r.x + 24, r.y + 29, part.txt, 6.5, soft)
     end
-    local d = G.DRIVERS[G.selDriver]
     KIT.choice(R_MSKIN, "Kostüm", G.OUTFIT.describe("skin", { drv = G.selDriver, look = G.OUTFIT.code() }), f == M_SKIN)
     KIT.choice({ x = 456, y = 218, w = 166, h = 28, labelW = 48 }, "Motiv", de(gliderName()), f == M_GLIDER)
-    if f == M_SKIN and G.PROG and not G.PROG.isDriverSkinUnlocked(G.selDriver) then
+    local missing, need
+    if f == M_SKIN and G.PROG then missing, need = G.PROG.nextDriverSkin(G.selDriver) end
+    if missing then
       KIT.panel(20, 183, 240, 14, 4, KIT.INK, 220)
-      KIT.text(140, 187, KIT.fit(de(d.skinName) .. ": " .. G.PROG.getDriverSkinHint(G.selDriver), 7, 234), 7, KIT.YELLOW, 0.5)
+      KIT.text(140, 187, KIT.fit(de(missing) .. ": " .. need, 7, 234), 7, KIT.YELLOW, 0.5)
     end
     KIT.button({ x = 282, y = 256, w = 166, h = 40 }, "Zurück zum Kart", 10, KIT.CARD, KIT.INK, KIT.WHITE, f == M_BACK)
     KIT.button({ x = 456, y = 256, w = 166, h = 40 }, MENU.garage and "Fertig" or "Weiter", 16, KIT.YELLOW, KIT.AMBER_DK, KIT.INK, f == M_NEXT)
@@ -478,7 +502,7 @@ return function(G)
   local function modsConfirm(f, _, dir)
     MP.menuFocus = f
     if f <= #G.MODS.KEYS then G.MODS.cycle(G.MODS.KEYS[f], dir or 1)
-    elseif f == M_SKIN then if G.PROG and G.PROG.toggleDriverSkin(G.selDriver) then G.GARAGE.loadDriver() end
+    elseif f == M_SKIN then if G.PROG and G.PROG.cycleDriverSkin(G.selDriver, dir) then G.GARAGE.loadDriver() end
     elseif f == M_GLIDER then if G.PROG then G.PROG.cycleGliderSkin(dir or 1) end
     elseif f == M_BACK then return modsBack()
     else return goTo(MENU.garage and 1 or 4) end

@@ -25,7 +25,7 @@ return function(G)
     G.K3D = { on = false, mode = 0, available = no, init = no, prepareRace = no, pushAll = no, fits = no, shown = no, show = no, prepareFigure = no }
     return
   end
-  for _, name in ipairs({ "kit", "karts", "painted", "mods", "drivers", "skins", "repair", "ground" }) do game.load_module("render/kart3d_" .. name .. ".lua")(G) end
+  for _, name in ipairs({ "kit", "karts", "painted", "mods", "drivers", "skins", "figures", "repair", "ground" }) do game.load_module("render/kart3d_" .. name .. ".lua")(G) end
 
   local sin, cos, pi, sqrt, floor, min, max, abs, exp = math.sin, math.cos, math.pi, math.sqrt, math.floor, math.min, math.max, math.abs, math.exp
   local atan = math.atan
@@ -310,7 +310,7 @@ return function(G)
     return G.KART_COLORS[slot and slot.colIdx or 1].c565
   end
 
-  local function driverOf(r) return G.DRIVERS[r.drv].id .. (r.skin and "_skin" or "") end
+  local function driverOf(r) return G.DRIVERS[r.drv].id .. G.skinSuffix(r.skin) end
 
   local ready, task = {}, nil           -- Vorschau: fertige Zusammenstellungen und die, die gerade gebaut wird
 

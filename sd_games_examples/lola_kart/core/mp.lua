@@ -8,14 +8,14 @@ return function(G)
   MP.customFocus = 1
   MP.customWarnUntil = 0
   MP.progOpen = false
-  MP.PROG_ROW = 15.6   -- Zeilenhoehe der Streckenliste im Aufgabenfenster
+  MP.PROG_ROW = 14.4   -- Zeilenhoehe der Streckenliste im Aufgabenfenster
   MP.progTab = 1       -- 1=STRECKEN, 2=KARRIERE, 3=BELOHNUNGEN
   MP.progScroll = 0
   MP.progTrack = 5
   MP.customLastTrack = 1
 
   MP.PORT = 42110
-  MP.PROTO = 22        -- Paketformat; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
+  MP.PROTO = 24        -- Paketformat; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
   MP.active = false
   MP.role = "none"
   MP.lobbyView = "search"
@@ -1205,8 +1205,8 @@ return function(G)
         local row = math.floor((tr - 1) / 2)
         local col = (tr - 1) % 2
         local bx = 28 + col * 192
-        local by = 52 + row * 34
-        if tx >= bx and tx <= bx + 184 and ty >= by and ty <= by + 30 then
+        local by = 50 + row * 30.5
+        if tx >= bx and tx <= bx + 184 and ty >= by and ty <= by + 28 then
           MP.customFocus = tr
           MP.customLastTrack = tr
           MP.toggleCustomDraftTrack(tr)

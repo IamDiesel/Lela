@@ -606,7 +606,7 @@ return function(G)
     end
     -- Abkuerzungen: Belag, Schranken-Pfosten, Pfotenschilder und der Pfand-Napf
     R.paint(K7.kasse3, { col = gfx.rgb(160, 240, 180), tex = TEX.CONVEYOR, us = 1.0, edge = smGreen, turbo = TEX.TURBO, boostCol = C.padCyan })
-    R.paint(K7.pfand,  { col = smIce, tex = TEX.TILES, edge = smBlue, edge2 = C.white, turbo = TEX.TURBO, wall = { h = 4.2, col = shelfC, tex = TEX.CARTON or TEX.WOOD } })
+    R.paint(K7.pfand,  { col = smIce, tex = TEX.TILES, edge = smBlue, edge2 = C.white, turbo = TEX.TURBO, wall = { h = 4.2, col = shelfC, tex = TEX.CARTON or TEX.WOOD, thick = 0.4 } })
     R.paint(K7.brett,  { col = gfx.rgb(214, 160, 96), tex = TEX.WOOD, edge = C.amber, edge2 = C.padDark, lift = 0.50, thick = 1.2, side = steelC })
     if G.M3.on and r3d.add_mesh then
       local s = K7.pfand.segs[K7.pfand.gate - 1]

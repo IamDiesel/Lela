@@ -40,7 +40,7 @@ return function(G)
     lola = "Lola", snuggles = "Snugg.", fox = "Fuchs", duck = "Ente",
     orange = "Orange", baby = "Baby", dobby = "Dobby",
     peng_m = "Hr.Ping", peng_f = "Fr.Ping",
-    girl = "Girl", boy = "Boy",
+    girl = "Girl", boy = "Boy", owl = "Krachkauz", ferret = "Frettchen",
   }
 
   --- Besetzung der Buehne aus einer Zielreihenfolge von Fahrern:
@@ -216,7 +216,7 @@ return function(G)
       gfx.rect(math.floor(cf.x), math.floor(cf.y), cf.sz, cf.sz, cf.col)
     end
 
-    -- 4) Alle 6 uebrigen Charaktere (vollstaendiges 9er-Roster!) symmetrisch um das Podium:
+    -- 4) Alle uebrigen Charaktere symmetrisch um das Podium:
     -- 2-Frame Klatschen oder (Entenkueken) wuetendes Stampfen unter eigener 3D-Gewitterwolke + Regen!
     local crowdList, placed = {}, {}
     for _, p in pairs(cast.pods) do for _, d in ipairs(p.drv) do placed[d] = true end end
@@ -229,8 +229,9 @@ return function(G)
       { x = 126, y = 280, sc = 0.92 }, { x = 514, y = 280, sc = 0.92 }, { x = 44, y = 280, sc = 0.88 },
       { x = 598, y = 280, sc = 0.66 },
       { x = 84, y = 246, sc = 0.52 }, { x = 556, y = 246, sc = 0.52 }, { x = 172, y = 244, sc = 0.50 }, { x = 468, y = 244, sc = 0.50 },
+      { x = 17, y = 244, sc = 0.50 }, { x = 622, y = 244, sc = 0.50 },
     }
-    local drawOrder = { 5, 6, 7, 8, 1, 2, 3, 4 }
+    local drawOrder = { 9, 10, 5, 6, 7, 8, 1, 2, 3, 4 }
     for _, si in ipairs(drawOrder) do
       local entry = crowdList[si]
       local cp = crowdSlots[si]

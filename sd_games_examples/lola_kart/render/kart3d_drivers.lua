@@ -48,15 +48,18 @@ return function(G)
     boy = like(KID, { sleeve = WHITE, sleeve2 = rgb(52, 108, 214) }),
     dobby = { hand = "brush", upper = rgb(44, 50, 60), lower = rgb(44, 50, 60), tip = rgb(44, 50, 60), neck = 0.50 },
   }
-  for id, r in pairs(RIG) do
-    r.id, r.neck, r.wide = id, r.neck or 0.72, r.wide or 1
-    local a = ART[id]
+  --- Masse des Kopfs aus der Zeichnung r.art ableiten
+  function DRV.measure(r)
+    local a = r.art
     if a then
-      r.art = a
       r.s = 1.94 / a.size[2]                                    -- Meter je Bildpunkt
       r.head = { w = a.hf[4] * r.s, h = (a.hf[3] - a.hf[2]) * r.s }
       if r.head.w > 0.58 then local k = 0.58 / r.head.w; r.s = r.s * k; r.head.w, r.head.h = 0.58, r.head.h * k end
     end
+  end
+  for id, r in pairs(RIG) do
+    r.id, r.neck, r.wide, r.art = id, r.neck or 0.72, r.wide or 1, ART[id]
+    DRV.measure(r)
   end
   function DRV.rig(id) return RIG[id] end
   --- Weiteren Fahrer anmelden, siehe kart3d_skins.lua (r.id bleibt der Name der Grundfigur)
@@ -551,12 +554,22 @@ return function(G)
     elseif r.hand == "wing" then
       -- Fluegelspitze mit drei Federn, legt sich um den Lenkradkranz
       K.ellipsoid(m, { 0, 0, L * 0.45, 0.062, 0.125, L * 0.72 }, seg(10), seg(8), r.lower)
-      for i = -1, 1 do K.ellipsoid(m, { 0, i * 0.062, L * 0.98, 0.040, 0.045, 0.10 }, seg(7), 5, i == 0 and r.lower or r.tip) end
+      if r.fan then
+        -- Gefaecherte Federn, auch quer versetzt: sonst sieht der erhobene Fluegel von der Seite wie ein einzelner Finger aus
+        for i = -1.5, 1.5 do
+          local x = (i == -1.5 or i == 0.5) and 0.075 or -0.075
+          K.tube(m, { { 0, i * 0.045, L * 0.72, 0.030 }, { x * 0.6, i * 0.080, L * 1.02, 0.044 }, { x, i * 0.112, L * 1.28, 0.034 }, { x * 1.1, i * 0.122, L * 1.38, 0.008 } }, seg(6), r.tip, r.tip, r.tip)
+        end
+      else
+        for i = -1, 1 do K.ellipsoid(m, { 0, i * 0.062, L * 0.98, 0.040, 0.045, 0.10 }, seg(7), 5, i == 0 and r.lower or r.tip) end
+      end
+      if r.band then r.band(m, L) end
       return K.outline(m, 0.018)
     end
     local cuff = r.id == "girl"
     K.tube(m, { { 0, 0, -0.035, 0.06 }, { 0, 0, 0.0, 0.092 }, { 0, 0, L * 0.45, 0.090 }, { 0, 0, L * 0.82, cuff and 0.10 or 0.082 } }, seg(9),
       function(k) return r.ring and k == 2 and r.lower == r.upper and r.ring or r.lower end, r.lower, r.lower)
+    if r.cuff then K.lathe(m, "z", 0, 0, L * 0.80, seg(9), { { -0.05, 0.100, r.cuff }, { 0.02, 0.100, r.cuff } }, r.cuff, r.cuff) end
     if r.hand == "paw" then
       -- runde Pfote mit Zehen und rosa Ballen
       K.ellipsoid(m, { 0, 0, L + 0.01, 0.115, 0.100, 0.110 }, seg(9), K.fine and 6 or 4, f)
@@ -587,8 +600,8 @@ return function(G)
     local t = r.tail
     if not t then return nil end
     local m, L = NEW(), DRV.LINK
-    local bush = r.id == "fox"
-    local prof = bush and { 0.55, 0.85, 1.05, 1.10, 0.95, 0.10 } or { 0.92, 0.96, 1.0, 1.02, 1.04, 0.45 }
+    local bush = r.id == "fox" or r.bush
+    local prof = r.taper or bush and { 0.55, 0.85, 1.05, 1.10, 0.95, 0.10 } or { 0.92, 0.96, 1.0, 1.02, 1.04, 0.45 }
     local w0, w1 = t[4] * prof[i], t[4] * prof[i + 1]
     local tip = i == DRV.TAIL
     local base, ring = tip and t[3] or t[1], tip and t[3] or t[2]
@@ -596,6 +609,9 @@ return function(G)
       K.tube(m, { { 0, 0, 0.05, w0 * 0.75 }, { 0, 0, 0.0, w0 }, { 0, 0, -L * 0.55, (w0 + w1) * 0.62 }, { 0, 0, -L * 0.95, w1 * 0.9 + 0.02 }, { 0, 0, -L * 1.12, 0.02 } }, seg(9), base, base, base)
     else
       K.tube(m, { { 0, 0, 0.05, w0 * 0.75 }, { 0, 0, 0.0, w0 }, { 0, 0, -L * 0.42, (w0 + w1) / 2 }, { 0, 0, -L * 0.95, w1 }, { 0, 0, -L - 0.05, w1 * 0.75 } }, seg(9), function(k) return not bush and (k == 3) and ring or base end, base, ring)
+    end
+    if r.spikes then                                                  -- Zacken auf dem Dinoschwanz
+      K.tube(m, { { 0, w0 * 0.7, -L * 0.45, w0 * 0.55 }, { 0, w0 + 0.12 * (w0 / t[4] + 0.3), -L * 0.62, 0.004 } }, seg(6), r.spikes, r.spikes)
     end
     return K.outline(m, 0.018)
   end
@@ -774,6 +790,7 @@ return function(G)
     local look = (o.look or 0) + steer * 0.34 + (idle > 0.72 and (idle - 0.72) * 2.2 or 0) * (1 - sp * 0.6)
     local tilt = (o.tilt or 0) + lean * -0.5 + cheer * sin(quick * 9 + 0.6) * 0.16 + sin(quick * 1.3) * 0.02
     local nod = (o.nod or 0) * 0.9 - cheer * 0.18 - air * 0.14 + scare * 0.20
+    if r.headbang then nod = nod + cheer * 0.42 * sin(quick * 11) end                  -- Headbangen
     if o.dizzy then look, tilt, nod = sin(quick * 7) * 0.30, cos(quick * 7) * 0.26, sin(quick * 14) * 0.08 end
     if scare > 0.3 then look = look + sin(now * 46) * 0.05 * scare end
     local head = on(torso, 0, r.neck - 0.035, 0.01, look, nod, tilt)
@@ -797,7 +814,7 @@ return function(G)
       local px = a.ear
       local bx, by = (px[1][1] + px[#px][1]) / 2, (px[1][2] + px[#px][2]) / 2
       -- Ohren: legen sich bei Tempo und Schreck an, zucken, flattern in der Luft
-      local back = sp * 0.22 + scare * 0.75 + (o.drift or 0) * 0.10
+      local back = (sp * 0.22 + scare * 0.75 + (o.drift or 0) * 0.10) * (r.stiff or 1)
       for s = -1, 1, 2 do
         local tw = (quick * 0.9 + s * 1.3) % 4.1 < 0.22 and sin(now * 38) * 0.22 or 0
         local flap = air * sin(now * 24 + s) * 0.24 + sp * sin(now * 31 + s * 2) * 0.03

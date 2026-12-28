@@ -536,7 +536,7 @@ return function(G)
     local drvDef = r.drv and G.DRIVERS[r.drv]
     local dId = drvDef and drvDef.id or ""
     local roll = math.random(1, 100)
-    -- Exklusive Spezialitems fuer alle 11 Fahrer!
+    -- Exklusive Spezialitems je Fahrer!
     if dId == "girl" and roll <= 44 then
       r.item = (roll <= 22) and "chi_wave" or "book_turbo"
       return
@@ -562,6 +562,12 @@ return function(G)
       r.item = "ice_trail"; return
     elseif dId == "peng_f" and roll <= 36 then
       r.item = "snow_burst"; return
+    elseif dId == "owl" and roll <= 36 then              -- viel Wissen, viel Krach
+      r.item = (roll <= 18) and "book_turbo" or "storm_cloud"
+      return
+    elseif dId == "ferret" and roll <= 36 then           -- Spielzeug fuer alle, und immer flauschig
+      r.item = (roll <= 18) and "brick_trap" or "fluff_shield"
+      return
     end
     r.item = G.BEACH.pick(r) or pickByGap(r)
   end
@@ -2723,7 +2729,7 @@ return function(G)
     end
 
     if pl then
-      -- Gold-Leckerli Sammelpruefung auf 3D-Strecken (Tracks 5..12)
+      -- Gold-Leckerli Sammelpruefung auf 3D-Strecken (Tracks 5..13)
       local trTreats = G.use3d and G.GOLD_TREATS and G.GOLD_TREATS[G.trackIdx]
       if trTreats and G.PROG and not pl.finished then
         for slot, trDef in ipairs(trTreats) do

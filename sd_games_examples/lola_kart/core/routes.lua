@@ -75,7 +75,7 @@ return function(G)
   }
 
   -- Strecken merken sich ihre Wege in eigenen Feldern (z. B. K9.lily). Hier stehen die Tabellen, in denen das vorkommt.
-  local ROUTE_HOLDERS = { "Z5", "K6", "K7", "J8", "K9", "Z10", "Z11", "S12" }
+  local ROUTE_HOLDERS = { "Z5", "K6", "K7", "J8", "K9", "Z10", "Z11", "S12", "S13" }
 
   --- Vergisst in einer Streckentabelle alle Felder, die auf einen Weg aus `old` zeigen.
   local function dropRouteFields(holder, old)
@@ -95,6 +95,7 @@ return function(G)
       dropRouteFields(G.S12 and G.S12.volcano, old)
     end
     ROUTES.list, ROUTES.lap, ROUTES.driftAt, ROUTES.map = {}, 1, nil, nil
+    G.trackCuts = nil                     -- Segmente der Hauptstrecke, hinter denen es an einem anderen Ort weitergeht (Strecke 13)
   end
 
   --- Hat der eigene Fahrer eben so gedriftet, dass es gefunkelt hat?
@@ -152,6 +153,7 @@ return function(G)
   --   brittle (so viele Ueberfahrten haelt die Bahn), edge = { von, bis } (Segmente, auf denen man neben der Bahn einbricht)
   --   detour (Umleitung fuer alle), parent (Route, von der diese abzweigt), zone (eigene Zonennummer), missSplash ("lava")
   --   boxes = { Segmente mit Item-Boxen }
+  --   pts[k].cut = true: Hinter diesem Punkt geht es an einem anderen Ort weiter (Tor in einen Innenraum, Strecke 13)
   --   lead (0..1: so weit lenkt die Route von selbst mit; ohne Gelaender LEAD), slippery (glatt), endBoost (Sekunden Turbo fuer alle, die heil ankommen)
   -- Vor der Einfahrt endet die Wand der Hauptstrecke: Man darf schraeg ueber das Dreieck zwischen beiden Bahnen
   -- hineinfahren. Gilt, solange die Luecke schmal (rt.gore, Welteinheiten) und die Route noch fast auf gleicher
@@ -188,7 +190,7 @@ return function(G)
     -- damit die Route ohne Knick anschliesst
     local function edge(s, lane) return { s.wx + s.rx * s.hw * lane, s.wz + s.rz * s.hw * lane, s.wy } end
     local P = { edge(A, rt.laneA) }
-    for _, p in ipairs(rt.pts) do P[#P + 1] = { p[1], p[2], p[3] or A.wy } end
+    for _, p in ipairs(rt.pts) do P[#P + 1] = { p[1], p[2], p[3] or A.wy, cut = p.cut } end
     P[#P + 1] = edge(B, rt.laneB)
     local function beyond(p, q, s, dir)
       local d = sqrt((q[1] - p[1]) ^ 2 + (q[2] - p[2]) ^ 2) * dir
@@ -197,19 +199,35 @@ return function(G)
     P[0] = beyond(P[1], P[2], A, -1)
     P[#P + 1] = beyond(P[#P], P[#P - 1], B, 1)
 
-    -- fein abtasten, dann gleichmaessig nach Laenge auf die Segmente verteilen
-    local fine, len = { { P[1][1], P[1][2], P[1][3], 0 } }, 0
-    for i = 1, #P - 2 do
-      for k = 1, 16 do
-        local q = {}
-        for c = 1, 3 do q[c] = catmull(P[i - 1][c], P[i][c], P[i + 1][c], P[i + 2][c], k / 16) end
-        local l = fine[#fine]
-        len = len + sqrt((q[1] - l[1]) ^ 2 + (q[2] - l[2]) ^ 2 + (q[3] - l[3]) ^ 2)
-        q[4] = len
-        fine[#fine + 1] = q
+    -- fein abtasten, dann gleichmaessig nach Laenge auf die Segmente verteilen. Hinter einem Punkt mit cut geht es an
+    -- einem anderen Ort weiter (Tor in einen Innenraum): Stueck Nummer part + 1, der Sprung selbst hat keine Laenge.
+    local n = #P
+    local function at(i, own)               -- Nachbarpunkt, aber nie ueber einen Schnitt hinweg
+      if own > i and P[i] and P[i].cut or own < i and P[i - 1] and P[i - 1].cut and i - 1 >= own then
+        local a, b = P[own], P[own > i and own + 1 or own - 1]
+        return { 2 * a[1] - b[1], 2 * a[2] - b[2], 2 * a[3] - b[3] }
+      end
+      return P[i]
+    end
+    local fine, len, part = { { P[1][1], P[1][2], P[1][3], 0, 1 } }, 0, 1
+    for i = 1, n - 2 do
+      if P[i].cut then
+        part = part + 1
+        fine[#fine + 1] = { P[i + 1][1], P[i + 1][2], P[i + 1][3], len, part }
+      else
+        local p0, p3 = at(i - 1, i), at(i + 2, i + 1)
+        for k = 1, 16 do
+          local q = {}
+          for c = 1, 3 do q[c] = catmull(p0[c], P[i][c], P[i + 1][c], p3[c], k / 16) end
+          local l = fine[#fine]
+          len = len + sqrt((q[1] - l[1]) ^ 2 + (q[2] - l[2]) ^ 2 + (q[3] - l[3]) ^ 2)
+          q[4], q[5] = len, part
+          fine[#fine + 1] = q
+        end
       end
     end
-    local n, mainLen = rt.to - rt.from, 0
+    n = rt.to - rt.from
+    local mainLen = 0
     for i = rt.from, rt.to - 1 do mainLen = mainLen + base[i].ds end
     rt.len, rt.mainLen = len, mainLen
     local zMul = mainLen / len * (A.zMul or 1)
@@ -217,7 +235,7 @@ return function(G)
     local segs, j = {}, 1
     for k = 0, n do
       local want = len * k / n
-      while j < #fine - 1 and fine[j + 1][4] < want do j = j + 1 end
+      while j < #fine - 1 and (fine[j + 1][4] < want or fine[j + 1][5] ~= fine[j][5]) do j = j + 1 end
       local a, b = fine[j], fine[j + 1]
       local u = G.clamp((want - a[4]) / max(1e-4, b[4] - a[4]), 0, 1)
       local main = base[rt.from + k]
@@ -225,12 +243,14 @@ return function(G)
         wx = a[1] + (b[1] - a[1]) * u, wz = a[2] + (b[2] - a[2]) * u, wy = a[3] + (b[3] - a[3]) * u,
         hw = rt.hw, ds = len / n, zMul = zMul, zone = rt.zone or main.zone, tunnel = 0, camMaxY = main.camMaxY,
         dYaw = 0, curve = 0, boostLane = 0, route = rt,
-        solidGround = main.solidGround, wallL = rt.walls and 1.0 or nil, wallR = rt.walls and 1.0 or nil,
+        solidGround = main.solidGround, wallL = rt.walls and 1.0 or nil, wallR = rt.walls and 1.0 or nil, part = b[5],
       }
     end
     for i = rt.from, rt.to do
       local s = segs[i]
       local p, q = segs[max(rt.from, i - 1)], segs[min(rt.to, i + 1)]
+      if p.part ~= s.part then p = s end
+      if q.part ~= s.part then q, s.cut = s, true end
       local dx, dy, dz = q.wx - p.wx, q.wy - p.wy, q.wz - p.wz
       local l, h = sqrt(dx * dx + dy * dy + dz * dz), sqrt(dx * dx + dz * dz)
       s.tx, s.ty, s.tz = dx / l, dy / l, dz / l
@@ -243,7 +263,7 @@ return function(G)
     end
     for i = rt.from, rt.to - 1 do
       local d = segs[i + 1].yaw - segs[i].yaw
-      d = (d + pi) % (2 * pi) - pi
+      d = segs[i].cut and 0 or (d + pi) % (2 * pi) - pi
       segs[i].dYaw, segs[i].curve = d, G.clamp(d * 24.0, -4.4, 4.4)
     end
     for _, i in ipairs(rt.boosts or {}) do segs[i].boost = true end
@@ -268,6 +288,31 @@ return function(G)
     return rt
   end
 
+  -- Felder, die ueber viele Segmente hinweg denselben Wert haben
+  local SHARED = { "boost", "boostLane", "puddle", "puddleLane", "jumpRamp", "rampLane", "glide", "gap", "jumpId", "launchBoost", "hasBoxes", "propL", "propR",
+    "zone", "tunnel", "inside", "part", "coaster", "solidGround", "wallL", "wallR", "ballistic", "kicker", "route", "zMul", "y", "noRailL" }
+
+  --- Spart Speicher: Segmente, die in den Feldern aus SHARED uebereinstimmen, teilen sie sich in einer Tabelle, auf die sie
+  --- ueber __index zugreifen. Lesen und Schreiben bleibt gleich, nur pairs(segment) zeigt die geteilten Felder nicht mehr.
+  --- Aufrufen, wenn alle Segmente fertig sind. Die Segmente sind danach neue Tabellen in derselben Liste.
+  function ROUTES.compact(segs, from, to)
+    local kinds, sig = {}, {}
+    for i = from, to do
+      local s = segs[i]
+      for k, name in ipairs(SHARED) do sig[k] = tostring(s[name]) end
+      local key = table.concat(sig, "|")
+      local kind = kinds[key]
+      if not kind then
+        kind = { __index = {} }
+        for _, name in ipairs(SHARED) do kind.__index[name] = s[name] end
+        kinds[key] = kind
+      end
+      local own = { wx = s.wx, wy = s.wy, wz = s.wz, hw = s.hw, tx = s.tx, ty = s.ty, tz = s.tz, rx = s.rx, rz = s.rz, yaw = s.yaw, ds = s.ds, dYaw = s.dYaw, curve = s.curve }
+      for name, v in pairs(s) do if kind.__index[name] == nil then own[name] = v end end
+      segs[i] = setmetatable(own, kind)
+    end
+  end
+
   --- Weltposition auf der Route; nil, wenn z ausserhalb liegt. Rueckgaben wie G.evalTrack3D.
   function ROUTES.eval(rt, z, x)
     local f = (z % G.TRACK_LEN) / G.SEG_LEN
@@ -278,6 +323,10 @@ return function(G)
       return nil
     end
     local t = f - floor(f)
+    if a.cut then                         -- vor dem Tor in einen Innenraum: geradeaus bis zur Schwelle
+      local d, off = t * a.ds, x * rt.hw
+      return a.wx + a.tx * d + a.rx * off, a.wy + a.ty * d, a.wz + a.tz * d + a.rz * off, a.tx, a.ty, a.tz, a.rx, a.rz, i
+    end
     local function mix(k) return a[k] + (b[k] - a[k]) * t end
     local rx, rz, off = mix("rx"), mix("rz"), x * rt.hw
     return mix("wx") + rx * off, mix("wy"), mix("wz") + rz * off, mix("tx"), mix("ty"), mix("tz"), rx, rz, i
@@ -491,7 +540,10 @@ return function(G)
         G.SPLASH.at(r, 0.8)
         G.showBubble("NASSE PFOTEN! HUEPFEN: " .. ROUTES.key("hop"), 1.8, G.C.amber)
       else
-        r.z = r.z + 0.5 * G.SEG_LEN      -- mitten in die Luecke zwischen den Blaettern
+        for k = 1, #rt.pads - 1 do       -- mitten in die Luecke, nicht halb ins naechste Blatt oder Ufer
+          local p, q = rt.pads[k][2], rt.pads[k + 1][1]
+          if r.z > p and r.z < q then r.z = (p + q) / 2 break end
+        end
         G.SPLASH.start(r, function() ROUTES.fail(r, rt.missTxt, "hop") end)
       end
       return
@@ -786,7 +838,7 @@ return function(G)
     for k = 0, 5 do
       local i, j, l = 1 + k * floor(n / 18), 1 + k * floor(n / 18) + floor(n / 3), 1 + k * floor(n / 18) + floor(2 * n / 3)
       local p, q, s = G.segs[i], G.segs[j], G.segs[l]
-      local det = abs((q.wx - p.wx) * (s.wz - p.wz) - (s.wx - p.wx) * (q.wz - p.wz))
+      local det = (p.inside or q.inside or s.inside) and 0 or abs((q.wx - p.wx) * (s.wz - p.wz) - (s.wx - p.wx) * (q.wz - p.wz))
       if det > best then best, a, b, c = det, i, j, l end
     end
     if best < 1 then return out end
@@ -804,8 +856,10 @@ return function(G)
       local line = { rt = rt, col = ROUTES.PAW_COL[rt.paws] }
       for i = rt.from, rt.to, max(3, floor((rt.to - rt.from) / (rt.detour and 24 or 8))) do
         local s = rt.segs[i]
-        local x, y = ROUTES.mapPoint(s.wx, s.wz)
-        line[#line + 1] = { x = x, y = y }
+        if not s.inside then
+          local x, y = ROUTES.mapPoint(s.wx, s.wz)
+          line[#line + 1] = { x = x, y = y }
+        end
       end
       out[#out + 1] = line
     end
@@ -866,6 +920,8 @@ return function(G)
     end
     if not s then return end
     local col, half = C[ROUTES.PAW_COL[rt.paws]], s.hw + 0.55
+    local up = rt.archUp or 0             -- am Steilhang hoeher haengen, sonst faehrt die Kamera durch die Tafel
+    local low, high = ARCH_LOW + up, ARCH_HIGH + up
     -- Punkt der Tafel: u nach rechts, y hoch, d etwas zum Fahrer hin
     local function rect(u0, y0, u1, y1, d, c)
       local ax, az, bx, bz = s.wx + s.rx * u0 - s.tx * d, s.wz + s.rz * u0 - s.tz * d, s.wx + s.rx * u1 - s.tx * d, s.wz + s.rz * u1 - s.tz * d
@@ -873,26 +929,26 @@ return function(G)
     end
     for side = -1, 1, 2 do
       local x, z = s.wx + s.rx * half * side, s.wz + s.rz * half * side
-      for k = 0, 3 do     -- geringelte Pfosten in der Farbe der Schwierigkeit
+      for k = 0, 3 + floor(up / 2.1 + 0.5) do     -- geringelte Pfosten in der Farbe der Schwierigkeit
         local y = s.wy - 0.4 + k * 2.1
         r3d.add_box(x - 0.32, y, z - 0.32, x + 0.32, y + 2.1, z + 0.32, (k % 2 == 0) and col or C.white, (k % 2 == 0) and col or C.white,
                     (k % 2 == 0) and col or C.white, C.padDark, 260, 60, 0)
       end
     end
-    rect(-half - 0.4, ARCH_LOW - 0.2, half + 0.4, ARCH_HIGH + 0.2, 0.0, C.white)
-    rect(-half - 0.15, ARCH_LOW, half + 0.15, ARCH_HIGH, 0.35, col)
+    rect(-half - 0.4, low - 0.2, half + 0.4, high + 0.2, 0.0, C.white)
+    rect(-half - 0.15, low, half + 0.15, high, 0.35, col)
     for k = 1, rt.paws do
-      local u, y = (k - (rt.paws + 1) / 2) * 2.1, ARCH_LOW + 0.35
+      local u, y = (k - (rt.paws + 1) / 2) * 2.1, low + 0.35
       rect(u - 0.55, y, u + 0.55, y + 0.95, 0.7, C.white)
       for t = -1, 1 do
-        local up = (t == 0) and 0.28 or 0
-        rect(u + t * 0.55 - 0.2, y + 1.15 + up, u + t * 0.55 + 0.2, y + 1.7 + up, 0.7, C.white)
+        local toe = (t == 0) and 0.28 or 0
+        rect(u + t * 0.55 - 0.2, y + 1.15 + toe, u + t * 0.55 + 0.2, y + 1.7 + toe, 0.7, C.white)
       end
     end
   end
 
   --- Zeichnet eine Route in die Strecke. st: col und tex (Wert oder Funktion(Segment)), us (Belag), edge/edge2 (Randfarben),
-  --- wall = { h, col, tex } (Hecke, Regal ...), lift (Hoehe ueber wy), skirt (Farbe der Boeschung bis unter den Boden)
+  --- wall = { h, col, tex, thick } (Hecke, Regal ...; mit thick auch Oberseite und Aussenwand, nicht auf dem Tab5), lift (Hoehe ueber wy), skirt (Farbe der Boeschung bis unter den Boden)
   --- signOnly = true: nur Pfeile, Bogen und Tor (die Bahn zeichnet die Strecke selbst)
   --- thick + side (Dicke und Seitenfarbe einer schwebenden Bahn), arch = false (kein Einfahrtsbogen, z. B. unter niedrigen Decken)
   function ROUTES.paint(rt, st)
@@ -951,12 +1007,34 @@ return function(G)
         end
         local w = st.wall
         if w and a.apart > 0.8 and b.apart > 0.8 then
+          -- Dicke der Wand; zur Hauptstrecke hin nur so viel, wie zwischen beiden Platz ist
+          local function depth(q, wallSide)
+            if wallSide ~= -((i < (rt.from + rt.to) * 0.5) and rt.side or rt.sideB) then return w.thick end
+            return min(w.thick, max(q.apart - 0.8, 0.2))
+          end
           for side = -1, 1, 2 do
             local x0, z0 = p(a, side * (ha + 0.7))
             local x1, z1 = p(b, side * (hb + 0.7))
             local h0, h1 = a.wy + w.h, b.wy + w.h
             if side < 0 then x0, z0, x1, z1, h0, h1 = x1, z1, x0, z0, h1, h0 end
-            R3H.addQuadTex(x1, h1, z1, x0, h0, z0, x0, a.wy, z0, x1, a.wy, z1, w.col, 170, 0, w.tex, 0.5, 0.6)
+            -- Eine ganze Kachel je Stueck: Mit halben Kacheln passte das Muster nicht aneinander, die Hecke zerfiel in Bloecke
+            R3H.addQuadTex(x1, h1, z1, x0, h0, z0, x0, a.wy, z0, x1, a.wy, z1, w.col, 170, 0, w.tex, 1.0, 0.6)
+            if w.thick and not G.pipeAvail then
+              local o0x, o0z = p(a, side * (ha + 0.7 + depth(a, side)))
+              local o1x, o1z = p(b, side * (hb + 0.7 + depth(b, side)))
+              if side < 0 then o0x, o0z, o1x, o1z = o1x, o1z, o0x, o0z end
+              R3H.addQuadTex(o0x, h0, o0z, o1x, h1, o1z, o1x, b.wy, o1z, o0x, a.wy, o0z, w.col, 170, 1, w.tex, 1.0, 0.6)
+              R3H.addQuadTex(o1x, h1, o1z, o0x, h0, o0z, x0, h0, z0, x1, h1, z1, w.col, 170, 1, w.tex, 1.0, 0.3)
+              for e = -1, 1, 2 do                -- Stirnseite, wo die Wand beginnt oder aufhoert
+                local n = rt.segs[(e < 0) and i - 1 or i + 2]
+                if not n or n.apart <= 0.8 or (e < 0 and i == rt.from) or (e > 0 and i == rt.to - 1) then
+                  local s0 = (e < 0) and a or b
+                  local ix, iz = p(s0, side * (s0.hw + 0.7))
+                  local ox, oz = p(s0, side * (s0.hw + 0.7 + depth(s0, side)))
+                  R3H.addQuadTex(ix, s0.wy + w.h, iz, ox, s0.wy + w.h, oz, ox, s0.wy, oz, ix, s0.wy, iz, w.col, 170, 1, w.tex, 0.3, 0.6)
+                end
+              end
+            end
           end
         end
       end

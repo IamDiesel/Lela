@@ -301,7 +301,9 @@ return function(G)
       local r = ROWS[4].r
       KIT.panel(r.x, r.y, r.w, 46.5, 7, KIT.PANEL, 150)
       KIT.text(r.x + 9, r.y + 11, "Tageszeit und Wetter wählbar auf", 7.5, KIT.SOFT)
-      KIT.text(r.x + 9, r.y + 27, KIT.fit(G.WEATHER.WHERE, 7.5, r.w - 14), 7.5, KIT.SOFT)
+      local size = 7.5
+      while size > 5.5 and KIT.textWidth(G.WEATHER.WHERE, size) > r.w - 14 do size = size - 0.25 end
+      KIT.text(r.x + 9, r.y + 27, KIT.fit(G.WEATHER.WHERE, size, r.w - 14), size, KIT.SOFT)
     end
 
     local s = saved()
