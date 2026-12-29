@@ -79,7 +79,7 @@ Java_de_lela_kart_MainActivity_nativeSetInput(JNIEnv* env, jobject,
                                               jboolean drift, jboolean brake, jboolean item,
                                               jboolean confirm, jboolean back,
                                               jboolean start,
-                                              jfloat steerAxis, jboolean hasGamepad, jint padBits, jintArray morePads,
+                                              jfloat steerAxis, jboolean hasGamepad, jint padBits, jintArray morePads, jintArray rawPads,
                                               jint source, jint touchCount, jintArray touchesXY) {
     LelaHostEngine::InputState st;
     st.left       = (left == JNI_TRUE);
@@ -101,6 +101,9 @@ Java_de_lela_kart_MainActivity_nativeSetInput(JNIEnv* env, jobject,
         static_assert(sizeof(jint) == sizeof(uint32_t), "Controller-Bits passen nicht");
         env->GetIntArrayRegion(morePads, 0, LelaHostEngine::InputState::MORE_PADS, (jint*)st.morePads);
     }
+    if (rawPads && env->GetArrayLength(rawPads) >= LelaHostEngine::InputState::RAW_PADS) {
+        env->GetIntArrayRegion(rawPads, 0, LelaHostEngine::InputState::RAW_PADS, (jint*)st.rawPads);
+    }
     st.source     = (uint8_t)source;
     int tc = (touchCount < 0) ? 0 : (touchCount > 4 ? 4 : touchCount);
     if (tc > 0 && touchesXY) {
@@ -116,6 +119,15 @@ Java_de_lela_kart_MainActivity_nativeSetInput(JNIEnv* env, jobject,
         }
     }
     LelaHostEngine::setInputState(st);
+}
+
+JNIEXPORT void JNICALL
+Java_de_lela_kart_MainActivity_nativeSetPadInfo(JNIEnv* env, jobject, jint n, jstring id, jstring name) {
+    const char* cid = env->GetStringUTFChars(id, nullptr);
+    const char* cname = env->GetStringUTFChars(name, nullptr);
+    if (cid && cname) LelaHostEngine::setPadInfo(n, cid, cname);
+    if (cid) env->ReleaseStringUTFChars(id, cid);
+    if (cname) env->ReleaseStringUTFChars(name, cname);
 }
 
 JNIEXPORT jintArray JNICALL

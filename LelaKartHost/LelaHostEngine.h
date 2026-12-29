@@ -24,6 +24,8 @@ struct InputState {
     uint32_t pad       = 0;    // Einzelne Controller-Tasten, siehe PadBit (fuer eigene Belegung im Spiel)
     static constexpr int MORE_PADS = 5;
     uint32_t morePads[MORE_PADS] = {};   // weitere Controller am selben Geraet, siehe input.pad2(n)
+    static constexpr int RAW_PADS = 6;
+    uint32_t rawPads[RAW_PADS] = {};     // jeder Controller einzeln, Bits wie morePads, siehe input.pad_raw(n)
     uint8_t source     = 0;    // LelaInputSource (0=Touch,1=Imu,2=Gamepad,3=Keyboard)
     struct TouchPt { int x, y; };
     TouchPt touches[4] = {};
@@ -58,6 +60,8 @@ bool switchGame(const std::string& gameId);
 std::vector<GameInfo> listGames();
 
 void setInputState(const InputState& in);
+// Kennung (bleibt ueber Neustarts gleich) und Name des Controllers auf Platz n (0..RAW_PADS-1)
+void setPadInfo(int n, const char* id, const char* name);
 //! Seitenverhaeltnis der Anzeigeflaeche; das Rennbild wird dann so breit gezeichnet.
 void setScreenAspect(float aspect);
 //! Vor init(): Die App hat ein eigenes Menue, das Spiel darf es per game.app_menu() oeffnen.

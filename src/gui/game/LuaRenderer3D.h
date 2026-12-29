@@ -138,6 +138,9 @@ void setMeshTex(int id, int slot);
 //! Was render() zeichnet: 0 = nur draussen, 1 = beides (Vorgabe), 2 = nur Innenraum. Bewegliche Meshes immer.
 void setViewGroup(int group);
 
+// Tor zwischen Aussenwelt und Innenraum fuer das naechste Bild. p = 13 Werte (siehe r3d.portal), nullptr = keins
+void setPortal(const float* p, int nearGroup, bool kartFar);
+
 struct TrackSeg3D {
     float wx, wy, wz, rx, rz, tx, ty, tz, hw;
 };

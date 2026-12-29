@@ -133,6 +133,8 @@ static float      s_steerAxis = 0.0f;
 static bool       s_hasGamepad = false;
 static uint32_t   s_padBits = 0;
 static uint32_t   s_morePads[InputState::MORE_PADS] = {};
+static uint32_t   s_rawPads[InputState::RAW_PADS] = {};
+static std::string s_padId[InputState::RAW_PADS], s_padName[InputState::RAW_PADS];   // unter s_inMtx
 static uint8_t    s_inSource = (uint8_t)LelaInputSource::Touch;
 static InputState::TouchPt s_touches[4] = {};
 static int        s_touchCount = 0;
@@ -1320,6 +1322,25 @@ static int l_in_pad2(lua_State* L) {
     lua_pushinteger(L, (n >= 1 && n <= InputState::MORE_PADS) ? (lua_Integer)s_morePads[n - 1] : 0);
     return 1;
 }
+//! input.pad_raw(n): Zustand des n-ten Controllers (1..6), ohne Zuweisung an Fahrer. Damit arbeitet core/pads.lua.
+static int l_in_pad_raw(lua_State* L) {
+    const int n = (int)luaL_checkinteger(L, 1);
+    lua_pushinteger(L, (n >= 1 && n <= InputState::RAW_PADS) ? (lua_Integer)s_rawPads[n - 1] : 0);
+    return 1;
+}
+//! input.pad_info(n): Kennung und Name des n-ten Controllers, beide leer = Platz war noch nie belegt
+static int l_in_pad_info(lua_State* L) {
+    const int n = (int)luaL_checkinteger(L, 1);
+    std::string id, name;
+    if (n >= 1 && n <= InputState::RAW_PADS) {
+        std::lock_guard<std::mutex> lk(s_inMtx);
+        id = s_padId[n - 1];
+        name = s_padName[n - 1];
+    }
+    lua_pushlstring(L, id.data(), id.size());
+    lua_pushlstring(L, name.data(), name.size());
+    return 2;
+}
 static int l_in_has_gamepad(lua_State* L)    { lua_pushboolean(L, s_hasGamepad ? 1 : 0); return 1; }
 static int l_in_back_pressed(lua_State* L)   { lua_pushboolean(L, s_edgeBack ? 1 : 0); return 1; }
 static int l_in_confirm_pressed(lua_State* L){ lua_pushboolean(L, s_edgeConfirm ? 1 : 0); return 1; }
@@ -1736,6 +1757,7 @@ static void registerLuaApi(lua_State* L) {
         { "source", l_in_source },
         { "steer_axis", l_in_steer_axis }, { "has_gamepad", l_in_has_gamepad },
         { "pad", l_in_pad }, { "pad2", l_in_pad2 },
+        { "pad_raw", l_in_pad_raw }, { "pad_info", l_in_pad_info },
         { "back_pressed", l_in_back_pressed }, { "confirm_pressed", l_in_confirm_pressed },
         { "start_pressed", l_in_start_pressed },
         { "touches", l_in_touches }, { "key", l_in_key }, { nullptr, nullptr }
@@ -1977,6 +1999,13 @@ void setInputState(const InputState& in) {
     s_extIn = in;
 }
 
+void setPadInfo(int n, const char* id, const char* name) {
+    if (n < 0 || n >= InputState::RAW_PADS) return;
+    std::lock_guard<std::mutex> lk(s_inMtx);
+    s_padId[n]   = id ? id : "";
+    s_padName[n] = name ? name : "";
+}
+
 void setImuState(bool available, float steer, float pitchBack, bool tapEdge) {
     std::lock_guard<std::mutex> lk(s_inMtx);
     s_imuAvail = available;
@@ -2094,6 +2123,7 @@ static void collectInput() {
     s_hasGamepad = s_curIn.hasGamepad;
     s_padBits    = s_curIn.pad;
     for (int i = 0; i < InputState::MORE_PADS; i++) s_morePads[i] = s_curIn.morePads[i];
+    for (int i = 0; i < InputState::RAW_PADS; i++) s_rawPads[i] = s_curIn.rawPads[i];
     s_inSource   = s_curIn.source;
     s_touchCount = s_curIn.touchCount;
     for (int i = 0; i < s_touchCount; i++) s_touches[i] = s_curIn.touches[i];

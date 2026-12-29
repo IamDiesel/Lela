@@ -122,8 +122,8 @@ static constexpr float AFFINE_MAX_ERR = 2.0f;  // Texel * relativer Tiefenunters
 // die 16.16-Kantenrechnung des Rasterers reicht nur bis 16000.
 static constexpr float GUARD_BAND    = 3.0f;
 // Ein Viereck bekommt durch Nahebene und vier Seitenebenen hoechstens je eine Ecke dazu
-static constexpr int   MAX_CLIP_VERTS = 4 + 5;
-static constexpr int   MAX_PRIM_TRIS  = MAX_CLIP_VERTS - 2;
+static constexpr int   MAX_CLIP_VERTS = 4 + 5 + 5;     // Bildrand und vorn, dazu ein Tor (Portal)
+static constexpr int   MAX_PRIM_TRIS  = 7, MAX_PORTAL_TRIS = MAX_CLIP_VERTS - 2;
 static constexpr int   WORKER_TRI_CAP = 16;
 
 // 128 Byte = zwei Cache-Zeilen. Alles fuer die Sichtpruefung steht in der ersten: Die meisten Flaechen
@@ -597,6 +597,19 @@ static int   s_fogMin   = 186;
 static uint8_t s_buildFlags = 0; // FLAG_INTERIOR, solange feste Flaechen eines Innenraums gebaut werden
 static uint8_t s_viewGroup  = 1; // 0 = nur draussen, 1 = beides, 2 = nur Innenraum (setViewGroup)
 static constexpr uint8_t FLAG_INTERIOR = 16;
+// Tor zwischen Aussenwelt und Innenraum, die an verschiedenen Orten liegen (setPortal). Gilt fuer genau ein Bild.
+// Gezeichnet wird in zwei Durchgaengen: einer im Raum der Karts, einer mit der umgerechneten Kamera im anderen. Was auf der
+// Seite der Kamera liegt, bekommt hinter dem Tor ein Loch, was dahinter liegt, ist nur durch die Oeffnung zu sehen.
+struct Portal {
+    bool on; uint8_t nearGroup; bool kartFar;     // Seite der Kamera (0 draussen, 1 Innenraum); ist das Kart schon durch?
+    float splitY;                                 // was tiefer liegt, gehoert zum Innenraum
+    float x, y, z, nx, nz, halfW, y0, y1;         // Tor im Raum der Karts, n zeigt hinein
+    float ox, oy, oz, dyaw;                       // derselbe Punkt im anderen Raum, Drehung dorthin
+};
+static Portal s_portal = {};
+static uint8_t s_passGroup = 0;                   // in diesem Durchgang: 0 draussen, 1 Innenraum
+static bool    s_passFar = false;                 // liegt diese Gruppe hinter dem Tor?
+static float   s_doorPl[5][4];                    // Kameraraum: 0 Ebene des Tors, 1 bis 4 Raender der Oeffnung (innen positiv)
 static bool    s_onlyMeshes = false; // renderMeshes(): alles Feste auslassen
 static float s_distScale2 = 1.0f; // 1.0 = normal, 0.0 = unbegrenzt (kein maxDist-Culling)
 
@@ -4082,6 +4095,15 @@ bool pushMesh(int id, float wx, float wy, float wz, float yaw, float scale, floa
 
 void setBuildInterior(bool on) { s_buildFlags = on ? FLAG_INTERIOR : 0; }
 
+void setPortal(const float* p, int nearGroup, bool kartFar) {
+    s_portal.on = p != nullptr;
+    if (!p) return;
+    s_portal.nearGroup = nearGroup ? 1 : 0; s_portal.kartFar = kartFar;
+    s_portal.x = p[0]; s_portal.y = p[1]; s_portal.z = p[2]; s_portal.nx = p[3]; s_portal.nz = p[4];
+    s_portal.halfW = p[5]; s_portal.y0 = p[6]; s_portal.y1 = p[7];
+    s_portal.ox = p[8]; s_portal.oy = p[9]; s_portal.oz = p[10]; s_portal.dyaw = p[11]; s_portal.splitY = p[12];
+}
+
 void setViewGroup(int group) { s_viewGroup = (uint8_t)(group < 0 ? 0 : (group > 2 ? 2 : group)); }
 
 bool addMesh(int id, float wx, float wy, float wz, float yaw, float scale, float maxDist) {
@@ -4492,6 +4514,67 @@ static int clipGuardPlane(const CamVert* in, int n, CamVert* out, float k, float
     return cnt;
 }
 
+// Behaelt, was auf der Seite sign der Ebene p liegt
+static int clipDoorPlane(const CamVert* in, int n, CamVert* out, const float* p, float sign) {
+    int cnt = 0;
+    for (int i = 0; i < n; i++) {
+        const CamVert& a = in[i];
+        const CamVert& b = in[(i + 1) % n];
+        const float da = sign * (p[0] * a.vx + p[1] * a.vy + p[2] * a.vz + p[3]);
+        const float db = sign * (p[0] * b.vx + p[1] * b.vy + p[2] * b.vz + p[3]);
+        if (da >= 0.0f && cnt < MAX_CLIP_VERTS) out[cnt++] = a;
+        if ((da >= 0.0f) != (db >= 0.0f) && cnt < MAX_CLIP_VERTS) {
+            const float t = da / (da - db);
+            out[cnt++] = { a.vx + (b.vx - a.vx) * t, a.vy + (b.vy - a.vy) * t, a.vz + (b.vz - a.vz) * t,
+                           a.u + (b.u - a.u) * t, a.v + (b.v - a.v) * t };
+        }
+    }
+    return cnt;
+}
+
+// Schneidet am Tor. part 6: nur, was durch die Oeffnung zu sehen ist. part 1 bis 5: die Stuecke um das Loch herum
+// (1 vor dem Tor, 2 bis 5 dahinter, neben je einem Rand)
+static int clipDoor(CamVert* poly, int n, int part) {
+    CamVert tmp[MAX_CLIP_VERTS];
+    bool flip = false;
+    auto cut = [&](int plane, float sign) {
+        n = clipDoorPlane(flip ? tmp : poly, n, flip ? poly : tmp, s_doorPl[plane], sign);
+        flip = !flip;
+    };
+    cut(0, part == 1 ? -1.0f : 1.0f);
+    if (part == 6) { for (int k = 1; k <= 4 && n > 2; k++) cut(k, 1.0f); }
+    else if (part > 1) { for (int k = 1; k < part && n > 2; k++) cut(k, k == part - 1 ? -1.0f : 1.0f); }
+    if (flip) memcpy(poly, tmp, sizeof(CamVert) * (size_t)n);
+    return n;
+}
+
+// Rechnet das Tor in den Kameraraum um. camX.. und die Achsen gelten im Raum der Karts. false: Kamera ist schon durch.
+static bool prepareDoor(float camX, float camY, float camZ) {
+    const Portal& P = s_portal;
+    auto view = [&](float x, float y, float z, float* o) {
+        const float dx = x - camX, dy = y - camY, dz = z - camZ;
+        o[0] = dx * s_rx + dy * s_ry + dz * s_rz; o[1] = dx * s_ux + dy * s_uy + dz * s_uz; o[2] = dx * s_fx + dy * s_fy + dz * s_fz;
+    };
+    const float dist = (P.x - camX) * P.nx + (P.z - camZ) * P.nz;
+    if (dist <= 0.02f) return false;
+    s_doorPl[0][0] = P.nx * s_rx + P.nz * s_rz; s_doorPl[0][1] = P.nx * s_ux + P.nz * s_uz; s_doorPl[0][2] = P.nx * s_fx + P.nz * s_fz;
+    s_doorPl[0][3] = -dist;
+    const float ax = P.nz * P.halfW, az = -P.nx * P.halfW;
+    float c[4][3], m[3];
+    view(P.x - ax, P.y + P.y1, P.z - az, c[0]); view(P.x + ax, P.y + P.y1, P.z + az, c[1]);
+    view(P.x + ax, P.y + P.y0, P.z + az, c[2]); view(P.x - ax, P.y + P.y0, P.z - az, c[3]);
+    view(P.x, P.y + (P.y0 + P.y1) * 0.5f, P.z, m);
+    for (int i = 0; i < 4; i++) {
+        const float* a = c[i]; const float* b = c[(i + 1) % 4];
+        float n[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+        float l = 1.0f / sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2] + 1e-12f);
+        if (n[0] * m[0] + n[1] * m[1] + n[2] * m[2] < 0.0f) l = -l;
+        for (int k = 0; k < 3; k++) s_doorPl[i + 1][k] = n[k] * l;
+        s_doorPl[i + 1][3] = 0.0f;
+    }
+    return true;
+}
+
 // Sichtkegel: Liegt eine Kugel ganz ausserhalb des linken, rechten, oberen oder unteren Bildrands? Der Abstand zur schraegen
 // Randebene ist (|x| - z * tan) / sqrt(1 + tan^2). Ein fester Zuschlag reicht nicht: Auf breiten Schirmen (Handy, 2,2 zu 1)
 // fehlten damit am Bildrand Hecken und Boden, die noch zu sehen waren.
@@ -4507,7 +4590,7 @@ static inline bool outsideView(float vx, float vy, float vz, float rad) {
 R3D_HOT static void projectQuad(const Quad3D& q, int liqShade, float camX, float camY, float camZ,
                                     float halfWR, float halfHR, float fovRX, float fovRY,
                                     float tanX, float tanY, int rw, int rh, float timeSec,
-                                    Tri2D* outBuf, int& outCnt, int outCap) {
+                                    Tri2D* outBuf, int& outCnt, int outCap, int part = 0) {
     const float cdx = q.cx - camX;
     const float cdy = q.cy - camY;
     const float cdz = q.cz - camZ;
@@ -4633,6 +4716,7 @@ R3D_HOT static void projectQuad(const Quad3D& q, int liqShade, float camX, float
             }
         }
     }
+    if (part && cCnt >= 3) { cCnt = clipDoor(clipped, cCnt, part); allInFront = false; }
     if (cCnt < 3) return;
 
     // Nur was weit ueber den Bildrand hinausragt, wird auch seitlich geschnitten (wenige Flaechen je Bild)
@@ -4812,10 +4896,24 @@ static inline void projectPrimitive(int qi, float camX, float camY, float camZ,
                                     Tri2D* outBuf, int& outCnt, int outCap, Fn&& flush) {
     const Quad3D& q = s_quads[qi];
     // Innenraum und Aussenwelt getrennt: was von hier aus nie zu sehen ist, gar nicht erst rechnen
-    if (s_viewGroup != 1 && qi < s_quadCnt && ((q.flags & FLAG_INTERIOR) != 0) != (s_viewGroup == 2)) return;
+    const bool door = s_portal.on && qi < s_quadCnt;
+    if (door) {
+        if ((q.cy < s_portal.splitY) != (s_passGroup == 1)) return;
+    } else if (s_viewGroup != 1 && qi < s_quadCnt && ((q.flags & FLAG_INTERIOR) != 0) != (s_viewGroup == 2)) return;
     auto one = [&](const Quad3D& c, int shade) {
-        if (outCnt > outCap - MAX_PRIM_TRIS) flush();
-        projectQuad(c, shade, camX, camY, camZ, halfWR, halfHR, fovRX, fovRY, tanX, tanY, rw, rh, timeSec, outBuf, outCnt, outCap);
+        int from = 0, to = 0;
+        if (door) {                                        // liegt die Flaeche ueberhaupt hinter dem Tor und in der Oeffnung?
+            const float dx = c.cx - camX, dy = c.cy - camY, dz = c.cz - camZ;
+            const float vx = dx * s_rx + dy * s_ry + dz * s_rz, vy = dx * s_ux + dy * s_uy + dz * s_uz, vz = dx * s_fx + dy * s_fy + dz * s_fz;
+            bool in = true;
+            for (int k = 0; k < 5 && in; k++) in = s_doorPl[k][0] * vx + s_doorPl[k][1] * vy + s_doorPl[k][2] * vz + s_doorPl[k][3] > -c.rad;
+            if (s_passFar) { if (!in) return; from = to = 6; }
+            else if (in) { from = 1; to = 5; }
+        }
+        for (int part = from; part <= to; part++) {
+            if (outCnt > outCap - (part ? MAX_PORTAL_TRIS : MAX_PRIM_TRIS)) flush();
+            projectQuad(c, shade, camX, camY, camZ, halfWR, halfHR, fovRX, fovRY, tanX, tanY, rw, rh, timeSec, outBuf, outCnt, outCap, part);
+        }
     };
     if (!splitWater(q, camX, camZ, one)) one(q, 0);
 }
@@ -5153,8 +5251,23 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
 #endif
 
     ensureWorker();
-    s_visQuadCnt = 0;
-    if (s_visQuads) {
+    if (s_portal.on && (s_onlyMeshes || !prepareDoor(camX, camY, camZ))) s_portal.on = false;      // Kamera schon durch
+    // Mit Tor zuerst der andere Raum mit umgerechneter Kamera, dann der Raum der Karts und alles Bewegliche
+    const float homeX = camX, homeY = camY, homeZ = camZ;
+    for (int pass = s_portal.on ? 0 : 1; pass < 2 && s_visQuads; pass++) {
+        s_visQuadCnt = 0;
+        if (s_portal.on) {
+            const Portal& P = s_portal;
+            const float a = pass == 0 ? yaw + P.dyaw : yaw;
+            const float sa = sinf(a), ca = cosf(a);
+            s_fx = sa * cp; s_fz = ca * cp; s_rx = ca; s_rz = -sa; s_ux = -sa * sp; s_uz = -ca * sp;
+            if (pass == 0) {
+                const float sd = sinf(P.dyaw), cd = cosf(P.dyaw), dx = homeX - P.x, dz = homeZ - P.z;
+                camX = P.ox + dx * cd + dz * sd; camY = P.oy + homeY - P.y; camZ = P.oz - dx * sd + dz * cd;
+            } else { camX = homeX; camY = homeY; camZ = homeZ; }
+            s_passFar   = (pass == 0) != P.kartFar;          // der andere Raum liegt hinter dem Tor, solange das Kart davor ist
+            s_passGroup = s_passFar ? 1 - P.nearGroup : P.nearGroup;
+        }
         if (s_onlyMeshes) {
             // nur, was gleich unten angehaengt wird
         } else if (s_gridReady && s_quadCnt > 0 && s_gridRefs) {
@@ -5194,10 +5307,10 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
         }
 
         // Bewegliche Meshes dieses Bildes anhaengen; sie gelten nur fuer genau ein render()
-        for (int d = 0; d < s_dynCnt && s_visQuadCnt < MAX_QUADS; d++) {
+        for (int d = 0; pass == 1 && d < s_dynCnt && s_visQuadCnt < MAX_QUADS; d++) {
             s_visQuads[s_visQuadCnt++] = (uint16_t)(s_quadCnt + d);
         }
-        s_dynCnt = 0;
+        if (pass == 1) s_dynCnt = 0;
 
         // Laeuft im Pipeline-Betrieb noch die Rasterung des Vorbilds auf Kern 0, ist der
         // Worker belegt: dann projiziert Kern 1 allein (der Worker hilft dort nicht mit).
@@ -5207,7 +5320,7 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
             s_jobFovRX = fovRX; s_jobFovRY = fovRY;
             s_jobTanX = tanX; s_jobTanY = tanY; s_jobTimeSec = timeSec;
             s_nextQuad.store(0, std::memory_order_release);
-            s_triCntAtomic.store(0, std::memory_order_release);
+            s_triCntAtomic.store(s_triCnt, std::memory_order_release);
             runDualPhase(2, []() { processVisQuadsWorker(0); }, true);
             s_triCnt = s_triCntAtomic.load(std::memory_order_acquire);
             if (s_triCnt > MAX_TRIS) s_triCnt = MAX_TRIS;
@@ -5220,6 +5333,7 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
         }
     }
 
+    s_portal.on = false;
     s_drawnTris = s_triCnt;
     const int nBands = (rh + bandH - 1) / bandH;
     for (int b = 0; b < nBands && b < MAX_BANDS; b++) s_bandHead[b] = -1;

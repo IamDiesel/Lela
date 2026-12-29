@@ -218,6 +218,18 @@ inline int l_view_group(lua_State* L) {
     return 0;
 }
 
+// r3d.portal(x,y,z, nx,nz, halbeBreite,unten,oben, ox,oy,oz, drehung, seiteVorn, kartDurch, grenzeY): Tor in den anderen Raum, nur
+// fuer das naechste Bild. (x,y,z) liegt im Raum der Karts, (ox,oy,oz) ist derselbe Punkt im anderen. Innenraum ist, was unter grenzeY
+// liegt. seiteVorn: 0 = die Kamera steht draussen, 1 = drinnen. Ohne Werte: kein Tor.
+inline int l_portal(lua_State* L) {
+    if (lua_isnoneornil(L, 1)) { LuaRenderer3D::setPortal(nullptr, 0, false); return 0; }
+    float p[13];
+    for (int i = 0; i < 12; i++) p[i] = (float)luaL_checknumber(L, i + 1);
+    p[12] = (float)luaL_checknumber(L, 15);
+    LuaRenderer3D::setPortal(p, (int)luaL_checkinteger(L, 13), lua_toboolean(L, 14) != 0);
+    return 0;
+}
+
 // r3d.mesh_clear([nurKarts]): alle Modelle oder nur das Fach der 3D-Karts leeren
 inline int l_mesh_clear(lua_State* L) {
     LuaRenderer3D::clearMeshes(lua_toboolean(L, 1) != 0);
@@ -228,7 +240,7 @@ inline int l_mesh_clear(lua_State* L) {
 inline void registerInto(lua_State* L) {
     static const luaL_Reg fns[] = {
         { "set_sun", l_set_sun }, { "mesh_def", l_mesh_def }, { "mesh", l_mesh }, { "add_mesh", l_add_mesh },
-        { "mesh_clear", l_mesh_clear }, { "interior", l_interior }, { "view_group", l_view_group },
+        { "mesh_clear", l_mesh_clear }, { "interior", l_interior }, { "view_group", l_view_group }, { "portal", l_portal },
         { "set_tex_liquid", l_set_tex_liquid }, { "liquid_fine", l_liquid_fine }, { "mesh_tex", l_mesh_tex },
 #ifndef ESP_PLATFORM
         { "set_tex_surface", l_set_tex_surface }, { "set_effects", l_set_effects }, { "mesh_coat", l_mesh_coat }, { "mesh_glass", l_mesh_glass },

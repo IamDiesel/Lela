@@ -61,8 +61,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
     private native void nativeSetInput(boolean left, boolean right, boolean up, boolean down,
                                        boolean jump, boolean action, boolean drift, boolean brake, boolean item,
                                        boolean confirm, boolean back, boolean start,
-                                       float steerAxis, boolean hasGamepad, int padBits, int[] morePads, int source,
+                                       float steerAxis, boolean hasGamepad, int padBits, int[] morePads, int[] rawPads, int source,
                                        int touchCount, int[] touchesXY);
+    private native void nativeSetPadInfo(int n, String id, String name);
     private native int[] nativeTickRender(Bitmap bmp, double stepSec);
     private native void nativeSetScreenAspect(float aspect);
     private native boolean nativeMayRest();
@@ -146,6 +147,54 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
     private final int[] mPadStates = new int[MORE_PADS];
     { for (int i = 0; i < MORE_PADS; i++) mPads[i] = new ExtraPad(); }
 
+    // Jeder Controller noch einmal einzeln und ohne Fahrer (input.pad_raw(n) im Spiel). Wem er gehoert und was seine
+    // Tasten tun, entscheidet dort core/pads.lua. Ein Controller behaelt seinen Platz, auch wenn er zwischendurch weg ist.
+    private static final int RAW_PADS = 6;       // wie InputState::RAW_PADS
+    private static final String BUILT_IN = "eingebaut";
+    private final ExtraPad[] mRaw = new ExtraPad[RAW_PADS];
+    private final String[] mRawKey = new String[RAW_PADS];
+    private final int[] mRawStates = new int[RAW_PADS];
+    { for (int i = 0; i < RAW_PADS; i++) mRaw[i] = new ExtraPad(); }
+
+    /** Platz des Controllers, bei neuen der erste freie. null = kein Controller oder alles belegt. */
+    private ExtraPad rawPad(InputDevice dev) {
+        if (!isRealGamepad(dev)) return null;
+        final boolean builtIn = isBuiltIn(dev);
+        // Eingebaute Tasten teilen sich einen Platz, siehe extraPad()
+        final String key = builtIn || dev.getDescriptor() == null ? BUILT_IN : dev.getDescriptor();
+        int free = -1;
+        for (int i = 0; i < RAW_PADS; i++) {
+            if (key.equals(mRawKey[i])) { mRaw[i].id = dev.getId(); return mRaw[i]; }
+            if (free < 0 && mRawKey[i] == null) free = i;
+        }
+        for (int i = 0; i < RAW_PADS && free < 0; i++) if (mRaw[i].id < 0) free = i;   // einer, der nicht mehr da ist
+        if (free < 0) return null;
+        mRaw[free].clear();
+        mRaw[free].id = dev.getId();
+        mRawKey[free] = key;
+        // Hersteller voran: Daran erkennt das Spiel Nintendo, dort sitzen A und B andersherum
+        String id = builtIn ? key : String.format("%04x-%s", dev.getVendorId(), key.substring(0, Math.min(12, key.length())));
+        nativeSetPadInfo(free, id, builtIn ? "Eingebaute Tasten" : dev.getName().replaceAll("[^\\x20-\\x7e]", ""));
+        return mRaw[free];
+    }
+
+    private static void readSticks(ExtraPad pad, MotionEvent ev, float menuY) {
+        pad.x = ev.getAxisValue(MotionEvent.AXIS_X);
+        float y = ev.getAxisValue(MotionEvent.AXIS_Y);
+        float hx = ev.getAxisValue(MotionEvent.AXIS_HAT_X), hy = ev.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        boolean r2 = Math.max(ev.getAxisValue(MotionEvent.AXIS_RTRIGGER), ev.getAxisValue(MotionEvent.AXIS_GAS)) > 0.35f;
+        boolean l2 = Math.max(ev.getAxisValue(MotionEvent.AXIS_LTRIGGER), ev.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.35f;
+        pad.stick = (hx < -0.5f ? P2_L : 0) | (hx > 0.5f ? P2_R : 0)
+                | (hy < -0.5f || y < -menuY ? P2_U : 0) | (hy > 0.5f || y > menuY ? P2_D : 0)
+                | (r2 ? PAD_R2 : 0) | (l2 ? PAD_L2 : 0);
+    }
+
+    private static void readKey(ExtraPad pad, int bit, KeyEvent ev) {
+        boolean down = ev.getAction() == KeyEvent.ACTION_DOWN;
+        if (down) pad.keys |= bit; else pad.keys &= ~bit;
+        if (down && ev.getRepeatCount() == 0) pad.lat |= bit;
+    }
+
     /** Welcher weitere Controller schickt das Ereignis? null = Fahrer 1. Neue bekommen den naechsten freien Platz. */
     private ExtraPad extraPad(InputDevice dev) {
         if (!isRealGamepad(dev)) return null;
@@ -153,13 +202,24 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         if (id == mPad1Id) return null;
         for (ExtraPad p : mPads) if (p.id == id) return p;
         // Eingebaute Tasten sind immer Fahrer 1. Ein Handheld wie der RG meldet sie als zwei Geraete.
-        if (Build.VERSION.SDK_INT >= 29 && !dev.isExternal()) {
-            if (mPad1Id < 0) mPad1Id = id;
+        if (isBuiltIn(dev)) {
+            if (mPad1Id < 0) { mPad1Id = id; logPad(dev, 1); }
             return null;
         }
-        if (mPad1Id < 0) { mPad1Id = id; return null; }
-        for (ExtraPad p : mPads) if (p.id < 0) { p.id = id; return p; }
+        if (mPad1Id < 0) { mPad1Id = id; logPad(dev, 1); return null; }
+        for (int i = 0; i < MORE_PADS; i++) {
+            if (mPads[i].id < 0) { mPads[i].id = id; logPad(dev, i + 2); return mPads[i]; }
+        }
         return null;
+    }
+
+    private static boolean isBuiltIn(InputDevice dev) { return Build.VERSION.SDK_INT >= 29 && !dev.isExternal(); }
+
+    /** Ins Log (Marke LelaPad), wer welcher Fahrer wurde: hilft, wenn ein Controller nicht erkannt wird. */
+    private static void logPad(InputDevice dev, int driver) {
+        android.util.Log.i("LelaPad", String.format("Fahrer %d: %s, Kennung %04x:%04x, extern %b, Quellen %x", driver,
+                dev.getName(), dev.getVendorId(), dev.getProductId(),
+                Build.VERSION.SDK_INT < 29 || dev.isExternal(), dev.getSources()));
     }
 
     private static int extraBit(int keyCode) {
@@ -383,6 +443,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
             mAxisX = mAxisY = mHatX = mHatY = 0.0f;
             mPadBits = mPadLat = 0;
             for (ExtraPad p : mPads) { p.keys = p.lat = p.stick = 0; p.x = 0.0f; }
+            for (ExtraPad p : mRaw) { p.keys = p.lat = p.stick = 0; p.x = 0.0f; }
             mTouchCount = 0;
         }
     }
@@ -437,6 +498,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         synchronized (mInLock) {
             if (mPad1Id >= 0 && InputDevice.getDevice(mPad1Id) == null) mPad1Id = -1;
             for (ExtraPad p : mPads) if (p.id >= 0 && InputDevice.getDevice(p.id) == null) p.clear();
+            for (ExtraPad p : mRaw) if (p.id >= 0 && InputDevice.getDevice(p.id) == null) p.clear();
+            for (int id : ids) rawPad(InputDevice.getDevice(id));      // schon vor dem ersten Druck in der Liste
             mHasGamepad = found;
             if (!found) mPadBits = mPadLat = 0;   // abgezogen: keine Taste darf haengen bleiben
             if (found) mInputSource = SRC_GAMEPAD;
@@ -560,13 +623,14 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                     boolean effBack  = mBtnBack || mLatBack;
                     int padBits = mPadBits | mPadLat | (mTrigL2 ? PAD_L2 : 0) | (mTrigR2 ? PAD_R2 : 0);
                     for (int i = 0; i < MORE_PADS; i++) mPadStates[i] = mPads[i].take();
+                    for (int i = 0; i < RAW_PADS; i++) mRawStates[i] = mRaw[i].take();
                     mPadLat = 0;
                     mUiStartPulse = false;
                     mLatL = mLatR = mLatU = mLatD = false;
                     mLatConfirm = mLatBack = mLatStart = mLatJump = mLatAction = false;
                     nativeSetInput(effL, effR, effU, effD,
                             effJump, effItem, effDrift, effBrake, effItem,
-                            effConf, effBack, effStart, steer, mHasGamepad, padBits, mPadStates, mInputSource,
+                            effConf, effBack, effStart, steer, mHasGamepad, padBits, mPadStates, mRawStates, mInputSource,
                             mTouchCount, mTouchXY);
                 }
 
@@ -690,16 +754,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         if ((ev.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
                 && ev.getAction() == MotionEvent.ACTION_MOVE) {
             synchronized (mInLock) {
+                ExtraPad raw = rawPad(ev.getDevice());
+                if (raw != null) readSticks(raw, ev, 0.5f);
                 ExtraPad pad = extraPad(ev.getDevice());
                 if (pad != null) {
-                    pad.x = ev.getAxisValue(MotionEvent.AXIS_X);
-                    float y = ev.getAxisValue(MotionEvent.AXIS_Y);
-                    float hx = ev.getAxisValue(MotionEvent.AXIS_HAT_X), hy = ev.getAxisValue(MotionEvent.AXIS_HAT_Y);
-                    boolean r2 = Math.max(ev.getAxisValue(MotionEvent.AXIS_RTRIGGER), ev.getAxisValue(MotionEvent.AXIS_GAS)) > 0.35f;
-                    boolean l2 = Math.max(ev.getAxisValue(MotionEvent.AXIS_LTRIGGER), ev.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.35f;
-                    pad.stick = (hx < -0.5f ? P2_L : 0) | (hx > 0.5f ? P2_R : 0)
-                            | (hy < -0.5f || y < -0.6f ? P2_U : 0) | (hy > 0.5f || y > 0.6f ? P2_D : 0)
-                            | (r2 ? PAD_R2 : 0) | (l2 ? PAD_L2 : 0);
+                    readSticks(pad, ev, 0.6f);
                     return true;
                 }
                 mHasGamepad = true;
@@ -725,12 +784,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                 || (ev.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
         boolean handled = true;
         synchronized (mInLock) {
+            ExtraPad raw = isPad ? rawPad(ev.getDevice()) : null;
+            if (raw != null) readKey(raw, extraBit(code), ev);
             ExtraPad pad = isPad ? extraPad(ev.getDevice()) : null;
             if (pad != null) {
                 int bit2 = extraBit(code);
                 if (bit2 == 0) return super.dispatchKeyEvent(ev);
-                if (down) pad.keys |= bit2; else pad.keys &= ~bit2;
-                if (down && ev.getRepeatCount() == 0) pad.lat |= bit2;
+                readKey(pad, bit2, ev);
                 return true;
             }
             if (isPad) {
