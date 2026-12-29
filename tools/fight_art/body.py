@@ -26,7 +26,8 @@ HEADS = {
     "girl": ([(28, 6), (74, 6), (74, 38), (68, 41), (62, 43), (56, 43), (50, 41), (47, 41), (45, 50), (36, 51), (28, 44)], (57, 41), 1.38),
     "boy": ([(30, 8), (70, 8), (66, 35), (62, 41), (57, 44.5), (50, 44.5), (44, 42), (38, 40), (31, 32)], (52, 42), 1.42),
     "owl": ([(36, 7), (70, 7), (70, 34), (66, 39.5), (60, 42.3), (52, 42.8), (45, 41.5), (40, 38), (36, 32)], (53, 41), 1.44),
-    "ferret": ([(36, 10), (71, 10), (71, 34), (66, 38.5), (60, 40.6), (52, 40.4), (45, 39.5), (40, 36.5), (36, 31)], (53, 39), 1.46),
+    "unicorn": ([(33, 4), (73, 4), (72, 34), (67, 40.5), (62, 42.6), (53, 42.6), (46, 41), (43, 46), (41, 48.5), (38, 47), (34, 32)], (54, 41), 1.44),
+    "ferret": ([(38, 6), (67, 6), (67, 31), (64, 33.6), (60, 35.4), (52, 35.6), (45, 34.2), (41, 32), (38, 29)], (52, 34.5), 1.62),
     "dobby": ([(20, 20), (90, 20), (90, 70), (20, 70)], (51, 52), 1.75),
 }
 
@@ -43,7 +44,8 @@ LOOK = {
     "girl": dict(fur=(140, 212, 196), dark=(104, 180, 166), belly=None, arm=(196, 164, 220), hand=SKIN, leg=(70, 62, 98), foot=(250, 250, 250), skirt=(74, 96, 140), sash=(40, 38, 54)),
     "boy": dict(fur=(250, 250, 252), dark=(40, 104, 208), belly=None, arm=(40, 104, 208), fore=SKIN, hand=SKIN, leg=SKIN, sock=(250, 250, 252), foot=(40, 60, 120), jersey=True, pants=(250, 250, 252)),
     "owl": dict(fur=(46, 48, 58), dark=(30, 31, 38), belly=None, arm=(141, 103, 72), hand=(141, 103, 72), bird=True, sleeve=(46, 48, 58), wide=1.1, lanyard=(123, 210, 62)),
-    "ferret": dict(fur=(38, 180, 168), dark=(23, 133, 127), belly=None, hand=(107, 70, 48), foot=(107, 70, 48), tail="fox", brush=(243, 224, 194), brushtip=(107, 70, 48), scarf=(28, 149, 140), wide=0.94),
+    "unicorn": dict(fur=(84, 130, 200), dark=(54, 92, 160), belly=None, arm=(255, 207, 74), fore=(253, 246, 251), hand=(126, 94, 176), leg=(84, 130, 200), sock=(253, 246, 251), foot=(126, 94, 176), tail="fox", brush=(255, 143, 192), brushtip=(95, 207, 214), slim=False),
+    "ferret": dict(fur=(244, 246, 250), dark=(200, 208, 224), belly=None, hand=(107, 70, 48), leg=(59, 66, 84), foot=(38, 42, 56), tail="fox", brush=(243, 224, 194), brushtip=(107, 70, 48), scarf=(40, 112, 198), wide=0.90, long=25),
     "dobby": dict(fur=(196, 204, 216), dark=(120, 130, 148), hand=(84, 92, 112)),
 }
 
@@ -255,9 +257,13 @@ class Body:
         if self.n == "owl":                                     # Bandlogo: Eulengesicht mit roten Augen
             x, y = along(hip, chest, 0.42)
             marks += [([ellipse(x + 5, y, 4.6, 5.2)], (233, 226, 210)), ([ellipse(x + 3.2, y + 0.8, 1.5, 1.6), ellipse(x + 7, y + 0.8, 1.5, 1.6)], (200, 34, 54))]
-        if self.n == "ferret":                                  # Herz und Bauchtasche
-            x, y = along(hip, chest, 0.55)
-            marks += [([ellipse(x + 3.6, y + 1, 2.4, 2.4), ellipse(x + 7, y + 1, 2.4, 2.4), [(x + 1.6, y), (x + 9, y), (x + 5.3, y - 5)]], (255, 95, 122)), ([ellipse(hip[0] + 5, hip[1] - 1, 6.5, 4)], (28, 149, 140))]
+        if self.n == "unicorn":                                 # gelbes Shirt unter dem Latz, Tasche, bunte Handabdruecke
+            x, y = along(hip, chest, 0.62)
+            marks += [([ellipse(x, y + 13, 20, 9)], (255, 207, 74)), (tube([(x + 1, y + 2), (x + 2, y + 16)], [1.8, 1.8]), (54, 92, 160)),
+                      ([ellipse(hip[0] + 6, hip[1] + 3, 5, 4.4)], (124, 166, 226)), ([ellipse(hip[0] + 6, hip[1] + 4, 2.6, 1.7)], (255, 246, 214)), ([ellipse(hip[0] - 6, hip[1] - 1, 2.6, 2.8)], (255, 143, 192))]
+        if self.n == "ferret":                                  # offener Kittel, darunter der Pulli mit Stromlinie
+            x, y = along(hip, chest, 0.5)
+            marks += [(tube([(hip[0] + fx * 5, hip[1] + fy * 5 - 9), (chest[0] + fx * 5, chest[1] + fy * 5 + 8)], [4.2, 5.2]), (31, 165, 155)), (tube([(x + 1, y - 1), (x + 5, y + 1.5), (x + 10, y - 1)], [1.2, 1.2, 1.2]), (244, 251, 255))]
         if self.n == "baby":                                    # Knopfleiste
             marks += [([ellipse(*along((hip[0] + 5, hip[1]), (chest[0] + 5, chest[1]), t), 1.1, 1.1)], (236, 226, 255)) for t in (0.1, 0.45, 0.8)]
         if L.get("shorts") or L.get("pants"):
@@ -316,7 +322,7 @@ class Body:
         if self.n == "dobby":
             self.dobby(hip)
         else:
-            u = rot(0, p.get("long", 21), -p["lean"])
+            u = rot(0, p.get("long", self.look.get("long", 21)), -p["lean"])
             chest = hip[0] + u[0], hip[1] + u[1]
             sf, sb = (chest[0] - 5, chest[1] + 1), (chest[0] + 7, chest[1] + 1)
             hx, hy = p["fh"]

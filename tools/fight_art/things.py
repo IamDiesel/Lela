@@ -165,18 +165,51 @@ def bug():
     return p.image()
 
 
-def die():
-    """Wuerfel, natuerlich eine Sechs."""
-    p = Pen(38, 38)
-    p.poly([(8, 11), (27, 7), (31, 26), (12, 30)], (255, 252, 244))
-    for a in (0.24, 0.5, 0.76):
-        for b in (0.28, 0.72):
-            p.gloss(8 + 19 * b + 4 * a, 11 - 4 * b + 19 * a, 2.1, 2.1, RED)
+def stamp():
+    """Der grosse Nein-Stempel: dicker Holzknauf, breiter Klotz mit rotem Kreuz, unten das Stempelkissen. Griff in der Bildmitte."""
+    p = Pen(120, 120)
+    p.poly([(55, 52), (65, 52), (71, 74), (49, 74)], WOOD); p.dot(60, 45, 12, 11, WOOD); p.gloss(56, 41, 4, 3, (228, 178, 128))
+    p.poly([(31, 72), (89, 72), (89, 101), (31, 101)], (250, 240, 214)); p.poly([(27, 103), (93, 103), (93, 110), (27, 110)], RED)
+    for a in (-1, 1):
+        p.line([(60 - 10 * a, 77), (60 + 10 * a, 96)], 6, RED, False)
+    for x in (38, 82):
+        p.line([(x, 78), (x, 95)], 2, (222, 198, 150), False)
     return p.image()
 
 
-THINGS = {f.__name__: f for f in (gun, ducky, staff, turner, lid, lidfly, yarn, ball, salmon, sock, hat, guitar, bug, die)}
-FLYING = ("ducky", "lidfly", "yarn", "ball", "salmon", "sock", "hat", "bug", "die")         # fliegen im Spiel als eigenes Bild
+def runner():
+    """Turbinenlaufrad am Stiel, der Griff liegt in der Bildmitte."""
+    p = Pen(120, 120)
+    p.line([(60, 68), (60, 38)], 6, STEEL_DK); p.dot(60, 24, 21, 21, STEEL); p.gloss(60, 24, 17.5, 17.5, (28, 53, 80))
+    for i in range(7):
+        a = i * 2 * math.pi / 7
+        pts = [(60 + r * math.cos(a + r * 0.055), 24 + r * math.sin(a + r * 0.055)) for r in (4, 9, 14, 17)]
+        p.line(pts, 4.4, (232, 164, 74), False)
+    p.gloss(60, 24, 5, 5, STEEL); p.gloss(58.6, 22.6, 1.8, 1.8, WHITE)
+    return p.image()
+
+
+def gust():
+    """Windstoss: drei Boeen, die sich einrollen."""
+    p = Pen(60, 44)
+    for y, x0, x1, r, up in ((13, 12, 38, 6, -1), (22, 6, 46, 6.5, 1), (31, 14, 32, 5, 1)):
+        curl = [(x1 + r * k * math.sin(t), y + up * (r - r * k * math.cos(t))) for t, k in ((i * 0.45, 1 - i * 0.045) for i in range(11))]
+        p.line([(x0, y)] + curl, 3.4, (214, 240, 255) if y != 22 else (120, 196, 246))
+    return p.image()
+
+
+def ring():
+    """Wurfring, kommt immer zu ihr zurueck."""
+    p = Pen(52, 32)
+    pts = [(26 + 18 * math.cos(a * math.pi / 12), 16 + 8.5 * math.sin(a * math.pi / 12)) for a in range(25)]
+    p.line(pts, 6.5, (244, 83, 95)); p.line(pts[14:21], 2.2, (255, 190, 196), False)
+    for k in (2, 8, 14, 20):
+        p.gloss(*pts[k], 2.6, 2.6, WHITE)
+    return p.image()
+
+
+THINGS = {f.__name__: f for f in (gun, ducky, staff, turner, lid, lidfly, yarn, ball, salmon, sock, hat, guitar, bug, stamp, ring, runner, gust)}
+FLYING = ("ducky", "lidfly", "yarn", "ball", "salmon", "sock", "hat", "bug", "ring", "gust")         # fliegen im Spiel als eigenes Bild
 _store = {}
 
 

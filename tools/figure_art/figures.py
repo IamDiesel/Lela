@@ -373,12 +373,7 @@ def owl_rear(full):
     return s + head_shade(full, "#120a14", 0.3)
 
 
-# ================================================================ Frettchen: lieb, verspielt, immer Wuerfel dabei
-
-CRM, MASK = "#f3e2c4", "#6b4630"
-FER_DEFS = (grad("cf", (0, "#fffaf0"), (0.55, "#f3e0c0"), (1, "#cda87c")) + grad("mk", (0, "#946446"), (0.7, "#6b4630"), (1, "#4c2f20")) + grad("te", (0, "#3cc4b8"), (0.6, "#25b0a6"), (1, "#17857f"))
-            + lin("pd", (0, "#f7f8fb"), (1, "#c9cfdb")))
-
+# ================================================================ Spielsachen, die mehrere Figuren tragen
 
 def die(x, y, r, rot, n, col="#fffdf6", dot="#d23b4a"):
     pos = {5: ((-1, -1), (1, -1), (0, 0), (-1, 1), (1, 1)), 6: ((-1, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (1, 1)), 3: ((-1, -1), (0, 0), (1, 1))}[n]
@@ -394,18 +389,36 @@ def pixel_heart(x, y, q, col="#ff5f7a", hi="#ffc0c9"):
     return "".join(f'<rect x="{x + (c - 3.5) * q}" y="{y + (r - 3) * q}" width="{q + 0.5}" height="{q + 0.5}" fill="{hi if (r, c) == (1, 1) else col}"/>' for r, row in enumerate(rows) for c, v in enumerate(row) if v == "1")
 
 
-def fer_ear():
-    return p("M86,140 C62,118 62,82 88,74 C116,68 140,88 144,116Z", "url(#mk)") + p("M96,130 C80,114 80,94 94,90 C112,88 126,100 130,114Z", "#ffc9bd", 3, "#a5644e") + line("M70,102 C70,86 78,78 90,74 C104,70 118,74 128,84", "#fff6e6", 6)
-
-
-def gamepad():
-    s = p("M-46,-16 C-34,-24 -20,-18 0,-18 C20,-18 34,-24 46,-16 C58,0 62,30 50,34 C38,36 32,18 20,16 H-20 C-32,18 -38,36 -50,34 C-62,30 -58,0 -46,-16Z", "url(#pd)")
+def gamepad(fill="#e6e9f0"):
+    s = p("M-46,-16 C-34,-24 -20,-18 0,-18 C20,-18 34,-24 46,-16 C58,0 62,30 50,34 C38,36 32,18 20,16 H-20 C-32,18 -38,36 -50,34 C-62,30 -58,0 -46,-16Z", fill)
     s += line("M-28,-9 v14 M-35,-2 h14", "#333a48", 6) + e(22, -2, 4.5, 4.5, "#f2b632") + e(34, -2, 4.5, 4.5, "#e4485a") + e(28, -9, 4.5, 4.5, "#4a9ee8") + e(28, 5, 4.5, 4.5, "#56b84e") + e(0, -6, 4, 4, "#25b0a6")
     return s
 
 
-def fer_face():
-    s = g(p("M86,196 C96,150 150,142 172,164 C184,176 190,186 200,188 C210,186 216,176 228,164 C250,142 304,150 314,196 C316,226 292,240 262,238 C236,236 220,220 200,220 C180,220 164,236 138,238 C108,240 84,226 86,196Z", "url(#mk)", 0), "translate(200 0) scale(0.94 1) translate(-200 0)")
+# ================================================================ Frettchen: gross, schlank, hat ueber Wasserturbinen und Simulation promoviert, Rennfan und zu allen lieb
+
+CRM = "#f3e2c4"
+SIM = ("#2f55c8", "#2fb4e6", "#5cc85c", "#f6d23e", "#ef4a45")          # Farben einer Stroemungsrechnung: wenig Druck bis viel Druck
+WATER = ("#1c4a9c", "#f4fbff", "#2f86d6", "#f4fbff", "#1c4a9c")          # Wasserblau mit weissen Stromlinien fuer Schal, Pulli und Helm
+FER_HF = (200, 46, 236, 99, 160)                       # schmaler, hoher Kopf
+FER_HEAD = head_path(hf=FER_HF)
+FER_DEFS = (grad("cf", (0, "#fffaf0"), (0.55, "#f3e0c0"), (1, "#cda87c")) + grad("mk", (0, "#946446"), (0.7, "#6b4630"), (1, "#4c2f20")) + grad("te", (0, "#3cc4b8"), (0.6, "#1fa59b"), (1, "#137a75"))
+            + lin("hm", (0, "#2fc4b6"), (0.6, "#17998f"), (1, "#0f6f69")) + lin("vi", (0, "#6fd0ff"), (0.35, "#2c4a78"), (1, "#161d33")) + lin("mx", *((i / 4, c) for i, c in enumerate(SIM))) + lin("bz", (0, "#f7c764"), (0.6, "#d8923a"), (1, "#9c5a22"))
+            + lin("co", (0, "#ffffff"), (1, "#dfe5ef")) + lin("bo", (0, "#3b4254"), (1, "#1d2130")) + lin("rd", (0, "#f4535f"), (1, "#c42a3a")))
+FER_BODY = "M160,222 C136,240 126,290 128,340 C129,390 134,440 142,471 L258,471 C266,440 271,390 272,340 C274,290 264,240 240,222 Z"
+TEAL, SUN = "#1fa59b", "#f6b92e"
+
+
+def fx(x):
+    return 200 + (x - 200) * 0.80
+
+
+def fy(y):
+    return FER_HF[1] + (y - 90) * (FER_HF[2] - FER_HF[1]) / 210
+
+
+def fer_face(mask=0.94):
+    s = g(p("M86,196 C96,150 150,142 172,164 C184,176 190,186 200,188 C210,186 216,176 228,164 C250,142 304,150 314,196 C316,226 292,240 262,238 C236,236 220,220 200,220 C180,220 164,236 138,238 C108,240 84,226 86,196Z", "url(#mk)", 0), f"translate(200 0) scale({mask} 1) translate(-200 0)")
     s += e(156, 158, 17, 9, "#fffaf0", 0, -14) + e(244, 158, 17, 9, "#fffaf0", 0, 14)
     s += blush(118, 254, 24, 14) + blush(282, 254, 24, 14)
     for x in (148, 252):
@@ -416,68 +429,430 @@ def fer_face():
     return s
 
 
-def fer_arm(up):
+def fer_ear():
+    return p("M112,96 C90,74 92,42 116,36 C140,32 156,50 158,76Z", "url(#mk)") + p("M119,86 C105,70 107,52 120,49 C134,48 144,60 147,72Z", "#ffc9bd", 3, "#a5644e") + line("M98,62 C99,48 106,41 116,38 C127,35 138,38 146,46", "#fff6e6", 5.5)
+
+
+def check(x, y, nx, ny, q):
+    """Zielflaggenmuster."""
+    return f'<rect x="{x}" y="{y}" width="{nx * q}" height="{ny * q}" fill="#fff"/>' + "".join(f'<rect x="{x + i * q}" y="{y + j * q}" width="{q}" height="{q}" fill="#22242e"/>' for i in range(nx) for j in range(ny) if (i + j) % 2 == 0)
+
+
+def race_car(x, y, k, rot=0):
+    """Kleiner Formelwagen von der Seite."""
+    s = p("M-46,-4 h-8 v-20 h14 v6 h-6 v8Z", "#fff", 3.5) + p("M-46,8 L-44,-6 L-22,-10 L-12,-20 L2,-20 L10,-8 L50,2 L56,10Z", "url(#rd)", 4) + p("M44,8 h20 v6 h-20Z", "#fff", 3) + e(-4, -17, 7, 7, SUN, 3)
+    for w in (-28, 32):
+        s += e(w, 10, 13, 13, "#23262f", 3.5) + e(w, 10, 5, 5, "#c9cfdb")
+    return g(s, f"translate({x} {y}) rotate({rot}) scale({k})")
+
+
+
+
+def runner(x, y, k, stick=True, rot=0):
+    """Laufrad einer Wasserturbine aus Bronze, im Kranz aus Stahl."""
+    s = line("M0,0 V80", INK, 18) + line("M0,0 V80", "#aeb9ca", 11) + line("M-2,40 V80", "#eef2f8", 3) if stick else ""
+    s += e(0, 0, 44, 44, "#1c3550", 4.5) + e(0, 0, 41, 41, "none", 7, ink="#dfe6f0") + e(0, 0, 36.5, 36.5, "none", 2.5)
+    s += "".join(g(p("M2,-8 C-6,-20 -2,-32 10,-36 C20,-34 24,-28 25,-25 C16,-24 9,-16 9,-5Z", "url(#bz)", 3.5) + line("M4,-12 C0,-22 4,-30 12,-33", "#ffe7ae", 2.5), f"rotate({i * 360 / 7 + rot:.1f})") for i in range(7))
+    return g(s + e(0, 0, 13, 13, "#cfd7e4", 4) + e(0, 0, 6, 6, "#7f8ca3", 2.5) + e(-5, -6, 3.5, 3, "#fff"), f"translate({x} {y}) scale({k})")
+
+
+def drops(pts):
+    """Wassertropfen, die vom Laufrad wegfliegen."""
+    return "".join(g(p("M0,-8 C5,-1 6,3 0,7 C-6,3 -5,-1 0,-8Z", "#8fe0ff", 3), f"translate({x} {y}) rotate({r}) scale({k})") for x, y, r, k in pts)
+
+
+def bands(d, step, w, cols=WATER, cap="butt"):
+    """Gleichmaessige Farbbaender nebeneinander entlang einer Linie."""
+    k = len(cols)
+    s = "".join(g(line(d, INK, w + 9), f"translate(0 {(i - (k - 1) / 2) * step:.1f})") for i in (0, k - 1))
+    return s + "".join(g(line(d, c, w).replace('stroke-linecap="round"', f'stroke-linecap="{cap}"'), f"translate(0 {(i - (k - 1) / 2) * step:.1f})") for i, c in enumerate(cols))
+
+
+def mixing_plane(x, y, k):
+    """Seine Doktorarbeit: links die wirre Stroemung hinter dem Leitrad, rechts hinter der Mixing Plane sauber gemittelt."""
+    wild = ("M-62,-34 C-50,-50 -46,-22 -34,-38 C-26,-48 -18,-26 0,-36", "M-62,-18 C-48,-4 -44,-30 -30,-16 C-22,-8 -14,-26 0,-14", "M-62,0 C-52,-14 -40,14 -30,-2 C-20,-14 -12,10 0,0",
+            "M-62,16 C-50,32 -42,4 -30,18 C-20,30 -12,8 0,20", "M-62,34 C-50,20 -44,46 -30,32 C-20,22 -12,42 0,32", "M-40,-44 C-30,-28 -22,-50 -8,-42 M-46,42 C-34,50 -24,36 -8,44")
+    s = '<rect x="-64" y="-50" width="128" height="100" rx="7" fill="#22365a"/>'
+    s += "".join(line(q, c, 5.5) for q, c in zip(wild, (SIM[4], SIM[1], SIM[3], SIM[2], SIM[4], SIM[1])))
+    s += '<rect x="2" y="-50" width="62" height="100" fill="url(#mx)"/>'
+    for yy in (-32, 0, 32):
+        s += g(p("M-52,-9 C-40,-13 -26,-5 -18,9 C-32,7 -46,3 -52,-9Z", "#fff", 3.5), f"translate(0 {yy})") + g(p("M22,9 C30,-7 42,-12 54,-9 C50,3 36,9 22,9Z", "#fff", 3.5), f"translate(0 {yy})")
+    s += line("M1,-50 V50", "#22242e", 7) + line("M1,-46 V48", "#fff", 3.5, 'stroke-dasharray="7 7"')
+    return g(s + '<rect x="-64" y="-50" width="128" height="100" rx="7" fill="none" stroke="#33201c" stroke-width="4.5"/>', f"translate({x} {y}) scale({k})")
+
+
+def tuft():
+    """Haarbueschel, immer im Gegenwind."""
+    return p("M170,58 C164,32 184,12 212,14 C236,14 250,4 274,8 C268,22 256,28 244,30 C256,32 266,30 276,28 C268,46 250,56 228,60 Q200,64 170,58Z", "#b98c62", 4.5) + line("M188,48 C192,32 212,26 232,24 M210,50 C220,42 234,42 246,40", "#e2c096", 3.5)
+
+
+def pencil():
+    """Bleistift hinterm Ohr."""
+    return g(p("M-5,-34 h10 v52 l-5,13 l-5,-13Z", SUN, 3.5) + p("M-5,-34 h10 v-9 q-5,-5 -10,0Z", "#ff8f96", 3) + p("M-5,18 h10 l-5,13Z", "#f7e3c0", 2.5) + e(0, 28, 1.8, 2.6, INK), "translate(292 82) rotate(38)")
+
+
+def helmet(full, back=False):
+    """Rennhelm mit offenem Visier: das Gesicht bleibt frei, die Ohren schauen durch die Ohrloecher."""
+    out = head_path(9, hf=FER_HF) if full else "M0,0H400V238H0Z"
+    s = p(out, "url(#hm)", 0) if full else '<rect width="400" height="238" fill="#1fa99e"/>'
+    # Wasserbaender stroemen vom Visier nach hinten
+    if back:
+        art = "".join(line(f"M80,{74 + i * 15} C130,{44 + i * 15} 160,{72 + i * 20} 200,{72 + i * 20} C240,{72 + i * 20} 270,{44 + i * 15} 320,{74 + i * 15}", c, 14) for i, c in enumerate(WATER))
+        art += runner(200, 128, 1.12, False) + p("M80,212 Q200,240 320,212 V260 H80Z", "#f7f4ea", 0) + line("M80,212 Q200,240 320,212", INK, 4)
+        art += "".join(p(f"M{x},224 l14,3 v9 l-14,-3Z", "#22242e", 0) for x in (150, 172)) + "".join(p(f"M{400 - x},224 l-14,3 v9 l14,-3Z", "#22242e", 0) for x in (150, 172))
+    else:
+        side = "".join(line(f"M84,{128 + i * 15} C108,{128 + i * 14} 118,{136 + i * 11} 150,{150 + i * 9}", c, 14) for i, c in enumerate(WATER))
+        art = side + mirror(side) + p("M80,206 Q200,236 320,206 V280 H80Z", "#f7f4ea", 0)
+    s += clip("hl", out, art + shade("M80,190 Q100,246 200,250 Q300,246 320,190 L330,280 L70,280Z", "#052a2c", 0.30))
+    return s + (p(out, "none") if full else "")
+
+
+FACE_HOLE = "M116,150 C116,112 150,104 200,104 C250,104 284,112 284,150 C284,186 268,214 200,217 C132,214 116,186 116,150Z"
+
+
+def visor():
+    """Das hochgeklappte Visier. Im Turbo klappt es zu."""
+    s = p("M102,116 C100,62 146,44 200,44 C254,44 300,62 298,116 C276,94 240,88 200,88 C160,88 124,94 102,116Z", "url(#vi)", 5)
+    s += line("M124,84 C140,62 168,55 194,54", "#d8f3ff", 6) + line("M214,55 C222,56 228,57 234,59", "#d8f3ff", 6)
+    piv = e(103, 122, 11, 11, SUN, 4.5) + line("M98,122 h10", INK, 3)
+    return s + piv + mirror(piv)
+
+
+def chin_bar():
+    s = line("M122,190 C136,222 170,228 200,228 C230,228 264,222 278,190", INK, 3)
+    return s + "".join(p(f"M{x},226 h14 l-3,9 h-8Z", "#22242e", 0) for x in (164, 193, 222))
+
+
+def finish_flag(x, y, k):
+    """Zielflagge, flattert im Gegenwind nach hinten."""
+    d = "M2,-46 C22,-60 38,-34 66,-48 L70,-4 C44,10 26,-16 2,-2Z"
+    s = line("M0,-52 V64", INK, 11) + line("M0,-52 V64", "#f7f3e6", 5) + p(d, "#fff") + clip("ff", d, g(check(-4, -64, 8, 8, 11), "rotate(-4)")) + p(d, "none")
+    return g(s + e(0, -54, 6, 6, SUN, 3.5), f"translate({x} {y}) scale({k})")
+
+
+def overall(full):
+    """Rennoverall mit Seitenstreifen und Paspeln."""
+    s = p(FER_BODY, "url(#te)") if full else f'<rect y="210" width="400" height="270" fill="{TEAL}"/>'
+    side = p("M126,250 C134,300 136,400 146,480 L110,480 V250Z", "#f7f4ea", 0) + line("M127,250 C137,300 139,400 149,480", SUN, 5)
+    inner = side + mirror(side) + shade("M126,250 C128,400 132,470 142,476 L156,476 C146,420 142,320 146,250Z", "#042c30", 0.35) + shade("M274,250 C272,400 268,470 258,476 L240,476 C252,420 256,320 252,250Z", "#042c30", 0.45)
+    s += clip("ov", FER_BODY if full else "M0,210H400V480H0Z", inner + shade("M130,214 Q200,276 270,214 L270,236 Q200,300 130,236Z", "#042c30", 0.5))
+    return s
+
+
+def lab_coat(full, rear=False):
+    """Offener Laborkittel. Hinten die Mixing Plane, vorn ein Pulli mit umstroemter Turbinenschaufel."""
+    out = FER_BODY if full else "M0,210H400V480H0Z"
+    s = p(FER_BODY, "url(#co)") if full else '<rect y="210" width="400" height="270" fill="#f4f6fa"/>'
+    if rear:
+        inner = line("M200,392 V480", "#b9c2d2", 4) + p("M150,412 H250 V430 H150Z", "#e3e8f0", 3.5, "#93a0b6") + e(162, 421, 4, 4, "#93a0b6") + e(238, 421, 4, 4, "#93a0b6")
+        inner += (mixing_plane(200, 338, 0.76) if full else mixing_plane(200, 325, 0.70)) + f'<text x="200" y="{292 if full else 286}" font-family="DejaVu Sans" font-weight="bold" font-size="{11 if full else 11.5}" text-anchor="middle" fill="#22365a">MIXING PLANE</text>'
+    else:
+        inner = p("M168,216 L158,480 H242 L232,216Z", "#1fa59b", 4.5) + p("M158,424 L157,480 H243 L242,424Z", "#3b4254", 4) + line("M200,426 V480", INK, 4)
+        inner += p("M168,216 L152,250 L166,262 L158,300 L164,340Z M232,216 L248,250 L234,262 L242,300 L236,340Z", "#fff", 4)
+        inner += "".join(e(149, y, 4, 4, "#93a0b6") for y in (352, 384, 416))
+    shad = shade("M126,250 C128,400 132,470 142,476 L154,476 C146,420 140,320 144,250Z", "#4a5878", 0.30) + shade("M274,250 C272,400 268,470 258,476 L244,476 C254,420 258,320 254,250Z", "#4a5878", 0.36) + shade("M130,214 Q200,276 270,214 L270,232 Q200,292 130,232Z", "#26304a", 0.40)
+    return s + clip("ov", out, inner + shad)
+
+
+def coat_tail():
+    """Der Kittelschoss weht zur Seite."""
+    return p("M254,372 C284,392 306,424 350,414 C346,430 338,436 328,440 C338,444 344,444 350,444 C326,468 284,474 252,468Z", "url(#co)") + line("M272,406 C290,428 306,438 326,440 M266,436 C280,450 294,456 308,456", "#aab5c8", 4)
+
+
+def water_scarf(back=False):
+    """Schal in Wasserblau mit weissen Stromlinien, das Ende weht im Gegenwind."""
+    fly = "M246,250 C276,262 296,226 326,240 C346,250 360,236 378,232"
+    fringe = "".join(line(f"M379,{220 + i * 6:.1f} l11,{-3 + i % 2 * 3}", c, 4) for i, c in enumerate(WATER))
+    s = fringe + bands(fly, 6, 6.6) + p("M378,212 L380,252", "none", 4.5)
+    return s + bands("M136,232 Q200,272 264,232", 6, 6.6)
+
+
+def print_blade(x, y, k):
+    """Umstroemte Turbinenschaufel, die Baender zeigen den Druck."""
+    s = "".join(line(f"M-46,{-22 + i * 11} C-26,{-22 + i * 11} -18,{-34 + i * 16} 4,{-32 + i * 14.5} C22,{-30 + i * 13} 32,{-16 + i * 9} 48,{-14 + i * 8}", c, 8) for i, c in enumerate(WATER))
+    return g(s + p("M-26,-4 C-24,-16 -4,-16 10,-6 C22,2 28,10 32,18 C16,12 2,8 -12,8 C-22,8 -28,4 -26,-4Z", "#fff", 4), f"translate({x} {y}) scale({k})")
+
+
+def fer_sleeve(f1=False):
+    fill = "url(#te)" if f1 else "url(#co)"
+    s = p("M146,240 C118,250 104,290 100,330 C98,352 116,362 130,354 C142,334 150,300 154,276Z", fill)
+    if f1:
+        s += line("M126,254 C112,284 108,314 107,338", "#f7f4ea", 6)
+    return s + p("M98,334 C104,350 120,358 134,350 L132,364 C118,372 102,364 95,348Z", SUN if f1 else TEAL, 4)
+
+
+def fer_arm(up, f1=False):
+    fill, cuff = ("url(#te)", SUN) if f1 else ("url(#co)", TEAL)
     if up:
-        s = p("M270,330 C300,330 324,296 330,250 L364,254 C364,312 336,356 296,376Z", "url(#te)") + p("M325,262 l40,5 -2,13 -40,-6Z", "#f2b632", 4)
-        return s + e(348, 236, 25, 26, "url(#mk)", 5) + e(348, 242, 9, 8, "#ffb2aa") + e(336, 226, 4, 5, "#ffb2aa") + e(348, 221, 4, 5, "#ffb2aa") + e(360, 226, 4, 5, "#ffb2aa")
-    s = p("M278,312 C310,324 322,356 306,384 C292,404 262,408 236,400 L240,372 C262,374 268,356 256,334Z", "url(#te)") + p("M234,368 l14,3 -3,32 -15,-3Z", "#f2b632", 4)
-    return s + e(220, 384, 23, 22, "url(#mk)", 5) + line("M212,378 v11 M221,376 v12", "#2e1a12", 3.5)
+        s = p("M250,268 C276,262 288,226 292,176 L324,180 C326,240 306,292 268,312Z", fill) + p("M288,186 l38,5 -2,13 -38,-6Z", cuff, 4)
+        if f1:
+            s += line("M306,204 C304,236 292,266 270,286", "#f7f4ea", 6)
+        return s + e(308, 164, 23, 25, "url(#mk)", 5) + e(308, 170, 9, 8, "#ffb2aa") + e(297, 154, 4, 5, "#ffb2aa") + e(308, 149, 4, 5, "#ffb2aa") + e(319, 154, 4, 5, "#ffb2aa")
+    s = p("M250,244 C286,256 304,294 292,326 C278,346 254,350 232,342 L236,314 C254,318 260,304 246,282Z", fill) + p("M230,310 l14,3 -3,32 -15,-3Z", cuff, 4)
+    return s + e(216, 326, 22, 21, "url(#mk)", 5) + line("M208,320 v11 M217,318 v12", "#2e1a12", 3.5)
 
 
-def fer_front(full):
+def fer_front(full, f1=False):
     s = ""
     if full:
-        s += e(156, 474, 32, 17, "url(#mk)", 5) + e(244, 474, 32, 17, "url(#mk)", 5) if full in POSES else ""
-        s += p("M286,446 C340,452 380,410 380,350 C380,316 360,300 346,304 C340,330 344,352 322,372 C300,392 276,410 286,446Z", "url(#cf)")
-        s += p("M380,350 C380,316 360,300 346,304 C342,324 344,340 336,354 C346,352 350,360 348,368 C360,362 374,362 380,350Z", "url(#mk)", 4.5)
-    s += p(BODY, "url(#te)") if full else f'<rect y="280" width="400" height="200" fill="#25b0a6"/>'
-    s += body_shade(full, "#042c30", 0.4, 0.45) + pixel_heart(200, 360, 6.5)
-    # Bauchtasche mit Karten und Spielfigur
-    s += g("".join(g(p("M-11,-34 h22 v36 h-22Z", "#fffdf6", 3) + (star(0, -20, 7, c) if i % 2 else pixel_heart(0, -20, 1.9, c, c)), f"rotate({r})") for i, (r, c) in enumerate(((-22, "#e4485a"), (0, "#4a9ee8"), (22, "#e4485a")))), "translate(236 430)")
-    s += meeple(168, 412, 0.9, "#f2b632", -10)
-    s += p("M146,424 H254 L268,470 H132Z", "#1c958c", 4.5) + line("M152,432 H248", "#8df0e4", 3, 'stroke-dasharray="6 5"')
-    # Kordeln, die in Wuerfeln enden
-    s += line("M170,320 Q164,336 161,350 M230,320 Q238,338 241,356", "#fffaf0", 5) + die(160, 356, 12, -14, 5) + die(243, 362, 12, 12, 3)
+        s += e(170, 473, 30, 15, "url(#bo)", 5) + e(230, 473, 30, 15, "url(#bo)", 5)
+        s += p("M262,440 C318,452 356,404 354,340 C352,306 332,292 318,298 C314,326 318,350 298,370 C278,390 256,404 262,440Z", "url(#cf)")
+        s += p("M354,340 C352,306 332,292 318,298 C315,316 317,334 310,348 C320,346 324,354 322,362 C334,356 348,354 354,340Z", "url(#mk)", 4.5)
+    if f1:
+        s += overall(full)
+        s += line("M200,250 V424", "#0f6561", 6) + line("M200,250 V424", "#d5f5ef", 2.5, 'stroke-dasharray="4 5"')
+        s += p("M154,286 H246 V334 H154Z", "#fff", 4) + "".join(f'<text x="200" y="{y}" font-family="DejaVu Sans" font-weight="bold" font-size="{z}" text-anchor="middle" fill="{c}">{t}</text>' for y, z, c, t in ((306, 10.5, "#22365a", "MIXING PLANE"), (326, 16, "#c42a3a", "RACING")))
+        s += clip("blt", FER_BODY if full else "M0,210H400V480H0Z", g(check(100, 0, 16, 2, 13), "translate(0 382)") + line("M100,382 H300 M100,408 H300", INK, 4)) + p("M194,474 L200,424 L206,474Z", "#0b3f3d", 3)
+        s += p("M184,378 h32 v34 h-32Z", SUN, 4.5) + race_car(201, 397, 0.24)
+    else:
+        s += (coat_tail() if full and full != "ears" and full not in POSES else "") + lab_coat(full) + print_blade(200, 366, 0.74)
     if full:
-        sl = p("M122,312 C90,324 72,354 78,384 C82,404 104,414 126,406 C148,396 156,360 148,330Z", "url(#te)") + p("M80,378 C84,398 104,408 130,398 L132,410 C108,420 80,412 76,390Z", "#f2b632", 4)
-        s += ("" if full in POSES else sl + mirror(sl)) + p("M92,284 C120,320 280,320 308,284 C312,316 268,338 200,338 C132,338 88,316 92,284Z", "#1c958c")
         if full not in POSES:
-            s += g(gamepad(), "translate(200 414) scale(1.02)") + paw(140, 420, "url(#mk)", "#2e1a12", 24) + mirror(paw(140, 420, "url(#mk)", "#2e1a12", 24))
-        s += fer_ear() + mirror(fer_ear())
-    s += p(HEAD, "url(#cf)") if full else f'<rect width="400" height="302" fill="{CRM}"/>'
-    s += clip("hd", HEAD if full else "M0,0H400V304H0Z", p("M120,60 H280 L262,132 Q246,112 232,138 Q216,112 200,142 Q184,112 168,138 Q154,112 138,132Z", "#b98c62", 0, extra='opacity="0.75"')
-              + fer_face() + shade("M70,250 Q90,312 200,316 Q310,312 330,250 L340,330 L60,330Z", "#6b3b14", 0.28))
+            sl = fer_sleeve(f1)
+            s += sl + mirror(sl)
+        s += ("" if f1 else water_scarf()) + ("" if f1 else fer_ear() + mirror(fer_ear()))
+        if not f1:
+            s += pencil() if full != "ears" else ""
+    s += p(FER_HEAD, "url(#cf)") if full else f'<rect width="400" height="238" fill="{CRM}"/>'
+    k = (FER_HF[2] - FER_HF[1]) / 210
+    face = p("M120,60 H280 L262,132 Q246,112 232,138 Q216,112 200,142 Q184,112 168,138 Q154,112 138,132Z", "#b98c62", 0, extra='opacity="0.75"') + fer_face(0.94 if full else 0.86) + shade("M70,250 Q90,312 200,316 Q310,312 330,250 L340,330 L60,330Z", "#6b3b14", 0.28)
+    s += clip("hd", FER_HEAD if full else "M0,0H400V240H0Z", g(face, f"translate(40 {FER_HF[1] - 90 * k:.2f}) scale(0.80 {k:.4f})"))
+    if f1:
+        # der Helm liegt ueber dem Kopf, das Gesicht schaut durch die Oeffnung
+        s += fer_ear() + mirror(fer_ear()) if full else ""
+        s += f'<mask id="hm2"><rect width="400" height="480" fill="#fff"/><path d="{FACE_HOLE}" fill="#000"/></mask><g mask="url(#hm2)">{helmet(full)}</g>' + p(FACE_HOLE, "none", 7)
+        s += chin_bar()
+        if full and full != "ears":
+            s += visor()
+    if full and not f1:
+        # Schnurrhaare: links an die Wange gedrueckt, rechts lang im Wind
+        s += line("M132,174 Q112,164 100,170 M130,186 Q110,180 97,188 M134,197 Q114,198 104,207", "#fffaf0", 3) + line("M268,174 C286,166 300,176 322,166 M270,186 C290,180 304,192 328,182 M266,197 C286,196 298,206 320,198", "#fffaf0", 3)
+        if full != "ears":
+            s += tuft()
     if full:
-        s += p("M182,92 C178,72 186,60 196,54 C194,68 200,74 206,60 C214,68 220,78 216,92Z", "#b98c62", 4.5)
-        wh = line("M116,236 L74,228 M114,248 L70,250 M118,260 L78,272", "#fffaf0", 3)
-        s += wh + mirror(wh) + (meeple(292, 98, 1.05, "#e4485a", 14) if full != "ears" else "")
         if full in POSES:
-            a = fer_arm(full.startswith("win"))
-            k = 16 if full == "clap_b" else 0
-            s += g(a, f"translate({k} 0)") + g(mirror(a), f"translate({-k} 0)")
+            a = fer_arm(full.startswith("win"), f1)
+            q = 14 if full == "clap_b" else 0
+            s += g(a, f"translate({q} 0)") + g(mirror(a), f"translate({-q} 0)")
+        elif f1:
+            s += finish_flag(88, 304, 0.92) + paw(110, 366, "url(#mk)", "#2e1a12", 22) + race_car(306, 334, 0.98, -8) + mirror(paw(110, 370, "url(#mk)", "#2e1a12", 22))
+        else:
+            # Laufrad in der einen, Rennwagen in der anderen Pfote, der Kittel weht
+            s += line("M6,250 q14,-10 26,0 t24,0 M2,272 q12,-9 24,0 t20,0 M12,294 q10,-8 20,0", "#eafffb", 5) + drops(((62, 236, -50, 1.0), (44, 318, -110, 0.85), (142, 238, 40, 0.8)))
+            s += runner(98, 284, 1.02) + paw(108, 368, "url(#mk)", "#2e1a12", 22)
+            s += race_car(306, 334, 0.98, -8) + mirror(paw(110, 370, "url(#mk)", "#2e1a12", 22))
     return s
 
 
-def fer_rear(full):
-    s = p(BODY, "url(#te)") if full else '<rect y="280" width="400" height="200" fill="#25b0a6"/>'
-    s += body_shade(full, "#042c30", 0.4, 0.45)
-    s += die(200, 398, 30, -9, 6, "#fffdf6", "#25787a")
+def fer_rear(full, f1=False):
+    s = e(170, 473, 30, 15, "url(#bo)", 5) + e(230, 473, 30, 15, "url(#bo)", 5) if full else ""
+    t = lambda y, txt, size, col, f="DejaVu Sans": f'<text x="200" y="{y}" font-family="{f}" font-weight="bold" font-size="{size}" text-anchor="middle" fill="{col}">{txt}</text>'
+    if f1:
+        s += overall(full) + (t(348, "27", 62, "#fff") if full else t(306, "27", 46, "#fff")) + g(p("M154,268 H246 V290 H154Z", "#fff", 4) + t(283.5, "MIXING PLANE", 11, "#22365a"), f"translate(0 {0 if full else 48})")
+        s += clip("blt", FER_BODY if full else "M0,210H400V480H0Z", g(check(100, 0, 16, 2, 13), "translate(0 382)") + line("M100,382 H300 M100,408 H300", INK, 4))
+    else:
+        s += (coat_tail() if full and full != "ears" and full not in POSES else "") + lab_coat(full, True)
     if full:
-        sl = p("M122,312 C90,324 72,354 78,384 C82,404 104,414 126,406 C148,396 156,360 148,330Z", "url(#te)") + p("M80,378 C84,398 104,408 130,398 L132,410 C108,420 80,412 76,390Z", "#f2b632", 4)
-        s += sl + mirror(sl)
-        s += p("M222,440 C262,478 350,468 376,398 C388,362 376,338 362,336 C350,356 340,366 312,376 C272,388 220,402 222,440Z", "url(#cf)")
-        s += p("M376,398 C388,362 376,338 362,336 C353,351 345,360 332,367 C344,370 346,380 340,388 C354,386 366,390 376,398Z", "url(#mk)", 4.5)
-        ear = p("M86,140 C62,118 62,82 88,74 C116,68 140,88 144,116Z", "url(#mk)") + line("M70,102 C70,86 78,78 90,74 C104,70 118,74 128,84", "#fff6e6", 6)
-        s += ear + mirror(ear)
-    s += p(HEAD, "url(#cf)") if full else f'<rect width="400" height="302" fill="{CRM}"/>'
-    s += clip("hd", HEAD if full else "M0,0H400V304H0Z", p("M110,60 H290 L276,150 L262,136 L250,196 L234,172 L222,236 L200,200 L180,238 L166,174 L150,198 L138,138 L124,152Z", "#b98c62", 0, extra='opacity="0.8"') + shade("M70,250 Q90,312 200,316 Q310,312 330,250 L340,330 L60,330Z", "#6b3b14", 0.28))
-    if full:
-        s += p("M104,282 C126,312 274,312 296,282 C322,326 262,366 200,366 C138,366 78,326 104,282Z", "#1c958c") + line("M128,322 Q200,352 272,322", "#13736f", 4)
-        s += p("M182,92 C178,72 186,60 196,54 C194,68 200,74 206,60 C214,68 220,78 216,92Z", "#b98c62", 4.5) + (meeple(108, 98, 1.05, "#e4485a", -14) if full != "ears" else "")
+        s += fer_sleeve(f1) + mirror(fer_sleeve(f1)) + e(108, 368, 18, 17, "url(#mk)", 5) + e(292, 368, 18, 17, "url(#mk)", 5)
+        s += p("M216,440 C252,478 336,466 360,396 C372,360 360,336 346,334 C334,354 324,364 298,374 C262,386 214,402 216,440Z", "url(#cf)")
+        s += p("M360,396 C372,360 360,336 346,334 C337,349 329,358 316,365 C328,368 330,378 324,386 C338,384 350,388 360,396Z", "url(#mk)", 4.5)
+        ear = p("M112,96 C90,74 92,42 116,36 C140,32 156,50 158,76Z", "url(#mk)") + line("M98,62 C99,48 106,41 116,38 C127,35 138,38 146,46", "#fff6e6", 5.5)
+        s += ("" if f1 else water_scarf(True) + ear + mirror(ear))
+        if not f1 and full != "ears":
+            s += mirror(pencil())
+    s += p(FER_HEAD, "url(#cf)") if full else f'<rect width="400" height="238" fill="{CRM}"/>'
+    k = (FER_HF[2] - FER_HF[1]) / 210
+    s += clip("hd", FER_HEAD if full else "M0,0H400V240H0Z", g(p("M110,60 H290 L276,150 L262,136 L250,196 L234,172 L222,236 L200,200 L180,238 L166,174 L150,198 L138,138 L124,152Z", "#b98c62", 0, extra='opacity="0.8"') + shade("M70,250 Q90,312 200,316 Q310,312 330,250 L340,330 L60,330Z", "#6b3b14", 0.28), f"translate(40 {FER_HF[1] - 90 * k:.2f}) scale(0.80 {k:.4f})"))
+    if f1:
+        return s + (ear + mirror(ear) if full else "") + helmet(full, True)
+    return s + (tuft() if full and full != "ears" else "")
+
+
+def f1_front(full):
+    return fer_front(full, True)
+
+
+def f1_rear(full):
+    return fer_rear(full, True)
+
+
+# ================================================================ Einhorn: Kinderpaedagogin, spielt und zockt gern, mit Krachkauz verheiratet und behaelt immer recht
+
+UNI, UNI2 = "#fdf6fb", "#d8c8e6"
+PINK, VIO, TUR = "#ff8fc0", "#a77be0", "#5fcfd6"
+UNI_DEFS = (grad("un", (0, "#ffffff"), (0.6, UNI), (1, "#dccbe8")) + lin("ho", (0, "#fff0a8"), (0.5, "#ffcf4a"), (1, "#e79a22")) + lin("je", (0, "#5f8fd6"), (1, "#3c62ab"))
+            + grad("sh", (0, "#ffe27c"), (0.7, "#ffcf4a"), (1, "#e2a02a")) + grad("mz", (0, "#ffe3ec"), (0.7, "#fbc6d8"), (1, "#e29dbb")) + lin("hf", (0, "#8a68b8"), (1, "#5d4289")))
+
+
+def handprint(x, y, k, rot, col):
+    """Kinderhand in Fingerfarbe."""
+    s = e(0, 4, 8, 8, col) + "".join(e(a, b, 2.6, 5.5, col, rot=r) for a, b, r in ((-7, -6, -20), (-2.4, -9, -6), (2.8, -9, 6), (7.4, -6, 20), (-10.5, 3, -62)))
+    return g(s, f"translate({x} {y}) rotate({rot}) scale({k})")
+
+
+def uni_ear():
+    return p("M100,142 C78,112 74,74 86,42 C112,54 136,84 142,112Z", "url(#un)") + p("M103,124 C90,104 87,82 91,64 C108,74 122,92 127,108Z", "#ffb9d0", 3, "#c77f9d")
+
+
+def horn():
+    """Horn, auf dem noch die Ringe vom letzten Ringwurfspiel haengen."""
+    s = p("M176,118 L203,2 L228,118 Q202,130 176,118Z", "url(#ho)") + line("M181,104 Q206,108 223,92 M186,80 Q206,84 219,68 M191,56 Q206,60 214,46 M196,34 Q204,36 209,26", "#c47c14", 4)
+    for y, w, c, c2 in ((92, 38, "#4a9ee8", "#8cc6f6"), (76, 33, "#f4535f", "#ff9aa2")):
+        # vorn liegt der Ring ueber dem Horn
+        s += line(f"M{203 - w},{y} C{203 - w},{y + 17} {203 + w},{y + 13} {203 + w},{y - 5}", INK, 16) + line(f"M{203 - w},{y} C{203 - w},{y + 17} {203 + w},{y + 13} {203 + w},{y - 5}", c, 9) + line(f"M{207 - w},{y + 3} Q{190},{y + 13} 204,{y + 11}", c2, 3)
     return s
 
 
+def lock(d, col, sw=5):
+    return p(d, col, sw)
+
+
+def fringe(sw=5):
+    """Pony, faellt zur Seite."""
+    s = lock("M214,84 C258,78 304,104 318,152 C326,184 320,204 312,216 C306,186 290,160 262,146 C240,136 222,116 214,84Z", VIO, sw)
+    s += lock("M206,84 C244,86 280,108 292,146 C264,146 226,136 206,84Z", PINK, sw)
+    s += lock("M206,86 C178,80 128,92 104,138 C92,162 88,186 92,204 C106,176 128,160 158,148 C188,136 204,116 206,86Z", TUR, sw)
+    s += lock("M208,86 C178,88 146,104 132,140 C166,142 202,130 208,86Z", PINK, sw)
+    return s + line("M232,98 Q256,112 268,132 M180,100 Q160,112 150,128", "#ffc4de", 4) + line("M288,122 Q302,142 306,168", "#cdb0f2", 4) + line("M116,140 Q104,158 100,174", "#aeeef0", 4)
+
+
+def uni_mane_side():
+    """Lange Locke, die seitlich ueber die Schulter faellt."""
+    return (lock("M304,170 C336,190 344,240 328,276 C318,300 330,318 346,326 C318,344 286,330 284,300 C282,270 304,240 296,206Z", VIO) + lock("M300,186 C320,212 322,246 308,276 C300,298 304,314 316,324 C294,328 276,312 278,288 C280,262 300,238 292,212Z", PINK)
+            + line("M326,214 Q334,242 322,268", "#cdb0f2", 4))
+
+
+def feather(x, y, rot, k=1.0):
+    """Eine Feder von Krachkauz hinter dem Ohr."""
+    return g(p("M0,0 C-14,-20 -12,-48 4,-66 C18,-46 16,-18 0,0Z", "#8d6748", 4) + line("M0,8 L3,-56", "#5f4230", 3.5) + line("M-7,-26 l8,7 M12,-34 l-9,9 M-6,-42 l8,8", "#bb9470", 3), f"translate({x} {y}) rotate({rot}) scale({k})")
+
+
+def uni_face(full=True):
+    s = blush(112, 242, 22, 14, "#ff86b0") + blush(288, 242, 22, 14, "#ff86b0")
+    for x in (150, 250):
+        s += eye(x, 200, 24, 29, "#8a5bd0", "#c9a4f6", 0)
+        d = -1 if x < 200 else 1
+        s += line(f"M{x - 25},{190} Q{x},{162} {x + 25},{190}", INK, 7) + line(f"M{x + d * 24},{186} l{d * 12},-9 M{x + d * 18},{177} l{d * 9},-11", INK, 5)
+    s += p("M200,206 C222,208 232,224 248,240 C264,258 256,284 232,293 Q200,302 168,293 C144,284 136,258 152,240 C168,224 178,208 200,206Z", "url(#mz)", 0)
+    s += shade("M150,268 Q200,306 250,268 L246,300 L154,300Z", "#c9628f", 0.28)
+    if full:
+        s += line("M146,252 C142,270 150,286 168,293 M254,252 C258,270 250,286 232,293", "#c77f9d", 4)
+    s += e(174, 247, 4.5, 6, "#a85f82", 0, 22) + e(226, 247, 4.5, 6, "#a85f82", 0, -22)
+    s += p("M174,264 Q200,274 230,260 Q226,284 204,285 Q182,285 174,264Z", "#8a2a4c", 4) + e(204, 281, 10, 4.5, "#ff8aa4") + line("M170,261 q2,4 5,4 M233,256 q0,4 -4,5", INK, 4.5)
+    return s
+
+
+def dungarees(full, rear=False):
+    """Latzhose ueber gelbem Ringelshirt."""
+    s = p(BODY, "url(#sh)") if full else '<rect y="280" width="400" height="200" fill="#ffcf4a"/>'
+    top = "M146,346 L254,346 L262,394 C290,396 306,404 312,410 L312,480 L88,480 L88,410 C94,404 110,396 138,394Z"
+    st = "M150,290 L162,350 L180,350 L168,290Z"
+    if rear:
+        top, st = "M168,372 L232,372 L262,398 C290,400 306,406 312,412 L312,480 L88,480 L88,412 C94,406 110,400 138,398Z", "M150,290 L212,376 L230,376 L170,290Z"
+    inner = "".join(line(f"M80,{y} Q200,{y + 16} 320,{y}", "#fff6da", 8) for y in (306, 330, 354, 378))
+    inner += p(st, "url(#je)", 4) + g(p(st, "url(#je)", 4), "translate(400 0) scale(-1 1)") + p(top, "url(#je)", 4.5)
+    inner += handprint(118, 440, 1.25, -18, "#ff8fc0") + handprint(284, 432, 1.15, 16, "#8ee07c") + handprint(252 if not rear else 160, 456, 1.05, -8, "#ffe27c")
+    s += clip("du", BODY if full else "M0,280H400V480H0Z", inner)
+    return s + body_shade(full, "#16264e", 0.35, 0.42)
+
+
+def plan(x, y, rot, k=1.0):
+    """Krachkauz' neuester Plan: Toaster mit Raketenantrieb. Ihr Stempel sitzt schon drauf."""
+    s = p("M-52,-40 L50,-44 L54,40 L-48,44Z", "#dcecff", 4.5) + line("M-46,-22 H46 M-46,-2 H46 M-46,18 H46 M-28,-38 V40 M-4,-38 V40 M20,-38 V40", "#b4d0f2", 2)
+    s += p("M-24,-10 q0,-10 10,-10 h22 q10,0 10,10 v18 h-42Z", "#fff", 3.5, "#2f5fae") + line("M-14,-20 v-9 h20 v9 M12,-4 v6", "#2f5fae", 3.5) + p("M-22,8 l-6,16 8,-5 4,9 5,-9 5,9 4,-9 5,9 4,-9 8,5 -5,-16Z", "#ffb42e", 3, "#2f5fae")
+    st = '<rect x="-39" y="-15" width="78" height="30" rx="5" fill="#fff" fill-opacity="0.72" stroke="#d8283c" stroke-width="4.5"/><text x="0" y="8.5" font-family="DejaVu Sans" font-weight="bold" font-size="23" text-anchor="middle" fill="#d8283c">NEIN</text>'
+    return g(s + g(st, "translate(4 29) rotate(-9)") + pixel_heart(40, 33, 2.0), f"translate({x} {y}) rotate({rot}) scale({k})")
+
+
+def hoof(x, y, rot=0, k=1.0):
+    return g(p("M-21,-16 C-20,2 -27,14 -26,22 Q0,32 26,22 C27,14 20,2 21,-16Z", "url(#hf)", 5) + line("M-15,-8 Q-17,4 -20,12", "#b79be0", 4), f"translate({x} {y}) rotate({rot}) scale({k})")
+
+
+def uni_sleeve():
+    return (p("M122,312 C90,324 70,354 76,384 C82,404 106,412 126,402 C148,390 156,360 148,330Z", "url(#sh)") + line("M104,326 Q124,336 146,334 M86,346 Q112,362 146,356", "#fff6da", 7)
+            + line("M78,382 C86,402 106,410 126,402", "#e2a02a", 5))
+
+
+def uni_arm(up):
+    if up:
+        s = p("M270,330 C300,330 324,296 330,246 L364,250 C364,312 336,356 296,376Z", "url(#un)") + p("M270,330 C294,330 312,312 320,290 L352,306 C340,340 322,362 296,376Z", "url(#sh)")
+        return s + hoof(348, 236, 184, 0.98)
+    s = p("M278,312 C310,324 322,356 306,384 C292,404 262,408 236,400 L240,372 C262,374 268,356 256,334Z", "url(#sh)")
+    return s + hoof(226, 386, 78, 0.86)
+
+
+def uni_tail(rear=False):
+    s = lock("M282,440 C330,452 372,420 376,366 C378,340 390,328 402,326 C388,310 356,312 346,338 C336,368 306,384 282,440Z", VIO)
+    s += lock("M282,442 C322,446 356,412 360,368 C362,348 370,336 380,332 C364,324 346,330 340,348 C330,378 300,394 282,442Z", PINK) + lock("M280,442 C306,440 332,412 340,376 C324,392 294,404 280,442Z", TUR)
+    return s
+
+
+def uni_front(full):
+    s = ""
+    if full:
+        s += hoof(160, 462, 0, 0.9) + hoof(240, 462, 0, 0.9) + g(uni_tail(), "translate(-22 0)")
+        s += g(uni_mane_side(), "translate(2 0)") + mirror(lock("M300,186 C332,212 334,250 316,280 C300,300 290,290 288,270Z", TUR))
+    s += dungarees(full)
+    # Latztasche: Controller, Wuerfel und Wachsmaler
+    s += g(p("M-6,-26 L0,-40 L6,-26 V8 H-6Z", "#f4535f", 3.5) + line("M-6,-24 h12", INK, 2.5), "translate(172 378) rotate(-10)") + g(p("M-6,-26 L0,-40 L6,-26 V8 H-6Z", "#63b84e", 3.5) + line("M-6,-24 h12", INK, 2.5), "translate(187 376) rotate(4)")
+    s += die(219, 366, 13, 12, 5)
+    s += p("M160,374 H240 L236,424 Q200,436 164,424Z", "#4a76c0", 4) + line("M166,382 H234", "#ffd76a", 3, 'stroke-dasharray="6 5"') + g(gamepad(), "translate(200 402) scale(0.56)")
+    for x in (163, 237):
+        s += e(x, 354, 6.5, 6.5, "#ffd24d", 3.5)
+    if full:
+        if full not in POSES:
+            s += uni_sleeve() + mirror(uni_sleeve())
+        s += uni_ear() + mirror(uni_ear())
+        if full != "ears":
+            s += feather(96, 128, -34, 0.95)
+    s += p(HEAD, "url(#un)") if full else f'<rect width="400" height="302" fill="{UNI}"/>'
+    s += clip("hd", HEAD if full else "M0,0H400V304H0Z", shade("M70,236 Q90,308 200,310 Q310,308 330,236 L340,330 L60,330Z", "#7a4f9c", 0.30)) + uni_face(full)
+    if not full:                                          # auf dem Modell laeuft die Maehne vom Pony bis zum Hinterkopf durch
+        s += p("M340,60 V216 H312 C306,186 290,160 262,146 C240,136 222,116 212,84 V60Z", VIO, 0) + p("M60,60 V204 H92 C106,176 128,160 158,148 C188,136 204,116 212,84 V60Z", TUR, 0)
+    s += fringe(5 if full else 0) + line("M124,166 Q142,152 166,162", "#6d4a86", 7) + line("M232,140 Q256,118 282,138", "#6d4a86", 7)      # eine Braue hoch: "Schatz. Nein."
+    if full and full != "ears":
+        s += horn()
+    if full in POSES:
+        a = uni_arm(full.startswith("win"))
+        q = 16 if full == "clap_b" else 0
+        s += g(a, f"translate({q} 0)") + g(mirror(a), f"translate({-q} 0)")
+    elif full:
+        s += plan(330, 372, 8, 1.12) + hoof(272, 408, 62, 0.82) + hoof(104, 404, 16, 0.9)
+    return s
+
+
+def uni_hair_back():
+    s = p("M60,60 H340 V310 H60Z", VIO, 0)
+    for d, c in (("M200,80 C150,96 118,150 124,210 C128,250 112,284 96,310 L60,310 V60Z", TUR), ("M200,80 C250,96 282,150 276,210 C272,250 288,284 304,310 L340,310 V60Z", TUR),
+                 ("M200,84 C166,120 158,170 168,214 C176,252 160,290 150,312 L118,312 C134,270 130,240 128,206 C126,150 156,100 200,84Z", PINK), ("M200,84 C234,120 242,170 232,214 C224,252 240,290 250,312 L282,312 C266,270 270,240 272,206 C274,150 244,100 200,84Z", PINK)):
+        s += p(d, c, 0)
+    for d, c in (("M190,110 C176,150 178,190 186,226 M210,110 C224,150 222,190 214,226", "#cdb0f2"), ("M146,140 C138,176 146,212 146,250 M254,140 C262,176 254,212 254,250", "#ffc4de"), ("M106,150 C96,180 102,214 98,250 M294,150 C304,180 298,214 302,250", "#aeeef0")):
+        s += line(d, c, 5)
+    return s
+
+
+def uni_rear(full):
+    s = hoof(160, 462, 0, 0.9) + hoof(240, 462, 0, 0.9) if full else ""
+    s += dungarees(full, True)
+    # Kinderbild auf dem Ruecken: Eule, Einhorn, Herz
+    k = p("M-36,-26 L34,-29 L37,25 L-34,28Z", "#fffdf6", 3.5) + p("M-8,-34 h18 v11 h-18Z", "#ffe27c", 2, "#c9a94a", 'opacity="0.9"')
+    k += e(-18, -5, 8, 8, "#c39a72", 3) + line("M-24,-11 l-2,-6 M-12,-11 l2,-6 M-18,3 v8 l-5,9 M-18,11 l5,9 M-18,6 l-9,-3 M-18,6 l10,2", "#7a5236", 3)
+    k += e(20, -5, 8, 8, "#fff", 3) + line("M20,-13 l2,-10", "#e79a22", 4) + line("M20,3 v8 l-5,9 M20,11 l5,9 M20,6 l-10,2 M20,6 l9,-4 M27,-9 q6,6 2,12", "#a46be0", 3) + pixel_heart(1, -8, 1.7)
+    s += g(k, "translate(200 432) rotate(-4) scale(1.02)")
+    if full:
+        s += uni_sleeve() + mirror(uni_sleeve()) + hoof(104, 410, 10, 0.9) + mirror(hoof(104, 410, 10, 0.9))
+        s += g(uni_tail(), "translate(-60 12)")
+        ear = p("M100,142 C78,112 74,74 86,42 C112,54 136,84 142,112Z", "url(#un)")
+        s += ear + mirror(ear) + (mirror(feather(96, 128, -34, 0.95)) + g(horn(), "translate(0 4)") if full != "ears" else "")
+        s += lock("M124,280 C112,320 126,350 150,366 C156,344 172,340 186,362 C198,346 208,346 218,364 C228,342 246,344 254,360 C276,340 284,310 276,280Z", PINK) + line("M160,300 Q156,330 166,344 M200,300 V346 M240,300 Q246,328 236,344", "#e06aa2", 4)
+    s += p(HEAD, VIO) if full else f'<rect width="400" height="302" fill="{VIO}"/>'
+    s += clip("hd", HEAD if full else "M0,0H400V304H0Z", uni_hair_back()) + (p(HEAD, "none") if full else "")
+    return s + head_shade(full, "#3c1a5e", 0.28)
+
+
+# schmale hohe Koepfe und Ruempfe, sonst gelten die Masse aus paint_kit
+SHAPES = dict.fromkeys(("ferret", "ferret_skin"), dict(hf=FER_HF, tb=(200, 238, 466, 78), tf=(200, 238, 466, 62, 62, 999, 50)))
 FIGURES = {
     "fox_skin2": (FOX_DEFS, fox_front, fox_rear), "baby_skin2": (DINO_DEFS, dino_front, dino_rear),
-    "owl": (OWL_DEFS, owl_front, owl_rear), "ferret": (FER_DEFS, fer_front, fer_rear),
+    "owl": (OWL_DEFS, owl_front, owl_rear), "unicorn": (UNI_DEFS, uni_front, uni_rear), "ferret": (FER_DEFS, fer_front, fer_rear), "ferret_skin": (FER_DEFS, f1_front, f1_rear),
 }

@@ -24,8 +24,11 @@ FINE = 3                                                  # Aufloesung der Zeich
 MODES = {"skin": False, "ears": "ears"}                   # nur Haut und Stoff / dazu die Ohren, ohne Haarspange
 EARS = {"fox_skin2": [(96, 128), (74, 88), (70, 46), (82, 20), (108, 36), (138, 62), (150, 96)],
         "owl": [(96, 150), (86, 108), (82, 64), (66, 22), (104, 38), (142, 70), (160, 112)],
-        "ferret": [(86, 140), (64, 112), (68, 84), (90, 74), (118, 76), (140, 94), (144, 116)]}
-EYES = {"fox_skin2": (152, 250, 200, 23, 25), "owl": (149, 251, 196, 32, 32), "ferret": (148, 252, 202, 26, 29)}
+        "unicorn": [(100, 142), (82, 112), (78, 74), (86, 42), (112, 58), (134, 84), (142, 112)],
+        "ferret": [(112, 96), (95, 78), (96, 50), (116, 37), (138, 37), (154, 54), (158, 76)]}
+EARS["ferret_skin"] = EARS["ferret"]
+EYES = {"fox_skin2": (152, 250, 200, 23, 25), "owl": (149, 251, 196, 32, 32), "unicorn": (150, 250, 198, 27, 31), "ferret": (158, 242, 147, 21, 26)}
+EYES["ferret_skin"] = EYES["ferret"]
 
 
 def draw(name, tmp):
@@ -52,12 +55,13 @@ def draw(name, tmp):
 def bake(name, tmp):
     def big(t): return tuple(v * S for v in t)
     v = draw(name, tmp)
-    d = dict(hf=big(HF), hb=big(HF), form=FORM, side=1.25, tb=big((200, 300, 466, 100)), tf=big((200, 300, 466, 78, 78, 999, 50)))
+    q = dict(dict(hf=HF, tb=(200, 300, 466, 100), tf=(200, 300, 466, 78, 78, 999, 50)), **figures.SHAPES.get(name, {}))
+    d = dict(hf=big(q["hf"]), hb=big(q["hf"]), form=FORM, side=1.25, tb=big(q["tb"]), tf=big(q["tf"]))
     full = np.zeros((B.H0, B.W, 3))
     full[:B.HEAD_H] = B.bake_head(d, v["front", "skin"], v["rear", "skin"])
     full[B.HEAD_H:, :B.BODY_W] = B.bake_body(d, v["front", "skin"], v["rear", "skin"])
     full[B.HEAD_H:, B.BODY_W:] = full[60, 0]
-    art = dict(hf=HF, tb=(200, 300, 466, 100), form=FORM, size=(400, 440))
+    art = dict(hf=q["hf"], tb=q["tb"], form=FORM, size=(400, 440))
     if name in EYES:
         art["eyes"] = EYES[name]
     if name in EARS:

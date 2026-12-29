@@ -18,6 +18,7 @@ SPR = Path(__file__).resolve().parents[2] / "sd_games_examples" / "lola_kart" / 
 CHROME = "google-chrome"
 BOX = (-32, -12, 464, 508)                                # Ausschnitt mit Rand fuer Fluegel und Fuesse
 HEAD = (52, 8, 296, 296)                                  # Kopf samt Ohren
+HEADS = {"ferret": (84, -6, 236, 236)}                    # schmaler Kopf, sonst waeren Laufrad und Rennwagen mit im Bild
 HOP = 'translate(4 -8) rotate(-7 200 300)'                # zweites Jubelbild: er huepft
 
 
@@ -38,7 +39,7 @@ def small(im, w, h):
     return im.convert("RGBa").resize((w, h), Image.LANCZOS).convert("RGBA")
 
 
-for name in sys.argv[1:] or ("owl", "ferret"):
+for name in sys.argv[1:] or ("owl", "unicorn", "ferret"):
     defs, front, _ = figures.FIGURES[name]
     size = BOX[2:]
     items = []
@@ -50,5 +51,6 @@ for name in sys.argv[1:] or ("owl", "ferret"):
     for pose, im in zip(figures.POSES, poses):
         small(im, 84, 92).save(SPR / f"podium_{name}_{pose}.png", optimize=True)
     small(plain, 72, 80).save(SPR / f"podium_{name}.png", optimize=True)
-    small(shots([svg(defs, front(True), *HEAD[2:], box=HEAD)], *HEAD[2:])[0], 40, 40).save(SPR / f"head_{name}.png", optimize=True)
+    head = HEADS.get(name, HEAD)
+    small(shots([svg(defs, front(True), *head[2:], box=head)], *head[2:])[0], 40, 40).save(SPR / f"head_{name}.png", optimize=True)
     print(name, "fertig")
