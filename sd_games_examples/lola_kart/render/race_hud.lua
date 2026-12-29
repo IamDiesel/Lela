@@ -255,7 +255,12 @@ return function(G)
       KIT.title(320, 138, txt, 12, sweet and KIT.YELLOW or KIT.WHITE, KIT.INK, 0.5)
       return
     elseif G.IN.manualGas then      -- mit eigenem Gas gehoeren hier die Controller-Tasten hin
-      txt = t < 1.4 and "A Gas   R1 Drift   B Bremse   X Item   Y Miau" or "Gas bei Gelb: Raketenstart!"
+      local list = {}
+      for _, j in ipairs({ { "gas", "Gas" }, { "drift", "Drift" }, { "brake", "Bremse" }, { "item", "Item" }, { "miau", "Miau" } }) do
+        local key = G.PADS.keyFor(j[1])
+        if key then list[#list + 1] = key .. " " .. j[2] end
+      end
+      txt = t < 1.4 and table.concat(list, "   ") or "Gas bei Gelb: Raketenstart!"
     elseif t < 1.4 then txt = "Tipp auf dein Kart: Miau!"
     else txt = G.use3d and G.trackIdx % 2 == 1 and "Drift beim Absprung: Turbo!" or "Item-Taste: Motor hochdrehen!" end
     if floor(now * 5) % 2 == 0 then col = KIT.YELLOW end
@@ -318,7 +323,9 @@ return function(G)
 
   local R_ITEM_PAD, R_DRIFT_PAD = { x = 578, y = 284, w = 50, h = 34 }, { x = 266, y = 302, w = 108, h = 12 }
 
-  local function drawButtons(pl)
+  --- split = ueber dem geteilten Bild: Im Rennen bleibt das leere Item-Feld weg, darunter stehen Hinweise. Am Start dreht es den
+  --- Motor hoch und ist deshalb immer da.
+  local function drawButtons(pl, split)
     if G.PARTY and G.PARTY.on and G.PARTY.GATE.busy[MP.localSlot()] then return end       -- am Tor gilt der Knopf des Minispiels
     if MP.hideTouchButtons() then
       itemField(pl, R_ITEM_PAD, false)
@@ -344,7 +351,7 @@ return function(G)
       local r = G.PAD_DRIFT
       KIT.panel(r.x + 6, r.y + r.h - 10, max(6, (r.w - 12) * clamp(G.driftCharge / G.DRIFT_ULTRA, 0.05, 1)), 6, 3, C.white)
     end
-    itemField(pl, G.PAD_ITEM, true)
+    if not split or G.state ~= "race" or pl.item or pl.rouletteTimer > 0 then itemField(pl, G.PAD_ITEM, true) end
     if G.IN.canZero() then      -- Neigung: jetzige Haltung wird geradeaus
       local done = G.IN.justZeroed()
       button(G.IN.ZERO_BTN, done and "Genullt!" or "Nullen", done and C.green or C.padCyan, done, 125)

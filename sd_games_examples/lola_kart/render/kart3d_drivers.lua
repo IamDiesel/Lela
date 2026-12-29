@@ -491,6 +491,7 @@ return function(G)
   --- Flatterndes Ende am Tuch oder Schal, Gelenk am Knoten, haengt nach -z
   function PART.flap(r)
     local m = NEW()
+    if r.flap then return r.flap(r, m) end
     if r.check and K.fine then
       -- Zipfel mit Karomuster, wird zum Ende hin breiter
       local V = {}
@@ -577,6 +578,10 @@ return function(G)
       K.outline(m, 0.018)
       K.ellipsoid(m, { 0, -0.075, L + 0.02, 0.050, 0.035, 0.050 }, 7, 4, r.pad)
       for i = -1, 1, 2 do for q = 0, 0 do m:box(i * 0.031 - 0.005, -0.01, L + 0.126, i * 0.031 + 0.005, 0.045, L + 0.136, INK) end end
+    elseif r.hand == "hoof" then
+      -- Huf: nach vorn breiter, mit hellem Kronrand
+      K.lathe(m, "z", 0, 0, L * 0.86, seg(10), { { -0.05, 0.088, r.pad }, { 0.0, 0.098, r.pad }, { 0.02, 0.094, f }, { 0.13, 0.122, f }, { 0.16, 0.104, f } }, f, f)
+      K.outline(m, 0.018)
     else
       -- Kinderfaust mit vier Fingern und Daumen
       K.ellipsoid(m, { 0, 0, L + 0.01, 0.092, 0.082, 0.095 }, seg(9), K.fine and 6 or 4, f)
@@ -648,6 +653,8 @@ return function(G)
   for i = 1, 3 do PART["cape" .. i] = function(r) return cape(r, i) end end
 
   --- Zubehoer, das fest am Rumpf sitzt
+  --- Visier am Helm, dreht sich um die Bolzen an den Seiten
+  function PART.visor(r) if r.visor then return r.visor(r, NEW()) end end
   function PART.extra(r) if r.extra then return r.extra(r, NEW()) end end
 
   --- Glashelm: Ring mit Glanzlichtern, von beiden Seiten sichtbar. pose() dreht ihn zur Kamera.
@@ -769,7 +776,7 @@ return function(G)
     return aim(mx, my, mz, bx, by, bz)
   end
 
-  --- o: steer, now, speed (0..1), lean, nod, look, tilt, cheer (0..1), scare (0..1), dizzy, air, far, seed, drift
+  --- o: steer, now, speed (0..1), lean, nod, look, tilt, cheer (0..1), scare (0..1), dizzy, air, far, seed, drift, visor (1 = zu)
   --- seat: Lage der Sitzflaeche; wheel: Lage des Lenkrads mit Radius o.rim. place(teil, lage)
   function DRV.pose(id, o, seat, wheel, place)
     local r = RIG[id]
@@ -796,6 +803,11 @@ return function(G)
     local head = on(torso, 0, r.neck - 0.035, 0.01, look, nod, tilt)
     place("head", head)
     if not o.far then place("gear", head) end
+    if r.visor then
+      -- offen steht es wie ein Dach ueber der Stirn, im Turbo klappt es zu und federt kurz nach
+      local open = 1 - (o.visor or 0)
+      place("visor", on(head, 0, r.visorAt - open * 0.015, -open * 0.05, 0, -0.98 * open, 0))
+    end
 
     if id == "dobby" then
       -- Augen kullern der Lenkung nach und huepfen in den Kurven
@@ -892,8 +904,8 @@ return function(G)
         local z = -(r.half or 0.4) * 0.70 - 0.05
         place("flap", on(torso, s * 0.03, r.neck - (r.check and -0.02 or 0.05), z - (r.check and 0.08 or 0), s * -0.42 + flutter(s), -mix(1.15, 0.05, wind) + flutter(s + 2), s * 0.35))
       end
-    elseif id == "peng_f" and not r.skin then
-      local f = on(torso, 0.13, r.neck - 0.05, -(r.half or 0.4) * 0.78, -0.12, -mix(1.35, 0.25, wind), 0)
+    elseif r.stream or id == "peng_f" and not r.skin then
+      local f = on(torso, r.stream and 0.24 or 0.13, r.neck - 0.05, -(r.half or 0.4) * (r.stream and 0.55 or 0.78), r.stream and -0.75 or -0.12, -mix(1.35, 0.25, wind), 0)
       for i = 1, 4 do f = K.mul(f, frame(0, 0, i == 1 and 0 or -0.115, flutter(i) * 0.7, flutter(i + 1.5) * 1.2, 0)); place("flap", f) end
     elseif id == "girl" then
       local f = on(head, 0.05, r.head.h * 0.94, -0.54, 0.20 - steer * 0.25, -mix(1.30, 0.75, wind), 0)

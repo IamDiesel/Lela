@@ -26,8 +26,10 @@ return function(G)
       ai = { pace = 0.986, corner = 0.87, dodge = 0.83, boostHunt = 0.93, itemFreq = 0.90, jitter = 0.08, driftBias = 0.82 } },
     { id = "owl",      name = "Krachkauz", skins = {},   drvFile = "sprites/drv_owl.png",      podiumFile = "sprites/podium_owl.png",      col = {190, 40, 52},  defKart = 1, defCol = 1, altKart = 1, altCol = 1,
       ai = { pace = 0.988, corner = 0.97, dodge = 0.93, boostHunt = 0.76, itemFreq = 0.66, jitter = 0.03, driftBias = 0.78 } },
-    { id = "ferret",   name = "Frettchen",     skins = {},   drvFile = "sprites/drv_ferret.png",   podiumFile = "sprites/podium_ferret.png",   col = {20, 150, 142}, defKart = 3, defCol = 6, altKart = 3, altCol = 6,
-      ai = { pace = 0.980, corner = 0.89, dodge = 0.87, boostHunt = 0.88, itemFreq = 0.94, jitter = 0.09, driftBias = 0.76 } },
+    { id = "unicorn",  name = "Frau Einhorn",  skins = {},   drvFile = "sprites/drv_unicorn.png",  podiumFile = "sprites/podium_unicorn.png",  col = {196, 112, 222}, defKart = 8, defCol = 7, altKart = 4, altCol = 7,
+      ai = { pace = 0.989, corner = 0.94, dodge = 0.94, boostHunt = 0.80, itemFreq = 0.86, jitter = 0.04, driftBias = 0.80 } },
+    { id = "ferret",   name = "Frettchen",     skins = { "Formel 1" }, drvFile = "sprites/drv_ferret.png",   podiumFile = "sprites/podium_ferret.png",   col = {20, 150, 142}, defKart = 1, defCol = 6, altKart = 1, altCol = 6,
+      ai = { pace = 0.988, corner = 0.95, dodge = 0.92, boostHunt = 0.90, itemFreq = 0.74, jitter = 0.05, driftBias = 0.82 } },
   }
 
   local CHAR_QUIPS = {
@@ -151,15 +153,25 @@ return function(G)
       win    = "Was zu beweisen war!", lose = "Messfehler! Eindeutig ein Messfehler!",
       podium = "Zugabe! Ich hab's ja gleich gesagt!",
     },
+    unicorn = {
+      start  = "Alle angeschnallt? Dann los!",
+      pass   = { "Ich zaehle bis drei, dann ueberhole ich!", "Links blinken, rechts staunen!", "Ihr macht das ganz toll! Tschuess!", "Den Spielzug kenn ich auswendig!" },
+      boost  = "HORN VORAUS! REGENBOGEN-TURBO!", star = "STILLE-TREPPE-SCHILD! KEINER RAN!",
+      jump   = "HOPPE, HOPPE, REITER!", puddle = "Pfuetzen sind paedagogisch wertvoll!",
+      stall  = "Durchatmen. Bis fuenf zaehlen.", vacHit = "Aufraeumen ist erst um sechs!",
+      vacOk  = "Wenigstens einer, der saugt!", wall = "Wir fassen die Bande nicht an!",
+      win    = "Und jetzt klatschen wir alle!", lose = "Dabei sein zaehlt. Revanche zaehlt mehr!",
+      podium = "Sieg nach Spielregeln, mein Schatz!",
+    },
     ferret = {
-      start  = "Ich fang an! Oder magst du zuerst?",
-      pass   = { "Sechs gewuerfelt! Darf ich vorbei?", "Hihi, Abkuerzungsfeld!", "Bonusrunde! Bis gleich!", "Kommst du mit? Ich fahr vor!" },
-      boost  = "KOMBO-TASTE! WUSCH!", star = "EXTRALEBEN! NIX PASSIERT!",
-      jump   = "DOPPELSPRUNG! HUI!", puddle = "Uh, das Wasserlevel!",
-      stall  = "Eine Runde aussetzen... okay!", vacHit = "Iih! Der Endgegner!",
-      vacOk  = "Endgegner umrundet!", wall = "Ups! Falsches Feld!",
-      win    = "Gewonnen! Kekse fuer alle!", lose = "War das schoen! Revanche?",
-      podium = "Gutes Spiel! Hab euch alle lieb!",
+      start  = "Rueckenwind fuer alle!",
+      pass   = { "Bleib ruhig in meinem Windschatten!", "Darf ich? Danke, sehr lieb!", "Laut Simulation passe ich hier durch!", "Du faehrst toll! Bis gleich!" },
+      boost  = "VOLLE STROEMUNG! WUSCH!", star = "GRENZSCHICHT LIEGT AN!",
+      jump   = "AUFTRIEB! ICH HAB AUFTRIEB!", puddle = "Wasser! Mein Fachgebiet!",
+      stall  = "Stroemungsabriss! Moment...", vacHit = "Saugrohr! Falsche Richtung!",
+      vacOk  = "Sauber umstroemt!", wall = "Ups! Staupunkt gefunden!",
+      win    = "Die Simulation hatte recht!", lose = "Ich mittle uns: alle Erster!",
+      podium = "Gemittelt seid ihr alle gleich lieb!",
     },
   }
 

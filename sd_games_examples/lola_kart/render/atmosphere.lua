@@ -80,7 +80,7 @@ return function(G)
 
   --- Je Bild im Rennen, nachdem die Effekte nichts mehr zu sparen haben. true, solange hier noch etwas geht.
   function A.watchSpeed(dt)
-    local now = (#G.splitViews() >= 2) and 2 or 1
+    local now = G.isSplit(G.splitViews()) and 2 or 1
     if now ~= view then view, slowT, avgDt = now, 0, 1 / 60 end
     if A.mode ~= 0 or (A.hallDark and setting() or A.level()) <= 1 then return false end
     avgDt = avgDt + (min(dt, 0.1) - avgDt) * 0.05

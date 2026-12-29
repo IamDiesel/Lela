@@ -15,7 +15,7 @@ return function(G)
   MP.customLastTrack = 1
 
   MP.PORT = 42110
-  MP.PROTO = 24        -- Paketformat; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
+  MP.PROTO = 30        -- Paketformat und Streckenverlauf; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
   MP.active = false
   MP.role = "none"
   MP.lobbyView = "search"
@@ -204,7 +204,7 @@ return function(G)
     if G.IN.usesKeys() then return true end
     -- Alte App ohne input.pad(): wie bisher nach drei Sekunden ohne Beruehrung ausblenden
     if not G.IN.padApi then return MP.hasPad and ((game.time() - MP.lastTouchAt) > 3.0) end
-    return MP.hasPad and G.IN.device == "pad"
+    return G.IN.device == "pad"
   end
 
   function MP.openNet()
@@ -219,35 +219,24 @@ return function(G)
   end
 
   -- ===== Plaetze im Raum =====
-  -- Menschen sitzen immer lueckenlos auf 1, 2, 3 ... Was mit den uebrigen Plaetzen passiert, stellt der Gastgeber ein.
+  -- Menschen sitzen immer lueckenlos auf 1, 2, 3 ... Dahinter fahren so viele Computer, wie der Gastgeber am Ende einstellt.
 
-  local AI, OPEN, OFF = 0, 1, 2                          -- Computer faehrt mit / frei fuer einen Spieler / bleibt leer
-  MP.PLACES = { [AI] = "KI", [OPEN] = "Spieler", [OFF] = "Aus" }
-  local places = {}
-
-  function MP.place(s)
-    if not places[s] then places[s] = G.clamp(game.load_kv("place" .. s, AI), AI, OFF) end
-    return places[s]
+  local BOTS_ALL = 5
+  --- So viele Computer fahren mit. Gemerkt wird der Wunsch, es zaehlt, was frei ist. Ab Werk: alle freien Plaetze.
+  function MP.bots()
+    local free = 6 - MP.humanCount()
+    local least = free == 5 and 1 or 0                   -- ganz allein faehrt niemand
+    return math.max(least, math.min(free, G.clamp(game.load_kv("bots", BOTS_ALL), 0, BOTS_ALL)))
   end
-  local function setPlace(s, kind) places[s] = kind; game.save_kv("place" .. s, kind) end
-  function MP.cyclePlace(s, dir) setPlace(s, (MP.place(s) + dir) % 3); sfx.play("click") end
+  function MP.setBots(n) game.save_kv("bots", n >= 6 - MP.humanCount() and BOTS_ALL or n) end      -- "alle" bleibt "alle", auch wenn jemand geht
 
-  --- Platz fuer jemanden, der gerade beitritt; nil = alles besetzt oder zu.
+  --- Platz fuer jemanden, der gerade beitritt; nil = alles besetzt.
   local function seatForGuest()
+    local last = 6
     if G.state ~= "mp_lobby" and (G.state ~= "party" or G.PARTY.S) then      -- mitten im Spiel nur statt eines Computers
-      for s = 2, G.PARTY.S and #G.PARTY.S.field or #G.racers do if not MP.peers[s] then return s end end
-      return nil
+      last = G.PARTY.S and #G.PARTY.S.field or #G.racers
     end
-    local first
-    for s = 2, 6 do if not MP.peers[s] then first = first or s end end
-    for _, kind in ipairs({ OPEN, AI }) do
-      for s = first or 7, 6 do
-        if not MP.peers[s] and MP.place(s) == kind then
-          setPlace(s, MP.place(first)); setPlace(first, kind)                 -- der Neue rueckt an die Menschen heran
-          return first
-        end
-      end
-    end
+    for s = 2, last do if not MP.peers[s] then return s end end
   end
 
   --- Geht jemand, ruecken die anderen auf. Ihren neuen Platz erfahren sie mit dem naechsten LOBBY-Paket.
@@ -260,13 +249,11 @@ return function(G)
     end
   end
 
-  --- So viele Karts fahren: alle Menschen und die Plaetze mit KI, mindestens zwei.
+  --- So viele Karts fahren: alle Menschen und die Computer.
   function MP.gridSize()
-    local top, n = 1, 1
-    for s = 2, 6 do
-      if MP.peers[s] then top, n = s, n + 1 elseif MP.place(s) == AI then n = n + 1 end
-    end
-    return math.max(2, top, n)
+    local top = 1
+    for s = 2, 6 do if MP.peers[s] then top = s end end
+    return math.max(top, MP.humanCount() + MP.bots())
   end
 
   local function peerSlot(ip)
@@ -310,7 +297,7 @@ return function(G)
         if p then net.send(p.ip, p.port, "LKM|LEAVE|1") end
       end
     end
-    MP.active = false; MP.role = "none"; MP.slot = 1
+    MP.active = false; MP.role = "none"; MP.slot = 1; MP.lobbyStep = 1
     MP.hostIp = ""; MP.hostName = ""
     MP.peers = {}; MP.found = {}; MP.gridCfg = {}; MP.lobbyRows = {}
     MP.closeNet()
@@ -378,23 +365,6 @@ return function(G)
     return list
   end
 
-  function MP.setLobbyStep(step, silent)
-    local maxS = (MP.role == "host") and 4 or ((MP.role == "client") and 2 or 1)
-    local st = G.clamp(step or 1, 1, maxS)
-    MP.lobbyStep = st
-    if st == 1 then
-      MP.mpFocus = 1
-    elseif st == 2 then
-      MP.mpFocus = (MP.role == "host") and 4 or 1
-    elseif st == 3 then
-      MP.mpFocus = 6                                   -- gleich auf "Weiter": Wer nichts aendern will, drueckt nur A
-    else
-      MP.mpFocus = (G.gameMode == "gp") and G.clamp(G.selGpCup or 1, 1, #G.GP_CUPS) or G.clamp(G.trackIdx or 1, 1, #G.TRACKS)
-    end
-    MP.resetMenuNav(0.12)
-    if not silent then sfx.play("click") end
-  end
-
   -- Fahrer, die gerade ein anderer Mensch im Raum hat (jede Katze gibt es nur einmal)
   local function takenDrivers(exceptSlot)
     local t = {}
@@ -425,16 +395,19 @@ return function(G)
 
   --- Client: uebernimmt den Fahrer, den der Host zugeteilt hat, wenn die Wunschkatze schon weg war.
   local function adoptAssignedDriver(now)
+    if G.FLOW.at(G.FLOW.FIG) then return end             -- dort bewegt man nur den Cursor
     local row = MP.lobbyRows[MP.slot]
     if not row or row.drv == G.selDriver or (now - (MP.cfgSentAt or 0)) < 1.2 then return end
-    MP.notice(G.DRIVERS[G.selDriver].name .. " ist schon vergeben", "Du faehrst mit " .. G.DRIVERS[row.drv].name)
+    MP.notice(G.DRIVERS[G.selDriver].name .. " ist schon vergeben", "Du fährst mit " .. G.DRIVERS[row.drv].name)
     G.GARAGE.take(row.drv)
     MP.sendClientCfg()
   end
 
   function MP.sendClientCfg()
     if MP.role == "client" and MP.hostIp ~= "" and MP.netOpen then
-      net.send(MP.hostIp, MP.PORT, string.format("LKM|CFG|%d|%d|%d|%d|%d|%s|%d", MP.slot, G.selDriver, G.selKart, G.OUTFIT.pack(G.selKartCol, G.OUTFIT.code()), MP.ready and 1 or 0, MP.myName(), G.PARTY.teamPick))
+      G.FLOW.sentAt = game.time()
+      net.send(MP.hostIp, MP.PORT, string.format("LKM|CFG|%d|%d|%d|%d|%d|%s|%d|%d|%d", MP.slot, G.FLOW.driver(), G.selKart, G.OUTFIT.pack(G.selKartCol, G.OUTFIT.code()),
+        MP.ready and 1 or 0, MP.myName(), G.PARTY.teamPick, MP.lobbyStep, G.FLOW.focus))
     elseif MP.role == "host" then
       MP.sendLobbyState()
     end
@@ -453,10 +426,8 @@ return function(G)
     MP.menuQuitConfirm = false
     MP.openNet()
     if MP.role ~= "client" then MP.hostIp = (net and net.local_ip) and net.local_ip() or "" end    -- ein Mitspieler behaelt die Adresse seines Gastgebers
-    if MP.role == "host" then
-      MP.lobbyStep = 2; MP.mpFocus = 4
-    elseif MP.role == "client" then
-      MP.lobbyStep = 2; MP.mpFocus = MP.partyRoom and 4 or 1
+    if MP.role == "host" or MP.role == "client" then
+      G.FLOW.enter(G.FLOW.FIG)
     else
       MP.role = "search"; MP.slot = 1; MP.found = {}; MP.lobbyRows = {}
       MP.lobbyStep = 1; MP.mpFocus = 1
@@ -479,7 +450,7 @@ return function(G)
     MP.role = "host"; MP.slot = 1; MP.peers = {}; MP.found = {}
     MP.hostIp = (net and net.local_ip) and net.local_ip() or ""
     MP.hostName = roomName()
-    MP.lobbyStep = 2; MP.mpFocus = 4; MP.resetMenuNav(0.15)
+    G.FLOW.enter(G.FLOW.FIG)
     MP.advAccum = 1.0; MP.lobbyAccum = 1.0
     sfx.play("click")
   end
@@ -659,15 +630,16 @@ return function(G)
   function MP.sendLobbyState()
     if MP.role ~= "host" or not MP.netOpen then return end
     closeRanks()
-    local parts = { string.format("1:%s:%d:%d:%d:1:%d:%d", MP.myName(), G.selDriver, G.selKart, G.OUTFIT.pack(G.selKartCol, G.OUTFIT.code()), MP.ready and 1 or 0, G.PARTY.teamPick) }
+    local parts = { string.format("1:%s:%d:%d:%d:1:%d:%d", MP.myName(), G.FLOW.driver(), G.selKart, G.OUTFIT.pack(G.selKartCol, G.OUTFIT.code()), MP.ready and 1 or 0, G.PARTY.teamPick) }
     for s = 2, 6 do
       local p = MP.peers[s]
       if p then parts[#parts + 1] = string.format("%d:%s:%d:%d:%d:1:%d:%d", s, p.name, p.drv, p.kart, G.OUTFIT.pack(p.kcol, p.look), p.ready and 1 or 0, p.team or 0) end
     end
     local pkt = string.format("LKM|LOBBY|%s|%d|%d|%d|%s|%d|%d", G.gameMode, G.trackIdx, G.speedTier, G.gpRaceIdx, table.concat(parts, ";"), G.aiDiff or 2, G.selGpCup or 1)
-    for s = 2, 6 do                                      -- dazu fuer jeden sein eigener Platz und die Teams der Party
+    local tail = string.format("|%d|%d|%d|%s", G.PARTY.teamChoices(), G.PARTY.teamCap(), MP.lobbyStep, G.FLOW.topic or "")
+    for s = 2, 6 do                                      -- dazu fuer jeden sein eigener Platz, die Teams der Party und der Schritt
       local p = MP.peers[s]
-      if p then net.send(p.ip, p.port, pkt .. "|" .. s .. "|" .. G.PARTY.teamChoices() .. "|" .. G.PARTY.teamCap()) end
+      if p then net.send(p.ip, p.port, pkt .. "|" .. s .. tail) end
     end
   end
 
@@ -746,6 +718,7 @@ return function(G)
 
   function MP.pollNet(dt)
     G.TVSOUND.update()
+    G.KICK.update()
     if not MP.netOpen or not net or not net.recv then return end
     local now = game.time()
     for _ = 1, 48 do
@@ -755,8 +728,8 @@ return function(G)
       if f[1] == "LKM" then
         local cmd = f[2]
         if rip == MP.hostIp then MP.hostHeardAt = now end
-        if G.FUN.onPacket(cmd, f, msg) then
-          -- Miauen, Treffermeldungen, Abstimmung: erledigt
+        if G.FUN.onPacket(cmd, f, msg) or G.KICK.onPacket(cmd, f, rip) then
+          -- Miauen, Treffermeldungen, Abstimmung, Spieler entfernen: erledigt
         elseif cmd == "HINT" then
           if MP.role == "host" then G.HINTS.receive(f) end
         elseif cmd == "PING" and MP.role == "host" and G.state == "mp_lobby" then
@@ -772,7 +745,7 @@ return function(G)
           net.send(rip, MP.PORT, "LKM|DENY|" .. MP.PROTO)
           MP.notice("Andere Spielversion", MP.guestName(G.NAMES.clean(f[3]), 2) .. " muss aktualisieren")
         elseif cmd == "FULL" and MP.role == "search" then
-          MP.notice("Hier ist kein Platz mehr frei", "Der Gastgeber kann Plätze öffnen")
+          MP.notice("Hier ist kein Platz mehr frei", "Sechs spielen schon mit")
         elseif cmd == "DENY" and MP.role == "search" then
           MP.notice("Andere Spielversion", "Bitte beide Geraete aktualisieren")
         elseif cmd == "JOIN" and MP.role == "host" then
@@ -792,20 +765,19 @@ return function(G)
         elseif cmd == "WELCOME" and (MP.role == "search" or MP.role == "client") then
           MP.role = "client"; MP.slot = G.clamp(tonumber(f[3]) or 2, 2, 6)
           MP.hostIp = rip; MP.hostName = f[4] or "Host"; MP.lastPacketAt = now
-          MP.lobbyStep = 2; MP.mpFocus = MP.partyRoom and 4 or 1; MP.resetMenuNav(0.15)
+          if G.state == "mp_lobby" and (MP.lobbyStep or 1) < G.FLOW.FIG then G.FLOW.enter(G.FLOW.FIG) end
           sfx.play("click"); game.set_hud("Verbunden als Slot " .. MP.slot .. " · Warte auf Host")
         elseif cmd == "CFG" and MP.role == "host" then
           local s = peerSlot(rip)                         -- nicht f[3]: Er weiss vielleicht noch nicht, dass er aufgerueckt ist
           if s then
-            MP.peers[s].drv  = MP.freeDriver(tonumber(f[4]) or 1, s)
             MP.peers[s].kart = G.clamp(tonumber(f[5]) or 1, 1, #G.KARTS)
             MP.peers[s].kcol, MP.peers[s].look = G.OUTFIT.unpack(f[6])
-            MP.peers[s].ready = (f[7] == "1")
             MP.peers[s].name = G.NAMES.clean(f[8])
+            G.FLOW.onConfig(MP.peers[s], s, tonumber(f[4]) or 1, f[7] == "1", tonumber(f[10]), tonumber(f[11]))
             G.PARTY.onTeamPick(MP.peers[s], tonumber(f[9]) or 0)
             MP.peers[s].lastRx = now; MP.sendLobbyState()
           end
-        elseif cmd == "TVS" and MP.role == "client" then G.TVSOUND.onPacket(f[3] == "1")
+        elseif cmd == "TVS" and MP.role == "client" then G.TVSOUND.onPacket(f[3] == "1", tonumber(f[4]) or 0)
         elseif cmd == "TEAM" and MP.role == "client" then G.PARTY.onTeamSet(tonumber(f[3]) or 0)
         elseif cmd == "LOBBY" and MP.role == "client" then
           MP.lastPacketAt = now
@@ -816,7 +788,9 @@ return function(G)
           if f[8] then G.aiDiff = G.clamp(tonumber(f[8]) or G.aiDiff, 1, #G.AI_DIFFS) end
           if f[9] then G.selGpCup = G.clamp(tonumber(f[9]) or G.selGpCup or 1, 1, #G.GP_CUPS) end
           MP.slot = G.clamp(tonumber(f[10]) or MP.slot, 2, 6)
-          MP.teamChoices, MP.teamCap = tonumber(f[11]) or 0, tonumber(f[12]) or 0
+          local teams = tonumber(f[11]) or 0
+          if teams ~= MP.teamChoices and G.FLOW.at(G.FLOW.TEAMS) then MP.ready = false end      -- andere Teams: noch einmal waehlen
+          MP.teamChoices, MP.teamCap, MP.hostTopic = teams, tonumber(f[12]) or 0, f[14]
           MP.lobbyRows = {}
           for _, ent in ipairs(MP.split(f[7] or "", ";")) do
             local p = MP.split(ent, ":")
@@ -826,6 +800,7 @@ return function(G)
               MP.lobbyRows[s].kcol, MP.lobbyRows[s].look = G.OUTFIT.unpack(p[5])
             end
           end
+          if G.state == "mp_lobby" then G.FLOW.follow(tonumber(f[13]) or G.FLOW.FIG, now) end
           adoptAssignedDriver(now)
         elseif cmd == "START" and MP.role == "client" then
           local seq = tonumber(f[3]) or 0
@@ -1187,7 +1162,6 @@ return function(G)
       game.save_kv("gpcup", 5)
       MP.customCupOpen = false
       if G.state == "mp_lobby" then
-        MP.mpFocus = 5
         MP.sendLobbyState()
       else
         MP.menuFocus = 5
@@ -1421,21 +1395,23 @@ return function(G)
     elseif page == "ctrl" then
       local items = {}
       if G.hasImu then
-        items[#items + 1] = { id = "imu", kind = "cycle", label = "Lenken durch Neigen", value = (G.imuOn and "An" or "Aus") }
-        if G.imuOn then
+        items[#items + 1] = { id = "imu", kind = "cycle", label = "Lenken durch Neigen", value = (G.IN.tiltOn() and "An" or "Aus") }
+        if G.IN.tiltOn() then
           items[#items + 1] = { id = "imuzero", kind = "sub", label = G.IN.justZeroed() and "Genullt! So geht es geradeaus" or "Neigung nullen" }
         end
       end
       if G.IN.padApi then
-        items[#items + 1] = { id = "ctrlmod", kind = "cycle", label = "Steuerung", value = G.IN.MODE_NAMES[G.ctrlMode] }
         items[#items + 1] = { id = "gasman", kind = "cycle", label = "Gas am Controller", value = (G.gasManual and "Selbst geben" or "Von allein") }
       end
+      if G.PADPAGE.allowed() then items[#items + 1] = { id = "pads", kind = "sub", label = "Controller: Namen und Tasten" } end
       local T = G.IN.TAB5
       if T.kbd.set then items[#items + 1] = { id = "kbd", kind = "cycle", label = "Tastatur", value = T.kbd.names[T.kbd.sel] } end
       if T.turn.set then items[#items + 1] = { id = "turn", kind = "cycle", label = "Bildschirm drehen", value = T.turn.names[T.turn.sel] } end
       items[#items + 1] = { id = "assist", kind = "cycle", label = "Lenkhilfe", value = (G.assistOn and "An" or "Aus") }
       items[#items + 1] = { id = "back",   kind = "back",  label = "Zurück" }
       return items
+    elseif page == "kick" then
+      return G.KICK.items()
     elseif page == "info" then
       local ip = (net and net.local_ip) and net.local_ip() or ""
       local sysNm = G.pipeAvail and "M5Stack Tab5" or "Android"
@@ -1492,6 +1468,7 @@ return function(G)
       elseif p == "ctrl" then return "Steuerung"
       elseif p == "sky" then return "Tageszeit und Wetter", "Nur für " .. G.WEATHER.WHERE
       elseif p == "info" then return "Info"
+      elseif p == "kick" then return "Spieler entfernen", "Der Computer übernimmt mit Figur und Punkten"
       elseif p == "dev" then return "Werkstatt", "Zum Ausprobieren"
       elseif p == "dev_prog" then return "Fortschritt und Items"
       end
@@ -1547,7 +1524,7 @@ return function(G)
 
   function MP.getMenuOptionsItems()
     local p = MP.overlayPage or "root"
-    if p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" or p == "info" or p == "dev" or p == "dev_prog" then
+    if p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" or p == "info" or p == "kick" or p == "dev" or p == "dev_prog" then
       return MP.getSubmenuItems(p)
     end
     local items = {
@@ -1562,7 +1539,8 @@ return function(G)
       { id = "close",     kind = "back",   label = "Zurück" },
     }
     withSky(items, 6)
-    if G.PARTY and G.PARTY.on then table.remove(items, 6) end      -- der Name steht waehrend einer Party fest
+    if G.PARTY and G.PARTY.on then table.remove(items, G.ATMO.available() and 7 or 6) end      -- der Name steht waehrend einer Party fest
+    if G.KICK.offered() then table.insert(items, 1, { id = "sub_kick", kind = "sub", label = "Spieler entfernen" }) end
     -- Handy-App: Spiel wechseln und neu laden liegen in ihrem eigenen Menue
     if game.app_menu then table.insert(items, #items - 1, { id = "app", kind = "sub", label = "Anderes Spiel, neu laden" }) end
     return items
@@ -1616,8 +1594,10 @@ return function(G)
       game.save_kv("tvside", G.tvSplitSide and 1 or 0)
       sfx.play("click"); return true
     elseif id == "imu" then
-      if G.hasImu then G.imuOn = not G.imuOn; game.save_kv("imu", G.imuOn and 1 or 0) end
+      if G.hasImu then G.IN.toggleTilt() end
       sfx.play("click"); return true
+    elseif id == "pads" then
+      G.PADPAGE.open(); return true
     elseif id == "imuzero" then
       G.IN.zeroTilt(); return true
     elseif id == "kbd" or id == "turn" then
@@ -1644,8 +1624,6 @@ return function(G)
       G.OBST.cycle(dir); sfx.play("click"); return true   -- gilt ab dem naechsten Rennstart
     elseif id == "wear" then
       G.WEAR.cycle(); sfx.play("click"); return true      -- ebenso
-    elseif id == "ctrlmod" then
-      G.IN.cycleMode(dir); sfx.play("click"); return true
     elseif id == "gasman" then
       G.gasManual = not G.gasManual; game.save_kv("gasman", G.gasManual and 1 or 0)
       sfx.play("click"); return true
@@ -1729,7 +1707,7 @@ return function(G)
       MP.overlayPage = "dev"; MP.pauseFocus = 3; MP.resetMenuNav(0.10); sfx.play("click")
     elseif p == "dev" then
       MP.overlayPage = "info"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click")
-    elseif p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" or p == "info" then
+    elseif p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" or p == "info" or p == "kick" then
       MP.overlayPage = "root"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click")
     else
       MP.menuQuitConfirm = false; MP.overlayPage = "root"; sfx.play("click")
@@ -1743,6 +1721,8 @@ return function(G)
     elseif id == "sub_gfx" then MP.overlayPage = "gfx"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
     elseif id == "sub_ctrl" then MP.overlayPage = "ctrl"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
     elseif id == "sub_sky" then MP.overlayPage = "sky"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
+    elseif id == "sub_kick" then MP.overlayPage = "kick"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
+    elseif G.KICK.press(id) then return
     elseif id == "sub_info" then MP.overlayPage = "info"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
     elseif id == "info_ver" then
       local now = game.time()
@@ -1852,29 +1832,33 @@ return function(G)
     G.NAMEPAD.open({ text = G.NAMES.mine, done = function(text) G.NAMES.save(text); if done then done() end end })
   end
 
+  --- Raum verlassen: jeder zurueck dorthin, wo er herkam
+  function MP.leaveRoom()
+    local party = MP.partyRoom
+    MP.resetToSingle()
+    if party then G.PARTY.openSetup() else MP.enterLobby() end
+    sfx.play("click")
+  end
+
+  --- "Gemeinsam": Raum suchen oder oeffnen. Sobald man in einem Raum ist, uebernimmt core/flow.lua.
   function MP.updateLobby(dt, touches, confEdge, backEdge)
-    local step = MP.lobbyStep or 1
-    if MP.role == "search" then step = 1; MP.lobbyStep = 1
-    elseif MP.role == "client" and step > 2 then step = 2; MP.lobbyStep = 2 end
+    if G.FLOW.on() then G.FLOW.update(dt, touches, confEdge, backEdge) return end
+    MP.lobbyStep = 1
 
-    local list = (step == 1) and MP.getSortedFound() or {}
+    local list = MP.getSortedFound()
     local maxListF = 4 + math.min(#list, 4)
-    if step == 1 and (MP.mpFocus or 1) >= 5 and (MP.mpFocus > maxListF) then
-      MP.mpFocus = (#list > 0) and maxListF or 1
-    end
-
-    local function leaveToSearch()
-      local party = MP.partyRoom
-      MP.resetToSingle()
-      if party then G.PARTY.openSetup() else MP.enterLobby() end        -- jeder zurueck dorthin, wo er herkam
-      sfx.play("click")
-    end
+    if (MP.mpFocus or 1) >= 5 and MP.mpFocus > maxListF then MP.mpFocus = (#list > 0) and maxListF or 1 end
 
     local function joinHost(h)
       if not h then return end
+      if G.KICK.locked() then
+        sfx.play("spin")
+        MP.notice("Kurz warten", "Gleich darfst du wieder mitspielen")
+        return
+      end
       if (h.proto or 1) ~= MP.PROTO then
         sfx.play("spin")
-        MP.notice("Andere Spielversion", "Bitte beide Geraete aktualisieren")
+        MP.notice("Andere Spielversion", "Bitte beide Geräte aktualisieren")
         return
       end
       MP.partyRoom = h.mode == "party"
@@ -1888,9 +1872,6 @@ return function(G)
       sfx.play("click")
     end
 
-    -- Strecke, Tempo, Runden usw. gehen bei jeder Aenderung an die Mitspieler
-    local host = { changed = MP.sendLobbyState, start = function() MP.hostStartRace(true) end }
-
     local function search()
       MP.found = {}
       if MP.netOpen then net.send("broadcast", MP.PORT, "LKM|PING"); net.send("255.255.255.255", MP.PORT, "LKM|PING") end
@@ -1899,53 +1880,22 @@ return function(G)
 
     local function toMainMenu() MP.resetToSingle(); G.state = "menu"; G.MENU.garage = false; MP.setMenuStep(1) end
 
-    --- Schritt 2: was der Bereich des ersten Spielers nicht selbst erledigt (render/lobby_seats.lua)
-    local function ownSeat(act)
-      if act == "next" and MP.role == "host" then MP.setLobbyStep(3)
-      elseif act == "tabs" then MP.mpFocus = G.LOBBY.TAB + 2
-      elseif act == "leave" then
-        if MP.humanCount() < 2 or (MP.role == "client" and #G.extraSeats() == 0) then leaveToSearch()
-        else MP.mpFocus = G.LOBBY.TAB + 1 end          -- erst auf "Verlassen" zeigen: Sonst fliegen alle aus dem Raum
-      end
-    end
-    local seated = G.SEATS.on()
-    if seated and G.SEATS.justReady() then MP.mpFocus = 1 end
-
-    --- Fokus f ausloesen; dir = Richtung in Zeilen zum Durchschalten.
-    local function activate(f, dir)
+    local function activate(f)
       MP.mpFocus = f
-      if f == G.LOBBY.OPTIONS then openOptions()
-      elseif f > G.LOBBY.TAB and f < G.LOBBY.OPTIONS then
-        if f == G.LOBBY.TAB + 1 then if step > 1 then leaveToSearch() end else MP.setLobbyStep(f - G.LOBBY.TAB) end
-      elseif step == 1 then
-        if f == 1 then MP.startHosting()
-        elseif f == 2 then search()
-        elseif f == 3 then openOptions()
-        elseif f == 4 then toMainMenu()
-        else joinHost(list[f - 4]) end
-      elseif step == 3 then
-        if f == 1 then
-          G.gameMode = (G.gameMode == "gp") and "single" or "gp"
-          game.save_kv("mode", (G.gameMode == "gp") and 1 or 2); MP.sendLobbyState(); sfx.play("click")
-        elseif f <= 4 then G.PICK.cycle(G.LOBBY.SETUP[f], dir, host)
-        else MP.setLobbyStep(f == 5 and 2 or 4) end
-      end
+      if f == 1 then MP.startHosting()
+      elseif f == 2 then search()
+      elseif f == 3 or f == G.LOBBY.OPTIONS then openOptions()
+      elseif f == 4 then toMainMenu()
+      else joinHost(list[f - 4]) end
     end
 
     -- 1) Touch-Steuerung
     if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
       G.menuTouchDown = true; G.touchCooldown = 0.05
       local tx, ty = touches[1].x, touches[1].y
-      local tab = G.LOBBY.tabAt(tx, ty)
-      if tab == 1 then leaveToSearch()
-      elseif tab then MP.setLobbyStep(tab)
-      elseif G.LOBBY.onOptions(tx, ty) then openOptions()
-      elseif seated then ownSeat(G.SEATS.touch(tx, ty))
-      elseif step == 4 then MP.mpFocus = G.PICK.touch(tx, ty, host) or MP.mpFocus
-      else
-        local f, dir = G.LOBBY.hit(step, tx, ty)
-        if f then activate(f, dir or 1) end
-      end
+      if G.LOBBY.onOptions(tx, ty) then openOptions() return end
+      local f = G.LOBBY.hit(tx, ty)
+      if f then activate(f) end
       return
     elseif #touches == 0 then
       G.menuTouchDown = false
@@ -1954,51 +1904,19 @@ return function(G)
     -- 2) Gamepad / D-Pad / Analog-Stick / Tastatur-Steuerung
     local mvL, mvR, mvU, mvD = MP.pollMenuNav(dt)
     local f = MP.mpFocus or 1
-    if seated and f < G.LOBBY.TAB then
-      ownSeat(G.SEATS.input(G.SEATS.me(), mvL, mvR, mvU, mvD, confEdge, backEdge, MP.pollMore()))
-      return
-    end
-    if mvL or mvR or mvU or mvD then
-      local was, dir = f, mvR and 1 or -1
-      local first = ({ 1, MP.role == "host" and 4 or 1, 1, G.PICK.current and G.PICK.current() or 1 })[step]
-      if f == G.LOBBY.OPTIONS then
-        if mvU then f = ({ 4, 5, 6, MP.FOCUS_START })[step] end
-      elseif f > G.LOBBY.TAB and f < G.LOBBY.OPTIONS then
-        if mvD then f = first
-        elseif mvL or mvR then f = G.LOBBY.TAB + G.clamp(f - G.LOBBY.TAB + dir, 1, G.LOBBY.tabCount()) end
-      elseif step == 1 then
-        if f <= 4 then
-          if mvU then f = (f > 1) and f - 1 or "tabs"
-          elseif mvD then f = (f < 4) and f + 1 or "foot"
-          elseif mvR and #list > 0 then f = 5 end
-        elseif mvL then f = 1
-        elseif mvU then f = (f > 5) and f - 1 or "tabs"
-        elseif mvD then f = (f < maxListF) and f + 1 or "foot" end
-      elseif step == 3 then
-        f = G.clamp(f, 1, 6)
-        if f <= 4 then
-          if mvU then f = (f > 1) and f - 1 or "tabs"
-          elseif mvD then f = (f < 4) and f + 1 or 6
-          else activate(f, dir) return end
-        elseif mvU then f = 4
-        elseif mvD then f = "foot"
-        elseif mvL then f = 5
-        elseif mvR then f = 6 end
-      else
-        f = G.PICK.move(f, mvL, mvR, mvU, mvD, host)
-      end
-      if f == "tabs" then f = G.LOBBY.TAB + step elseif f == "foot" then f = G.LOBBY.OPTIONS end
-      MP.mpFocus = f
-      if f ~= was then sfx.play("click") end
-    end
+    local was = f
+    if f == G.LOBBY.OPTIONS then
+      if mvU then f = 4 end
+    elseif f <= 4 then
+      if mvU then f = math.max(1, f - 1)
+      elseif mvD then f = f < 4 and f + 1 or G.LOBBY.OPTIONS
+      elseif mvR and #list > 0 then f = 5 end
+    elseif mvU then f = math.max(5, f - 1)
+    elseif mvD then f = f < maxListF and f + 1 or G.LOBBY.OPTIONS
+    elseif mvL then f = 1 end
+    MP.mpFocus = f
+    if f ~= was then sfx.play("click") end
 
-    if confEdge then
-      if step == 4 and (f < G.LOBBY.TAB or f > G.LOBBY.OPTIONS) then MP.mpFocus = G.PICK.confirm(f, host) or f
-      else activate(f, 1) end
-    elseif backEdge then
-      if step == 1 then toMainMenu()
-      elseif step == 2 then MP.mpFocus = 1             -- von den Reitern zurueck in den eigenen Bereich
-      else MP.setLobbyStep(step - 1) end
-    end
+    if confEdge then activate(f) elseif backEdge then toMainMenu() end
   end
 end

@@ -9,20 +9,20 @@ return function(G)
 
   G.TRACKS[#G.TRACKS + 1] = {
     id = 13, name = "Burg Schnurrstein", short = "Burg", gantry = "BURG SCHNURRSTEIN",
-    laps = { 3, 3, 3 },   -- Ruine, fertige Burg, Belagerung
+    laps = { 2, 3, 3 },   -- Ruine, fertige Burg, Belagerung; bei 2 Runden kommen Burg und Belagerung zusammen
     sun = { 0.50, 0.74, -0.45, 0.30 },   -- Richtung zum Licht x, y, z und Staerke
     boostTxt = "MIT WEHENDER FAHNE!!", startTxt = "Visier runter und los!",
     stallTxt = "Die Ruestung klemmt!", puddleTxt = "MATSCH! RITTER IN NOT!",
     bgFile = "sprites/bg_track5.png",
     is3d = true,
-    launchTxt = "VOM WEHRGANG INS TAL!",
+    launchTxt = "VOM WEHRGANG AUF DEN TRAIL!",
     camLim = { xMax = 560.0, zMax = 640.0, yMin = -1100.0, yMax = 160.0 },
     -- Kamera fuer das Menue-Vorschaubild (core/dev_shot.lua): Burg mit Burgweg und Tor
     previewCam = { cx = 386, cy = 42, cz = 344, lx = 260, ly = 23, lz = 319, fov = 300 },
     skyClear = { 120, 190, 240 },
     hudCol = { 250, 200, 62 },
     padCol = { 226, 62, 58 },
-    zoneNames = { "TURNIERWIESE", "GRABENBRUECKE", "BURGHOF", "RITTERSAAL", "BURGKUECHE", "SCHATZTURM", "WEHRGANG", "LINDENTAL", "WEINBERG", "RUINE", "BIKETRAIL" },
+    zoneNames = { "TURNIERWIESE", "GRABENBRUECKE", "BURGHOF", "RITTERSAAL", "BURGKUECHE", "SCHATZTURM", "WEHRGANG", "LINDENTAL", "WEINBERG", "RUINE", "BIKETRAIL", "HASENBRUENNELE" },
     zoneCallouts = {
       [2] = "UEBER DEN GRABEN! NICHT NACH UNTEN GUCKEN!",
       [4] = "RITTERSAAL! EINMAL UEBER DIE TAFEL!",
@@ -32,11 +32,13 @@ return function(G)
       [9] = "WEINBERG! HOCH ZUR TURNIERWIESE!",
       [10] = "DIE RUINE! PASS AUF DIE STUFEN AUF!",
       [11] = "BIKETRAIL! IMMER AM HANG ENTLANG!",
+      [12] = "HASENBRUENNELE! KURZ TRINKEN, DANN HOCH!",
     },
     build = function() G.buildCastle3D() end,
     loadAssets = function() if G.S13 then G.S13.loadAssets() end end,
     unloadAssets = function() if G.S13 then G.S13.unloadAssets() end end,
     update = function(dt, now, pl) if S().update then S().update(dt, now, pl) end end,
+    viewDoor = function(pl) return S().viewDoor and S().viewDoor(pl) end,
     drawDecorWorld = function(now) if S().drawDecorWorld then S().drawDecorWorld(now) end end,
     pushMeshes = function(now, near, cx, cy, cz) S().pushMeshes(now, near, cx, cy, cz) end,
     drawDecorScreen = function(now) if S().drawDecorScreen then S().drawDecorScreen(now) end end,
@@ -117,12 +119,19 @@ return function(G)
       huhnHit = "Kollegin! Vorsicht im Luftraum!", huhnOk = "Laufvogel korrekt umfahren!", krautHit = "Kohl war im Mittelalter korrekt!", krautOk = "Windabdrift vergessen, Leute!",
       win = "Das kommt in die Chronik!", lose = "Ich habe noch die Infotafel gelesen.",
     },
+    unicorn = {
+      start = "Wappentier faehrt voran!", pass = { "Platz da, ich steh auf dem Wappen!", "Ritter schlaegt Bauer, ich schlag Ritter!", "Heute regiert die Koenigin!" },
+      boost = "RITTERSCHLAG-TURBO!", jump = "UEBER DEN BURGGRABEN! HUI!", stall = "Bin ueber einen Drachen gestolpert!",
+      wall = "Klopf, klopf! Jemand zu Hause?", puddle = "Matsch! Die Wechselhose liegt zu Hause!",
+      huhnHit = "Zurueck ins Nest, Schaetzchen!", huhnOk = "Huehner haben Vorfahrt!", krautHit = "Gemuese wird gegessen, nicht geworfen!", krautOk = "Daneben! Gibt trotzdem Krautsuppe!",
+      win = "Es war einmal ein Einhorn, das gewann!", lose = "Und wenn sie nicht gestorben sind...",
+    },
     ferret = {
-      start = "Eine echte Burg! Wie im Brettspiel!", pass = { "Hihi, Springer schlaegt Turm!", "Ich halt dir einen Platz an der Tafel frei!", "Weiter geht das Abenteuer!" },
-      boost = "RITTER-KOMBO!", jump = "SPRUNG INS NAECHSTE LEVEL!", stall = "Ich hab nur kurz gewuerfelt!",
-      wall = "Ups! Entschuldige, Burg!", puddle = "Matschlevel! Wie aufregend!",
-      huhnHit = "Oh nein, alles gut bei dir?", huhnOk = "Huhu, Huhn! Toller Helm!", krautHit = "Hihi, Treffer versenkt!", krautOk = "Fast! Nochmal versuchen!",
-      win = "Schachmatt! Kuchen fuer alle Ritter!", lose = "Dafuer hab ich den Koenig kennengelernt!",
+      start = "Eine Burg! Hat die ein Wasserrad?", pass = { "Mit Verlaub, werter Freund!", "Ich halt dir einen Platz an der Tafel frei!", "Folge mir, im Windschatten!" },
+      boost = "RUECKENWIND, EDLE RITTER!", jump = "DAS KATAPULT WAR GUT BERECHNET!", stall = "Muehlrad klemmt! Moment!",
+      wall = "Ups! Entschuldige, Burg!", puddle = "Matsch! Sehr zaehe Stroemung!",
+      huhnHit = "Oh nein, alles gut bei dir?", huhnOk = "Huhu, Huhn! Toller Helm!", krautHit = "Treffer! Schoene Flugbahn!", krautOk = "Fast! Etwas weniger Gegenwind!",
+      win = "Sieg! Kuchen fuer alle Ritter!", lose = "Dafuer hab ich den Koenig kennengelernt!",
     },
   }
 

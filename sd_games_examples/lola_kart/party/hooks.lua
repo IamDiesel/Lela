@@ -19,17 +19,19 @@ return function(G)
 
   --- Welches Minispiel bedient der eigene Spieler gerade? nil = keins
   local function playing()
-    local S, b = PARTY.S, PARTY.GATE.busy[MP.localSlot()]
+    local S, b = PARTY.S, PARTY.on and PARTY.GATE.busy and PARTY.GATE.busy[MP.localSlot()]
     if PARTY.practising() then return PARTY.GAME[PARTY.practising()] end
     if G.state == "race" then return b and b.run.def or nil end
     return S and S.phase == "game" and PARTY.GAME[S.game] or nil
   end
+  PARTY.playing = playing                                 -- core/pads.lua: dann gilt die Belegung der Minispiele
 
-  --- Spiele mit vier Knoepfen: Controller A Sprung, X und Y Angriffe, B oder Schultertaste Block. Bits wie in games.lua.
+  --- Spiele mit vier Knoepfen. Bits wie in games.lua: 1 Sprung, 2 und 4 Angriffe, 8 Block. Controller: Sprung A oder R1, Angriffe
+  --- X und Y, Block B oder L2; mit core/pads.lua steht die eigene Belegung schon auf A, X, Y und B.
   --- Ohne Controller: Leertaste, Item-Taste (oder X), C und V.
   local function keyBits()
     local p = input.pad and input.pad() or 0
-    if p & 255 ~= 0 then return p & 1 | (p & 4) >> 1 | (p & 8) >> 1 | (p & 242 ~= 0 and 8 or 0) end
+    if p & 255 ~= 0 then return (p & 33 ~= 0 and 1 or 0) | (p & 4) >> 1 | (p & 8) >> 1 | (p & 66 ~= 0 and 8 or 0) end
     if MP.hasPad and input.pad then return 0 end
     local key = input.key and input.key() or ""
     return (input.jump() and 1 or 0) | ((key == "x" or input.item and input.item()) and 2 or 0) | (key == "c" and 4 or 0) | (key == "v" and 8 or 0)
@@ -37,13 +39,17 @@ return function(G)
 
   --- Eingabe des eigenen Spielers. Touch: siehe touch.lua, ausserhalb der Spiele zaehlt jede Beruehrung.
   local function readPad()
-    local touches = input.touches()
+    local def = playing()
+    -- Im Spiel zaehlt nur der Touch-Spieler (core/input.lua), dazwischen der Finger fuer ihn oder sonst fuer den ersten Fahrer
+    local touches = def and G.IN.touches or G.fingerSeat() and {} or input.touches()
     local a = (input.confirm_pressed or input.jump_pressed)() or false
+    -- Im Minispiel zaehlt die Aktionstaste, solange sie gehalten wird (Schleichen, Rennen)
+    if def and G.PADS.on and MP.hasPad then a = input.pad() & 1 ~= 0 or (a and input.source() == "keyboard") end
     local x = (input.right() and 1 or 0) - (input.left() and 1 or 0)
     local y = (input.down() and 1 or 0) - (input.up() and 1 or 0)
     if x == 0 and input.steer_axis then x = input.steer_axis() or 0 end
     local pad = { a = a, x = x, y = y }
-    local S, def = PARTY.S, playing()
+    local S = PARTY.S
     if def and def.buttons and #touches == 0 then pad.k = keyBits() end
     if #touches == 0 then PARTY.TOUCH.release()
     elseif def then
@@ -257,7 +263,7 @@ return function(G)
         if cf.y > G.H then cf.y, cf.x = -6, math.random(20, G.W - 20) end
       end
       local options = partyOptions(touches, dt)
-      if not options and askQuit(S, touches) then return end
+      if not options and not G.isSeat and askQuit(S, touches) then return end
       local pads = gatherPads(options)
       if PARTY.isHost() then
         watchScreen(S)
@@ -282,13 +288,14 @@ return function(G)
       PARTY.draw()
       if PARTY.S and MP.menuQuitConfirm then G.OVERLAY.options(false) end
       G.OVERLAY.toast(game.time())
+      G.IN.drawOffer()
       return
     end
     splitDrawn = false
     if PARTY.isWheel() and not MP.paused and (G.state == "race" or G.state == "countdown" or G.state == "intro") then PARTY.drawWheel()
     else drawBase() end
     if PARTY.on and G.state == "race" and not MP.paused and not splitDrawn then
-      local slot, rule = MP.localSlot(), PARTY.rule()
+      local slot, rule = G.soloView or MP.localSlot(), PARTY.rule()      -- soloView: siehe drawAlone in main.lua
       local n = PARTY.notice(slot)
       if n then G.SPLITHUD.plate(n.txt, 0, 290, G.W, 300, 12, n.col, n.lit) end
       if rule and rule.hud then rule.hud(slot, 0, 0, G.W, G.H) end

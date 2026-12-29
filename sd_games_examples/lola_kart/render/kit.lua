@@ -16,7 +16,7 @@
 return function(G)
   local KIT = { on = false }
   G.KIT = KIT
-  local gfx = gfx
+  -- gfx hier nicht als lokale Variable merken: Bei weiteren Spielern (core/duo.lua) malt damit mal ihr Spiel, mal das des Geraets.
   local titleFont, textFont
 
   -- Je Startplatz eine Farbe: { Flaeche, dunkler Ton }

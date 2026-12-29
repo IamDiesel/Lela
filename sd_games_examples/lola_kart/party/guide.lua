@@ -44,19 +44,21 @@ return function(G)
 
   --- Tasten passend zu dem, was der Fahrer in der Hand hat
   function PARTY.touchHint(id)
+    local function key(job) return G.PADS.keyFor(job) or "-" end
+    local go = key("jump")
     if id == "tisch" then
-      return G.IN.hint("Stick zum Laufen, A zum Schubsen", "Pfeile zum Laufen, Leertaste zum Schubsen", "Links der Joystick zum Laufen, rechts der Knopf zum Schubsen")
+      return G.IN.hint("Stick zum Laufen, " .. go .. " zum Schubsen", "Pfeile zum Laufen, Leertaste zum Schubsen", "Links der Joystick zum Laufen, rechts der Knopf zum Schubsen")
     end
     if id == "lava" then
-      return G.IN.hint("Stick zum Zielen, A zum Springen", "Pfeile zum Zielen, Leertaste zum Springen", "Links der Joystick zum Zielen, rechts der Knopf zum Springen")
+      return G.IN.hint("Stick zum Zielen, " .. go .. " zum Springen", "Pfeile zum Zielen, Leertaste zum Springen", "Links der Joystick zum Zielen, rechts der Knopf zum Springen")
     end
     if id == "mathe" then
-      return G.IN.hint("Links oder rechts, A zum Rennen", "Pfeile links und rechts, Leertaste zum Rennen", "Links der Joystick zum Wechseln, rechts der Knopf zum Rennen")
+      return G.IN.hint("Links oder rechts, " .. go .. " zum Rennen", "Pfeile links und rechts, Leertaste zum Rennen", "Links der Joystick zum Wechseln, rechts der Knopf zum Rennen")
     end
     if id == "kampf" then
-      return G.IN.hint("A Sprung · X und Y Angriff · B Block", "Leertaste Sprung · X und C Angriff · V Block", "Links laufen, rechts vier Knöpfe")
+      return G.IN.hint(go .. " Sprung · " .. key("hit1") .. " und " .. key("hit2") .. " Angriff · " .. key("guard") .. " Block", "Leertaste Sprung · X und C Angriff · V Block", "Links laufen, rechts vier Knöpfe")
     end
-    return G.IN.hint("Du brauchst nur Taste A", "Du brauchst nur die Leertaste", "Du brauchst nur den Bildschirm: überall tippen")
+    return G.IN.hint("Du brauchst nur Taste " .. go, "Du brauchst nur die Leertaste", "Du brauchst nur den Bildschirm: überall tippen")
   end
 
   -- ===== Bereit? =====
@@ -144,7 +146,7 @@ return function(G)
   function PARTY.updateGuide(dt, touches, conf, back, pad)
     if try then
       local t = touches[1]
-      if back and try.def.buttons and (pad.k or 0) ~= 0 then back = false end      -- B ist hier der Block
+      if back and try.def.buttons and (pad.k or 0) ~= 0 then back = false end      -- B ist hier meist der Block
       if back or (t and not down and KIT.inside(R_STOP, t.x, t.y)) then try, down = nil, true; sfx.play("click") return end
       if PARTY.updateGame(try, { pad }, dt) then try.endT = (try.endT or 0) + dt; if try.endT > 1.2 then try = nil end end
       if try then PARTY.playEvents(try) end

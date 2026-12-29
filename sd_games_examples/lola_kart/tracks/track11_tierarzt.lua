@@ -1403,7 +1403,7 @@ return function(G)
 
   -- Gewicht je Fahrer in kg, passend zu den Spruechen (`scale`) in data/track11_tierarzt_data.lua
   local WEIGHTS = { lola = 4.2, snuggles = 5.1, fox = 6.3, duck = 1.2, orange = 8.9, baby = 9.0, dobby = 3.7,
-                    peng_m = 22.0, peng_f = 18.0, girl = 27.5, boy = 29.0, owl = 2.1, ferret = 1.4 }
+                    peng_m = 22.0, peng_f = 18.0, girl = 27.5, boy = 29.0, owl = 2.1, unicorn = 31.0, ferret = 1.4 }
   function Z11.weightOf(r)
     local d = r and G.DRIVERS[r.drv]
     return d and WEIGHTS[d.id] or 5.0

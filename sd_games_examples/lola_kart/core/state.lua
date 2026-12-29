@@ -594,6 +594,16 @@ function G.prepareMenuSprites()
   G.refreshKartSlot(1, G.selKart, G.selKartCol, G.MODS.code(G.selDriver))
 end
 
+--- Bilder des letzten Rennens freigeben, wenn etwas Grosses folgt (Siegerehrung, Katzbalgerei): Strecke, Karts und
+--- Fahrer der Gegner. Das eigene Kart bleibt, der naechste Rennstart laedt den Rest neu. Es gibt nur 512 Bildplaetze.
+function G.freeRaceSprites()
+  G.LOADER.finish()
+  G.ANIM.free()
+  G.freeRaceKartSlots()
+  G.pruneDriverSprites({ [G.selDriver] = true })
+  G.unloadUnusedTrackAssets(0)
+end
+
 --- Menuebilder freigeben. Muss VOR dem Laden der Strecke laufen: Am Tab5 passte sonst beides zusammen nicht ins
 --- PSRAM, zwei Kartbilder landeten im internen Speicher, und WLAN und Bildkopie hatten keinen Platz mehr.
 function G.freeMenuSprites()
@@ -884,7 +894,7 @@ end
 
 function G.loadCeremonySpritesForOrder(orderList, isGp)
   G.ANIM.free()
-  G.unloadUnusedTrackAssets(0)
+  if isGp then G.freeRaceSprites() else G.unloadUnusedTrackAssets(0) end      -- nach einem Einzelrennen bleibt das Feld fuer "Nochmal"
   local anim = { drivers = {} }
   G.sprCeremonyAnim = anim
 

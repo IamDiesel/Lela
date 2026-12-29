@@ -290,7 +290,7 @@ return function(G)
 
   -- Felder, die ueber viele Segmente hinweg denselben Wert haben
   local SHARED = { "boost", "boostLane", "puddle", "puddleLane", "jumpRamp", "rampLane", "glide", "gap", "jumpId", "launchBoost", "hasBoxes", "propL", "propR",
-    "zone", "tunnel", "inside", "part", "coaster", "solidGround", "wallL", "wallR", "ballistic", "kicker", "route", "zMul", "y", "noRailL" }
+    "zone", "tunnel", "inside", "part", "coaster", "solidGround", "wallL", "wallR", "ballistic", "kicker", "route", "zMul", "y", "noRailL", "noRailR", "closed" }
 
   --- Spart Speicher: Segmente, die in den Feldern aus SHARED uebereinstimmen, teilen sie sich in einer Tabelle, auf die sie
   --- ueber __index zugreifen. Lesen und Schreiben bleibt gleich, nur pairs(segment) zeigt die geteilten Felder nicht mehr.
@@ -324,11 +324,11 @@ return function(G)
     end
     local t = f - floor(f)
     if a.cut then                         -- vor dem Tor in einen Innenraum: geradeaus bis zur Schwelle
-      local d, off = t * a.ds, x * rt.hw
+      local d, off = t * a.ds, x * a.hw
       return a.wx + a.tx * d + a.rx * off, a.wy + a.ty * d, a.wz + a.tz * d + a.rz * off, a.tx, a.ty, a.tz, a.rx, a.rz, i
     end
     local function mix(k) return a[k] + (b[k] - a[k]) * t end
-    local rx, rz, off = mix("rx"), mix("rz"), x * rt.hw
+    local rx, rz, off = mix("rx"), mix("rz"), x * mix("hw")            -- eine Route darf unterwegs breiter werden
     return mix("wx") + rx * off, mix("wy"), mix("wz") + rz * off, mix("tx"), mix("ty"), mix("tz"), rx, rz, i
   end
 
@@ -350,7 +350,7 @@ return function(G)
   local function enter(r, rt)
     local m = baseSegs(rt)[rt.from]
     r.route, r.rtGoal, r.rtGateDone, r.rtPad, r.rtWaitAt = rt, nil, false, 0, nil
-    r.x = G.clamp((r.x - rt.laneA) * m.hw / rt.hw, -0.85, 0.85)
+    r.x = G.clamp((r.x - rt.laneA) * m.hw / rt.segs[rt.from].hw, -0.85, 0.85)
     r.targetLane = 0
   end
 
@@ -422,7 +422,7 @@ return function(G)
       if rt.open and not rt.detour and rt.parent == r.route and si >= rt.from - 2 and si <= last + 3 and r.x * rt.side > 1.0 then
         if not x then x, y, z = G.evalTrack3D(r.z, r.x, r.route) end
         local i, t, d, h = locate(function(k) return rt.segs[k] end, max(rt.from, si - NEAR), min(last, si + NEAR), x, z)
-        if i and abs(d) < rt.hw * 0.97 and abs(h - y) < STEP_UP then
+        if i and abs(d) < rt.segs[i].hw * 0.97 and abs(h - y) < STEP_UP then
           if rt.task == "pfand" and not r.item then      -- ohne Pfand gar nicht erst hineinfahren
             local key = rt.id * 100 + (r.lap or 1)       -- einmal je Runde Bescheid sagen
             if r.rtSeen ~= key then r.rtSeen = key; G.showBubble(GATE_TASKS.pfand.need, 1.6, G.C.orange) end
@@ -491,7 +491,7 @@ return function(G)
   local function leave(r)
     local rt = r.route
     local m = baseSegs(rt)[rt.to]
-    r.x = rt.laneB + r.x * rt.hw / m.hw
+    r.x = rt.laneB + r.x * rt.segs[rt.to].hw / m.hw
     if not r.isPlayer then r.x = G.clamp(r.x, -1.0, 1.0) end
     r.targetLane = rt.detour and r.x or rt.sideB * 0.5
     ROUTES.done(r, rt, true)
@@ -742,13 +742,17 @@ return function(G)
   local KEYS = {
     touch = { hop = "Drift antippen", miau = "Kart antippen", drift = "Drift + Lenken" },
     keys  = { hop = "Leertaste",      miau = "Taste Q",       drift = "Leertaste + Lenken" },
-    pad   = { hop = "Taste R1",       miau = "Taste Y",       drift = "R1 + Lenken" },
   }
 
   --- Womit loest dieser Fahrer gerade "hop", "miau" oder "drift" aus?
   function ROUTES.key(what)
     local pad = G.inSource == "gamepad" or (G.inSource ~= "touch" and G.MP.hasPad)
-    return KEYS[pad and "pad" or G.IN.usesKeys() and "keys" or "touch"][what]
+    if pad then                                        -- je nach Tastenprofil des Controllers
+      local key = G.PADS.keyFor(what == "miau" and "miau" or "drift")
+      if not key then return "keine Taste belegt" end
+      return what == "drift" and key .. " + Lenken" or "Taste " .. key
+    end
+    return KEYS[G.IN.usesKeys() and "keys" or "touch"][what]
   end
 
   --- Was muss ich vor der Abzweigung wissen? Text, Farbe
@@ -810,18 +814,21 @@ return function(G)
     local si = segOf(pl.z)
     local function bypassed(rt)        -- liegt an einem Stueck, um das gerade alle umgeleitet werden
       for _, o in ipairs(ROUTES.list) do
-        if o.detour and o.open and rt ~= o and not rt.parent and rt.from >= o.from and rt.from < o.to then return true end
+        if o.detour and o.open and rt ~= o and not rt.parent and rt.from >= o.from and rt.from < o.to - 2 then return true end
       end
       return false
     end
+    local function ahead(rt)           -- zweigt von der Bahn ab, auf der man faehrt, oder gleich hinter der Umleitung
+      return rt.parent == pl.route or pl.route and not rt.parent and rt.from >= pl.route.to - 2
+    end
     for _, rt in ipairs(ROUTES.list) do
       local d = bypassed(rt) and 0 or (rt.from - si) % G.NUM_SEGS
-      if rt.parent == pl.route and rt.open and d > 0 and d <= GUIDE_SEGS then
+      if ahead(rt) and rt.open and d > 0 and d <= GUIDE_SEGS then
         local txt, col = guideAhead(rt, pl)
         local useful = rt.task ~= "pfand" or pl.item
         return rt.name .. ": " .. txt, col, false, rt.side, useful and d <= ARROW_SEGS and rt.paws or nil
       end
-      if rt.parent == pl.route and (rt.shutter or rt.brittle) and not rt.open and d > 0 and d <= GUIDE_SEGS * 0.6 then
+      if ahead(rt) and (rt.shutter or rt.brittle) and not rt.open and d > 0 and d <= GUIDE_SEGS * 0.6 then
         return rt.name .. ": " .. (rt.brittle and "Eingebrochen" or "Gerade zu"), G.C.red
       end
     end
@@ -868,7 +875,7 @@ return function(G)
 
   -- ===== Zeichnen =====
 
-  ROUTES.PAW_COL = { "green", "amber", "red" }   -- leicht, mittel, schwer
+  ROUTES.PAW_COL = { "green", "amber", "violet" }   -- leicht, mittel, schwer (Rot heisst nur: gesperrt)
 
   --- Schild mit 1 bis 3 Pfoten, quer zur Fahrtrichtung (tx,tz) aufgestellt.
   local function pawSign(x, y, z, s, paws)
@@ -919,6 +926,7 @@ return function(G)
       if postFree(i) then s = rt.segs[i] break end
     end
     if not s then return end
+    rt.archAt = s
     local col, half = C[ROUTES.PAW_COL[rt.paws]], s.hw + 0.55
     local up = rt.archUp or 0             -- am Steilhang hoeher haengen, sonst faehrt die Kamera durch die Tafel
     local low, high = ARCH_LOW + up, ARCH_HIGH + up
@@ -1115,11 +1123,16 @@ return function(G)
   end
 
   --- Tore jedes Bild als 3D-Modell vormerken (aus models3d.lua).
+  local SIGN = { miau = "signMiau", pfand = "signItem", drift = "signDrift" }
   function ROUTES.pushGates()
     local M3 = G.M3
     for _, rt in ipairs(ROUTES.list) do
       local at = rt.gate or rt.shutter
       if rt.brittle and M3.id.crack then pushIce(rt) end
+      -- Rundes Schild auf dem Einfahrtsbogen: rot = gesperrt, blau = so geht das Tor auf
+      local a = rt.archAt
+      local sign = a and (rt.task and M3.id[SIGN[rt.task]] or rt.shutter and not rt.open and M3.id.signNo)
+      if sign then r3d.mesh(sign, a.wx - a.tx * 0.8, a.wy + ARCH_HIGH + (rt.archUp or 0) + 2.1, a.wz - a.tz * 0.8, math.atan(a.tx, a.tz), 2.3, 0, 0) end
       if at then
         local s = rt.segs[at]
         local h = math.atan(s.tx, s.tz)
@@ -1131,7 +1144,9 @@ return function(G)
           local o, b = rt.hw + 0.4, rt.segs[at - 2]
           r3d.mesh(M3.id.boom, b.wx + b.rx * o, b.wy + 1.7, b.wz + b.rz * o, h, rt.hw * 1.05, 0, -rt.doorT * 1.5)
         elseif rt.task ~= "miau" and M3.id.boom then
-          r3d.mesh(M3.id.boom, s.wx + s.rx * (rt.hw + 0.6), s.wy + 1.7, s.wz + s.rz * (rt.hw + 0.6), h, rt.hw * 1.05, 0, -rt.doorT * 1.3)
+          r3d.mesh(rt.task and M3.id.boomTask or M3.id.boom, s.wx + s.rx * (rt.hw + 0.6), s.wy + 1.7, s.wz + s.rz * (rt.hw + 0.6), h, rt.hw * 1.05, 0, -rt.doorT * 1.3)
+          local small = M3.id[SIGN[rt.task] or "signNo"]          -- dasselbe Schild an der Schranke, solange sie zu ist
+          if rt.doorT < 0.25 then r3d.mesh(small, s.wx - s.tx * 0.4, s.wy + 2.0, s.wz - s.tz * 0.4, h, 1.15, 0, 0) end
         end
       end
     end

@@ -77,7 +77,7 @@ return function(G)
   -- Computergegner, deren Fahrer nie umgebaut wurde: { Raeder, Heck, Schirm }, Reihenfolge wie in data/drivers.lua.
   -- Der Motor bleibt Serie, damit jedes Kart mit seiner eigenen Stimme faehrt.
   local AI_FIT = { { 2, 5, 4 }, { 1, 2, 1 }, { 3, 3, 3 }, { 1, 4, 2 }, { 2, 3, 5 }, { 1, 1, 3 },
-                   { 4, 2, 6 }, { 5, 3, 2 }, { 6, 2, 1 }, { 4, 4, 6 }, { 5, 2, 4 }, { 1, 4, 5 },
+                   { 4, 2, 6 }, { 5, 3, 2 }, { 6, 2, 1 }, { 4, 4, 6 }, { 5, 2, 4 }, { 1, 4, 5 }, { 1, 3, 3 },
                    { 5, 2, 2 } }
 
   -- ===== Auswahl je Fahrer =====

@@ -1,5 +1,8 @@
 -- Lola-Kart 3D · Mehrere Fahrer an einem Geraet: Jeder weitere Controller faehrt als eigener Mitspieler
 --
+-- Auch das Handy selbst kann so ein weiterer Fahrer sein: Dann bekommt sein Sitz Touch und Neigung. Welcher das ist, weiss
+-- core/pads.lua (PADS.touchDriver).
+--
 -- Je Controller laeuft das Spiel ein weiteres Mal unsichtbar mit. So ein Sitz (seat) meldet sich beim Raum an wie jedes
 -- andere Geraet im WLAN. Ist dieses Geraet (A) selbst der Gastgeber, bleiben die Pakete im Speicher. Ist es einem Raum
 -- beigetreten, gehen sie ueber seine Leitung mit (core/seatnet.lua). Gezeichnet wird nur A; die Bilder der Sitze zeigt
@@ -7,15 +10,20 @@
 --
 -- Aufruf ganz am Ende von main.lua: DUO.wrap(G). Braucht input.pad2(n) (Android-App).
 local DUO = { MAX = 5 }
+local PROFILES = game.load_module("core/profiles.lua")
 
 local ROOM = "raum"                -- so sieht ein Sitz den Gastgeber
 
 -- Bits von input.pad2(n), siehe MainActivity.java
 local LEFT, RIGHT, UP, DOWN, BACK, PRESENT = 1 << 8, 1 << 9, 1 << 10, 1 << 11, 1 << 13, 1 << 14
-local PAD_A, PAD_B, PAD_Y = 1, 2, 8
+local PAD_A, PAD_B, PAD_X, PAD_Y = 1, 2, 4, 8
+-- Einsteigen geht mit jeder der vier Knopftasten: Bei Nintendo-Controllern meldet die mit A beschriftete Taste je nach
+-- Handy B, und wer nur auf A hoert, laesst sie nie mitspielen.
+local PAD_JOIN = PAD_A | PAD_B | PAD_X | PAD_Y
+local REJOIN_PAUSE = 1.0           -- s nach dem Aussteigen, sonst holt ein zweiter Druck gleich wieder herein
 
 -- Gibt es fuer einen Sitz wirklich nicht: Das Spiel fragt danach und laesst es dann weg
-local MISSING = { set_pipeline = true, split_begin = true, begin_ui = true, engine_rival = true, engine = true, pad2 = true, app_menu = true }
+local MISSING = { set_pipeline = true, split_begin = true, begin_ui = true, engine_rival = true, engine = true, pad2 = true, pad_raw = true, app_menu = true }
 
 --- Tabelle, deren unbekannte Funktionen nichts tun
 local function quiet(known, answer)
@@ -31,24 +39,32 @@ local function racing(G) return G.state == "race" or G.state == "countdown" or G
 
 --- Ein weiterer Fahrer. real = echte Schnittstellen, toHost(msg) schickt ein Paket an den Gastgeber.
 local function newSeat(A, no, real, restore, toHost)
-  local S = { no = no, ip = "pad" .. no, inbox = {}, bits = 0, prev = 0, askAt = 0 }
+  local S = { no = no, ip = "pad" .. no, inbox = {}, bits = 0, prev = 0, askAt = 0, freeAt = 0 }      -- freeAt: ab dann darf er (wieder) einsteigen
   local B, updateB
   local env = {}                   -- was der Sitz statt der echten Schnittstellen sieht
 
   local function held(mask) return S.bits & mask ~= 0 end
   local function edge(mask) return S.bits & mask ~= 0 and S.prev & mask == 0 end
-  local function axis() return ((S.bits >> 15) & 0xFF) / 127.0 - 1.0 end
   local function stick(b) return (b & PRESENT ~= 0) and ((b >> 15) & 0xFF) / 127.0 - 1.0 or 0 end
+  local function axis() return stick(S.bits) end
   -- Links/rechts in Menues auch mit dem Joystick
   local function edgeL() return edge(LEFT) or (stick(S.bits) < -0.55 and stick(S.prev) >= -0.55) end
   local function edgeR() return edge(RIGHT) or (stick(S.bits) > 0.55 and stick(S.prev) <= 0.55) end
 
+  --- Spielt hier jemand mit Touch und Neigung?
+  function S.isTouch() return A.PADS.on and A.PADS.touchDriver() == no + 1 end
+  --- Finger zaehlen fuer ihn beim Spielen und zwischen den Spielen einer Party, nicht in den Menues dieses Geraets
+  local function touches()
+    local open = A.MP.paused or A.MP.menuQuitConfirm or A.NAMEPAD.on
+    if not S.isTouch() or open or not B or B.FIN.active or not (B.state == "race" or B.state == "countdown" or B.state == "party") then return {} end
+    return real.input.touches()
+  end
+
   local function buildEnv()
-    local kv = "p" .. (no + 1) .. "_"
     env.game = setmetatable({
       load_module = function(p) return real.game.load_module(string.rep("./", no) .. p) end,   -- laedt jedes Modul noch einmal
-      load_kv = function(k, d) return real.game.load_kv(kv .. k, d) end,
-      save_kv = function(k, v) return real.game.save_kv(kv .. k, v) end,
+      load_kv = function(k, d) return real.rawGame.load_kv(PROFILES.key(no, k), d) end,
+      save_kv = function(k, v) return real.rawGame.save_kv(PROFILES.key(no, k), v) end,
       set_hud = function() end, exit = function() end, app_menu = false, audio_out = false,
     }, { __index = real.game })
     env.net = { open = function() return true end, close = function() end, local_ip = function() return S.ip end,
@@ -63,18 +79,23 @@ local function newSeat(A, no, real, restore, toHost)
       -- Im Rennen hoert man auch, was diesem Fahrer passiert
       play = function(name) if B and B.state == "race" and name ~= "click" then (real.sfx.play_other or real.sfx.play)(name) end end,
     }, nil)
-    env.imu = quiet({ available = function() return false end, read = function() return 0, 0, false end }, nil)
+    env.imu = { available = function() return S.isTouch() and real.imu.available() end,
+      read = function(...) if S.isTouch() then return real.imu.read(...) end return 0, 0, false end,
+      calibrate = function(...) if S.isTouch() then return real.imu.calibrate(...) end end }
     -- Tasten nur im Rennen: Die Menues eines Sitzes sieht niemand
     local function on(mask) return function() return B ~= nil and racing(B) and held(mask) end end
+    -- Mit core/pads.lua steht jede Aufgabe schon auf ihrem Bit, ohne gelten die Tasten selbst
+    local drift, item, brake = 1 | 32 | 128, 4 | 16, 2 | 64
+    if A.PADS.on then drift, item, brake = 32, 4, 2 end
     env.input = quiet({
       left = on(LEFT), right = on(RIGHT), up = on(UP), down = on(DOWN),
-      brake = on(2 | 64), drift = on(1 | 32 | 128), item = on(4 | 16), jump = on(1 | 32 | 128), action = on(4 | 16),
+      brake = on(brake), drift = on(drift), item = on(item), jump = on(drift), action = on(item),
       -- Pfotenparty: Kartenwahl und Minispiele laufen auch ausserhalb des Rennens
       confirm_pressed = function() return B ~= nil and (B.state == "party" or (B.PARTY.on and B.state == "race")) and held(PAD_A) end,
       steer_axis = function() return (B and racing(B) and math.abs(axis()) > 0.12) and axis() or 0 end,
       pad = function() return (B and racing(B)) and (S.bits & 0xFF) or 0 end,
-      has_gamepad = function() return true end, source = function() return "gamepad" end,
-      touches = function() return {} end,
+      has_gamepad = function() return not S.isTouch() end, source = function() return S.isTouch() and "touch" or "gamepad" end,
+      touches = touches,
     }, false)
   end
 
@@ -98,8 +119,13 @@ local function newSeat(A, no, real, restore, toHost)
         if type(fn) == "function" and name:match("^is%a+Unlocked$") then B.PROG[name] = fn end
       end
       init()
-      B.TVSOUND.seat = true
-      B.ctrlMode = 3
+      B.TVSOUND.seat, B.isSeat = true, S
+      B.sprItems, B.sprHeads, B.sprDrvThumb = A.sprItems, A.sprHeads, A.sprDrvThumb      -- seine Anzeige und seine Knoepfe malt A (drawFinger)
+      B.phoneViews = function() return { B.MP.localSlot() } end
+      B.PADS.keyFor = function(job) return A.PADS.keyFor(job, no + 1) end      -- Hinweise nennen die Tasten seines Controllers
+      -- Warum er nicht hereinkommt ("Hier ist kein Platz mehr frei"), muss auf dem Bild von A stehen: Seins sieht niemand
+      local notice = B.MP.notice
+      B.MP.notice = function(...) if B.MP.role == "search" then A.MP.notice(...) else notice(...) end end
       B.selDriver = B.clamp(game.load_kv("drv", (A.selDriver + no - 1) % #A.DRIVERS + 1), 1, #A.DRIVERS)
       B.selKart, B.selKartCol = B.GARAGE.of(B.selDriver)
     end)
@@ -110,14 +136,23 @@ local function newSeat(A, no, real, restore, toHost)
   function S.joined() return B ~= nil and B.MP.role == "client" end
   function S.present() return held(PRESENT) end
 
-  function S.leave()
+  --- Aussteigen. wait = so lange bleibt er gesperrt; silent = der Gastgeber weiss es schon
+  function S.leave(wait, silent)
     if not B or B.MP.role == "none" then return end
-    asB(function() B.PARTY.stop(); B.MP.resetToSingle(); B.state = "menu" end)
-    S.inbox = {}
+    asB(function()
+      if silent then B.MP.role = "none" end
+      B.PARTY.stop(); B.MP.resetToSingle(); B.state = "menu"
+    end)
+    if S.isTouch() then A.PADS.release("touch") end
+    S.inbox, S.kicked, S.freeAt = {}, nil, real.game.time() + (wait or REJOIN_PAUSE)
   end
 
+  --- Das naechste Mal faehrt hier jemand mit anderen Angaben (core/profiles.lua): Sein Spiel liest sie neu ein. Neu laden
+  -- laesst es sich nicht, game.load_module merkt sich jedes Modul.
+  function S.forget(driver) if B then asB(PROFILES.reload, B, driver) end end
+
   --- Einsteigen: anklopfen, bis der Gastgeber einen Platz zuteilt.
-  local function join(now)
+  function S.join(now)
     if not B then load() end
     S.askAt, S.inbox = now + 1.0, {}
     asB(function()
@@ -128,27 +163,21 @@ local function newSeat(A, no, real, restore, toHost)
     A.tvSplitOn, A.tvSplitDevIdx = true, 1
   end
 
-  --- Raum: A steigt ein, danach waehlt der Fahrer in seinem eigenen Bereich (render/lobby_seats.lua). B steigt dort aus.
+  --- Raum: Eine Taste laesst einsteigen, danach waehlt der Fahrer neben den anderen (core/flow.lua).
   function S.lobby(now, open)
-    if A.NAMEPAD.on then return end
+    if A.NAMEPAD.on then
+      if S.joined() then A.NAMEPAD.key(edgeL(), edgeR(), edge(UP), edge(DOWN), edge(PAD_A), edge(BACK) or edge(PAD_B)) end
+      return
+    end
     if not S.joined() then
-      if open and (edge(PAD_A) or (B and B.MP.role == "search" and now >= S.askAt)) then join(now) end
+      if open and ((edge(PAD_JOIN) and now >= S.freeAt) or (B and B.MP.role == "search" and now >= S.askAt)) then S.join(now) end
+      if not open and S.isTouch() then A.PADS.release("touch") end      -- die Figurenwahl ist vorbei, bevor es klappte
       S.isNew = true
       return
     end
-    if S.isNew then
-      S.isNew = false
-      if not A.PARTY.S then A.SEATS.showRoom() end
-      return
-    end
+    if S.isNew then S.isNew = false return end         -- der Druck zum Einsteigen gilt nicht auch noch als "bereit"
     if A.MP.menuQuitConfirm then return end
-    if A.PARTY.teamsOn() then A.PARTY.TEAMSPAGE.guest(S, edgeL(), edgeR(), edge(UP), edge(DOWN), edge(PAD_A)) return end
-    if not A.SEATS.on() then return end                -- sonst sieht er seinen Bereich gerade nicht
-    local act = A.SEATS.input(S, edgeL(), edgeR(), edge(UP), edge(DOWN), edge(PAD_A), edge(BACK) or edge(PAD_B), edge(PAD_Y))
-    if act == "leave" then
-      S.leave()
-      real.sfx.play("click")
-    elseif act == "next" then A.MP.setLobbyStep(3) end              -- alle fertig: weiter darf jeder am Geraet des Gastgebers
+    A.FLOW.input(S, edgeL(), edgeR(), edge(UP), edge(DOWN), edge(PAD_A), edge(BACK) or edge(PAD_B), edge(PAD_Y))
   end
 
   --- Beide rechnen auf demselben Geraet: A uebernimmt den Stand des Sitzes direkt, statt ihm nachzugleiten
@@ -173,9 +202,12 @@ local function newSeat(A, no, real, restore, toHost)
   function S.update(dt)
     if not B or B.MP.role == "none" then return end
     B.gasManual = A.gasManual
+    B.imuOn, B.hasImu = A.IN.tiltOn(), S.isTouch() and A.hasImu
+    B.IN.zeroed = B.IN.zeroed or A.IN.zeroed
     B.MP.paused = false
     if B.state == "finish" and A.FUN.myVote and not B.FUN.myVote then asB(B.FUN.pick, A.FUN.myVote) end
     asB(updateB, dt)
+    if S.kicked then S.leave(A.KICK.LOCK) return end
     if S.joined() then mirror() end
   end
 
@@ -184,7 +216,13 @@ end
 
 function DUO.wrap(A)
   if not (net and net.open) then return end
-  local real = { game = game, net = net, gfx = gfx, r3d = r3d, sfx = sfx, imu = imu, input = input }
+  -- Der erste Spieler benutzt nach einem Tausch die Angaben eines anderen, siehe core/profiles.lua
+  local rawGame = game
+  game = setmetatable({
+    load_kv = function(k, d) return rawGame.load_kv(PROFILES.key(0, k), d) end,
+    save_kv = function(k, v) return rawGame.save_kv(PROFILES.key(0, k), v) end,
+  }, { __index = rawGame })
+  local real = { rawGame = rawGame, game = game, net = net, gfx = gfx, r3d = r3d, sfx = sfx, imu = imu, input = input }
   local initA, updateA, drawA = on_init, on_update, on_draw
   local readPad = input.pad2
   local inboxA, seats, byIp = {}, {}, {}
@@ -233,33 +271,109 @@ function DUO.wrap(A)
     return out
   end
 
-  --- Darf gerade jemand einsteigen? Im Raum, in den Einstellungen der Party und zwischen ihren Spielen.
+  -- ===== Touch-Spieler neben Controllern =====
+
+  function A.fingerSeat()
+    for _, s in ipairs(seats) do if s.isTouch() and s.joined() then return s end end
+  end
+
+  --- Ein Platz fuer das Handy selbst: der erste, den kein Controller hat. nil = geht gerade nicht
+  local function fingerPlace()
+    if not A.PADS.on or not A.PADS.touchMay() or A.PADS.touchDriver() or A.MP.humanCount() >= 6 then return nil end
+    for no, s in ipairs(seats) do if not s.joined() and not A.PADS.has(no + 1) then return s end end
+  end
+  function A.canJoinTouch() return fingerPlace() ~= nil end
+  function A.joinTouch()
+    local s = fingerPlace()
+    if not s or real.game.time() < s.freeAt or not A.PADS.assign("touch", s.no + 1) then return end
+    s.isNew = false
+    s.join(real.game.time())
+  end
+
+  --- Spielt jemand mit Touch, bleibt sein Bild auf dem Handy. Die anderen schauen auf den Fernseher, wenn er sie zeigt.
+  function A.phoneViews()
+    local all, d = A.localSlots(), A.PADS.touchDriver()
+    if not A.PADS.on or not d or #all < 2 then return all end
+    local out = {}
+    for _, slot in ipairs(all) do
+      if A.PADS.driverOf(slot) == d or not A.TVSOUND.shows(slot) then out[#out + 1] = slot end
+    end
+    return out
+  end
+
+  --- Seine Knoepfe ueber dem geteilten Bild, an den gewohnten Stellen
+  function A.drawFinger()
+    local d, p = A.PADS.touchDriver(), A.fingerSeat()
+    if not A.PADS.on or not (p or d == 1) then return end
+    local g = p and p.game or A
+    local pl = g.racers[g.MP.localSlot()]
+    if not pl or pl.finished or g.FIN.active or g.state ~= "race" and g.state ~= "countdown" then return end
+    local b = g.PARTY.on and g.PARTY.GATE.busy[g.MP.localSlot()]
+    if b then g.PARTY.TOUCH.draw(b.run.def, b.run.st, 1, true) else g.RACEHUD.buttons(pl, true) end
+  end
+
+  -- ===== Spieler gehen =====
+
+  --- Gastgeber: Spieler mit Adresse ip entfernen, wenn er an diesem Geraet sitzt.
+  function A.dropSeat(ip)
+    if not byIp[ip] then return false end
+    byIp[ip].leave(A.KICK.LOCK)
+    return true
+  end
+
+  --- Der erste Spieler dieses Geraets geht, der naechste rueckt nach: mit Name, Figur, Kart und Eingabe. nil = hier spielt sonst
+  --- niemand, sonst das Paket fuer den Gastgeber. Beim Mitspieler behaelt er auch seinen Platz, der Gastgeber sitzt immer auf 1.
+  function A.moveUp(wait)
+    local s
+    for _, x in ipairs(seats) do if x.joined() then s = x break end end
+    if not s then return nil end
+    local g, msg = s.game, "LKM|MOVE|" .. s.no
+    local slot, ready, cursor, focus, team = g.MP.slot, g.MP.ready, g.FLOW.cursor, g.FLOW.focus, g.PARTY.teamPick
+    A.PADS.moveUp(s.no + 1, wait or A.KICK.LOCK)
+    s.leave(wait or A.KICK.LOCK, A.MP.role == "client")
+    PROFILES.swap(0, s.no)
+    local mine = A.selDriver
+    PROFILES.reload(A, g.selDriver)                       -- die Figur, die er gerade hat, gespeichert oder nicht
+    s.forget(mine)
+    A.MP.ready, A.FLOW.cursor, A.FLOW.focus, A.PARTY.teamPick = ready, cursor, focus, team
+    if A.MP.role == "client" then
+      A.MP.slot = slot
+      for _ = 1, 3 do real.net.send(A.MP.hostIp, A.MP.PORT, msg) end
+    end
+    A.MP.sendClientCfg()
+    return msg
+  end
+
+  --- Nach dem Raum hat jeder wieder seine eigenen Angaben.
+  local function restoreProfiles()
+    if not PROFILES.reset() then return end
+    for _, s in ipairs(seats) do s.forget() end
+    PROFILES.reload(A)
+  end
+
+  --- Darf gerade jemand einsteigen? Bei der Figurenwahl im Raum und zwischen den Spielen einer Party.
   local function isOpen()
     local S = A.PARTY.S
-    return A.state == "mp_lobby" or (A.state == "party" and (not S or S.phase ~= "game"))
+    return A.FLOW.at(A.FLOW.FIG) or (A.state == "party" and S ~= nil and S.phase ~= "game")
   end
 
   function on_init() initA() end
 
   function on_update(dt)
     local inRoom = A.MP.role == "host" or A.MP.role == "client"
+    A.PADS.poll()
     for no, s in ipairs(seats) do
       s.prev, s.bits = s.bits, readPad(no)
       if inRoom and (A.state == "mp_lobby" or A.state == "party") then s.lobby(real.game.time(), isOpen()) elseif not inRoom then s.leave() end
     end
+    if not inRoom then restoreProfiles() end
     updateA(dt)
     for _, s in ipairs(seats) do s.update(dt) end
   end
 
   function on_draw()
-    local more, waiting = 0, 0
-    for _, s in ipairs(seats) do
-      if s.joined() then more = more + 1 elseif s.present() then waiting = waiting + 1 end
-    end
-    A.pad2Waiting = waiting > 0
-    A.pad2Hint = waiting > 0 and "Weiterer Controller: A drücken und mitspielen"
-      or more > 0 and "Jeder in seinem Feld:  hoch/runter Zeile   ·   links/rechts ändern   ·   A auswählen   ·   B zurück"
-      or "Mehr Controller? Eine Taste drücken"
+    A.pad2Waiting = false                              -- ein weiterer Controller liegt bereit, aber niemand spielt damit
+    for _, s in ipairs(seats) do if s.present() and not s.joined() then A.pad2Waiting = true end end
     drawA()
   end
 end

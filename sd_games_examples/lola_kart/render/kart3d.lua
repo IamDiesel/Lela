@@ -374,6 +374,9 @@ return function(G)
     o.nod = -(r.anNod or 0) * 1.6
     local mood = r.anMood or 0
     if r.boostTimer > 0 and mood < 0.75 and mood > -0.2 then mood = 0.0; o.nod = o.nod - 0.10 end      -- im Turbo drueckt es in den Sitz
+    -- Visier (nur mit Helm): klappt im Turbo zu, danach wieder auf
+    local dt = min(0.1, max(0, now - (o.visorAt or now)))
+    o.visor, o.visorAt = G.clamp((o.visor or 0) + (r.boostTimer > 0 and 7 or -3) * dt, 0, 1), now
     o.cheer, o.scare, o.dizzy = max(0, mood), max(0, -mood), r.spinTimer > 0
     -- Etwas geworfen? Dann schnellt kurz ein Arm hoch
     if r.hadItem and not r.item then o.threw = now end

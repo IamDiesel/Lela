@@ -141,6 +141,7 @@ return function(G, S13, KIT)
 
   -- Kueche: niedriger Raum, links der Herd mit den Kesseln, rechts Regale. Ausgang rechts hinten in den Turm.
   local KX0, KX1, KZ1, KH = -24, 24, 192, 17
+  local OPEN = 158                                              -- ab hier ist die rechte Wand zum Turm hin offen
   local function kitchen()
     for i = 0, 3 do for k = 0, 3 do
       local x, z = KX0 + k * 12, L + i * 16
@@ -151,11 +152,9 @@ return function(G, S13, KIT)
     wall(KX0, L, KX0, KZ1, 0, KH, { 1, 0 }, c, nil, 6, 1.8)
     wall(KX0, KZ1, KX1, KZ1, 0, KH, { 0, -1 }, c, nil, 5, 1.8)
     wall(KX0, L + .1, -7.4, L + .1, 0, KH, { 0, 1 }, c, nil, 2, 1.8) wall(7.4, L + .1, KX1, L + .1, 0, KH, { 0, 1 }, c, nil, 2, 1.8) wall(-7.4, L + .1, 7.4, L + .1, 10.6, KH, { 0, 1 }, c, nil, 1.6, .7)
-    wall(KX1, L, KX1, 166, 0, KH, { -1, 0 }, c, nil, 4, 1.8) wall(KX1, 182, KX1, KZ1, 0, KH, { -1, 0 }, c, nil, 1, 1.8) wall(KX1, 166, KX1, 182, 11, KH, { -1, 0 }, c, nil, 1.6, .7)
-    -- Muendung des Geheimgangs
-    KIT.maxD = 260
-    wall(KX1 - .1, 136, KX1 - .1, 147, 0, 8, { -1, 0 }, BLACK)
-    KIT.maxD = 0
+    wall(KX1, L, KX1, 134.5, 0, KH, { -1, 0 }, c, nil, 1, 1.8) wall(KX1, 150, KX1, OPEN, 0, KH, { -1, 0 }, c, nil, 1.4, 1.8) wall(KX1, 134.5, KX1, 150, 8, KH, { -1, 0 }, c, nil, 1.4, .9) wall(KX1, 182, KX1, KZ1, 0, KH, { -1, 0 }, c, nil, 1, 1.8) wall(KX1, OPEN, KX1, 182, 11, KH, { -1, 0 }, c, nil, 1.6, .7)
+    -- Muendung des Geheimgangs: links und rechts bis an seine Waende verkleidet
+    for _, zz in ipairs({ 134.5, 150 }) do wall(KX1, zz, KX1 + 5, zz, 0, 8, { 0, zz < 140 and 1 or -1 }, { 120, 110, 100 }, T.RUIN, .5, 1) end
     -- Herd mit drei Kesseln
     b(KX0, 0, 150, KX0 + 8, 4.4, 180, { 226, 206, 180 }, T.RUIN)
     b(KX0, 11.4, 148, KX0 + 9, KH, 182, { 236, 220, 194 }, T.PLASTER)
@@ -214,9 +213,9 @@ return function(G, S13, KIT)
       end
     end
     -- Vorraum zwischen Kueche und Turm
-    wall(KX1, 166, KX1 + 27, 166, 0, 12, { 0, 1 }, nil, nil, 3, 1.4) wall(KX1 + 27, 166, KX1 + 27, 171, 0, 12, { -1, 0 }, nil, nil, .6, 1.4)
+    wall(KX1, OPEN, KX1 + 30, OPEN, 0, 12, { 0, 1 }, nil, nil, 3, 1.4) wall(KX1 + 30, OPEN, KX1 + 30, 170.4, 0, 12, { -1, 0 }, nil, nil, 1, 1.4)
     wall(KX1 - 3, 182, KX1 + 2, 182, 0, 12, { 0, -1 }, nil, nil, .6, 1.4)
-    floor2(KX1, 166, KX1 + 27, 182, { 214, 200, 178 }, .02) q({ KX1, 12, 182 }, { KX1 + 27, 12, 182 }, { KX1 + 27, 12, 166 }, { KX1, 12, 166 }, { 120, 84, 56 }, T.WOOD, 2, 1, UP)
+    floor2(KX1, OPEN, KX1 + 30, 182, { 214, 200, 178 }, .02) q({ KX1, 12, 182 }, { KX1 + 30, 12, 182 }, { KX1 + 30, 12, OPEN }, { KX1, 12, OPEN }, { 120, 84, 56 }, T.WOOD, 2, 1, UP)
     -- Schatz: Haufen aus Gold, darin Pokale, Kronen, Fischbuechsen
     local rings = { { inn - 1, 0 }, { inn - 5, 9 }, { inn - 11, 20 }, { inn - 17, 27 }, { .5, 31 } }
     local m = full() and 14 or 8
@@ -224,8 +223,12 @@ return function(G, S13, KIT)
       local p, u = rings[k], rings[k + 1]
       for i = 0, m - 1 do
         local a, e = i * 2 * pi / m, (i + 1) * 2 * pi / m
-        local function R(r, y, w) local x, z = P(w, r) return { x, y + (i * 7 + k * 5) % 3 * .5, z } end
-        q(R(u[1], u[2], a), R(u[1], u[2], e), R(p[1], p[2], e), R(p[1], p[2], a), (i + k) % 3 == 0 and { 255, 255, 255 } or (i + k) % 3 == 1 and { 226, 226, 226 } or { 242, 242, 242 }, T.GOLD, 1.6, 1.6, { cos(a), 1.2, sin(a) })
+        -- Unebenheit je Eckpunkt, nicht je Feld: Sonst passen Nachbarn nicht aneinander und man schaut durch den Haufen
+        local function R(ring, corner, w)
+          local r, x, z = rings[ring], P(w, rings[ring][1])
+          return { x, r[2] + (ring > 1 and (corner % m * 7 + ring * 5) % 3 * .5 or -.3), z }
+        end
+        q(R(k + 1, i, a), R(k + 1, i + 1, e), R(k, i + 1, e), R(k, i, a), (i + k) % 3 == 0 and { 255, 255, 255 } or (i + k) % 3 == 1 and { 226, 226, 226 } or { 242, 242, 242 }, T.GOLD, 1.6, 1.6, { cos(a), 1.2, sin(a) })
       end
     end
     for i = 1, full() and 46 or 7 do
@@ -300,20 +303,35 @@ return function(G, S13, KIT)
     local x, y, z = s.stop.wx - KIT.OX, s.wy, s.stop.wz - KIT.OZ
     local function v(o, l, h) return { x + s.rx * o + s.tx * l, y + h, z + s.rz * o + s.tz * l } end
     local toward = s.rx * (S13.towerX - x) + s.rz * (S13.towerZ - z) > 0 and 1 or -1     -- Seite der Turmmitte
-    KIT.quad(v(-9, 16, 11), v(9, 16, 11), v(9, 16, -1), v(-9, 16, -1), BLACK)
     for side = -1, 1, 2 do
-      local l0 = side == toward and 6 or -13
-      KIT.quad(v(side * 6.4, l0, 10), v(side * 6.4, 16, 10), v(side * 6.4, 16, -1), v(side * 6.4, l0, -1), { 96, 84, 74 }, T.WALL, 2, 1)
+      local l0 = side == toward and 1 or -13
+      KIT.quad(v(side * 6.4, l0, 10), v(side * 6.4, 3.2, 10), v(side * 6.4, 3.2, -1), v(side * 6.4, l0, -1), { 96, 84, 74 }, T.WALL, 2, 1)
     end
-    KIT.quad(v(-6.4, 16, 10), v(6.4, 16, 10), v(6.4, -13, 10), v(-6.4, 4, 10), { 60, 50, 44 })
-    KIT.quad(v(-6.4, 16, .2), v(6.4, 16, .2), v(6.4, 0, .2), v(-6.4, 0, .2), { 110, 100, 90 }, T.WOOD, 2, 2, UP)
+    -- Mauer neben und ueber dem Durchgang, davor ein Rahmen aus hellem Stein
+    KIT.quad(v(toward * 6.4, 1, 14), v(toward * 14, 1, 14), v(toward * 14, 1, -1.2), v(toward * 6.4, 1, -1.2), STONE, T.WALL, 1, 1.4)
+    KIT.quad(v(-6.4, 3.2, 10), v(6.4, 3.2, 10), v(6.4, -13, 10), v(-6.4, 1, 10), { 128, 90, 60 }, T.WOOD, 2, 2)
+    local FRAME, back = { 232, 218, 188 }, { -s.tx, .7, -s.tz }
+    for side = -1, 1, 2 do KIT.quad(v(side * 6.2, -.1, 9.6), v(side * 7.4, -.1, 9.6), v(side * 7.4, -.1, -1), v(side * 6.2, -.1, -1), FRAME, T.RUIN, .3, 2, back) end
+    KIT.quad(v(-7.4, -.1, 10.8), v(7.4, -.1, 10.8), v(7.4, -.1, 9.6), v(-7.4, -.1, 9.6), FRAME, T.RUIN, 2, .3, back)
+    KIT.quad(v(-6.4, 3.2, .2), v(6.4, 3.2, .2), v(6.4, 0, .2), v(-6.4, 0, .2), { 110, 100, 90 }, T.WOOD, 2, 2, UP)
+    KIT.quad(v(-6.4, 3.3, 10), v(6.4, 3.3, 10), v(6.4, 3.3, -1), v(-6.4, 3.3, -1), BLACK)      -- von weitem dunkel, siehe S13.viewDoor
     local rs = S13.secret.segs
     paint(rs, S13.secret.from + 3, S13.secret.to - 1, function(i) return rs[i].stop or rs[i + 1] end, { surf = function() return T.COB, { 206, 194, 176 } end, kerb = false, maxD = 300 })
   end
 
+  --- Wegweiser in der Kueche: Wer aus dem Geheimgang oder dem Saal kommt, muss nach rechts zum Schatz.
+  local function signs()
+    local west, north = { rx = 0, rz = 1, tx = -1, tz = 0, wy = IY }, { rx = 1, rz = 0, tx = 0, tz = 1, wy = IY }
+    local function sign(s, x, z, y, k)
+      G.SHAPES.curveSign(x + KIT.OX, z + IZ + KIT.OZ, s, IY + y, IY + y + 3.8, 3.2, 1, k % 2 == 0 and G.C.amber or G.C.orange, 300, false)
+    end
+    for k = 0, 2 do sign(west, KX0 + 8.4, 145 + k * 10, 4.9, k) end      -- ueber dem Herd, geradeaus vor dem Gang
+    for k = 0, 1 do sign(north, 2 + k * 10, KZ1 - 3.3, 5.4, k) end       -- vor den Regalen, danach geht es noch einmal rechts herum
+  end
+
   function B.build(H)
     KIT.maxD = 420
-    corridor() hall() feast() kitchen() tower(H) secret()
+    corridor() hall() feast() kitchen() tower(H) secret() signs()
     KIT.maxD = 0
   end
   return B

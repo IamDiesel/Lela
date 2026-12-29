@@ -2,7 +2,7 @@
 -- Haelt nur Zusatzinfos; auf die Fahrphysik hat nichts davon Einfluss.
 --
 -- WLAN-Pakete (der Host reicht Pakete seiner Mitspieler an alle anderen weiter):
---   EMO|slot|art|ziel     art: call (rufen) oder cheer (ziel anfeuern)
+--   EMO|slot|art|ziel     art: call (rufen), cheer (ziel anfeuern) oder duo (Gespraech Nummer ziel, core/couple.lua)
 --   HITBY|opfer|taeter|w  bestaetigter Treffer, gemeldet vom Geraet, das ueber das Opfer entscheidet
 --   WEAR|slot|...         Zustand und Panne eines Karts, siehe core/wear.lua
 --   VOTE|slot|wahl        Stimme nach dem Rennen: 1 = Revanche, 2 = Zufallsstrecke
@@ -24,9 +24,10 @@ return function(G)
     fox  = { "RING-DING-DING!", "hop" }, duck   = { "QUAK QUAK!", "quack" }, baby   = { "DADA! BRUMM!", "milk" },
     dobby = { "BZZZT! SOCKE!", "purr" }, peng_m = { "NOOT NOOT!", "quack" }, peng_f = { "NOOT, SCHATZ!", "quack" },
     girl = { "HIIIA!", "jump" },       boy = { "TOOOR!", "jump" },
-    owl  = { "SCHUHU! LAUTER!", "horn" }, ferret = { "DUK DUK DUK!", "trick" },
+    owl  = { "SCHUHU! LAUTER!", "horn" }, unicorn = { "EINS, ZWEI, DREI!", "trick" },
+    ferret = { "WUSCH! HALLO, IHR LIEBEN!", "trick" },
   }
-  local SHORT = { snuggles = "Snuggles", orange = "Oranger", duck = "Ente", peng_m = "Hr. Pinguin", peng_f = "Fr. Pinguin", owl = "Krachkauz" }
+  local SHORT = { snuggles = "Snuggles", orange = "Oranger", duck = "Ente", peng_m = "Hr. Pinguin", peng_f = "Fr. Pinguin", owl = "Krachkauz", unicorn = "Fr. Einhorn" }
   local CHEERS = { "HOPP HOPP!", "GIB GUMMI!", "PFOTEN HOCH!", "LAUF, LAUF!" }
 
   -- Womit getroffen wurde: { "<Name> ... <Opfer>", "Du ... <Opfer>" }
@@ -70,6 +71,7 @@ return function(G)
     FUN.callCd, FUN.fansUntil = 0, 0
     FUN.awards, FUN.votes, FUN.myVote, FUN.tally = nil, {}, nil, nil
     FUN.voteT, FUN.voteTx, FUN.watch, FUN.watchCam = nil, 0, nil, nil
+    if G.COUPLE then G.COUPLE.reset() end
   end
 
   -- ===== Rufen =====
@@ -185,6 +187,7 @@ return function(G)
         if MP.active then MP.sendToHostOrAll(string.format("LKM|EMO|%d|call|0", a.slot)) end
       end
     end
+    G.COUPLE.update(dt)
     if G.raceTime < 3 then return end
     for s, r in ipairs(G.racers) do
       local st = FUN.stats[s]
@@ -373,7 +376,9 @@ return function(G)
   function FUN.onPacket(cmd, f, msg)
     if cmd == "EMO" then
       local slot, target = tonumber(f[3]), tonumber(f[5])
-      if slot and G.racers[slot] and not isMe(slot) and FUN.stats then
+      if f[4] == "duo" then
+        G.COUPLE.start(target)
+      elseif slot and G.racers[slot] and not isMe(slot) and FUN.stats then
         if f[4] == "cheer" then
           showCheer(slot, target or 0)
         else
@@ -412,7 +417,7 @@ return function(G)
   --- Sprechblase und Rache-Pfeil ueber einem Kart (Bildpunkte, `sc` = Massstab des Karts).
   function FUN.drawOverKart(r, sx, sy, sc, now)
     local KIT = G.KIT
-    if r.sayTxt and (r.sayUntil or 0) > now and sc > 0.22 then
+    if r.sayTxt and (r.sayUntil or 0) > now and sc > 0.22 and sx > 0 and sx < G.W and sy < G.H + 20 then
       local txt = r.sayTxt:find("%l") and KIT.de(r.sayTxt) or KIT.cap(r.sayTxt)
       local w = KIT.titleWidth(txt, 8) + 16
       local x = math.floor(G.clamp(sx - w * 0.5, 4, G.W - w - 4))
@@ -438,6 +443,7 @@ return function(G)
         y = y + 18
       end
     end
+    G.COUPLE.drawTalk(y)
   end
 
   --- Zeichnet die Zuschauer-Ansicht; false, wenn es gerade nichts zuzuschauen gibt.

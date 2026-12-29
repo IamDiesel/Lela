@@ -40,7 +40,7 @@ return function(G)
     lola = "Lola", snuggles = "Snugg.", fox = "Fuchs", duck = "Ente",
     orange = "Orange", baby = "Baby", dobby = "Dobby",
     peng_m = "Hr.Ping", peng_f = "Fr.Ping",
-    girl = "Girl", boy = "Boy", owl = "Krachkauz", ferret = "Frettchen",
+    girl = "Girl", boy = "Boy", owl = "Krachkauz", unicorn = "Fr.Einh.", ferret = "Frettchen",
   }
 
   --- Besetzung der Buehne aus einer Zielreihenfolge von Fahrern:
@@ -229,9 +229,9 @@ return function(G)
       { x = 126, y = 280, sc = 0.92 }, { x = 514, y = 280, sc = 0.92 }, { x = 44, y = 280, sc = 0.88 },
       { x = 598, y = 280, sc = 0.66 },
       { x = 84, y = 246, sc = 0.52 }, { x = 556, y = 246, sc = 0.52 }, { x = 172, y = 244, sc = 0.50 }, { x = 468, y = 244, sc = 0.50 },
-      { x = 17, y = 244, sc = 0.50 }, { x = 622, y = 244, sc = 0.50 },
+      { x = 17, y = 244, sc = 0.50 }, { x = 622, y = 244, sc = 0.50 }, { x = 587, y = 238, sc = 0.48 },
     }
-    local drawOrder = { 9, 10, 5, 6, 7, 8, 1, 2, 3, 4 }
+    local drawOrder = { 11, 9, 10, 5, 6, 7, 8, 1, 2, 3, 4 }
     for _, si in ipairs(drawOrder) do
       local entry = crowdList[si]
       local cp = crowdSlots[si]

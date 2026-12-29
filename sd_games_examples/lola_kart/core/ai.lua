@@ -51,7 +51,7 @@ return function(G)
     local onJumpZone = sg and (sg.launchBoost or sg.jumpRamp or sg.gap or sg.glide)
     local effCap = cap
     if (not starActive) and (not boostActive) and (not onJumpZone) and slopeNow < -0.04 then
-      effCap = cap * math.min(1.08, 1.0 + (-slopeNow - 0.04) * 0.55)
+      effCap = cap * G.PHYS.slopeCap(slopeNow)
     end
 
     local aiCap
@@ -88,7 +88,7 @@ return function(G)
       r.speed = math.max(aiCap, r.speed - maxSpd * 0.65 * dt)
     end
     if (not spinning) and (not starActive) and (not boostActive) and (not onJumpZone) and slopeNow > 0.06 then
-      r.speed = math.max(maxSpd * 0.35, r.speed - (slopeNow - 0.06) * maxSpd * 0.28 * dt)
+      r.speed = math.max(maxSpd * 0.35, r.speed - G.PHYS.slopeDrag(slopeNow) * maxSpd * dt)
     end
 
     if think then

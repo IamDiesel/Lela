@@ -34,6 +34,7 @@ return function(G)
   local POSES = { "idle1", "idle2", "run1", "run2", "run3", "run4", "jump", "fall", "guard", "hurt", "a1_1", "a1_2", "a1_3", "a1_4", "a2_1", "a2_2", "a2_3", "a2_4" }
   --- Schon vor dem Kampf laden, waehrend alle die Anleitung lesen. field = Partygaeste mit .drv
   function ART.preload(field)
+    if next(store) == nil then G.freeRaceSprites() end
     for _, pose in ipairs(POSES) do
       for _, f in ipairs(field) do if sprite(G.DRIVERS[f.drv].id .. "_" .. pose) == nil then return end end
     end
@@ -157,7 +158,7 @@ return function(G)
     for _, s in ipairs(st.shots) do
       local art, dir = s.art or s.a.shot.art, s.vx >= 0 and 1 or -1
       for k = 1, 3 do pen.dot(s.x - dir * (4 + k * 3), s.y, 1.6 - k * 0.35, c.white, 200 - k * 40) end
-      thing(pen, art, s.x, s.y + math.sin(st.t * 30) * 0.4, ({ ducky = 11, yarn = 10, ball = 9, salmon = 16, lidfly = 14, hat = 14, sock = 11, bug = 11, die = 9 })[art], dir < 0)
+      thing(pen, art, s.x, s.y + math.sin(st.t * 30) * 0.4, ({ ducky = 11, yarn = 10, ball = 9, salmon = 16, lidfly = 14, hat = 14, sock = 11, bug = 11, ring = 13, gust = 15 })[art], dir < 0)
     end
     for i, p in ipairs(st.p) do
       if p.hurt > 0 and p.out <= 0 and not p.doneAt then

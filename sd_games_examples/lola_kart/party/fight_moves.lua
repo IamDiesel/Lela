@@ -56,10 +56,14 @@ return function(G)
     { name = "Gitarrensolo", short = "Solo", wind = 0.13, act = 0.14, rec = 0.2, reach = 18, dy = 12, tall = 11, dmg = 11, kx = 66, ky = -62, stun = 0.3, word = "RIFF!" },
     { name = "Bugwurf", short = "Bug", wind = 0.16, act = 0.05, rec = 0.19, cd = 1.6, dmg = 7, kx = 28, ky = -24, stun = 0.75, word = "FEHLER 404!",
       shot = { art = "bug", v = 84, vy = -30, g = 150, life = 1.9, r = 5.5, bounce = 0.35 } } }
-  M.ferret = { speed = 62, weight = 0.88,
-    { name = "Knöpfchen-Kombo", short = "Kombo", wind = 0.05, act = 0.34, rec = 0.12, reach = 13, dy = 12, tall = 9, dmg = 3, hits = 4, kx = 22, ky = -10, stun = 0.16, word = "KOMBO!" },
-    { name = "Glückswurf", short = "Würfel", wind = 0.14, act = 0.05, rec = 0.18, cd = 1.3, dmg = 12, kx = 74, ky = -48, stun = 0.28, word = "SECHSER!",
-      shot = { art = "die", v = 104, vy = -52, g = 190, life = 1.8, r = 5, bounce = 0.7 } } }
+  M.unicorn = { speed = 54, weight = 1,
+    { name = "Nein-Stempel", short = "Stempel", wind = 0.16, act = 0.12, rec = 0.2, reach = 17, dy = 12, tall = 11, dmg = 12, kx = 48, ky = -58, stun = 0.4, word = "ABGELEHNT!" },
+    { name = "Ringwurf", short = "Ring", wind = 0.13, act = 0.05, rec = 0.18, cd = 1.5, dmg = 8, kx = -58, ky = -34, stun = 0.3, word = "VOLLTREFFER!",
+      shot = { art = "ring", v = 112, vy = 0, g = 0, life = 1.3, r = 6, back = true } } }
+  M.ferret = { speed = 62, weight = 0.9,
+    { name = "Turbinenwirbel", short = "Turbine", wind = 0.08, act = 0.36, rec = 0.14, reach = 15, dy = 12, tall = 10, dmg = 3, hits = 4, kx = 24, ky = -12, stun = 0.16, word = "WUSCH!" },
+    { name = "Gegenwind", short = "Wind", wind = 0.14, act = 0.05, rec = 0.18, cd = 1.4, dmg = 6, kx = 112, ky = -44, stun = 0.26, word = "GEGENWIND!",
+      shot = { art = "gust", v = 118, vy = 0, g = 0, life = 0.9, r = 7 } } }
 
   --- Eigenschaften der Figur drv
   function M.of(drv) return M[G.DRIVERS[drv] and G.DRIVERS[drv].id] or M.lola end

@@ -154,8 +154,17 @@ return function(G)
     viewsNow = viewsNow + 1
     shown = {}
     local fx, fz, list = sin(yaw), cos(yaw), {}
+    local door, moved = G.viewDoor, nil                      -- Figuren hinter einem offenen Tor stehen dort, wo man sie hindurch sieht
+    local function through(f)
+      local x, y, z = door.map(f.x, f.y, f.z)
+      if not x then return end
+      moved = moved or {}
+      moved[#moved + 1] = { f, f.x, f.y, f.z, f.yaw }
+      f.x, f.y, f.z, f.yaw = x, y, z, f.yaw and f.yaw - door.dyaw
+    end
     for _, f in ipairs(still) do
       if f.move then f.move(f, now) end
+      if door then through(f) end
       f.d2 = on and (not f.when or f.when()) and near2(f, cx, cy, cz, fx, fz) or nil
       if f.d2 then list[#list + 1] = f elseif f.hid then r3d.hide_prop(f.prop, false); f.hid = false end
     end
@@ -184,6 +193,7 @@ return function(G)
         if good ~= f.hid then r3d.hide_prop(f.prop, good); f.hid = good end
       elseif good then shown[#shown + 1] = f end
     end
+    for _, m in ipairs(moved or {}) do local f = m[1] f.x, f.y, f.z, f.yaw = m[2], m[3], m[4], m[5] end
   end
 
   --- Eine Figur frei hinstellen (Vorschau, tests): yaw = Blickrichtung

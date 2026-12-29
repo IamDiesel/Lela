@@ -92,7 +92,7 @@ return function(G, S13, KIT)
     for _, x in ipairs({ 3.2, 24.2 }) do torch(x, 8.4, 39) end                          -- Burgtor
     for _, x in ipairs({ 5.2, 21.6 }) do torch(x, 7.6, 11.4) end                        -- Haustuer
     for _, z in ipairs({ -1, 14.5 }) do torch(32.6, 8.4, z) end                         -- Geheimgang
-    for _, p in ipairs({ { 70, -150 }, { 76, -100 }, { 57.5, -62 }, { 73, -20 }, { 73, 22 }, { 52, 76 }, { 14, 66 } }) do
+    for _, p in ipairs({ { 70, -150 }, { 76, -100 }, { 57.5, -62 }, { 74.6, -20 }, { 74.6, 22 }, { 52, 76 }, { 14, 66 } }) do
       if B.nearRoad(p[1], p[2]) > 1 then torch(p[1], max(B.lie(p[1], p[2]), -30) + 6, p[2], true) end
     end
     r3d.interior(false)
@@ -108,7 +108,7 @@ return function(G, S13, KIT)
     local y0, y1 = B.lie(x0, z0), B.lie(x0 + dx * 26, z0 + dz * 26)
     B.schanze(x0 - dx * 8, B.lie(x0 - dx * 8, z0 - dz * 8), z0 - dz * 8, atan(dx, dz), 8, 3.2, 2.2)
     local top = B.lie(x0 - dx * 8, z0 - dz * 8) + 3.4
-    local f = G.FOLK.stage(name, x0 + OX, y0, z0 + OZ, 3.6, { yaw = atan(dx, dz), when = ruine, move = function(f, now)
+    local f = G.FOLK.stage(name, x0 + OX, y0, z0 + OZ, 3.6, { yaw = atan(dx, dz), move = function(f, now)
       local t = (now + phase) % 4.4
       local d, y, lean = 0, 0, 0
       if t < 1.0 then
@@ -135,7 +135,7 @@ return function(G, S13, KIT)
     local F = G.FOLK
     if not F.active() then                                   -- schwache Geraete: gemalte Gruppen an den belebten Stellen
       local spr, n = G.R3H.spr, 0
-      for _, p in ipairs({ { -74, -221 }, { -46, -222 }, { -18, -221 }, { 12, -220 }, { -76, -194 }, { -9, -108 }, { -62, 24 }, { 62, 83 }, { -16, 235 }, { -198, -62 }, { -196, 12 }, { 73, 47 } }) do
+      for _, p in ipairs({ { 134, -211 }, { 118, -184 }, { 163, -204 }, { 146, -176 }, { -12, -232 }, { -9, -108 }, { -60, 24 }, { 160, 44 }, { 60, 90 }, { 120, 262 }, { -58, 256 }, { -198, -62 }, { -196, 12 }, { 73, 47 } }) do
         n = n + 1
         G.R3H.addProp(spr["s13Fans" .. ("abc"):sub(n % 3 + 1, n % 3 + 1)], p[1] + OX, B.lie(p[1], p[2]), p[2] + OZ, 4.2, 170, n % 2 == 0)
       end
@@ -147,20 +147,32 @@ return function(G, S13, KIT)
     end
     -- Turnierwiese: Publikum mit Wimpeln
     local fans = { "fanA", "fanB", "fanC", "fanD" }
-    for i = 0, 10 do put(fans[i % 4 + 1], -78 + i * 11.5, -222 + (i * 5 % 3) * 1.4, 3.6, { -74 + i * 11, -205 }) end
-    for i = 0, 2 do put(fans[(i + 2) % 4 + 1], -86 + i * 8, -194, 3.6, { -84 + i * 8, -206 }) end
+    for i = 0, 10 do
+      local z, side = -222 + (i // 2) * 9, i % 2 * 2 - 1                     -- beiderseits der Geraden
+      local x = 134 - .554 * (z + 180) + side * 13
+      put(fans[i % 4 + 1], x, z + side * 7, 3.6, { x - side * 13, z - 8 })
+    end
+    for i = 0, 2 do put(fans[(i + 2) % 4 + 1], -20 + i * 8, -233 - i, 3.6, { -24 + i * 8, -250 }) end
     -- Ruine
     put("wandererA", -9, -112, 3.6, { 2, -118 }, ruine) put("wandererB", -8, -104, 3.4, { -13, -110 }, ruine)
     put("staunt", 14, -84, 3.4, { 3, -90 }, ruine) put("laubkatze", 10, -47, 3.8, { -4, -56 }, ruine)
     put("schlaf", -26, -9, 3.4, { -60, -12 }, ruine, 3.6) put("staunt", -30, -26, 3.4, { -45, -34 }, ruine)
     -- Biketrail
-    put("foerster", 27, 98, 3.9, { 10, 84 }) put("bikerC", 20, 100, 3.6, { 27, 98 }, ruine) put("wandererA", -76, 34, 3.5, { -67, 26 })
-    stunt("burg_bikerA", 36, 106, 1, .10, 0) stunt("burg_bikerB", 88, 110, 1, .16, 2.1)
-    for i, p in ipairs({ { -60, 22 }, { -57, 28 }, { -12, 92 }, { 60, 84 }, { 64, 82 }, { 116, 88 } }) do put(i % 2 == 0 and "huhnB" or "huhnA", p[1], p[2], 2.4, { p[1] + 5, p[2] + 3 }) end
+    put("foerster", 26, 92, 3.9, { 10, 90 }) put("bikerC", 160, 36, 3.6, { 146, 24 }) put("fanC", 160, 42, 3.5, { 146, 30 }) put("fanA", 159, 48, 3.5, { 142, 44 }) put("wandererA", -76, 34, 3.5, { -67, 26 })
+    stunt("burg_bikerA", 104, 116, -1, .30, 0) stunt("burg_bikerB", 172, 20, -.1, 1, 2.1)
+    for i, p in ipairs({ { -58, 22 }, { -56, 28 }, { 84, 84 }, { 80, 86 }, { 30, 128 }, { 88, 168 } }) do put(i % 2 == 0 and "huhnB" or "huhnA", p[1], p[2], 2.4, { p[1] + 5, p[2] + 3 }) end
     -- Bach und Mutprobe
-    put("angler", 34, B.bach(34) - 8, 3.6, { 34, B.bach(34) + 10 }) put("angler", 104, B.bach(104) - 8, 3.4, { 104, B.bach(104) + 10 })
-    put("nass", -8, B.bach(-8) + 9, 3.5, { -20, 200 })
-    for i, n in ipairs({ "jury10", "jury9", "jury3" }) do put(n, -10 - i * 6, 233 + i * 1.6, 4.2, { -20, 200 }) end
+    put("angler", 84, B.bach(84) - B.bachW(84) - 3, 3.6, { 84, B.bach(84) + 10 }) put("angler", 0, B.bach(0) - 8, 3.4, { 0, B.bach(0) + 10 })
+    put("nass", 58, B.bach(58) + B.bachW(58) + 4, 3.5, { 42, 200 })
+    for i, n in ipairs({ "fanB", "fanD", "fanA", "fanC" }) do put(n, 124 - i % 2 * 5, 246 + i * 6, 3.6, { 138, 214 }) end     -- Zuschauer am breiten Bach
+    local ring = put("badekatze", 145, 228, 5, { 131, 178 }, nil, -83.6)               -- treibt unter der Flugbahn
+    local rx, rz = ring.x, ring.z
+    ring.move = function(f, now) f.x, f.y, f.z, f.yaw = rx + sin(now * .4) * 3, -83.4 + sin(now * 1.7) * .3, rz + cos(now * .3) * 2, pi + sin(now * .5) * .5 end
+    -- Hasenbruennele
+    local q = S13.deko.SPRING
+    for i, n in ipairs({ "hasenkatzeA", "hasenkatzeB", "hasenkatzeC" }) do local a = ({ .3, 1.9, -1.0 })[i] put(n, q[1] + cos(a) * 11.5, q[2] + sin(a) * 11.5, 3.7, { -60, 236 }) end
+    for i = 0, 2 do put("hase", q[1] + cos(2.6 + i) * 11, q[2] + sin(2.6 + i) * 11, 2.6, { -60, 236 }) end
+    for i, n in ipairs({ "jury10", "jury9", "jury3" }) do put(n, 26 - i * 6, 232 + i * 1.6, 4.2, { 41, 200 }) end
     -- Weinberg
     put("heuritter", -196, 12, 3.6, { -183, 6 }) put("fanB", -198, -62, 3.5, { -185, -62 }) put("fanD", -196, -66, 3.5, { -185, -64 })
     for i = 0, 4 do
@@ -185,10 +197,22 @@ return function(G, S13, KIT)
     innen("fanC", S13.towerX - 9, 21, S13.towerZ - IZ - 6, 3.4, { S13.towerX - 30, 190 })
     -- Belagerung
     for i, k in ipairs(S13.catapults) do
-      local f = put("katapult", k.x, k.z, 6.4, { 20, 0 }, sturm)
+      local f = put("katapult", k.x, k.z, 9, { 20, 0 }, sturm)
       f.wurf = function() return ((G.raceTime or 0) - (S13.siegeAt or 0) + k.phase) % PERIOD end
-      put(({ "fanA", "gastB", "fanB" })[i], k.x + 6, k.z + 3, 3.6, { 20, 0 }, sturm)
+      put(({ "fanA", "gastB", "fanB" })[i], k.x + 7, k.z + 3, 3.8, { 20, 0 }, sturm)
     end
+    -- Angreifer rennen auf die Mauer zu, ueberlegen es sich am Graben anders und rennen zurueck
+    for i = 0, 3 do
+      local f = put(({ "gastB", "fanB", "gastD", "fanA" })[i + 1], 60, -120, 3.8, nil, sturm)
+      f.move = function(f, now)
+        local t = (now * .13 + i * .27) % 1
+        local u = t < .5 and t * 2 or 2 - t * 2
+        local x, z = 70 - 24 * u - i * 9, -122 + 50 * u
+        f.x, f.y, f.z = x + OX, B.lie(x, z) + abs(sin(now * 9 + i)) * .5, z + OZ
+        f.yaw = atan(-24, 50) + (t < .5 and 0 or pi)
+      end
+    end
+    F.stage("burg_sturmleiter", 36 + OX, B.lie(36, -14), -14 + OZ, 4.4, { yaw = pi / 2, lean = 0, when = sturm, near = 220 })
     F.stage("burg_sturmleiter", 37 + OX, B.lie(37, 23), 23 + OZ, 4.4, { yaw = pi / 2, lean = 0, when = sturm })
   end
 
@@ -202,17 +226,20 @@ return function(G, S13, KIT)
 
   -- Wohin die Katapulte zielen: { x, z, innen, Art, Querlagen }
   local TARGETS = {
-    { 74, -112, "kraut", { -.4, .4, 0 } }, { 65, 12, "kraut", { .4, 0, -.45 } }, { 30, 67, "yarn", { 0, .4, -.4 } },
-    { 100, 152, "kraut", { .4, -.4, 0 } }, { -120, 116, "yarn", { -.4, .1, .4 } }, { -181, -8, "kraut", { 0, -.45, .4 } },
+    { 97, -114, "kraut", { -.4, .4, 0 } }, { 65, 12, "kraut", { .4, 0, -.45 } }, { 30, 67, "yarn", { 0, .4, -.4 } },
+    { 100, 288, "kraut", { .4, -.4, 0 } }, { -153, 126, "yarn", { -.4, .1, .4 } }, { -181, -8, "kraut", { 0, -.45, .4 } },
   }
 
+  -- Wo die Katapulte an der Burg einschlagen, je Katapult eine Stelle { x, y, z }
+  local WALL = { { 12, 27, -26 }, { 33, 16, -6 }, { -14, 30, -26 } }
+
   function L.reset()
-    S13.catapults = { { x = 34, z = -128, phase = 0 }, { x = -8, z = -146, phase = PERIOD / 3 }, { x = -52, z = -140, phase = PERIOD * 2 / 3 } }
+    S13.catapults = { { x = 62, z = -110, phase = 0 }, { x = 128, z = -130, phase = PERIOD / 3 }, { x = 30, z = -112, phase = PERIOD * 2 / 3 } }
     S13.shots = {}
     local D = G.dynObs
     local hit, ok = "GACK! VORFAHRT FUER HUEHNER!", "HUHN MIT HELM. VORBILDLICH!"
     D[#D + 1] = pendler("huhn", at(-172, -112), .74, 1.0, .4, true, 2.3, "huhn", hit, ok)
-    D[#D + 1] = pendler("huhn", at(0, 150), .70, 1.15, 2.0, true, 2.3, "huhn", hit, ok)
+    D[#D + 1] = pendler("huhn", at(30, 261), .70, 1.15, 2.0, true, 2.3, "huhn", hit, ok)
     D[#D + 1] = pendler("yarn", at(0, 112, true), .72, .9, 0, true, 2.4, nil, "WOLLE IM RITTERSAAL!", "AN DER WOLLE VORBEI!")
   end
 
@@ -263,9 +290,24 @@ return function(G, S13, KIT)
     if M3.id.boom and near(s.wx, s.wy, s.wz, 170) then
       local o = s.hw + .6
       r3d.mesh(M3.id.boom, s.wx + s.rx * o, s.wy + 1.9, s.wz + s.rz * o, atan(s.tx, s.tz), s.hw * 1.05, 0, 0)
+      r3d.mesh(M3.id.signNo, s.wx - s.tx * .5, s.wy + 3.6, s.wz - s.tz * .5, atan(s.tx, s.tz), 1.5, 0, 0)
     end
     if S13.raisedAt and now - S13.raisedAt < DUST then dust(now - S13.raisedAt, near) end
     if S13.siege then                                      -- was gerade durch die Luft fliegt
+      -- Jeder Wurf trifft auch die Mauer. Das ist nur zum Ansehen, vor allem von der Geraden auf der Turnierwiese aus.
+      for i, k in ipairs(S13.catapults) do
+        local t, w = ((G.raceTime or 0) - S13.siegeAt + k.phase) % PERIOD, WALL[i]
+        local x, y, z = w[1] + OX, w[2], w[3] + OZ
+        if i > 1 and not full() then                       -- Tab5: nur ein Katapult trifft die Mauer
+        elseif t > .12 and t < FLY and M3.id.kraut and near(x, y, z, 260) then
+          local u = (t - .12) / (FLY - .12)
+          local x0, y0, z0 = k.x + OX, B.lie(k.x, k.z) + 14, k.z + OZ
+          r3d.mesh(M3.id.kraut, x0 + (x - x0) * u, y0 + (y - y0) * u + 90 * u * (1 - u), z0 + (z - z0) * u, u * 5, 4.4, u * 9)
+        elseif t >= FLY and t < FLY + .7 and M3.id.staub and near(x, y, z, 260) then
+          local u = (t - FLY) / .7
+          for q = 0, full() and 4 or 1 do r3d.mesh(M3.id.staub, x + cos(q * 1.3) * 7 * u, y + sin(q * 1.3) * 5 * u, z - 2 - 4 * u, q, 7 * sin(pi * min(1, .25 + u * .75)), q, 0) end
+        end
+      end
       for _, q in ipairs(S13.shots) do
         local t = ((G.raceTime or 0) - S13.siegeAt + q.from.phase) % PERIOD
         if t > .12 and t < FLY - .45 and M3.id[q.mesh] then

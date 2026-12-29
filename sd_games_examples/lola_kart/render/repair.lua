@@ -179,9 +179,13 @@ return function(G)
 
   --- Womit repariert dieser Fahrer? Kurze Aufforderung; nil = er sitzt an einem anderen Geraet
   local function howTo(slot)
-    if slot ~= MP.localSlot() then return G.seatGame and G.seatGame(slot) and "A A A drücken!" or nil end
+    local key = G.PADS.keyFor("gas", G.PADS.driverOf(slot) or 1) or "Gas"
+    local press = key .. " " .. key .. " " .. key .. " drücken!"
+    local p = G.fingerSeat()
+    if p and p.game.MP.slot == slot then return "Schnell aufs Pedal tippen!" end
+    if slot ~= MP.localSlot() then return G.seatGame and G.seatGame(slot) and press or nil end
     if G.IN.tilting then return "Pedal tippen oder schütteln!" end
-    return G.IN.hint("A A A drücken!", "Leertaste hämmern!", "Schnell aufs Pedal tippen!")
+    return G.IN.hint(press, "Leertaste hämmern!", "Schnell aufs Pedal tippen!")
   end
 
   function R.notice(slot)

@@ -311,17 +311,18 @@ return function(G)
   end
 
   --- Kurventafel quer zur Fahrbahn. (x, z) = Mitte, s = Segment, dir = 1 Rechtskurve, -1 Linkskurve, w = halbe Breite
-  function SHAPES.curveSign(x, z, s, y0, y1, w, dir, c, dist)
+  --- foot = Fuss der Pfosten unter s.wy (Hang), false = haengt an der Wand. Mit foot hat die Tafel auch auf dem Tab5 Pfeile.
+  function SHAPES.curveSign(x, z, s, y0, y1, w, dir, c, dist, foot)
     local function p(u, y, d) return x + s.rx * u - s.tx * d, y, z + s.rz * u - s.tz * d end
     local function plate(u0, v0, u1, v1, d, col, flg)
       local ax, ay, az = p(u0, v1, d); local bx, by, bz = p(u1, v1, d); local cx, cy, cz = p(u1, v0, d); local dx, dy, dz = p(u0, v0, d)
       r3d.add_quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, col, dist, flg)
     end
-    if not active() then plate(-w, y0, w, y1, 0, c, 2) return end
+    if not active() and foot == nil then plate(-w, y0, w, y1, 0, c, 2) return end
     local C = G.C
-    for k = -1, 1, 2 do
+    for k = -1, foot == false and -2 or 1, active() and 2 or 3 do
       local px, _, pz = p(k * w * 0.6, 0, -0.12)
-      r3d.add_box(px - 0.11, s.wy - 0.4, pz - 0.11, px + 0.11, y1 - 0.1, pz + 0.11, C.padDark, C.pole or C.white, C.padDark, C.padDark, dist, 61, 0)
+      r3d.add_box(px - 0.11, s.wy - (foot or 0.4), pz - 0.11, px + 0.11, y1 - 0.1, pz + 0.11, C.padDark, C.pole or C.white, C.padDark, C.padDark, dist, 61, 0)
     end
     y0 = max(y0, s.wy + 0.7)
     w = max(w, (y1 - y0) * 0.85)

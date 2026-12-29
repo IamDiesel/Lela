@@ -19,7 +19,9 @@ return function(G, S13, KIT)
   ---------------------------------------------------------------------------
   -- Gelaende
   ---------------------------------------------------------------------------
-  function B.bach(x) return 192 + 12 * sin(x * 0.021) + 5 * sin(x * 0.05 + 1) end
+  function B.bach(x) return 192 + 12 * sin(x * 0.021) + 5 * sin(x * 0.05 + 1) + 20 * math.exp(-((x - 136) / 46) ^ 4) end
+  --- Halbe Breite des Wassers: Unter den beiden Spruengen ist der Bach ein kleiner Weiher
+  function B.bachW(x) return 5 + 26 * math.exp(-((x - 137) / 38) ^ 4) + 9 * math.exp(-((x - 41) / 24) ^ 2) end
   -- Profil nach Osten, gemessen in 3,5 Einheiten je Meter: Graben 4 m tief, Waelle 5 und 6 m ueber dem Burghof, Ebene
   local P = { { -24, -.4 }, { -28, -2 }, { -38, -11 }, { -45, -14 }, { -52, -13 }, { -63, -7 }, { -84, 6 }, { -98, 13.5 }, { -112, 18 }, { -119, 17.5 }, { -133, 14.5 }, { -147, 17.5 }, { -160, 22 }, { -174, 20 }, { -190, 20 }, { -290, 24 } }
   local function ground(x, z)
@@ -36,7 +38,7 @@ return function(G, S13, KIT)
     q = q - 10 * sm(-20, -90, x) * max(0, 1 - ((z + 47) / 22) ^ 2)
     local e = 20 * sm(-40, -175, z) + 4 * sm(-190, -290, z)
     h = h + (e + (q - e) * side - h) * w
-    local bach = abs(z - B.bach(x)) h = min(h, 200) if z > 130 then local b = 1 - sm(7, 34, bach) h = h + (-85 - h) * b if z > B.bach(x) + 20 then h = h + 30 * sm(20, 90, z - B.bach(x)) end end
+    local bach = abs(z - B.bach(x)) h = min(h, 200) if z > 130 then local bw = B.bachW(x) + 2 local b = 1 - sm(bw, bw + 27, bach) h = h + (-85 - h) * b if z > B.bach(x) + 20 then h = h + 30 * sm(20, 90, z - B.bach(x)) end end
     return h + 0.8 * sin(x * 0.07 + z * 0.05) * sm(0.95, 1.5, r) + 0.6 * cos(z * 0.09 - x * 0.03) * sm(0.95, 1.5, r)
   end
   -- Fahrbahnen im Raster, damit die Suche nach der naechsten schnell geht
@@ -56,24 +58,35 @@ return function(G, S13, KIT)
   end
   --- Abstand vom Rand der naechsten Fahrbahn (hoechstens REACH) und ihre Hoehe
   local function nearRoad(x, z)
-    local best, y, over = REACH, 0, nil
-    for _, p in ipairs(cells[floor(x / CELL) * 1000 + floor(z / CELL)] or {}) do
+    local best, y, over, own = REACH, 0, nil, nil
+    local here = cells[floor(x / CELL) * 1000 + floor(z / CELL)] or {}
+    for _, p in ipairs(here) do
       local d = sqrt((p[1] - x) ^ 2 + (p[2] - z) ^ 2) - p[4]
-      if d < best then best, y, over = d, p[3], p[5] end
+      if d < best then best, y, over, own = d, p[3], p[5], p[6] end
     end
-    return best, y, over
+    return best, y, over, own, here
   end
   B.nearRoad = nearRoad
 
-  local X0, X1, Z0, Z1 = -232, 244, -290, 276
+  local X0, X1, Z0, Z1 = -232, 244, -344, 339
   local ST, H, nx, nz = 9, {}, 0, 0
   local function height(x, z)
     local h = ground(x, z)
-    local d, y, over = nearRoad(x, z)
+    local d, y, over, own, here = nearRoad(x, z)
+    if d < 6 and not over then                              -- liegt daneben ein anderer Weg tiefer, richtet sich der Boden nach ihm
+      local low = y
+      for _, p in ipairs(here) do
+        if p[6] ~= own and not p[5] and p[3] < low and y - p[3] < 9 and sqrt((p[1] - x) ^ 2 + (p[2] - z) ^ 2) - p[4] < 6 then low = p[3] end
+      end
+      y = low
+    end
     if over and h < y - 2 then return h end                -- unter der Bruecke bleibt der Graben, die Waelle werden durchstochen
     if over then y = y - 1 end
     local flat = ST * 1.05
-    return h + (y - 0.9 - h) * (1 - sm(flat, flat + 15, d))
+    h = h + (y - 0.9 - h) * (1 - sm(flat, flat + 15, d))
+    local bw = B.bachW(x)
+    if bw > 10 and z > 130 and d > 1.5 then h = h + (-86 - h) * (1 - sm(bw - 4, bw + 6, abs(z - B.bach(x)))) end     -- Weiher unter den Spruengen, bis an die Bahn
+    return h
   end
 
   --- Hoehe des Bodens, wie er gezeichnet ist
@@ -97,12 +110,18 @@ return function(G, S13, KIT)
 
   --- Wiese statt Laub: Turnierplatz auf der Ebene und die Ufer des Bachs
   local function isMeadow(x, z)
-    return z < -165 and abs(x + 20) < 112 or z > 96 and abs(z - B.bach(x)) < 46 + 12 * sin(x * .05)
+    return z < -165 and x > -138 and x < 192 or z > 96 and z > B.bach(x) - 34 - 12 * sin(x * .05) and z < B.bach(x) + 96 + 10 * sin(x * .06)
   end
 
   local function buildGround()
     KIT.solid = true
     ST = full() and 9 or 18
+    -- Tab5: Der Talboden verschwindet von der Ebene aus hinter dem Burgberg, ab 300 Einheiten faellt er weg
+    local function quad(p, q, r, t, ...)
+      KIT.maxD = not full() and max(p[2], q[2], r[2], t[2]) < -30 and 300 or 0
+      KIT.quad(p, q, r, t, ...)
+      KIT.maxD = 0
+    end
     nx, nz = floor((X1 - X0) / ST), floor((Z1 - Z0) / ST)
     H = {}
     for i = 0, nx do H[i] = {} for k = 0, nz do H[i][k] = height(X0 + i * ST, Z0 + k * ST) end end
@@ -179,7 +198,8 @@ return function(G, S13, KIT)
       local b = a + step
       local za, zb = B.bach(a), B.bach(b)
       local i = floor((a - X0) / step)
-      quad({ a, -83.6, za + 5 }, { b, -83.6, zb + 5 }, { b, -83.6, zb - 5 }, { a, -83.6, za - 5 }, i % 2 == 0 and { 92, 158, 186 } or { 84, 148, 178 }, nil, 1, 1, { 0, 1, 0 })
+      local wa, wb = B.bachW(a), B.bachW(b)
+      quad({ a, -83.6, za + wa }, { b, -83.6, zb + wb }, { b, -83.6, zb - wb }, { a, -83.6, za - wa }, i % 2 == 0 and { 92, 158, 186 } or { 84, 148, 178 }, nil, 1, 1, { 0, 1, 0 })
       if i % 3 == 0 then quad({ a + 2, -83.1, za + 1 }, { a + 8, -83.1, za + 1.4 }, { a + 8, -83.1, za + .6 }, { a + 2, -83.1, za + .2 }, { 214, 236, 242 }, nil, 1, 1, { 0, 1, 0 }) end
     end
     KIT.solid = false
@@ -233,12 +253,16 @@ return function(G, S13, KIT)
       end
       local r = sqrt(((x - 6) / 64) ^ 2 + ((z - 6) / 50) ^ 2)
       local d = nearRoad(x, z)
-      local ok = placed < most and abs(z - B.bach(x)) > 10 and r > 1.5 and d > 6.5 and (full() or d < 26)
+      local ok = placed < most and abs(z - B.bach(x)) > B.bachW(x) + 5 and r > 1.5 and d > 6.5 and (full() or d < 26)
         and not (z < -24 and z > -62 and x > -62 and x < 66)                 -- Graben: freier Blick auf die Mauer
-        and not (z < -168 and z > -236 and x > -110 and x < 72)              -- Turnierwiese
-        and not (x > 50 and x < 172 and abs(z - (-29 + (x - 40) * .33)) < 25) -- Flugbahn vom Wehrgang
+        and not (z < -168 and z > -300 and x > -146 and x < 190)
+        and not (z < -60 and z > -170 and x > -24 and x < 142)                -- freier Blick von der Geraden auf die Burg
+                    -- Turnierwiese
+        and not (x > 50 and x < 150 and abs(z - (-29 + (x - 40) * .08)) < 22) -- Flugbahn vom Wehrgang
         and not (x < -190 and z > -102 and z < 46)                           -- Weinreben
-        and not (abs(x + 18) < 17 and z > 130 and z < 222)                   -- Mutprobe
+        and not (abs(x - 42) < 13 and z > 140 and z < 236)                   -- Mutprobe
+        and not (abs(x - 135) < 24 and z > 160 and z < 274)                  -- Sprung ueber den Bach
+        and not (z > B.bach(x) and z < 262 and x > -70 and x < 150)          -- Blick vom anderen Ufer auf den Berg
       if ok then
         placed = placed + 1
         local n = not full() and 4 or d < 20 and 5 or 4
@@ -278,21 +302,25 @@ return function(G, S13, KIT)
     -- Schildmauer: breite, fast ebene Krone, darueber laeuft der Pfad
     prism({ { X(8.4), Z(0) }, { X(20), Z(0) }, { X(20), Z(2.35) }, { X(8.95), Z(2.35) } }, -7, { 2.6, 2.0, 2.0, 2.6 }, W, T.RUIN, 9, W, T.DIRT)
     -- Keller des Wohnhauses, 2 m tiefer als der Hof
+    KIT.maxD = full() and 0 or 160                                            -- Tab5: von der Ebene aus nicht zu erkennen, spaeter unter dem Haus
     local kx0, kx1, kz0, kz1, kf = X(12.6), X(18.2), Z(2.35), Z(6.6), -6.4
     local function floorq(a, b, c, d, y, t) quad({ a, y, d }, { c, y, d }, { c, y, b }, { a, y, b }, W, t, (c - a) / 9, (d - b) / 9, { 0, 1, 0 }) end
     floorq(5, kz1, 32, 4, -.4, T.LEAF) floorq(kx1, -23, 32, kz1, -.4, T.LEAF) floorq(5, -23, kx1, kz0, -.4, T.LEAF)
     floorq(kx0, kz0, kx1, kz1, kf, T.LEAF)
     low(rect(X(18.2), Z(2.35), X(19.8), Z(9.4)), { 1.6, 1.6, .9, 1.2 }, -7)
-    low(rect(X(11.3), Z(6.6), X(18.2), Z(7.9)), { 1.8, 1.2, 1.2, 1.8 }, -7)
+    low(rect(X(11.3), Z(6.6), 6, Z(7.9)), { 1.8, 1.5, 1.5, 1.8 }, -7) low(rect(21, Z(6.6), X(18.2), Z(7.9)), { 1.4, 1.2, 1.2, 1.3 }, -7)
+    low(rect(6, Z(6.6), 21, Z(7.9)), { .1, .1, .1, .1 }, -7)                -- Schwelle: Hier faehrt man spaeter ins Wohnhaus
     low(rect(X(11.3), Z(4.7), X(12.6), Z(6.6)), { 1.2, 1.4, 1.8, 1.8 }, -7)
     low(rect(X(11.3), Z(2.35), X(12.6), Z(3.4)), { 1.0, .8, .6, .8 }, -7)
+    KIT.maxD = full() and 0 or 150
     for i = 0, 3 do box(X(11.3) + i * 1.2, -7, Z(3.4), X(11.3) + i * 1.2 + 1.2, -.8 - i * 1.5, Z(4.7), W, T.RUIN) end      -- Stufen in den Keller
     for i = 0, 5 do local x, z = kx0 + 9 + rnd() * 5, kz0 + 4 + rnd() * 5 box(x, kf, z, x + 1.8, kf + .9 + rnd(), z + 1.3, W, T.RUIN) end
+    KIT.maxD = 0
     low({ { X(2.5), Z(9.3) }, { X(4.5), Z(9.0) }, { X(4.5), Z(12.4) }, { X(3.4), Z(11.4) } }, { 3.2, 3.2, 1.2, 1.6 })
     -- grosse Buche am Grabenrand, Findlinge im Graben, Infotafel oben gegenueber
-    local bx0, bz0 = 24, -66
+    local bx0, bz0 = -36, -70                                               -- neben der Mauer, damit sie von der Geraden aus frei steht
     for i = 0, 5 do local a, b = i * pi / 3, (i + 1) * pi / 3
-      quad({ bx0 + cos(a) * 1.7 - 1, 30, bz0 + sin(a) * 1.7 }, { bx0 + cos(b) * 1.7 - 1, 30, bz0 + sin(b) * 1.7 }, { bx0 + cos(b) * 3.1, -4, bz0 + sin(b) * 3.1 }, { bx0 + cos(a) * 3.1, -4, bz0 + sin(a) * 3.1 }, { 188, 172, 128 }, nil, 1, 1, { cos(a + .5), .6, sin(a + .5) }) end
+      quad({ bx0 + cos(a) * 1.7 - 1, 30, bz0 + sin(a) * 1.7 }, { bx0 + cos(b) * 1.7 - 1, 30, bz0 + sin(b) * 1.7 }, { bx0 + cos(b) * 3.1, -12, bz0 + sin(b) * 3.1 }, { bx0 + cos(a) * 3.1, -12, bz0 + sin(a) * 3.1 }, { 188, 172, 128 }, nil, 1, 1, { cos(a + .5), .6, sin(a + .5) }) end
     local function limb(p, q, w) quad({ q[1], q[2] + w * .5, q[3] }, { q[1], q[2] - w * .5, q[3] }, { p[1], p[2] - w, p[3] }, { p[1], p[2] + w, p[3] }, { 150, 134, 100 }, nil, 1, 1, { 0, 1, -1 }) end
     for k, q in ipairs({ { -13, 33, -3, 9 }, { 11, 36, 4, 10 }, { 0, 46, -2, 11 }, { -4, 38, 9, 9 }, { 5, 35, -11, 8 } }) do
       local g = { bx0 - 1 + q[1], q[2], bz0 + q[3] } limb({ bx0 - 1, 24, bz0 }, g, .9)
@@ -302,7 +330,7 @@ return function(G, S13, KIT)
         local m = { cos(a + .4), .6, sin(a + .4) }
         quad(R(a + .3, .7, 6), R(b + .3, .7, 6), R(b, 1, 0), R(a, 1, 0), c, nil, 1, 1, m)
         tri(R(a + .3, .7, 6), R(b + .3, .7, 6), { g[1], g[2] + 9, g[3] }, { c[1] * 1.06, c[2] * 1.06, c[3] }, { 0, 1, 0 })
-        tri(R(a, 1, 0), R(b, 1, 0), { g[1], g[2] - 3.5, g[3] }, { c[1] * .74, c[2] * .74, c[3] * .74 }, { m[1], -1, m[3] }) end end
+        if full() then tri(R(a, 1, 0), R(b, 1, 0), { g[1], g[2] - 3.5, g[3] }, { c[1] * .74, c[2] * .74, c[3] * .74 }, { m[1], -1, m[3] }) end end end
     for _, q in ipairs({ { 13, -54, 3.4 }, { 18, -50, 2.6 } }) do
       local x, z, w = q[1], q[2], q[3]
       local y = B.lie(x, z)
@@ -312,17 +340,42 @@ return function(G, S13, KIT)
     box(tx - 2.6, ty - 1, tz - .4, tx - 2, ty + 9, tz + .4, { 120, 88, 58 }) box(tx + 2, ty - 1, tz - .4, tx + 2.6, ty + 9, tz + .4, { 120, 88, 58 })
     box(tx - 2, ty + 3, tz - .2, tx + 2, ty + 8, tz + .2, { 196, 150, 92 })
     for _, d in ipairs({ -1, 1 }) do quad({ tx - 3.6, ty + 11, tz }, { tx + 3.6, ty + 11, tz }, { tx + 3.6, ty + 8.6, tz + d * 2.4 }, { tx - 3.6, ty + 8.6, tz + d * 2.4 }, { 96, 78, 60 }, nil, 1, 1, { 0, 1, d }) end
+    KIT.maxD = full() and 0 or 150
     for _ = 1, 10 do                                                        -- Steine im hohen Laub, spaeter vom Wohnhaus verdeckt
       local x, z, e = X(12 + rnd() * 6), Z(2.6 + rnd() * 4), .5 + rnd() * 1.1
       prism(strip({ x, z }, { x + e * 1.6, z + rnd() * e }, e * 1.4), -7, -5.4 + e * .7, W, T.RUIN, 9)
     end
-    do local gx, gz = -110, -226 local y = B.lie(gx, gz)                    -- heutiger Grillplatz auf der Ebene
+    KIT.maxD = 0
+    do local gx, gz = -62, -196 local y = B.lie(gx, gz)                    -- heutiger Grillplatz auf der Ebene
       for i = 0, 7 do local a = i * pi / 4 local x, z = gx + cos(a) * 4, gz + sin(a) * 4 box(x - 1.3, y - 1, z - 1.3, x + 1.3, y + 1.6, z + 1.3, W, T.RUIN) end
       for i = 0, 3 do local a = i * pi / 2 tri({ gx + cos(a) * 1.8, y + .4, gz + sin(a) * 1.8 }, { gx - cos(a) * 1.8, y + .4, gz - sin(a) * 1.8 }, { gx, y + 5 + i % 2, gz }, i % 2 == 0 and { 255, 150, 40 } or { 255, 208, 70 }, { 0, 1, 0 }) end
       box(gx - 14, y, gz - 6, gx - 11, y + 2.4, gz + 6, { 150, 108, 70 }) box(gx - 6, y, gz - 14, gx + 6, y + 2.4, gz - 11, { 150, 108, 70 }) end
   end
 
   local lehm = { 244, 238, 222 }
+    --- Staemme und Pfloecke an einer Schanze, deren Buckel in der Fahrbahn selbst steckt (hump in track13_burg.lua). i = Absprungkante
+    function B.logRamp(segs, i)
+      local function p(s, o, y) return { s.wx - KIT.OX + s.rx * o, s.wy + y, s.wz - KIT.OZ + s.rz * o } end
+      KIT.maxD = full() and 0 or 130
+      local lip, tones = segs[i], { { 158, 122, 86 }, { 122, 92, 64 } }
+      for side = -1, 1, 2 do
+        for k = -S13.HUMP_UP, S13.HUMP_DOWN - 2, 2 do
+          local a, b = segs[i + k], segs[i + k + 2]
+          local ia, oa, ib, ob = side * (a.hw - .1), side * (a.hw + .9), side * (b.hw - .1), side * (b.hw + .9)
+          local ha, hb = S13.humpAt(k), S13.humpAt(k + 2)
+          for q = 0, ha + hb > 2 and 1 or 0 do                                  -- unter der Kante liegen zwei Staemme aufeinander
+            local c, ya, yb = tones[(k // 2 + q) % 2 + 1], .75 - q * min(1.1, ha), .75 - q * min(1.1, hb)
+            if q == 0 then quad(p(a, ia, ya), p(b, ib, yb), p(b, ob, yb - .3), p(a, oa, ya - .3), { c[1] + 26, c[2] + 22, c[3] + 18 }, T.WOOD, 1, 1, { side * a.rx, 2, side * a.rz }) end
+            quad(p(a, oa, ya - .3), p(b, ob, yb - .3), p(b, ob, yb - 1.4), p(a, oa, ya - 1.4), c, T.WOOD, 1, 1, { side * a.rx, 0, side * a.rz })
+          end
+        end
+        for _, k in ipairs({ -2, 0, 2 }) do local x = p(segs[i + k], side * (segs[i + k].hw + 1.25), 0) box(x[1] - .4, x[2] - 5, x[3] - .4, x[1] + .4, x[2] + 1.3, x[3] + .4, k == 0 and { 206, 160, 100 } or { 168, 124, 78 }, nil, nil, true) end
+      end
+      local e = segs[i + 1]                                                    -- heller Balken: hier geht es los
+      quad(p(e, -e.hw, .36), p(e, e.hw, .36), p(lip, lip.hw, .36), p(lip, -lip.hw, .36), { 255, 236, 190 }, T.WOOD, 4, .5, { 0, 1, 0 })
+      KIT.maxD = 0
+    end
+
     -- Schanze wie auf den Fotos: Erde und Steine auf gestapelten Staemmen, von Pfloecken gehalten
     function B.schanze(x, y, z, yaw, len, hh, w)
       local dx, dz = sin(yaw), cos(yaw) local nx, nz = dz, -dx
@@ -356,6 +409,7 @@ return function(G, S13, KIT)
   box(X(18.2), -3, Z(2.35), X(20), LOW, NZW, W, T.WALL)
   crenels({ X(19.8), Z(2.6) }, { X(19.8), NZW }, 1.4, LOW, 3.8, W, T.WALL, 5.6)
   box(X(2.4), -3, Z(9.2), X(4), LOW, NZW, W, T.WALL)
+  KIT.maxD = full() and 0 or 150                                            -- Tab5: Zinnen auf den abgewandten Seiten nur aus der Naehe
   crenels({ X(2.6), Z(9.6) }, { X(2.6), NZW }, 1.4, LOW, 3.8, W, T.WALL, 5.6)
   box(X(2.4), -3, NZW, GX0, LOW, NZW + 5, W, T.WALL)
   crenels({ X(2.4), NZW + 4.3 }, { GX0, NZW + 4.3 }, 1.4, LOW, 3.8, W, T.WALL, 5.6)
@@ -364,7 +418,10 @@ return function(G, S13, KIT)
   box(GX0 - 5, -3, NZW - 3, GX0, GH, NZW + 8, W, T.WALL) box(GX1, -3, NZW - 3, GX1 + 5, GH, NZW + 8, W, T.WALL)
   box(GX0, GO, NZW - 3, GX1, GH, NZW + 8, W, T.WALL)
   crenels({ GX0 - 5, NZW + 7.3 }, { GX1 + 5, NZW + 7.3 }, 1.4, GH, 3.8, W, T.WALL, 5) crenels({ GX0 - 5, NZW - 2.3 }, { GX1 + 5, NZW - 2.3 }, 1.4, GH, 3.8, W, T.WALL, 5)
+  KIT.maxD = 0
+  KIT.maxD = full() and 0 or 150
   for i = 0, 4 do local x = GX0 + 1.4 + i * (GX1 - GX0 - 2.8) / 4 box(x - .3, GO - 4.4, NZW + 6.6, x + .3, GO, NZW + 7.1, { 70, 62, 60 }) end
+  KIT.maxD = 0
   -- Bergfried 20 m
   local TH = 20 * K
   prism(TW, -5, TH, W, T.WALL, 9, W, T.COB)
@@ -421,10 +478,11 @@ return function(G, S13, KIT)
   local y1, y2, y3 = 11, 21, 31
   -- Unten in der Westwand die Tuer: dahinter ein kurzer dunkler Gang, dort springt die Strecke in den Saal
   local dx0, dx1, dh, dz = 7.4, 19.4, 9.4, -9
+  KIT.panel(dx0, dz, dx1, dz, -1, dh, { 20, 16, 16 }, nil, 1, 1)                    -- von weitem dunkel, davor oeffnet sich das Tor (S13.viewDoor)
   box(hx0, -2, hz0, dx0, y1, hz1, W, T.WALL) box(dx1, -2, hz0, hx1, y1, hz1, W, T.WALL) box(dx0, dh, hz0, dx1, y1, hz1, W, T.WALL)
-  local SHADE = { 58, 48, 46 }
-  KIT.panel(dx0 + .05, hz1, dx0 + .05, dz, -1, dh, SHADE) KIT.panel(dx1 - .05, hz1, dx1 - .05, dz, -1, dh, SHADE) KIT.panel(dx0, dz + .1, dx1, dz + .1, -1, dh, { 8, 6, 8 })
-  quad({ dx0, dh - .05, hz1 }, { dx1, dh - .05, hz1 }, { dx1, dh - .05, dz }, { dx0, dh - .05, dz }, SHADE)
+  local SHADE = { 176, 166, 150 }
+  KIT.panel(dx0 + .05, hz1, dx0 + .05, dz, -1, dh, SHADE, T.WALL, 1.2, 1) KIT.panel(dx1 - .05, hz1, dx1 - .05, dz, -1, dh, SHADE, T.WALL, 1.2, 1)     
+  quad({ dx0, dh - .05, hz1 }, { dx1, dh - .05, hz1 }, { dx1, dh - .05, dz }, { dx0, dh - .05, dz }, { 104, 74, 50 }, T.WOOD, 1, 1)
   for _, x in ipairs({ dx0 - .9, dx1 }) do box(x, -1, hz1 - .2, x + .9, dh + .9, hz1 + .7, { 214, 200, 170 }, T.RUIN) end
   box(dx0 - .9, dh, hz1 - .2, dx1 + .9, dh + 1.1, hz1 + .7, { 214, 200, 170 }, T.RUIN)
   local o = 1.3
@@ -460,7 +518,9 @@ return function(G, S13, KIT)
   local c0 = Z(4.2) quad({ hx0 - .6, 8, c0 }, { hx0 - .6, 8, c0 + 6 }, { hx0 - .6, 0, c0 + 6 }, { hx0 - .6, 0, c0 }, DARK, nil, 1, 1, { -1, 0, 0 })
   -- Grube im Osten mit Holzdeckel
   local gx, gz = X(21.3), Z(.3)
+  KIT.maxD = full() and 0 or 150
   for i = 0, 5 do box(gx + i * 2, -5, gz, gx + i * 2 + 1.7, .8 + (i % 2) * .15, gz + 12, wood) end
+  KIT.maxD = 0
   -- Turnierzelte vor dem Graben
   local function tent(x, z, rad, h, c1, c2) local y = B.lie(x, z) - .6 local n = full() and 10 or 6
     for i = 0, n - 1 do local a, b = i / n * 2 * pi, (i + 1) / n * 2 * pi local c = i % 2 == 0 and c1 or c2
@@ -470,14 +530,14 @@ return function(G, S13, KIT)
       local e = 1.14 tri({ x + (p[1] - x) * e, y + h - .6, z + (p[2] - z) * e }, { x + (q[1] - x) * e, y + h - .6, z + (q[2] - z) * e }, { x, y + h * 2.1, z }, c, { m[1], rad, m[3] }) end
     flag(x, y + h * 2.05, z, 5, RED, GOLD, .94, -.34) end
   local WH = { 250, 246, 236 }
-  for _, t in ipairs({ { -66, -232, 7, 8, RED }, { -34, -234, 6.5, 7, { 58, 120, 200 } }, { 2, -234, 7.5, 8, GOLD }, { 38, -230, 6.5, 7, { 92, 164, 84 } }, { 30, -180, 6.5, 7, RED }, { -66, -180, 6, 7, { 58, 120, 200 } } }) do
+  for _, t in ipairs({ { -92, -188, 7, 8, RED }, { -20, -218, 6.5, 7, { 58, 120, 200 } }, { 22, -224, 7.5, 8, GOLD }, { 58, -230, 6.5, 7, { 92, 164, 84 } }, { 92, -224, 6.5, 7, RED }, { 172, -186, 6, 7, { 58, 120, 200 } } }) do
     tent(t[1], t[2], t[3], t[4], t[5], WH)
   end
   local function pfahl(x, z, i) if nearRoad(x, z) > 3 then local y = B.lie(x, z) if not full() then KIT.panel(x - 1.6, z, x + 1.6, z, y - 2, y + 6.5 + i % 3 * .5, wood) return end box(x - .9, y - 3, z - .9, x + .9, y + 6.5 + (i % 3) * .5, z + .9, (i % 2 == 0) and wood or { 134, 92, 56 }) end end
   -- Palisaden auf den beiden Waellen vor dem Graben
   local many = full() and 1 or 2.4
-  for i = 0, floor(56 / many) do pfahl(-80 + i * 2.6 * many, -112, i) end
-  for i = 0, floor(40 / many) do pfahl(-78 + i * 3.6 * many, -160, i) end
+  for i = 0, floor(38 / many) do pfahl(-80 + i * 2.6 * many, -112, i) end
+  for i = 0, floor(40 / many) do local x = -78 + i * 3.6 * many if x < -20 then pfahl(x, -160, i) end end   -- vor der Geraden offen
   -- kleine Vorburg im Nordwesten
   for i = 0, floor(44 / many) do local a = pi * (.06 + i * many / 44 * .42) pfahl(6 + cos(a) * 64 * 1.62, 6 + sin(a) * 50 * 1.75, i) end
   -- Pflaster im Hof
@@ -485,7 +545,6 @@ return function(G, S13, KIT)
   else for i = 0, 5 do for k = 0, 2 do local x, z = -24 + i * 8.2, 3 + k * 9 quad({ x, .05, z + 9 }, { x + 8.2, .05, z + 9 }, { x + 8.2, .05, z }, { x, .05, z }, W, T.COB, 1, 1, { 0, 1, 0 }) end end end
   -- Tuer zum Geheimgang in der Nordmauer
   local nx = X(20) + .08
-  KIT.panel(nx, 2.6, nx, 11.4, -1, 7.2, { 10, 8, 10 }, nil, 1, 1, { 1, 0 })
   box(nx - .5, -1, 1.6, nx + .5, 8, 2.6, { 214, 200, 170 }, T.RUIN) box(nx - .5, -1, 11.4, nx + .5, 8, 12.4, { 214, 200, 170 }, T.RUIN) box(nx - .5, 7.2, 1.6, nx + .5, 8.2, 12.4, { 214, 200, 170 }, T.RUIN)
   end
 
@@ -511,11 +570,16 @@ return function(G, S13, KIT)
     for i = a, b - 1 do
       local s, q = segs[i], segs[i + 1]
       local w, v = s.hw + .8, q.hw + .8
+      KIT.maxD = full() and 0 or 150                                          -- Tab5: vom Boden aus reichen Unterseite und Brustwehr
       quad(p(q, -v, .28), p(q, v, .28), p(s, w, .28), p(s, -w, .28), i % 2 == 0 and { 255, 246, 232 } or { 232, 216, 196 }, T.WOOD, 2, .5, { 0, 1, 0 })
+      local small = KIT.maxD
+      KIT.maxD = 0
       quad(p(q, -v, -.9), p(q, v, -.9), p(s, w, -.9), p(s, -w, -.9), woodDk, nil, 1, 1, { 0, -1, 0 })
       for side = -1, 1, 2 do
         local n = { side * s.rx, 0, side * s.rz }
+        KIT.maxD = small
         quad(p(s, side * w, .5), p(q, side * v, .5), p(q, side * v, -.9), p(s, side * w, -.9), woodDk, nil, 1, 1, n)
+        KIT.maxD = 0
         if s.kicker and i > b - 5 then
           for h = .9, 1.9, 1 do quad(p(s, side * w, h + .5), p(q, side * v, h + .5), p(q, side * v, h), p(s, side * w, h), wood, nil, 1, 1, n) end
         else                                                                  -- Brustwehr aus Brettern, jede zweite ist hoeher
@@ -532,7 +596,7 @@ return function(G, S13, KIT)
         local l, r = p(s, -w + .6, -9), p(s, w - .6, -9)
         quad({ l[1], l[2] + .5, l[3] }, { r[1], r[2] + .5, r[3] }, { r[1], r[2] - .5, r[3] }, { l[1], l[2] - .5, l[3] }, wood)
       end
-      if i < a + 5 then                                                       -- ueberdachter Anfang, hinten dunkel
+      if i < a + 2 then                                                       -- ueberdachter Anfang, hinten dunkel
         quad(p(s, 0, 10.4), p(q, 0, 10.4), p(q, v + 1, 7.4), p(s, w + 1, 7.4), W, T.ROOF, .6, .8, { s.rx, 1, s.rz })
         quad(p(s, 0, 10.4), p(q, 0, 10.4), p(q, -v - 1, 7.4), p(s, -w - 1, 7.4), W, T.ROOF, .6, .8, { -s.rx, 1, -s.rz })
         for side = -1, 1, 2 do quad(p(s, side * w, 7.6), p(q, side * v, 7.6), p(q, side * v, 2.2), p(s, side * w, 2.2), { 120, 84, 54 }, T.WOOD, 1, 1, { side * s.rx, 0, side * s.rz }) end
@@ -540,7 +604,8 @@ return function(G, S13, KIT)
           local function back(o, y) local e = p(s, o, y) return { e[1] - s.tx * 12, e[2], e[3] - s.tz * 12 } end
           for side = -1, 1, 2 do quad(back(side * w, 7.6), p(s, side * w, 7.6), p(s, side * w, -.9), back(side * w, -.9), { 84, 58, 40 }, T.WOOD, 2, 1, { side * s.rx, 0, side * s.rz })
             quad(back(0, 10.4), p(s, 0, 10.4), p(s, side * (w + 1), 7.4), back(side * (w + 1), 7.4), W, T.ROOF, 1.6, .8, { side * s.rx, 1, side * s.rz }) end
-          quad(back(-w, 9), back(w, 9), back(w, -.9), back(-w, -.9), { 24, 18, 16 }) quad(back(-w, .28), back(w, .28), p(s, w, .28), p(s, -w, .28), { 140, 110, 84 }, T.WOOD, 2, 2, { 0, 1, 0 })
+          quad(back(-w, 9), back(w, 9), back(w, -.9), back(-w, -.9), { 24, 18, 16 })
+          quad(back(-w, .28), back(w, .28), p(s, w, .28), p(s, -w, .28), { 140, 110, 84 }, T.WOOD, 2, 2, { 0, 1, 0 })
         end
       end
     end
@@ -553,11 +618,7 @@ return function(G, S13, KIT)
     buildForest()
     buildRuin()
     buildStairs()
-    local segs = S13.ruin.segs
-    for _, i in ipairs(S13.hops) do                                           -- Schanzen aus Staemmen
-      local s = segs[i - 1]
-      B.schanze(s.wx - KIT.OX, s.wy + .2, s.wz - KIT.OZ, s.yaw, s.ds * 2.2, 2.6, s.hw * .62)
-    end
+    for _, h in ipairs(S13.hops) do B.logRamp(h[1], h[2]) end
     r3d.interior(true)
     KIT.solid = true
     buildCastle()

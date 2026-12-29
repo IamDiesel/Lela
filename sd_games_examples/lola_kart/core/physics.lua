@@ -2,6 +2,11 @@ return function(G)
   local PHYS = {}
   G.PHYS = PHYS
 
+  -- Steigung ty = Anteil der Hoehe am Weg. Sie soll zu spueren sein, aber nicht ueber das Rennen entscheiden: bergab hoechstens
+  -- 3 % schneller, bergauf an steilen Stellen rund 5 % langsamer. Gilt fuer Spieler und Computergegner.
+  function PHYS.slopeCap(ty) return 1.0 + math.min(0.03, (-ty - 0.04) * 0.20) end
+  function PHYS.slopeDrag(ty) return math.min(0.035, (ty - 0.06) * 0.09) end      -- Anteil des Hoechsttempos je Sekunde
+
   --- Kart stoesst seitlich an. lim = Querlage des Hindernisses, sonst die Wand des Segments
   local function emitWallBump(r, hitSide, isHard, isPlayer, lim)
     local sg = G.ROUTES.segFor(r)
@@ -262,7 +267,7 @@ return function(G)
     if (r.airVis or 0) <= 0 and sg then
       local vy = PHYS.crestLift(sg, r.speed)
       if not vy and sg.jumpRamp and math.abs(r.x - sg.rampLane) < (sg.rampHalf or 0.38)
-         and r.speed > G.SPEED_TIERS[G.speedTier].maxSpd * RAMP_SPEED then vy = 4.5 end
+         and r.speed > G.SPEED_TIERS[G.speedTier].maxSpd * RAMP_SPEED then vy = sg.megaRamp and 6.2 or sg.rampLift or 4.5 end
       if vy then r.airVis, r.airVisV, r.airSail = 0.01, vy, vy >= LIFT_GLIDE end
     end
     if (r.airVis or 0) > 0 then
@@ -565,8 +570,11 @@ return function(G)
     elseif dId == "owl" and roll <= 36 then              -- viel Wissen, viel Krach
       r.item = (roll <= 18) and "book_turbo" or "storm_cloud"
       return
-    elseif dId == "ferret" and roll <= 36 then           -- Spielzeug fuer alle, und immer flauschig
-      r.item = (roll <= 18) and "brick_trap" or "fluff_shield"
+    elseif dId == "unicorn" and roll <= 36 then          -- Vorlesestunde, danach Bauecke
+      r.item = (roll <= 18) and "book_turbo" or "brick_trap"
+      return
+    elseif dId == "ferret" and roll <= 36 then           -- Stroemung ist sein Fach, und immer flauschig
+      r.item = (roll <= 18) and "suck_vortex" or "fluff_shield"
       return
     end
     r.item = G.BEACH.pick(r) or pickByGap(r)
@@ -904,6 +912,7 @@ return function(G)
       local j = math.random(1, i)
       pool[i], pool[j] = pool[j], pool[i]
     end
+    G.COUPLE.join(used, pool)
     return pool
   end
 
@@ -1771,7 +1780,7 @@ return function(G)
         elseif offGas and not boostActive and not isAirborne then
           -- Fuss vom Gas: ausrollen, bergab etwas laenger
           r.postBoostTarget = nil
-          local hill = G.clamp((sg and sg.ty or 0) * 1.5, -0.18, 0.18)
+          local hill = G.clamp((sg and sg.ty or 0), -0.10, 0.10)
           r.speed = math.max(0, r.speed - maxSpd * (COAST_DECEL + hill) * dt)
         elseif boostActive then
           local bsfc = G.clamp((r.speed - baseCap) / math.max(cap - baseCap, 1), 0.0, 1.0)
@@ -1783,7 +1792,7 @@ return function(G)
           local onJumpZone = sg and (sg.launchBoost or sg.jumpRamp or sg.gap or sg.glide)
           local effCap = cap
           if (not isAirborne) and (not starActive) and (not onJumpZone) and slopeNow < -0.04 then
-            effCap = cap * math.min(1.08, 1.0 + (-slopeNow - 0.04) * 0.55)
+            effCap = cap * PHYS.slopeCap(slopeNow)
           end
           local coastTarget = r.postBoostTarget and math.min(effCap, r.postBoostTarget + conveyorAdd) or nil
           if coastTarget and r.speed > coastTarget + 0.5 then
@@ -1810,7 +1819,7 @@ return function(G)
             -- Dezenter Steigungs- und Kurvenwiderstand (Kurven werfen leicht in den oberen Zugbereich zurueck)
             if (not isAirborne) and (not starActive) and (not onJumpZone) then
               if slopeNow > 0.06 then
-                r.speed = math.max(maxSpd * 0.35, r.speed - (slopeNow - 0.06) * maxSpd * 0.28 * dt)
+                r.speed = math.max(maxSpd * 0.35, r.speed - PHYS.slopeDrag(slopeNow) * maxSpd * dt)
               end
               if (not G.drifting) and math.abs(rawSteer) > 0.55 and r.speed > effCap * 0.90 then
                 r.speed = math.max(effCap * 0.91, r.speed - maxSpd * 0.14 * (math.abs(rawSteer) - 0.55) * dt)
@@ -1895,7 +1904,9 @@ return function(G)
             local wall = (side < 0) and sg.wallL or (side > 0) and sg.wallR or nil
             local mouth = G.ROUTES.mouth(sg, side)       -- vor einer Abkuerzung endet die Wand
             r.rtMerge = math.max(0, (r.rtMerge or 0) - dt)
-            if isAirborne then
+            if isAirborne and wall and not mouth and (sg.closed or (sg.tunnel or 0) > 0 and not (sg.gap or sg.glide)) then -- zwischen Mauern: auch im Sprung nicht hindurch
+              r.x = side * math.min(math.abs(nextX), math.max(wall - 0.02, math.abs(prevX) - 1.6 * dt))
+            elseif isAirborne then
               r.x = G.clamp(nextX, -2.45, 2.45)
             elseif mouth and nextX * side <= mouth then
               r.x = nextX
@@ -2163,11 +2174,11 @@ return function(G)
         if r.isPlayer and (G.hopZ < 8 or pressedJustNow(now)) and G.airAlt < 0.25 then
           local mega = (sg.megaRamp == true)
           if G.use3d and r.speed > maxSpd * RAMP_SPEED then
-            startShortFlight(mega and 6.2 or 4.5, now)   -- mit Schwung: abheben und gleiten
+            startShortFlight(mega and 6.2 or sg.rampLift or 4.5, now)   -- mit Schwung: abheben und gleiten
           else
             takeOff(now)
             G.hopVz = mega and 375 or ((G.trackIdx == 4) and 340 or 295)
-            G.airVy = math.max(G.airVy, mega and 6.2 or 4.5)
+            G.airVy = math.max(G.airVy, mega and 6.2 or sg.rampLift or 4.5)
             G.airAlt = math.max(G.airAlt, 0.18)
           end
           r.boostTimer = math.max(r.boostTimer, 1.35)

@@ -16,6 +16,7 @@ return function(G)
   local TV_OUT = 1                     -- game.audio_out(): Fernseher
 
   local ear, tvUntil, tellAt = false, 0, 0
+  local seen, seenTill, told = 0, 0, 0 -- Plaetze, deren Bild der Fernseher zeigt, als Bits
   local muted, sharing = false, false
   local boosting = {}
 
@@ -25,7 +26,7 @@ return function(G)
   local function shown()
     if not sfx.play_other or not sfx.engine_mix then return nil end
     local views = G.splitViews()
-    return #views >= 2 and views or nil
+    return G.isSplit(views) and views or nil
   end
 
   --- Zurueck zum normalen Ton: nur das eigene Kart und die zwei naechsten.
@@ -110,6 +111,22 @@ return function(G)
 
   -- ===== Handys der Mitspieler =====
 
+  --- Haengt dieses Geraet an einem Fernseher?
+  function TV.connected()
+    if not game.audio_out then return false end
+    local _, _, have = game.audio_out()
+    return have & 1 << TV_OUT ~= 0
+  end
+
+  local function shownOnTv()
+    local bits = 0
+    if TV.connected() then for _, s in ipairs(G.hostViews()) do bits = bits | 1 << s end end
+    return bits
+  end
+
+  --- Mitspieler: Ist Platz slot auf dem Fernseher des Gastgebers zu sehen?
+  function TV.shows(slot) return MP.role == "client" and game.time() < seenTill and seen >> slot & 1 == 1 end
+
   --- Laeuft der Ton des Gastgebers am Fernseher, der alle Fahrer zeigt?
   local function hostOnTv()
     if not (G.tvSplitAvail and game.audio_out) then return false end
@@ -126,15 +143,21 @@ return function(G)
   function TV.earOn() return ear end
   function TV.toggleEar() ear = not ear end
 
-  function TV.onPacket(on) tvUntil = on and game.time() + TV_LOST or 0 end
+  function TV.onPacket(on, slots)
+    tvUntil = on and game.time() + TV_LOST or 0
+    seen, seenTill = slots, game.time() + TV_LOST
+  end
 
   --- Einmal je Bild, in jedem Zustand des Spiels.
   function TV.update()
     local now = game.time()
     if sharing and not shown() then stopSharing() end
-    if MP.role == "host" and MP.netOpen and now >= tellAt then
-      tellAt = now + TELL_EVERY
-      MP.sendToHostOrAll("LKM|TVS|" .. (hostOnTv() and 1 or 0))
+    if MP.role == "host" and MP.netOpen then
+      local slots = shownOnTv()
+      if now >= tellAt or slots ~= told then
+        tellAt, told = now + TELL_EVERY, slots
+        MP.sendToHostOrAll("LKM|TVS|" .. (hostOnTv() and 1 or 0) .. "|" .. slots)
+      end
     end
     if MP.role ~= "client" then ear, tvUntil = false, 0 end      -- naechster Raum: wieder von vorn
     local want = TV.canChoose() and not ear

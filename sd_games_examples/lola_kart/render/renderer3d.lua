@@ -23,6 +23,16 @@ return function(G)
       if pl.netLow then py = py + airAlt elseif pl.netFall then falling, dropY = true, airAlt end
       airAlt = 0
     end
+    local room = seg and seg.inside or false                            -- durch ein Tor an einen anderen Ort gesprungen: Kamera im selben Bild mit
+    if (camState or G).camRoom ~= room then
+      local c = camState or G
+      c.camRoom = room
+      local d = G.viewDoor
+      if d and c.cam3dReady and not pl.camCut then                      -- offenes Tor: Kamera umrechnen, im Bild aendert sich nichts
+        c.cam3dX, c.cam3dY, c.cam3dZ = d.cross(c.cam3dX, c.cam3dY, c.cam3dZ)
+        c.cam3dYaw = c.cam3dYaw - d.dyaw
+      else pl.camCut = true end
+    end
     if pl.camCut then (camState or G).cam3dReady, pl.camCut = false, nil end
     local airPit = isLocalFocus and (G.airPitch or 0) or 0
     local cs = camState or G
@@ -658,6 +668,17 @@ return function(G)
       end
       G.UI.drawRaceHudOverlay(pl, now, lastPlX, lastPlY)
     end
+  end
+
+
+  --- Steht der Fahrer vor einem Tor zwischen Aussenwelt und Innenraum, sieht man hindurch: Die Strecke nennt es mit
+  --- viewDoor(pl), solange das Bild entsteht, steht es in G.viewDoor (Strecke 13, r3d.portal).
+  local drawView = R3D.drawWorld3DForRacer
+  function R3D.drawWorld3DForRacer(racer, cam, split, slot)
+    local meta = G.TRACKS[G.trackIdx]
+    G.viewDoor = meta and meta.viewDoor and r3d.portal and meta.viewDoor(racer or G.MP.localPlayer()) or nil
+    drawView(racer, cam, split, slot)
+    G.viewDoor = nil
   end
 
   function R3D.drawWorld3D()

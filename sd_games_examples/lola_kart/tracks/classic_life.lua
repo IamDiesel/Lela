@@ -357,17 +357,18 @@ return function(G)
     end
   end
 
+  local TASK = gfx.rgb(36, 112, 226)      -- Blau: laesst sich oeffnen
   local function drawGate(p, side)
     local s, w = p.scale, p.rw
     local x0, x1 = p.sx + (side * GATE_POS - GATE_HALF) * w, p.sx + (side * GATE_POS + GATE_HALF) * w
     local open = G.ROUTES.driftProof() or (CL.gateOkAt and game.time() - CL.gateOkAt < 0.6)
     local ph, pw = floor(92 * s), max(2, floor(17 * s))
-    gfx.rect(floor(x0 - pw), floor(p.sy - ph), pw, ph, open and C.green or C.red)
-    gfx.rect(floor(x1), floor(p.sy - ph), pw, ph, open and C.green or C.red)
-    -- Schranke: zu = quer und rot-weiss, offen = hochgeklappt am aeusseren Pfosten
+    gfx.rect(floor(x0 - pw), floor(p.sy - ph), pw, ph, open and C.green or TASK)
+    gfx.rect(floor(x1), floor(p.sy - ph), pw, ph, open and C.green or TASK)
+    -- Schranke: zu = quer und blau-weiss (rot-weiss heisst auf allen Strecken: gesperrt), offen = hochgeklappt am aeusseren Pfosten
     local n = 6
     for k = 0, n - 1 do
-      local c = (k % 2 == 0) and C.red or C.white
+      local c = (k % 2 == 0) and TASK or C.white
       if open then
         local h = (x1 - x0) / n * 0.8
         gfx.rect(floor((side > 0) and x1 or (x0 - pw)), floor(p.sy - ph - (k + 1) * h), pw, max(1, floor(h)), c)
@@ -375,6 +376,20 @@ return function(G)
         local ww = (x1 - x0) / n
         gfx.rect(floor(x0 + k * ww), floor(p.sy - 44 * s), max(1, floor(ww + 1)), max(2, floor(20 * s)), c)
       end
+    end
+    if open or s < 0.10 then return end
+    -- Rundes Schild mit Bogenpfeil wie an den Drift-Toren der 3D-Strecken (render/models3d.lua, signDrift)
+    local cx, cy, r = floor((x0 + x1) / 2), floor(p.sy - 104 * s), 40 * s
+    gfx.circle(cx, cy, max(3, floor(r)), C.white)
+    gfx.circle(cx, cy, max(2, floor(r * 0.88)), TASK)
+    for k = 0, 12 do
+      local a = -2.2 + k * 0.25
+      gfx.circle(floor(cx + sin(a) * r * 0.48), floor(cy - cos(a) * r * 0.48), max(1, floor(r * 0.12)), C.white)
+    end
+    for k = 0, max(1, floor(r * 0.5)) do                -- Pfeilspitze nach unten
+      local u = k / max(1, floor(r * 0.5))
+      local half = r * 0.32 * (1 - u)
+      gfx.line(floor(cx + r * 0.48 - half), floor(cy + u * r * 0.5), floor(cx + r * 0.48 + half), floor(cy + u * r * 0.5), C.white)
     end
   end
 

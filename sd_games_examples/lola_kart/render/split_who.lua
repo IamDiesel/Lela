@@ -3,7 +3,7 @@
 -- Vor dem Start liegt auf jedem Teilbild ein grosses Schild in der Spielerfarbe: Kopf, Name und womit gefahren wird.
 -- Wer an diesem Geraet eine Taste drueckt, laesst sein Schild huepfen. Zum Startsignal schrumpft es weg.
 --   WHO.draw(views, fenster, breite)   nach HUD.frame, Aufbau der Listen wie dort
---   WHO.seatName(platz)                "Controller 2", nil = spielt an einem anderen Geraet
+--   WHO.seatName(platz)                eigener Name des Controllers, sonst "Controller 2"; nil = spielt an einem anderen Geraet
 --   WHO.spot(n, i, x, y, w, h, side)   kleiner Fernseher, auf dem Fenster i von n leuchtet
 return function(G)
   local KIT, MP, HUD = G.KIT, G.MP, G.SPLITHUD
@@ -13,13 +13,15 @@ return function(G)
   local hops, held = {}, {}                              -- je Platz: letzter Tastendruck, Taste gerade unten
 
   function WHO.seatName(slot)
-    if slot == MP.localSlot() then return MP.hasPad and "Controller 1" or "Touch" end
-    for _, s in ipairs(G.extraSeats()) do if s.game.MP.slot == slot then return "Controller " .. s.no + 1 end end
+    if G.PADS.on and G.PADS.driverOf(slot) and G.PADS.driverOf(slot) == G.PADS.touchDriver() then return "Touch" end
+    if slot == MP.localSlot() then return MP.hasPad and (G.PADS.ownName(1) or "Controller 1") or "Touch" end
+    for _, s in ipairs(G.extraSeats()) do if s.game.MP.slot == slot then return G.PADS.ownName(s.no + 1) or "Controller " .. s.no + 1 end end
   end
 
   --- Drueckt der Fahrer auf Platz slot an diesem Geraet gerade eine Taste? nil = sitzt woanders
   local function pressed(slot)
-    if slot == MP.localSlot() then return (input.pad and input.pad() or 0) & 255 ~= 0 or #input.touches() > 0 or (input.confirm_pressed or input.jump_pressed)() end
+    if G.PADS.driverOf(slot) and G.PADS.driverOf(slot) == G.PADS.touchDriver() and #input.touches() > 0 then return true end
+    if slot == MP.localSlot() then return (input.pad and input.pad() or 0) & 255 ~= 0 or (input.confirm_pressed or input.jump_pressed)() end
     for _, s in ipairs(G.extraSeats()) do if s.game.MP.slot == slot then return s.bits & 255 ~= 0 end end
   end
 
@@ -43,7 +45,7 @@ return function(G)
     KIT.title(tx, py + 13 * scale, name, size, KIT.WHITE, c.dark)
     KIT.text(tx, py + 36 * scale, seat or "am eigenen Gerät", 8 * scale, KIT.WHITE)
     if seat then
-      local txt = hop > 0 and "Das bist du!" or "Drück eine Taste!"
+      local txt = hop > 0 and "Das bist du!" or seat == "Touch" and "Tipp aufs Bild!" or "Drück eine Taste!"
       KIT.panel(tx - 2, py + 49 * scale, KIT.textWidth(txt, 8 * scale) + 12 * scale, 15 * scale, 6 * scale, KIT.INK, 190)
       KIT.text(tx + 4 * scale, py + 53 * scale, txt, 8 * scale, KIT.YELLOW)
     end

@@ -1,6 +1,6 @@
 return function(G)
   --- Weltposition zu Streckenposition und Querlage; `route` = Abkuerzung, auf der sich das Ding befindet.
-  function G.evalTrack3D(zPos, laneX, route)
+  local function evalTrack(zPos, laneX, route)
     if route then
       local x, y, z, tx, ty, tz, rx, rz, i0 = G.ROUTES.eval(route, zPos, laneX)
       if x then return x, y, z, tx, ty, tz, rx, rz, i0 end
@@ -31,6 +31,19 @@ return function(G)
     local tz = s0.tz + (s1.tz - s0.tz) * t
     local hw = (s0.hw or 6.0) + ((s1.hw or 6.0) - (s0.hw or 6.0)) * t
     return wx + rx * (laneX * hw), wy, wz + rz * (laneX * hw), tx, ty, tz, rx, rz, i0
+  end
+
+  --- Waehrend ein Bild mit offenem Tor entsteht (G.viewDoor, render/renderer3d.lua), stehen Karts und Dinge aus dem anderen
+  --- Raum dort, wo man sie durch das Tor sieht.
+  function G.evalTrack3D(zPos, laneX, route)
+    local d = G.viewDoor
+    if not d then return evalTrack(zPos, laneX, route) end
+    local x, y, z, tx, ty, tz, rx, rz, i0 = evalTrack(zPos, laneX, route)
+    local mx, my, mz = d.map(x, y, z)
+    if not mx then return x, y, z, tx, ty, tz, rx, rz, i0 end
+    tx, tz = d.turn(tx, tz)
+    rx, rz = d.turn(rx, rz)
+    return mx, my, mz, tx, ty, tz, rx, rz, i0
   end
 
   --- Querlage eines beweglichen Hindernisses. Dinge aus core/events.lua liefern zusaetzlich ihren Zustand.

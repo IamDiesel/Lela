@@ -193,39 +193,155 @@ return function(G)
     K.tube(m, { { x, y + 0.075, z - 0.03, 0.03 }, { x, y + 0.045, z + 0.04, 0.066 }, { x, y - 0.03, z + 0.085, 0.048 }, { x, y - 0.115, z + 0.055, 0.004 } }, seg(8), function(k) return k == 1 and rgb(255, 200, 96) or k == 2 and rgb(248, 170, 56) or rgb(216, 124, 28) end)
   end
 
-  -- ===== Frettchen =====
+  -- ===== Frettchen: gross, schlank, hat ueber Wasserturbinen und Simulation promoviert, faehrt am liebsten Rennen =====
 
-  local TEAL, TEAL2, SUN = rgb(38, 180, 168), rgb(28, 146, 138), rgb(242, 182, 50)
+  local TEAL, TEAL2, TEAL3, SUN = rgb(31, 165, 155), rgb(20, 120, 114), rgb(74, 205, 192), rgb(246, 185, 46)
+  local COAT, COAT2, STEEL, STEEL2 = rgb(244, 246, 250), rgb(206, 213, 226), rgb(207, 215, 228), rgb(132, 144, 166)
+  local WATER = { rgb(28, 74, 156), rgb(244, 251, 255), rgb(47, 134, 214), rgb(244, 251, 255), rgb(28, 74, 156) }      -- Wasserblau mit weissen Stromlinien
   local FER = {
-    id = "ferret", paint = "ferret", deep = 0.92, snout = { 0.76, 0.40, 0.15 }, hand = "paw", ears = true, whisker = WHITE, nose = rgb(255, 143, 150), bush = true,
-    upper = TEAL, lower = TEAL, sleeve = TEAL, sleeve2 = TEAL, tip = rgb(112, 74, 52), pad = rgb(255, 178, 170), lid = rgb(122, 82, 58), neck = 0.76, wide = 0.95,
-    tail = { rgb(243, 224, 194), rgb(226, 198, 158), rgb(112, 74, 52), 0.125 }, cuff = SUN,
+    id = "ferret", paint = "ferret", deep = 0.98, snout = { 0.76, 0.40, 0.17 }, hand = "paw", ears = true, whisker = WHITE, nose = rgb(255, 143, 150), bush = true,
+    upper = COAT, lower = COAT, sleeve = COAT, sleeve2 = COAT, tip = rgb(112, 74, 52), pad = rgb(255, 178, 170), lid = rgb(122, 82, 58), neck = 0.98, wide = 1,
+    tail = { rgb(243, 224, 194), rgb(226, 198, 158), rgb(112, 74, 52), 0.110 }, cuff = TEAL, stream = true, legs = { rgb(59, 66, 84), rgb(59, 66, 84), rgb(38, 42, 56) },
   }
+  local function ferNose(r, m)
+    local x, y, z = atPixel(r, 200, 176, 0)
+    K.ellipsoid(m, { x, y + 0.01, z + 0.01, 0.054, 0.040, 0.044 }, seg(9), 6, r.nose)
+  end
   function FER.gear(r, m)
-    local x, y, z = atPixel(r, 200, 236, 0)
-    K.ellipsoid(m, { x, y + 0.01, z + 0.01, 0.062, 0.044, 0.044 }, seg(9), 6, r.nose)
-    local h, T = r.head.h, rgb(185, 140, 98)
-    cone(m, -0.03, h - 0.04, 0.05, { -0.15, 1, 0.1 }, 0.17, 0.055, T) cone(m, 0.04, h - 0.04, 0.03, { 0.35, 1, 0.0 }, 0.13, 0.05, T)
-    local ex, ey, ez = onHead(r, 0.05, -0.72, 0.03)
-    meeple(m, ex, ey + 0.09, ez + 0.05, 0.085, rgb(232, 74, 92), rgb(186, 44, 66))              -- Haarspange: sein Gluecksbringer
+    ferNose(r, m)
+    -- Haarbueschel, vom Fahrtwind nach hinten gelegt
+    local h, H1, H2 = r.head.h, rgb(185, 140, 98), rgb(216, 176, 132)
+    for i = -1, 1 do
+      local x = i * 0.085
+      K.tube(m, { { x * 0.8, h - 0.05, 0.20 - abs(i) * 0.05, 0.02 }, { x, h + 0.035, 0.10, 0.075 }, { x * 1.25, h + 0.075 - abs(i) * 0.02, -0.08, 0.075 }, { x * 1.6, h + 0.085 - abs(i) * 0.03, -0.26, 0.042 }, { x * 1.8, h + 0.115 - abs(i) * 0.03, -0.40 + abs(i) * 0.06, 0.004 } }, seg(7), i == 0 and H2 or H1)
+    end
+    -- Bleistift hinterm Ohr
+    local x, y, z = onHead(r, 0.30, -1.35, 0.05)
+    K.tube(m, { { x, y - 0.06, z + 0.17, 0.004 }, { x, y - 0.04, z + 0.11, 0.028 }, { x, y + 0.08, z - 0.20, 0.028 } }, 6, function(k) return k == 1 and rgb(247, 227, 192) or SUN end, SUN, rgb(255, 143, 150))
     m.late = function()
       if not K.fine then return end
       for s = -1, 1, 2 do for i = -1, 1 do
-        local wx, wy, wz = atPixel(r, 200 + s * 78, 250 + i * 13, 0)
-        K.tube(m, { { wx, wy, wz, 0.008 }, { wx - s * 0.13, wy + 0.01 - i * 0.03, wz - 0.03, 0.007 }, { wx - s * 0.25, wy - i * 0.07, wz - 0.08, 0.003 } }, 3, WHITE)
+        local wx, wy, wz = atPixel(r, 200 + s * 62, 187 + i * 11, 0)
+        K.tube(m, { { wx, wy, wz, 0.008 }, { wx - s * 0.11, wy + 0.01 - i * 0.03, wz - 0.07, 0.007 }, { wx - s * 0.17, wy - i * 0.06, wz - 0.20, 0.003 } }, 3, WHITE)
       end end
     end
   end
-  function FER.neckwear(r, m, ring, y, w)
-    ring(TEAL2, 0.02, 0.085, w * 1.08)
-    K.ellipsoid(m, { 0, y - 0.05, -w * 0.98, 0.26, 0.17, 0.14 }, seg(12), 7, function(_, ny) return ny > 0.3 and TEAL or TEAL2 end)     -- Kapuze
-    K.outline(m, 0.014)
-    -- Kordeln, die in Wuerfeln enden
-    for s = -1, 1, 2 do
-      K.tube(m, { { s * 0.13, y - 0.04, w * 1.05, 0.016 }, { s * 0.15, y - 0.15, w * 1.20, 0.016 } }, 5, WHITE)
-      die(m, s * 0.155, y - 0.20, w * 1.20, 0.050, s < 0 and rgb(210, 59, 74) or rgb(40, 110, 200))
-    end
+  --- Schal in Wasserblau mit weissen Stromlinien, das Ende weht hinterher (stream)
+  function FER.neckwear(_, m, ring, _, w)
+    for i, c in ipairs(WATER) do ring(c, 0.075 - i * 0.030, 0.030, w * (0.98 + 0.05 * sin(i * pi / 6))) end
     return m
+  end
+  function FER.flap(_, m)
+    for i, c in ipairs(WATER) do m:box(-0.14 + i * 0.040, -0.016, -0.118, -0.10 + i * 0.040, 0.016, 0, c) end
+    return K.outline(m, 0.010)
+  end
+
+  -- ===== Frettchen als Rennfahrer: Helm mit offenem Visier =====
+
+  local F1 = {
+    paint = "ferret_skin", snout = { 0.70, 0.42, 0.10 }, upper = TEAL, lower = TEAL, sleeve = TEAL, sleeve2 = TEAL, cuff = SUN, stream = false, flap = false,
+    legs = { TEAL, TEAL2, rgb(38, 42, 56) },
+  }
+  function F1.neckwear(_, m, ring, _, w)
+    ring(TEAL2, 0.03, 0.060, w) ring(SUN, -0.035, 0.022, w * 1.06)
+    return K.outline(m, 0.012)
+  end
+  function F1.gear(r, m)
+    ferNose(r, m)
+    -- Wulst um das Gesicht, Kinnbuegel mit Luftschlitzen
+    rim(r, m, 200, 160, 85, 57, 0.032, TEAL3)
+    local p, n = {}, seg(16)
+    for i = 0, n do local a = (i / n * 2 - 1) * 1.15; local x, y, z = onHead(r, 0.925, a, 0.035); p[i + 1] = { x, y, z, 0.055 * cos(a * 0.9) + 0.012 } end
+    K.tube(m, p, seg(7), rgb(247, 244, 234))
+    for i = -1, 1 do local x, y, z = onHead(r, 0.925, i * 0.24, 0.092); m:box(x - 0.035, y - 0.018, z - 0.02, x + 0.035, y + 0.018, z + 0.006, INK) end
+    -- Lufthutze auf dem Scheitel
+    local h = r.head.h
+    K.tube(m, { { 0, h - 0.06, 0.20, 0.03 }, { 0, h + 0.005, 0.08, 0.075 }, { 0, h + 0.015, -0.12, 0.080 }, { 0, h - 0.06, -0.32, 0.03 } }, seg(8), function(k) return k == 1 and INK or TEAL3 end)
+  end
+  --- Das Visier dreht sich um die Bolzen an den Seiten, siehe DRV.pose
+  function F1.visor(r, m)
+    local n, rows, py = seg(16), 5, r.visorAt
+    local G1, G2, G3 = rgb(38, 52, 96), rgb(70, 118, 190), rgb(20, 26, 48)
+    local id = {}
+    for k = 0, rows do
+      id[k] = {}
+      for i = 0, n do
+        local a = (i / n * 2 - 1) * 1.50
+        local x, y, z = onHead(r, 0.30 + k / rows * 0.44, a, 0.065)
+        id[k][i] = m:vert(x, y - py, z)
+      end
+    end
+    for k = 0, rows - 1 do for i = 0, n - 1 do
+      local shine = (n * 0.62 - i - k * 0.5)
+      m:face(0, 0, 0, k == 0 and SUN or (k > 0 and k < 4 and (shine > 0 and shine < 1.3 or shine > 2.4 and shine < 3.0)) and WHITE or k == 1 and G2 or k < 4 and G1 or G3, id[k][i], id[k][i + 1], id[k + 1][i + 1], id[k + 1][i])
+    end end
+    -- Innenseite, zu sehen wenn es offen steht
+    for i = 0, n - 1 do for k = 0, rows - 1 do
+      local a = ((i + 0.5) / n * 2 - 1) * 1.50
+      m:face(-sin(a) * 5, 0, cos(a) * 5, G3, id[k][i], id[k][i + 1], id[k + 1][i + 1], id[k + 1][i])
+    end end
+    for s = -1, 1, 2 do local x, y, z = onHead(r, 0.42, s * 1.50, 0.075); K.ellipsoid(m, { x, y - py, z, 0.035, 0.060, 0.060 }, seg(9), 6, SUN) end
+    return m
+  end
+
+  -- ===== Einhorn: Kinderpaedagogin, spielt und zockt gern, behaelt gegen Krachkauz die Oberhand =====
+
+  local UWHT, UWHT2 = rgb(253, 246, 251), rgb(222, 206, 234)
+  local PINK, VIO, TUR = rgb(255, 143, 192), rgb(167, 123, 224), rgb(95, 207, 214)
+  local PINK2, VIO2, TUR2 = rgb(236, 112, 170), rgb(140, 96, 200), rgb(70, 180, 192)
+  local UNI = {
+    id = "unicorn", paint = "unicorn", deep = 0.94, snout = { 0.82, 0.52, 0.17 }, hand = "hoof", ears = true, upper = UWHT, lower = UWHT, sleeve = rgb(255, 207, 74), sleeve2 = rgb(255, 238, 190),
+    tip = rgb(116, 84, 164), pad = rgb(183, 155, 224), lid = rgb(250, 236, 246), neck = 0.76, wide = 0.95, bush = true, tail = { PINK, VIO, TUR, 0.130 },
+  }
+  --- Haarstraehne durch Punkte { x, y, z, dicke }, zwei Farben im Wechsel
+  local function hair(m, pts, a, b) return K.tube(m, pts, seg(8), function(_, i) return i % 4 == 0 and b or a end, a, a) end
+  function UNI.gear(r, m)
+    local h = r.head.h
+    -- Horn mit Rille, darauf zwei Wurfringe
+    local x, y, z = atPixel(r, 202, 116, -0.04)
+    local lean, len, n = 0.30, 0.50, K.fine and 9 or 5
+    local p = {}
+    for i = 0, n do local q = i / n; p[i + 1] = { x, y + len * q, z + len * q * lean, i == n and 0.006 or 0.098 * (1 - q) + (i % 2) * 0.010 } end
+    K.tube(m, p, seg(9), function(k) return k % 2 == 0 and rgb(255, 226, 120) or rgb(244, 178, 52) end)
+    for i, q in ipairs({ { 0.10, 0.155, rgb(74, 158, 232), 0.10 }, { 0.20, 0.135, rgb(244, 83, 95), -0.22 } }) do
+      local c, k = {}, seg(16)
+      for j = 0, k do local a = j * 2 * pi / k; c[j + 1] = { x + cos(a) * q[2], y + q[1] + sin(a) * q[2] * 0.12 + cos(a) * q[2] * q[4], z + 0.03 * i + sin(a) * q[2], 0.030 } end
+      K.tube(m, c, seg(6), q[3])
+    end
+    -- Pony, faellt auf beiden Seiten nach aussen
+    local function on(px, py, lift, w) local a, b, c = atPixel(r, px, py, lift); return { a, b, c, w } end
+    hair(m, { on(206, 100, 0.0, 0.03), on(170, 108, 0.045, 0.075), on(128, 130, 0.045, 0.080), on(100, 164, 0.035, 0.060), on(90, 200, 0.02, 0.006) }, TUR, TUR2)
+    hair(m, { on(206, 100, 0.0, 0.03), on(182, 116, 0.055, 0.060), on(154, 132, 0.055, 0.045), on(134, 146, 0.05, 0.006) }, PINK, PINK2)
+    hair(m, { on(206, 100, 0.0, 0.03), on(246, 108, 0.045, 0.075), on(286, 134, 0.045, 0.080), on(308, 172, 0.035, 0.055), on(314, 212, 0.02, 0.006) }, VIO, VIO2)
+    hair(m, { on(206, 100, 0.0, 0.03), on(232, 118, 0.055, 0.060), on(262, 136, 0.055, 0.045), on(286, 156, 0.05, 0.006) }, PINK, PINK2)
+    -- Maehne: Straehnen ueber den Hinterkopf bis auf den Ruecken
+    for i, q in ipairs({ { 0, VIO, VIO2, 0.165 }, { -0.42, PINK, PINK2, 0.150 }, { 0.42, PINK, PINK2, 0.150 }, { -0.86, TUR, TUR2, 0.125 }, { 0.86, TUR, TUR2, 0.125 } }) do
+      local pts, a = {}, pi - q[1]
+      for k, t in ipairs({ 0.04, 0.22, 0.45, 0.68, 0.88 }) do local px, py, pz = onHead(r, t, a + 0.10 * sin(k * 1.9 + i), -0.03); pts[k] = { px, py, pz, q[4] * (k == 1 and 0.6 or 1) } end
+      local e = pts[5]
+      pts[6] = { e[1] * 1.10, e[2] - 0.17, e[3] - 0.03, q[4] * 0.80 }
+      pts[7] = { e[1] * 1.10 + 0.05 * (i % 2 * 2 - 1), e[2] - 0.30, e[3] - 0.10, 0.006 }
+      hair(m, pts, q[2], q[3])
+    end
+    -- lange Locke ueber die Schulter
+    local a, b, c = onHead(r, 0.50, -1.30, 0.02)
+    hair(m, { { a, b, c, 0.03 }, { a + 0.05, b - 0.16, c + 0.03, 0.075 }, { a + 0.01, b - 0.34, c + 0.10, 0.085 }, { a - 0.03, b - 0.50, c + 0.13, 0.060 }, { a + 0.05, b - 0.62, c + 0.15, 0.006 } }, VIO, PINK)
+    -- eine Feder von Krachkauz hinter dem Ohr
+    local fx, fy, fz = onHead(r, 0.12, 1.12, 0.02)
+    K.ellipsoid(m, { fx - 0.10, fy + 0.13, fz + 0.03, 0.055, 0.150, 0.018 }, seg(8), 7, function(_, ny) return ny > 0.45 and rgb(98, 68, 48) or rgb(150, 110, 78) end)
+    m.late = function()
+      -- Brauen liegen ueber dem Pony, eine ist immer skeptisch hochgezogen
+      local BROW = rgb(110, 76, 136)
+      K.tube(m, { on(224, 156, 0.08, 0.006), on(237, 139, 0.118, 0.018), on(253, 132, 0.122, 0.019), on(270, 141, 0.110, 0.006) }, 5, BROW)
+      K.tube(m, { on(124, 169, 0.07, 0.006), on(138, 160, 0.095, 0.016), on(152, 158, 0.09, 0.016), on(170, 164, 0.06, 0.006) }, 5, BROW)
+      -- Wimpern stehen ein Stueck vom Kopf ab
+      if not K.fine then return end
+      for s = -1, 1, 2 do for i = 0, 1 do
+        local px, py, pz = atPixel(r, 200 + s * (74 - i * 7), 186 - i * 9, 0.004)
+        K.tube(m, { { px, py, pz, 0.012 }, { px - s * 0.055, py + 0.035 + i * 0.012, pz + 0.01, 0.003 } }, 3, INK)
+      end end
+    end
+    return h
   end
 
   -- ===== Anmelden =====
@@ -242,5 +358,8 @@ return function(G)
   add("fox_skin2", "fox", FOX)
   add("baby_skin2", "baby", DINO)
   add("owl", nil, OWL)
+  add("unicorn", nil, UNI)
   add("ferret", nil, FER)
+  F1.visorAt = DRV.rig("ferret").head.h * (1 - 0.42)                          -- Hoehe der Bolzen
+  add("ferret_skin", "ferret", F1)
 end

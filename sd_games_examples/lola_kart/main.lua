@@ -14,6 +14,7 @@ game.load_module("core/mods.lua")(G)
 game.load_module("render/kart_mods.lua")(G)
 game.load_module("core/garage.lua")(G)
 game.load_module("core/outfit.lua")(G)
+game.load_module("core/pads.lua")(G)                 -- vor allem, was input.* liest
 game.load_module("core/input.lua")(G)
 game.load_module("core/names.lua")(G)
 game.load_module("core/seatnet.lua")(G)
@@ -30,8 +31,11 @@ game.load_module("core/physics.lua")(G)
 game.load_module("core/finish.lua")(G)
 game.load_module("core/glide.lua")(G)
 game.load_module("core/mp.lua")(G)
+game.load_module("core/flow.lua")(G)
 game.load_module("core/tv_sound.lua")(G)
+game.load_module("core/kick.lua")(G)
 game.load_module("core/fun.lua")(G)
+game.load_module("core/couple.lua")(G)
 game.load_module("core/wear.lua")(G)
 game.load_module("core/weather.lua")(G)
 game.load_module("core/hints.lua")(G)
@@ -56,8 +60,11 @@ game.load_module("render/kart_anim.lua")(G)
 game.load_module("render/drift_fx.lua")(G)
 game.load_module("render/kart_show.lua")(G)
 game.load_module("render/name_editor.lua")(G)
+game.load_module("render/pad_page.lua")(G)
 game.load_module("render/lobby_seats.lua")(G)
+game.load_module("render/flow_figure.lua")(G)
 game.load_module("render/track_picker.lua")(G)
+game.load_module("render/flow_game.lua")(G)
 game.load_module("render/menu.lua")(G)
 game.load_module("render/lobby.lua")(G)
 game.load_module("render/overlays.lua")(G)
@@ -91,6 +98,7 @@ function on_init()
 
   G.gameMode   = (game.load_kv("mode", 1) == 2) and "single" or "gp"
   G.trackIdx   = G.clamp(game.load_kv("track", 1), 1, #G.TRACKS)
+  G.GARAGE.renumber()
   G.selDriver  = G.clamp(game.load_kv("drv", 1), 1, #G.DRIVERS)
   G.speedTier  = G.clamp(game.load_kv("tier", 1), 1, #G.SPEED_TIERS)
   G.aiDiff     = G.clamp(game.load_kv("aidiff", 2), 1, #G.AI_DIFFS)
@@ -99,7 +107,6 @@ function on_init()
   G.OBST.load()
   G.WEAR.load()
   G.WEATHER.load()
-  G.ctrlMode   = G.clamp(game.load_kv("ctrlmod", 1), 1, #G.IN.MODE_NAMES)
   G.gasManual  = (game.load_kv("gasman", 1) ~= 0)
   G.IN.loadTab5()
   G.assistOn   = (game.load_kv("assist3", 0) ~= 0)
@@ -408,7 +415,7 @@ function on_update(dt)
   end
 
   if G.state == "intro" then
-    if #G.splitViews() >= 2 then                          -- hier sucht jeder sein Bild, Tasten kuerzen das nicht ab
+    if G.isSplit(G.splitViews()) then                     -- hier sucht jeder sein Bild, Tasten kuerzen das nicht ab
       touches, confEdge, G.inItemEdge, G.inDriftEdge = nil, false, false, false
     end
     PHYS.updateIntro(dt, touches, confEdge)
@@ -483,38 +490,65 @@ end
 -- Reine Menuebilder: das Tab5 zeichnet sie gesammelt mit beiden Kernen (siehe gfx.begin_ui)
 local UI_STATES = { menu = true, mp_lobby = true, garage = true, finish = true, gp_standings = true, podium = true }
 
---- Plaetze, deren Bild gerade nebeneinander zu sehen sein soll; weniger als zwei = ein normales Bild.
+--- Plaetze aller Menschen, wenn der Gastgeber sie in einem geteilten Bild zeigt, sonst leer.
+function G.hostViews()
+  local views, tv = {}, G.tvParty or { on = G.tvSplitOn, max = 4 }        -- tvParty: Vorgaben der Pfotenparty
+  if not (G.tvSplitAvail and MP.active and MP.role == "host" and tv.on) then return views end
+  for i, r in ipairs(G.racers) do
+    if (r.isPlayer or r.isRemote) and #views < tv.max then views[#views + 1] = i end
+  end
+  return views
+end
+
+--- Plaetze, deren Bild gerade nebeneinander zu sehen sein soll; siehe G.isSplit.
 -- Der Gastgeber zeigt am Fernseher alle Menschen. Jedes andere Geraet zeigt nur, wer an ihm selbst spielt.
 local function splitViews()
   if not G.tvSplitAvail or MP.paused or not (G.state == "race" or G.state == "countdown" or G.state == "intro") then return {} end
-  local views, tv = {}, G.tvParty or { max = 4 }        -- tvParty: Vorgaben der Pfotenparty
+  local views = {}
   local test = G.tvSplitDevIdx or 1                     -- Werkstatt: 2 oder 4 Fenster zum Ausprobieren
   if test >= 2 then
     for i = 1, math.min(test == 2 and 2 or 4, #G.racers) do views[i] = i end
     return views
   end
   if not MP.active then return views end
-  local everyone = G.tvSplitOn
-  if G.tvParty then everyone = tv.on end
-  if MP.role == "host" and everyone then
-    for i, r in ipairs(G.racers) do
-      if (r.isPlayer or r.isRemote) and #views < tv.max then views[#views + 1] = i end
-    end
-    return views
-  end
-  return G.localSlots()
+  views = G.hostViews()
+  return #views > 0 and views or G.phoneViews()
 end
 
 G.splitViews = splitViews
+
+--- Braucht es dafuer das geteilte Bild? Nicht, wenn nur der erste Spieler dieses Geraets zu sehen ist.
+function G.isSplit(views) return #views >= 2 or #views == 1 and views[1] ~= MP.localSlot() end
 
 --- Plaetze der Spieler an diesem Geraet; core/duo.lua ergaenzt die weiteren Controller.
 function G.localSlots() return { MP.localSlot() } end
 --- Weitere Spieler an diesem Geraet: { no, game, run }, ebenfalls aus core/duo.lua
 function G.extraSeats() return {} end
+--- Davon der, der mit Touch und Neigung spielt; nil = keiner oder der erste Spieler
+function G.fingerSeat() return nil end
+--- Wen zeigt das eigene Bild? Alle hier, ausser der Fernseher zeigt sie schon
+function G.phoneViews() return G.localSlots() end
+--- Nur mit weiteren Spielern: einen entfernen (Adresse), den ersten durch den naechsten ersetzen
+function G.dropSeat() return false end
+function G.moveUp() return nil end
+--- Kann das Handy selbst als weiterer Spieler dazukommen?
+function G.canJoinTouch() return false end
+--- Knoepfe des Touch-Spielers ueber dem geteilten Bild
+function G.drawFinger() end
+
+--- Das Bild gehoert allein dem Touch-Spieler, der nicht der erste an diesem Geraet ist: Er bekommt die gewohnte Anzeige.
+local function drawAlone(slot)
+  local p = G.fingerSeat()
+  if not p or p.game.MP.slot ~= slot then return false end
+  G.soloView = slot
+  p.game.RACEHUD.draw(p.game.racers[slot], game.time())
+  return true
+end
 
 local function drawSplit(views)
   local cells = G.SPLITHUD.layout(#views, G.tvSplitSide)
   local w, h = G.SPLITHUD.outputSize(G.res3dMode)
+  if #views == 1 then w = math.max(w, h * G.W // G.H // 8 * 8) end      -- die gewohnte Anzeige braucht die ganze Breite, auch auf 16:9
   if not gfx.split_begin(cells, w, h) then return false end
   G.inSplit = true
   G.splitCams = G.splitCams or {}
@@ -526,12 +560,15 @@ local function drawSplit(views)
   end
   local width = gfx.split_end()
   G.inSplit = false
+  if #views == 1 and drawAlone(views[1]) then return true end
   G.SPLITHUD.frame(views, cells, width)
   G.SPLITWHO.draw(views, cells, width)
+  G.drawFinger()
   return true
 end
 
 function on_draw()
+  G.soloView = nil
   local views = splitViews()
   if gfx.begin_ui and UI_STATES[G.state] then gfx.begin_ui(0) end
   if G.NAMEPAD.on and G.state ~= "party" then
@@ -555,7 +592,7 @@ function on_draw()
     G.UI.drawPodium()
   elseif G.state == "dev_shot" and G.DEVSHOT then
     G.DEVSHOT.draw()
-  elseif #views >= 2 and drawSplit(views) then
+  elseif G.isSplit(views) and drawSplit(views) then
     -- steht schon alles
   elseif G.FUN.drawWatch(game.time()) then
     if MP.paused then G.OVERLAY.options(true) end
@@ -567,6 +604,7 @@ function on_draw()
     if MP.paused then G.OVERLAY.options(true) end
   end
   G.OVERLAY.toast(game.time())
+  G.IN.drawOffer()
 end
 
 -- Pfotenparty: haengt sich um on_init/on_update/on_draw, ruht ausserhalb der Party

@@ -4,20 +4,22 @@
 -- Hoehenmodell DGM1 (Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0). Eine Runde durch die fertige Burg:
 --   Turnierwiese auf der Ebene -> Holzbruecke ueber Waelle und Graben -> um den Hof und durchs Burgtor -> durch die Tuer
 --   des Wohnhauses in den Rittersaal (innen groesser als aussen, ueber die gedeckte Tafel) -> Kueche -> Wendelrampe um den
---   Schatz im Turm hinauf -> Wehrgang -> Sprung mit dem Schirm ins Lindental -> am Bach entlang -> Weinberg hinauf.
+--   Schatz im Turm hinauf -> Wehrgang -> Sprung mit dem Schirm auf den Biketrail am Nordhang -> in Kehren hinunter -> Sprung
+--   ueber den breiten Bach -> am anderen Ufer entlang zum Hasenbruennele -> ueber den Steg und den Weinberg hinauf.
 --
 -- Was sich veraendert (core/events.lua):
---   Runde 1   Die Burg ist eine Ruine wie heute. Alle fahren die Umleitung: Treppe hinunter durch den Graben, dann den
---             Biketrail am Westhang hinab (Schanzen aus Staemmen, Huehner, Foerster).
+--   Runde 1   Die Burg ist eine Ruine wie heute. Alle fahren die Umleitung: Treppe hinunter durch den Graben, dann von Westen
+--             her auf den Biketrail. Von der letzten Kehre an faehrt man in jeder Runde denselben Weg.
 --   Mitte     Die Burg wird in einer Staubwolke wieder aufgebaut, jetzt geht es hindurch.
 --   Finale    Belagerung bei Fackellicht: Katapulte werfen Kohlkoepfe und Wollknaeuel.
 -- Abkuerzungen (core/routes.lua):
---   3 Pfoten  MUTPROBE    vom Biketrail mit einem Sprung ueber die Talstrasse und den Bach, eine Katzenjury gibt Noten
+--   3 Pfoten  MUTPROBE    vom Biketrail geradeaus ueber eine schmale Rampe und den Bach, eine Katzenjury gibt Noten
 --   2 Pfoten  GEHEIMGANG  vom Hof durch die Mauer in die Kueche, die orange Katze verlangt als Raubritter Wegezoll
 --   1 Pfote   HUEHNERHOF  am Weinberg durch den Stall, Miau oeffnet die Klappe
 --
--- Zwei Schnitte: Innenraeume liegen tief unter der Burg an einem eigenen Ort (IN_Y). An der dunklen Tuer springt die Strecke
--- dorthin (seg.cut, G.trackCuts), im dunklen Gang merkt man davon nichts.
+-- Innenraeume liegen tief unter der Burg an einem eigenen Ort (IN_Y). An den Tueren springt die Strecke dorthin (seg.cut,
+-- G.trackCuts). Zu sehen ist davon nichts: Die Engine zeichnet durch die Oeffnung den anderen Ort (r3d.portal, Abschnitt 4b),
+-- und die Kamera rechnet beim Durchfahren mit um.
 -- Ruine und Burg stehen am selben Fleck: Alles, was nur zur Burg gehoert, ist mit r3d.interior() markiert und wird in
 -- Runde 1 mit r3d.view_group(0) weggelassen.
 --
@@ -34,22 +36,23 @@ return function(G)
   ---------------------------------------------------------------------------
   -- 1. Konstanten
   ---------------------------------------------------------------------------
-  local NUM_SEGS = 500
+  local NUM_SEGS = 512                  -- mehr fasst die Engine nicht (MAX_TRACK_SEGS)
   local OX, OZ = 260, 320                 -- Burg-Koordinaten -> Welt
   local IN_Y, IN_Z = -1000, -60           -- Boden der Innenraeume, Verschiebung des Saals in z
   S13.OX, S13.OZ, S13.IN_Y, S13.IN_Z = OX, OZ, IN_Y, IN_Z
-  local JUMP_WALL, JUMP_DARE = 1, 2
-  local REBUILD_AT = 446                  -- Segment auf dem Weinberg, an dem der Fuehrende die Umleitung schliesst
-  local RAISE_AT = 24                     -- ab hier sieht der Spieler in Runde 2 die Burg aus der Staubwolke wachsen
+  local JUMP_WALL, JUMP_DARE, JUMP_BROOK = 1, 2, 3
+  local WORLD_PER_Z = .0073               -- Welt je Streckeneinheit, also das Fahrtempo. So schnell wie im Supermarkt (Strecke 7)
+  local REBUILD, VIEW = { -184, -50 }, { 130, -271 } -- hier schliesst der Fuehrende die Umleitung, ab hier sieht der Spieler die Burg wachsen
 
   -- Zonen: Name in data/track13_burg_data.lua, halbe Fahrbahnbreite
-  local MEADOW, BRIDGE, COURT, HALL, KITCHEN, TOWER, WALK, VALLEY, HILL, RUIN, TRAIL = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
-  S13.Z = { MEADOW = MEADOW, BRIDGE = BRIDGE, COURT = COURT, HALL = HALL, KITCHEN = KITCHEN, TOWER = TOWER, WALK = WALK, VALLEY = VALLEY, HILL = HILL, RUIN = RUIN, TRAIL = TRAIL }
+  local MEADOW, BRIDGE, COURT, HALL, KITCHEN, TOWER, WALK, VALLEY, HILL, RUIN, TRAIL, SPRING = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
+  S13.Z = { MEADOW = MEADOW, BRIDGE = BRIDGE, COURT = COURT, HALL = HALL, KITCHEN = KITCHEN, TOWER = TOWER, WALK = WALK, VALLEY = VALLEY, HILL = HILL, RUIN = RUIN, TRAIL = TRAIL, SPRING = SPRING }
 
   -- Stuetzpunkte { x, z, y, halbe Breite, Zone } in Burg-Koordinaten. Drei Stuecke, dazwischen die beiden Schnitte.
   local OUT = {
-    { -90, -205, 22, 7.6, MEADOW }, { -55, -208, 21.4, 7.6, MEADOW }, { -15, -208, 21, 7.6, MEADOW }, { 25, -204, 20.6, 7.4, MEADOW }, { 60, -188, 20, 7, MEADOW },
-    { 79, -160, 20, 6.8, BRIDGE }, { 76, -126, 18, 6.6, BRIDGE }, { 69, -96, 12, 6.6, BRIDGE }, { 66, -70, 5, 6.6, BRIDGE }, { 65, -46, .6, 6.6, BRIDGE },
+    -- Die Wiese laeuft schnurgerade auf die Burg zu, sie und die Katapulte im Finale stehen dabei die ganze Zeit im Bild
+    { 134, -180, 21, 8, MEADOW }, { 124, -163, 20.4, 7.6, MEADOW }, { 114, -145, 19.6, 7, BRIDGE }, { 103, -125, 17.4, 6.6, BRIDGE }, { 89, -100, 12.5, 6.6, BRIDGE }, { 76, -76, 6, 6.6, BRIDGE },
+    { 67.5, -56, 1.4, 6.6, BRIDGE }, { 65, -42, .4, 6.6, BRIDGE },
     { 65, -28, .2, 6.6, COURT }, { 65, -6, .2, 6.6, COURT }, { 65, 18, .2, 6.6, COURT }, { 64.4, 38, .2, 6.4, COURT }, { 58.5, 57, .2, 6.2, COURT }, { 45, 68.5, .2, 6.2, COURT },
     { 30, 67, .2, 6.2, COURT }, { 19, 56, .2, 6, COURT }, { 14.6, 42, .2, 5.6, COURT }, { 13.6, 28, .2, 5.4, COURT }, { 13.4, 14, .2, 5, COURT }, { 13.4, -2, .2, 4.6, COURT },
   }
@@ -60,25 +63,29 @@ return function(G)
   local HELIX = { x = 50, z = 206, r = 29, y = 36, turns = 1.25 }
   local ROOF = {
     { -53, 26, 38.6, 4.6, WALK }, { -53, 10, 38.6, 4.6, WALK }, { -52.4, -5, 38.6, 4.8, WALK }, { -46, -21, 38.6, 5, WALK }, { -31, -30.4, 38.6, 5, WALK }, { -9, -32, 38.6, 5, WALK },
-    { 14, -31, 38.6, 5, WALK }, { 40, -29, 38.6, 5, WALK }, { 66, -23, 34, 6, WALK }, { 98, -12, 10, 7, VALLEY }, { 132, 0, -32, 7.4, VALLEY },
-    { 154, 10, -44, 7.2, VALLEY }, { 174, 30, -54, 7, VALLEY }, { 188, 62, -65, 7, VALLEY }, { 186, 100, -74, 7, VALLEY }, { 166, 134, -79, 7, VALLEY }, { 130, 151, -80, 7, VALLEY },
-    { 85, 152, -80, 7, VALLEY }, { 40, 148, -80.5, 7, VALLEY }, { -5, 150, -80, 7, VALLEY }, { -50, 148, -77, 7, VALLEY }, { -95, 130, -70, 7, VALLEY },
-    { -135, 98, -60, 6.8, HILL }, { -166, 55, -48, 6.8, HILL }, { -182, 5, -34, 6.8, HILL }, { -184, -50, -17, 6.8, HILL }, { -176, -105, 0, 6.8, HILL }, { -158, -155, 13, 7, HILL },
-    { -128, -188, 20, 7.4, HILL }, { -90, -205, 22, 7.6, MEADOW },
+    { 14, -31, 38.6, 5, WALK }, { 40, -29, 38.6, 5, WALK }, { 66, -27, 30, 6, WALK }, { 96, -24.6, 0, 7.4, TRAIL },
+    -- Biketrail: vom Nordhang in Kehren nach Westen hinunter
+    { 118, -22.8, -22, 7.6, TRAIL }, { 136, -15, -29.5, 7.2, TRAIL }, { 147, 6, -36, 6.6, TRAIL }, { 146, 33, -41, 6.4, TRAIL }, { 134, 58, -44, 6.4, TRAIL }, { 113, 79, -45, 6.6, TRAIL }, { 90, 95, -44.5, 6.8, TRAIL },
+    { 67, 102, -44, 6.6, TRAIL }, { 50, 112, -47, 6.6, TRAIL }, { 43, 129, -55, 6.6, TRAIL }, { 49, 144, -61, 6.6, TRAIL }, { 66, 150, -64, 6.4, TRAIL }, { 86, 143, -65.5, 6.4, TRAIL }, { 103, 134, -66.5, 6.6, TRAIL }, { 116, 136, -67, 6.8, TRAIL },
+    { 122.3, 149, -67, 7, TRAIL }, { 127.4, 174, -65, 7, TRAIL }, { 136, 216, -62, 7.6, TRAIL },                                          -- Sprung ueber den Bach
+    { 143, 252, -75, 8.8, VALLEY }, { 145, 268, -74, 8.4, VALLEY }, { 135, 284, -72, 7.6, VALLEY }, { 112, 290, -71, 7, VALLEY }, { 84, 283, -72, 7, VALLEY }, { 52, 269, -73, 7, VALLEY }, { 16, 258, -73.5, 7, VALLEY },
+    { -20, 251, -73, 7, VALLEY }, { -54, 240, -73, 7, SPRING }, { -84, 225, -75, 7, SPRING }, { -107, 205, -78, 6.8, SPRING }, { -124, 181, -78, 6.6, SPRING }, { -140, 154, -72, 6.8, HILL },
+    { -154, 124, -63, 6.8, HILL }, { -167, 88, -54, 6.8, HILL }, { -177, 47, -45, 6.8, HILL }, { -182, 5, -34, 6.8, HILL }, { -184, -50, -17, 6.8, HILL }, { -176, -105, 0, 6.8, HILL }, { -160, -155, 13, 7, HILL },
+    { -145, -192, 19.6, 7.2, HILL }, { -112, -222, 22, 7.4, HILL }, { -60, -240, 22.6, 7.6, MEADOW }, { 0, -249, 22.8, 7.6, MEADOW }, { 60, -259, 23, 7.8, MEADOW }, { 105, -270, 23, 8, MEADOW },
+    { 136, -270, 23, 8, MEADOW }, { 155, -257, 22.8, 8, MEADOW }, { 160, -237, 22.4, 8, MEADOW }, { 153, -214, 21.8, 8, MEADOW }, { 134, -180, 21, 8, MEADOW },
   }
-  local LIP, LANDING = { 40, -29 }, { 132, 0 }
+  local LIP, LANDING = { 40, -29 }, { 118, -22.8 }
+  local BROOK_LIP, BROOK_LAND = { 127.4, 174 }, { 143, 252 }
 
   -- Umleitung in Runde 1: { x, z, y, Zone }
   local RUIN_PTS = {
-    { -30, -203, 21, RUIN }, { -10, -186, 20.6, RUIN }, { -2, -162, 21.6, RUIN }, { 0, -136, 15.8, RUIN }, { 2, -114, 18.2, RUIN }, { 3, -98, 13.6, RUIN }, { 3, -82, 5.5, RUIN }, { 1, -66, -5, RUIN },
-    { -6, -52, -11.6, RUIN }, { -20, -44, -11, RUIN }, { -40, -35, -9, RUIN }, { -60, -18, -7, RUIN }, { -70, 6, -7.5, TRAIL }, { -67, 32, -10, TRAIL }, { -50, 56, -14, TRAIL }, { -24, 74, -18, TRAIL },
-    { 6, 84, -22, TRAIL }, { 38, 90, -28, TRAIL }, { 70, 93, -37, TRAIL }, { 102, 96, -48, TRAIL }, { 130, 103, -58, TRAIL }, { 150, 117, -67, TRAIL }, { 153, 133, -74, TRAIL }, { 138, 146, -78, TRAIL },
+    { 112, -147, 19.4, RUIN }, { 92, -140, 17, RUIN }, { 60, -137, 15.2, RUIN }, { 28, -137, 15, RUIN }, { 10, -131, 15.4, RUIN }, { 3, -116, 18, RUIN }, { 3, -98, 13.6, RUIN }, { 3, -82, 5.5, RUIN }, { 1, -66, -5, RUIN },
+    { -6, -52, -11.6, RUIN }, { -20, -44, -11, RUIN }, { -40, -35, -9, RUIN }, { -60, -18, -7, RUIN }, { -70, 6, -7.5, TRAIL }, { -68, 30, -10, TRAIL }, { -56, 52, -13.5, TRAIL }, { -36, 68, -18, TRAIL }, { -12, 83, -24, TRAIL },
+    { 13, 98, -32, TRAIL }, { 32, 111, -43, TRAIL }, { 41, 126, -53, TRAIL },
   }
-  local DARE_PTS = {
-    { -12, 92, -27 }, { -8, 112, -40 }, { -10, 132, -50 }, { -13, 156, -58 }, { -18, 184, -70 }, { -24, 208, -80 }, { -36, 222, -81 }, { -54, 225, -81 }, { -70, 208, -80 }, { -77, 184, -78 }, { -90, 160, -75 },
-  }
-  local DARE_LIP, DARE_LAND = { -10, 132 }, { -24, 208 }
-  local COOP_PTS = { { -158, 10, -34 }, { -141, -30, -18 }, { -130, -75, -1 }, { -128, -120, 11 }, { -127, -152, 17 } }
+  local DARE_PTS = { { 43, 143, -60 }, { 42.5, 158, -62 }, { 42, 180, -66 }, { 41, 204, -74 }, { 40, 228, -80 }, { 36, 244, -77.5 }, { 22, 255, -74.5 } }
+  local DARE_LIP, DARE_LAND = { 42.5, 160 }, { 40, 228 }
+  local COOP_PTS = { { -158, 10, -34 }, { -141, -30, -18 }, { -130, -75, -1 }, { -128, -120, 11 }, { -127, -155, 17 }, { -122, -185, 20 } }
 
   ---------------------------------------------------------------------------
   -- 2. Bilder, Texturen
@@ -90,6 +97,8 @@ return function(G)
   local HALLE = game.load_module("tracks/track13_halle.lua")(G, S13, K)
   S13.castle, S13.halle = CASTLE, HALLE
   local LIFE = game.load_module("tracks/track13_leben.lua")(G, S13, K)
+  local DEKO = game.load_module("tracks/track13_deko.lua")(G, S13, K)
+  S13.deko = DEKO
   S13.towerX, S13.towerZ = HELIX.x, HELIX.z + IN_Z
 
   local function full() return G.detail3d >= 2 end
@@ -108,7 +117,7 @@ return function(G)
 
   function S13.unloadAssets()
     -- Gelaende, Wege und Belagerung freigeben, das Tab5 hat nur 5 MB fuer Lua
-    for _, k in ipairs({ "ruin", "secret", "dare", "coop", "hops", "nextOf", "mapXf", "torches", "catapults", "shots" }) do S13[k] = nil end
+    for _, k in ipairs({ "ruin", "secret", "dare", "coop", "hops", "nextOf", "mapXf", "torches", "catapults", "shots", "doors" }) do S13[k] = nil end
     CASTLE.release()
     local spr = R3H.spr
     if not spr.s13Ready then return end
@@ -272,7 +281,7 @@ return function(G)
       if e then e.rx, e.rz, e.tx, e.ty, e.tz = segs[i].rx, segs[i].rz, segs[i].tx, segs[i].ty, segs[i].tz end
     end
     G.trackCuts = { [S13.cutIn] = segs[S13.cutIn], [S13.cutOut] = segs[S13.cutOut] }
-    return segs
+    return segs, total
   end
 
   --- Segment von segs[lo..hi], das dem Punkt (x, z) in Burg-Koordinaten am naechsten liegt
@@ -331,12 +340,26 @@ return function(G)
     local a, b = S13.cutIn, S13.cutOut
     local lip, land = near(segs, b + 1, NUM_SEGS, LIP[1], LIP[2]), near(segs, b + 1, NUM_SEGS, LANDING[1], LANDING[2])
     S13.lip, S13.land = lip, land
+    S13.rebuildAt, S13.viewAt = near(segs, b + 1, NUM_SEGS, REBUILD[1], REBUILD[2]), near(segs, b + 1, NUM_SEGS, VIEW[1], VIEW[2])
     kicker(segs, lip, 4, 3.2)
     flight(segs, lip, land, .42, 46, .45, JUMP_WALL, 0.4)
     for i = lip + 1, land - 1 do segs[i].shadowY = nil end
     slopes(segs, lip - 5, land + 1)
-    segs[lip].launchTxt = "VOM WEHRGANG INS TAL!"
-    R3H.jumps = { [JUMP_WALL] = { respawnSeg = lip - 9, minSpd = 0, landHalfX = 9 } }
+    segs[lip].launchTxt = "VOM WEHRGANG AUF DEN TRAIL!"
+    -- Der Trail endet mit einem Sprung ueber den Bach, hier kommt jeder hinueber
+    local bl, bn = near(segs, land, NUM_SEGS, BROOK_LIP[1], BROOK_LIP[2]), near(segs, land, NUM_SEGS, BROOK_LAND[1], BROOK_LAND[2])
+    S13.brookLip, S13.brookLand = bl, bn
+    kicker(segs, bl, 4, 4.4)
+    flight(segs, bl, bn, .40, 40, .5, JUMP_BROOK, -83)
+    slopes(segs, bl - 5, bn + 1)
+    segs[bl].launchTxt = "HOPP! UEBER DEN BACH!"
+    R3H.jumps = { [JUMP_WALL] = { respawnSeg = lip - 9, minSpd = 0, landHalfX = 9 }, [JUMP_BROOK] = { respawnSeg = bl - 9, minSpd = 0, landHalfX = 9 } }
+    -- Schanze auf der langen Geraden zwischen den Kehren
+    local h = near(segs, land, bl, 119, 74)
+    segs[h].rampLift = 4
+    for k = 3, 9 do segs[h + k].hw = max(segs[h + k].hw, 7.4) end
+    segs[h].jumpRamp, segs[h].rampLane, segs[h].rampHalf, segs[h].rampTxt = true, 0, 1.3, "HOPP! NEUN LEBEN REICHEN!"
+    S13.hops = { { segs, h } }
     for i = b + 1, b + 7 do segs[i].kicker = true end          -- hinter dem Schnitt keine Absprungstelle suchen
     for i = 1, NUM_SEGS do
       local s = segs[i]
@@ -350,20 +373,20 @@ return function(G)
     for i = a - 3, a do segs[i].camMaxY = 7.0 end              -- unter dem Tuersturz
     local outs = near(segs, 1, a, 13.6, 28)
     for i = outs - 4, outs + 6 do segs[i].camMaxY = min(segs[i].camMaxY or 99, 9.5) end       -- unter dem Torhaus
-    for i = b + 1, b + 5 do segs[i].camMaxY = 38.6 + 7.4 end   -- unter dem Dach am Anfang des Wehrgangs
+    for i = b + 1, b + 2 do segs[i].camMaxY = 38.6 + 7.4 end   -- unter dem Dach am Anfang des Wehrgangs
 
     G.boxSegs = {}
     local function at(x, z, lo, hi) return near(segs, lo or 1, hi or NUM_SEGS, x, z) end
-    for _, i in ipairs({ at(6, -206, 1, a), at(68, -92, 1, a), at(63, 40, 1, a), at(0, 56 + IN_Z, a + 1, b), at(6, 156 + IN_Z, a + 1, b), at(-30, -31, b + 1), at(180, 45, b + 1), at(106, 152, b + 1),
-                         at(-30, 149, b + 1), at(-150, 77, b + 1), at(-178, -92, b + 1), at(-143, -172, b + 1) }) do
+    for _, i in ipairs({ at(40, -255, b + 1), at(92, -106, 1, a), at(63, 40, 1, a), at(0, 56 + IN_Z, a + 1, b), at(6, 156 + IN_Z, a + 1, b), at(-30, -31, b + 1), at(147, 14, b + 1), at(78, 147, b + 1),
+                         at(100, 288, b + 1), at(-36, 247, b + 1), at(-158, 112, b + 1), at(-178, -92, b + 1), at(-154, -172, b + 1) }) do
       G.boxSegs[#G.boxSegs + 1] = i
       segs[i].hasBoxes = true
     end
-    for _, p in ipairs({ { at(-30, -208, 1, a), .35 }, { at(79, -150, 1, a), -.3 }, { at(65, 6, 1, a), .3 }, { at(0, 16 + IN_Z, a + 1, b), 0 }, { at(0, 104 + IN_Z, a + 1, b), 0 }, { lip - 6, 0 },
-                         { at(164, 18, b + 1), .3 }, { at(60, 150, b + 1), -.35 }, { at(-72, 141, b + 1), .3 }, { at(-184, -30, b + 1), -.3 }, { at(-184, -36, b + 1), -.3 }, { at(-166, -138, b + 1), .3 } }) do
+    for _, p in ipairs({ { at(145, -200, b + 1), .3 }, { at(107, -132, 1, a), -.3 }, { at(65, 6, 1, a), .3 }, { at(0, 16 + IN_Z, a + 1, b), 0 }, { at(0, 104 + IN_Z, a + 1, b), 0 }, { lip - 6, 0 },
+                         { at(144, 40, b + 1), 0 }, { bl - 6, 0 }, { at(66, 271, b + 1), -.35 }, { at(-146, 143, b + 1), .3 }, { at(-184, -30, b + 1), -.3 }, { at(-184, -36, b + 1), -.3 }, { at(-166, -138, b + 1), .3 } }) do
       segs[p[1]].boost, segs[p[1]].boostLane = true, p[2]
     end
-    for _, p in ipairs({ { at(52, 60, 1, a), .3 }, { at(16, 149, b + 1), .35 }, { at(-110, 119, b + 1), -.3 } }) do
+    for _, p in ipairs({ { at(52, 60, 1, a), .3 }, { at(88, 96, b + 1), .35 }, { at(-6, 254, b + 1), -.3 } }) do
       segs[p[1]].puddle, segs[p[1]].puddleLane = true, p[2]
     end
   end
@@ -373,9 +396,8 @@ return function(G)
   local function addRoutes(segs)
     local a, b = S13.cutIn, S13.cutOut
     local function at(x, z, lo, hi) return near(segs, lo or 1, hi or NUM_SEGS, x, z) end
-    -- Umleitung durch Ruine und Wald. Hinter der Einmuendung zaehlt sie noch ein Stueck auf der Talstrasse weiter, damit
-    -- die Mutprobe wieder auf sie treffen kann.
-    local from, join, last = at(-55, -208, 1, a), at(112, 152, b + 1), at(-150, 77, b + 1)
+    -- Umleitung durch Ruine und Wald, sie muendet in die letzte Kehre des Trails
+    local from, join = at(125, -164, 1, a), at(44, 134, b + 1)
     local ruin = G.ROUTES.add({ name = "Ruine", paws = 1, detour = true, open = true, from = from, to = join, side = -1, sideB = -1, hw = 5.6, walls = true, lead = 0,
       pts = pts(RUIN_PTS), onEnter = function(r) if r.isPlayer then G.showBubble("BAUSTELLE SEIT 1290! UMLEITUNG!", 1.6, C.gold) end end })
     S13.ruin, S13.join = ruin, join
@@ -385,37 +407,32 @@ return function(G)
       s.zMul, s.shadowY, s.coaster, s.tunnel, s.camMaxY, s.solidGround = base / s.ds, nil, true, 0, nil, true
       local x, z = s.wx - OX, s.wz - OZ
       s.zone = i < from + 6 and MEADOW or z < -14 and x < 8 and RUIN or x < -40 and RUIN or z > 0 and TRAIL or RUIN
-      if i > join - 6 then s.zone = VALLEY end
       local u = min((i - from) / 14, (join - i) / 14, 1)       -- an beiden Enden so breit wie die Strasse
       s.hw = segs[u < .5 and i < from + 20 and i or join].hw * (1 - u) + 5.6 * u
       s.wallL, s.wallR = 1.05, 1.05
     end
-    for i = join + 1, last do
-      local s = {}
-      for k, v in pairs(segs[i]) do s[k] = v end
-      s.route, s.zMul, s.apart = ruin, 1, -14
-      ruin.segs[i] = s
-    end
-    ruin.to = last
-    -- zwei Schanzen aus Staemmen
+    -- Schanze aus Staemmen
     local rs = ruin.segs
-    S13.hops = {}
-    for _, p in ipairs({ { 47, 91 }, { 96, 95 } }) do
+    -- Hinter jeder liegt ein gerades, breiteres Stueck zum Landen: Ein Sprung traegt je nach Tempo 30 bis 40 Einheiten weit,
+    -- erst danach darf die naechste Schanze oder eine Kurve kommen. p[3] = Absprungtempo nach oben (sonst 4.5)
+    for _, p in ipairs({ { -40, 65, 4 } }) do
       local i = near(rs, from, join, p[1], p[2])
-      S13.hops[#S13.hops + 1] = i
-      rs[i].jumpRamp, rs[i].rampLane, rs[i].rampHalf, rs[i].rampTxt = true, 0, .62, "HOPP! NEUN LEBEN REICHEN!"
+      rs[i].rampLift = p[3]
+      for k = 4, 20 do rs[i + k].hw = max(rs[i + k].hw, 5.6 + 1.2 * min(1, (k - 3) / 5, (21 - k) / 5)) end
+      S13.hops[#S13.hops + 1] = { rs, i }
+      rs[i].jumpRamp, rs[i].rampLane, rs[i].rampHalf, rs[i].rampTxt = true, 0, 1.3, "HOPP! NEUN LEBEN REICHEN!"
     end
-    for _, p in ipairs({ { -1, -150 }, { -50, -27 }, { -56, 48 }, { 16, 86 }, { 142, 110 } }) do rs[near(rs, from, join, p[1], p[2])].boost = true end
+    for _, p in ipairs({ { 40, -137 }, { -50, -27 }, { -69, 14 } }) do rs[near(rs, from, join, p[1], p[2])].boost = true end
     ruin.boxes = {}
-    for _, p in ipairs({ { -9, -184 }, { -30, -39 }, { -10, 79 }, { 120, 99 } }) do
+    for _, p in ipairs({ { 84, -139 }, { -30, -39 }, { -66, 36 }, { 6, 94 } }) do
       local i = near(rs, from, join, p[1], p[2])
       rs[i].hasBoxes = true
       ruin.boxes[#ruin.boxes + 1] = i
     end
 
-    -- Mutprobe: vom Trail geradeaus in den Hang, ueber Talstrasse und Bach, am anderen Ufer zurueck
-    local d0, d1 = near(rs, from, join, -30, 71), at(-122, 109, b + 1)
-    local dare = G.ROUTES.add({ name = "Mutprobe", paws = 3, parent = ruin, from = d0, to = d1, side = -1, sideB = 1, hw = 4.4, zone = TRAIL, pts = pts(DARE_PTS), aheadTxt = "Mit Schwung ueber den Bach!",
+    -- Mutprobe: in der letzten Kehre geradeaus, ueber eine schmale Rampe und den Bach, am anderen Ufer wieder auf die Strasse
+    local d0, d1 = at(45, 122, b + 1), at(4, 256, b + 1)
+    local dare = G.ROUTES.add({ name = "Mutprobe", paws = 3, from = d0, to = d1, side = -1, sideB = -1, hw = 4.4, zone = TRAIL, archUp = 2.5, pts = pts(DARE_PTS), aheadTxt = "Mit Schwung ueber den Bach!",
       endBoost = 1.4, winTxt = "MUTPROBE BESTANDEN!", missTxt = "PLATSCH! DER BACH WAR BREITER!", lead = .5 })
     S13.dare = dare
     local ds = dare.segs
@@ -423,18 +440,36 @@ return function(G)
     local lip, land = near(ds, d0, d1, DARE_LIP[1], DARE_LIP[2]), near(ds, d0, d1, DARE_LAND[1], DARE_LAND[2])
     S13.dareLip, S13.dareLand = lip, land
     kicker(ds, lip, 5, 4)
-    flight(ds, lip, land, .30, 40, .5, JUMP_DARE, -83)
+    flight(ds, lip, land, .30, 36, .5, JUMP_DARE, -83)
     slopes(ds, lip - 6, land + 1)
     ds[lip].launchTxt = "MIAU! DIE JURY SCHAUT ZU!"
     ds[lip - 7].boost = true
-    dare.lastEntry = lip - 12
+    dare.lastEntry = lip - 6
+    -- Einfahrt von Hand: Die Rampe faellt hier so steil, dass ROUTES.add die Oeffnung schon nach zwei Stuecken schliesst. In
+    -- Runde 1 kommt man erst dahinter (bei join) auf die Strasse. Offen ist, wo der Rand der Strasse auf der Rampe liegt.
+    for i = join - 1, d0 + 8 do
+      local m, far = segs[i], nil
+      for k = 0, 24 do
+        local u, on = m.hw * (1 + k * .05), false
+        local x, z = m.wx - m.rx * u, m.wz - m.rz * u
+        for j = d0, dare.lastEntry do
+          local s = ds[j]
+          local dx, dz = x - s.wx, z - s.wz
+          if abs(dx * s.rx + dz * s.rz) < s.hw * .95 and abs(dx * s.tx + dz * s.tz) < s.ds * .7 and abs(s.wy - m.wy) < 1.4 then on = true break end
+        end
+        if not on then break end
+        far = u / m.hw
+      end
+      if not far then break end
+      m.mouth = { rt = dare, side = -1, lim = far }
+    end
     R3H.jumps[JUMP_DARE] = { respawnSeg = lip - 11, minSpd = .72, landHalfX = 1.5, thud = true, missTxt = "PLATSCH! DER BACH WAR BREITER!" }
 
     -- Geheimgang: vom Hof durch die Nordmauer, dahinter ein Gang neben dem Saal bis in die Kueche
     local g0, g1 = at(65, -42, 1, a), at(5, 154 + IN_Z, a + 1, b)
     local secret = G.ROUTES.add({ name = "Geheimgang", paws = 2, open = false, from = g0, to = g1, side = -1, sideB = 1, hw = 3.6, walls = true, task = "pfand", zone = HALL, gate = g0 + 25,
       endBoost = 1.2, winTxt = "DA WAR WAS IM KAMIN!", doneTxt = "WEGEZOLL BEZAHLT!",
-      pts = pts({ { 61, -24, .2 }, { 54, -8, .2 }, { 47, 1.5, .2 }, { 39, 6, .2 }, { 31, 7, .2, cut = true }, { 38, 22 + IN_Z, IN_Y }, { 38, 40 + IN_Z, IN_Y }, { 38, 90 + IN_Z, IN_Y }, { 38, 118 + IN_Z, IN_Y }, { 33, 134 + IN_Z, IN_Y }, { 20, 146 + IN_Z, IN_Y } }) })
+      pts = pts({ { 61, -24, .2 }, { 54, -8, .2 }, { 47, 1.5, .2 }, { 39, 6, .2 }, { 34.8, 7, .2, cut = true }, { 38, 22 + IN_Z, IN_Y }, { 38, 40 + IN_Z, IN_Y }, { 38, 90 + IN_Z, IN_Y }, { 38, 118 + IN_Z, IN_Y }, { 33, 134 + IN_Z, IN_Y }, { 20, 146 + IN_Z, IN_Y } }) })
     S13.secret = secret
     for i = g0, g1 do
       local s = secret.segs[i]
@@ -442,7 +477,7 @@ return function(G)
       s.camMaxY = s.inside and IN_Y + 7.4 or nil
       s.solidGround = true
       if s.cut then
-        s.stop = { wx = 31 + OX, wy = .2, wz = 7 + OZ, hw = 3.6, rx = s.rx, rz = s.rz, tx = s.tx, ty = s.ty, tz = s.tz }
+        s.stop = { wx = 34.8 + OX, wy = .2, wz = 7 + OZ, hw = 3.6, rx = s.rx, rz = s.rz, tx = s.tx, ty = s.ty, tz = s.tz }
         S13.secretCut = i
       end
     end
@@ -450,7 +485,7 @@ return function(G)
     secret.segs[S13.secretCut + 12].boost = true
 
     -- Huehnerhof: innen am Weinberg vorbei
-    local h0, h1 = at(-173, 38, b + 1), at(-131, -186, b + 1)
+    local h0, h1 = at(-173, 38, b + 1), at(-95, -230, b + 1)
     local coop = G.ROUTES.add({ name = "Huehnerhof", paws = 1, open = false, from = h0, to = h1, side = -1, sideB = -1, hw = 4, walls = true, task = "miau", gate = h0 + floor((h1 - h0) * .42), zone = HILL,
       endBoost = 1.0, winTxt = "GACK! ABGEKUERZT!", pts = pts(COOP_PTS) })
     S13.coop = coop
@@ -464,14 +499,14 @@ return function(G)
   ---------------------------------------------------------------------------
   local KERB = {
     [MEADOW] = { { 226, 62, 58 }, { 250, 246, 236 } }, [COURT] = { { 206, 44, 52 }, { 250, 200, 62 } }, [VALLEY] = { { 92, 150, 78 }, { 244, 238, 214 } }, [HILL] = { { 140, 62, 120 }, { 246, 236, 214 } },
-    [TRAIL] = { { 150, 108, 68 }, { 118, 84, 54 } }, [RUIN] = { { 176, 168, 146 }, { 140, 134, 116 } },
+    [TRAIL] = { { 150, 108, 68 }, { 118, 84, 54 } }, [SPRING] = { { 92, 150, 78 }, { 250, 214, 120 } }, [RUIN] = { { 176, 168, 146 }, { 140, 134, 116 } },
   }
   local RAIL, POST = { 172, 124, 78 }, { 118, 82, 52 }
 
   --- Malt segs[from..to-1]. o: surf(s) -> Textur, Farbe; hw (Rand), rail, skirt (Boeschungsfarbe), use(i), maxD
   local function paintRoad(segs, from, to, nextOf, o)
-    local most, tight = full() and 2 or 5, full() and .05 or .2   -- wo es gerade ist, fasst ein Stueck mehrere Segmente zusammen (Tab5 bis zu fuenf)
-    local lift, sincePost, reach = o.lift or .30, 99, full() and 1e9 or 200      -- Tab5: hoechstens 4200 Dreiecke im Bild
+    local most, tight = full() and 2 or 5, full() and .05 or .3   -- wo es gerade ist, fasst ein Stueck mehrere Segmente zusammen (Tab5 bis zu fuenf)
+    local lift, sincePost, reach = o.lift or .30, 99, full() and 1e9 or 165      -- Tab5: hoechstens 4200 Dreiecke im Bild
     local function plain(s) return not (s.cut or s.gap or s.boost or s.puddle or s.kicker) end
     local i = from
     while i < to do
@@ -479,7 +514,7 @@ return function(G)
       while n < most and plain(s) and i + n < to and (not full() or i % 2 == 0) do
         local e = segs[i + n]
         bend = bend + abs(e.dYaw or 0) + abs(e.ty - s.ty)
-        if not plain(e) or e.zone ~= s.zone or bend > tight then break end
+        if not plain(e) or e.zone ~= s.zone or e.noRailL ~= s.noRailL or e.noRailR ~= s.noRailR or bend > tight then break end
         n = n + 1
       end
       local q = nextOf(i + n - 1)
@@ -509,13 +544,22 @@ return function(G)
         end
         K.solid = false
         if o.rail and not (o.noRail and o.noRail(i, s)) then
-          K.maxD = full() and 170 or 120
+          K.maxD = full() and 170 or 80
           sincePost = sincePost + n
           local post = sincePost >= (full() and 3 or 7)
           if post then sincePost = 0 end
+          -- Anlieger: aussen in den Kehren des Trails steht statt des Gelaenders ein Erdwall
+          local bend = o.berm and s.zone == TRAIL and (s.dYaw or 0) or 0
+          local wall = bend > .05 and -1 or bend < -.05 and 1 or 0
           for side = -1, 1, 2 do
             local w = side * (s.hw + 1.2)
-            if not (s.mouth and s.mouth.side == side or side < 0 and s.noRailL) then
+            if side == wall and not (s.mouth and s.mouth.side == side or side < 0 and s.noRailL or side > 0 and s.noRailR) then
+              local post0 = K.maxD
+              K.maxD = o.maxD or 260
+              K.quad(p(q, side * (q.hw + 2.6), 3), p(s, side * (s.hw + 2.6), 3), p(s, side * (s.hw - .2), lift), p(q, side * (q.hw - .2), lift), { 214, 176, 130 }, T.DIRT, 1, .6, { -side * s.rx, 1, -side * s.rz })
+              if full() then K.quad(p(q, side * (q.hw + 5.4), -2.4), p(s, side * (s.hw + 5.4), -2.4), p(s, side * (s.hw + 2.6), 3), p(q, side * (q.hw + 2.6), 3), { 150, 116, 82 }, T.LEAF, 1, .8, { side * s.rx, .6, side * s.rz }) end
+              K.maxD = post0
+            elseif not (s.mouth and s.mouth.side == side or side < 0 and s.noRailL or side > 0 and s.noRailR) then
               K.quad(p(q, side * (q.hw + 1.2), 1.9), p(s, w, 1.9), p(s, w, 1.45), p(q, side * (q.hw + 1.2), 1.45), RAIL, nil, 1, 1, { -side * s.rx, .5, -side * s.rz })
               if post then
                 local x = p(s, w, 0)
@@ -551,11 +595,15 @@ return function(G)
         local m = segs[k]
         if not m.gap and not m.inside then
           local d = sqrt((s.wx - m.wx) ^ 2 + (s.wz - m.wz) ^ 2) - m.hw - s.hw
-          if d < best then best, at = d, m end
+          if d < best then best, at = d, k end
         end
       end
       s.free = best
-      if best > -9 and best < 2.5 then at.noRailL = true end      -- hier muendet sie ein, links kein Gelaender
+      if best > -9 and best < 2.5 then                            -- hier muendet sie ein, auf dieser Seite kein Gelaender
+        local m = segs[at]
+        local side = (s.wx - m.wx) * m.rx + (s.wz - m.wz) * m.rz < 0 and "noRailL" or "noRailR"
+        for k = -1, 1 do segs[(at + k - 1) % NUM_SEGS + 1][side] = true end
+      end
     end
   end
 
@@ -581,6 +629,80 @@ return function(G)
     slopes(rs, first - run, to)
   end
 
+  --- Schanze auf dem Trail: Der Weg selbst steigt ueber UP Segmente bis zur Absprungkante i und faellt dahinter flacher
+  --- wieder ab. So rollen die Karts hinauf, statt durch ein Bauteil zu fahren, das nur auf der Bahn steht.
+  local HUMP_UP, HUMP_DOWN, HUMP_H = 4, 6, 2.6
+  function S13.humpAt(k) return k <= 0 and HUMP_H * max(0, 1 + k / HUMP_UP) ^ 1.3 or HUMP_H * (1 - min(1, k / HUMP_DOWN)) ^ 1.5 end
+  S13.HUMP_UP, S13.HUMP_DOWN = HUMP_UP, HUMP_DOWN
+  local function hump(rs, i)
+    for k = -HUMP_UP, HUMP_DOWN do
+      local s = rs[i + k]
+      s.kickBase, s.kicker = s.wy, true
+      s.wy = s.wy + S13.humpAt(k)
+    end
+    slopes(rs, i - HUMP_UP - 1, i + HUMP_DOWN + 1)
+  end
+
+  --- Wo Mauern stehen: Das Kart haelt mit seiner halben Breite Abstand, und auch ein Huepfer fuehrt nicht hindurch (s.closed).
+  local KART_HALF = 1.35
+  -- Strecken ohne Gelaender, je Bahn: Hier fehlt es beiderseits (paintRoad laesst es weg, enclose setzt keine Grenze)
+  local NO_RAIL = {
+    main = function(i) return i > S13.cutIn - 14 and i < S13.land end,
+    ruin = function(i, s) return s.free < 2.6 or i > S13.join - 12 end,
+    side = function(_, s) return s.apart < 2 or s.free < 2.6 end,
+  }
+  local function enclose(segs)
+    local function free(s, left, right)
+      s.closed = true
+      s.wallL = min(1.05, (left - KART_HALF) / s.hw)
+      s.wallR = min(1.05, (right - KART_HALF) / s.hw)
+    end
+    local a, b = S13.cutIn, S13.cutOut
+    for i = near(segs, 1, a, 13.6, 34), a do free(segs[i], 6, 6) end                    -- Torhaus bis zur Tuer des Wohnhauses
+    for i = a + 1, b do
+      local s = segs[i]
+      local z = s.wz - OZ - IN_Z
+      if s.zone == TOWER then free(s, s.hw + .2, i > b - 4 and 5.8 or 6.7)                                   -- links Gelaender, rechts die runde Mauer
+      elseif z < 22 then free(s, 6.6, 6.6)                                              -- dunkler Gang, danach der schmale Laeufer
+      elseif z < 92 then free(s, 6.9, 6.9)                                              -- Tafel, am Rand liegen die Baguettes
+      elseif z < 134 then free(s, 7.2, 7.2)
+      else free(s, 7.4, 7.4) end
+    end
+    for i = b + 1, S13.lip - 1 do local x = segs[i].wx - OX free(segs[i], segs[i].hw + (x > 18 and x < 40 and .1 or .8), segs[i].hw + .8) end   -- Wehrgang mit Brustwehr
+    for _, i in ipairs({ S13.coop.from + 2, S13.coop.gate + 1 }) do                         -- Schild und Stall am Huehnerhof
+      for k = i - 2, i + 3 do local s = S13.coop.segs[k] free(s, s.hw + .1, s.hw + .1) end
+    end
+    for i = S13.dare.from + 10, S13.dare.from + 15 do local s = S13.dare.segs[i] free(s, s.hw + .1, s.hw + .1) end     -- Schild der Mutprobe
+    for _, h in ipairs(S13.hops) do                                                     -- Staemme und Pfloecke neben den Schanzen
+      for k = -HUMP_UP, HUMP_DOWN do local s = h[1][h[2] + k] free(s, s.hw + .1, s.hw + .1) end
+    end
+    -- Gelaender stehen 1.2 neben der Fahrbahn: Dort haelt das Kart mit dem Rad daran
+    local function fence(list, from, to, noRail)
+      for i = from, to do
+        local s = list[i]
+        if not s.gap and not s.closed and not noRail(i, s) then
+          local lim = 1 + (1.2 - .4 - KART_HALF) / s.hw
+          s.closed = true
+          if not s.noRailL and not (s.mouth and s.mouth.side < 0) then s.wallL = lim end
+          if not s.noRailR and not (s.mouth and s.mouth.side > 0) then s.wallR = lim end
+        end
+      end
+    end
+    fence(segs, 1, NUM_SEGS, NO_RAIL.main)
+    fence(S13.ruin.segs, S13.ruin.from + 3, S13.join - 3, NO_RAIL.ruin)
+    fence(S13.dare.segs, S13.dare.from + 3, S13.dare.to - 2, NO_RAIL.side)
+    fence(S13.coop.segs, S13.coop.from + 3, S13.coop.to - 2, NO_RAIL.side)
+    local rs = S13.secret.segs
+    for i = S13.secret.from + 5, S13.secretCut - 5 do rs[i].closed = true end
+    for i = S13.secretCut - 4, S13.secret.to do local z = rs[i].wz - OZ - IN_Z free(rs[i], z > 134 and z < 143 and rs[i].inside and 3 or rs[i].hw + .05, rs[i].hw + .05) end
+  end
+
+  --- Steg ueber den Bach hinter dem Hasenbruennele: Hier bleibt der Boden, wie er ist
+  function S13.onBridge(s)
+    local x, z = s.wx - OX, s.wz - OZ
+    return x < -85 and z > 100 and abs(z - CASTLE.bach(x)) < 17
+  end
+
   local function buildRoads(segs)
     local a, b, nextOf = S13.cutIn, S13.cutOut, S13.nextOf
     local EARTH = { 150, 124, 90 }
@@ -594,25 +716,29 @@ return function(G)
         K.quad(p(q, u), p(q, v), p(s, v), p(s, u), (k + i) % 2 == 0 and { 250, 250, 248 } or { 44, 40, 54 }, nil, 1, 1, { 0, 1, 0 })
       end
     end
-    paintRoad(segs, 4, split, nextOf, { surf = function() return T.DIRT end, rail = true, skirt = EARTH, noRail = function(i) return i > S13.ruin.from - 2 end })
+    paintRoad(segs, 4, split, nextOf, { surf = function() return T.DIRT end, rail = true, skirt = EARTH })
     local bridge = split
     while segs[bridge].zone == MEADOW do bridge = bridge + 1 end
-    paintRoad(segs, split, bridge, nextOf, { surf = function() return T.DIRT end, rail = true, skirt = EARTH, noRail = function(i) return i < split + 10 end })
+    paintRoad(segs, split, bridge, nextOf, { surf = function() return T.DIRT end, rail = true, skirt = EARTH })
     r3d.interior(true)
     paintRoad(segs, bridge, a + 1, nextOf, {
       surf = function(s) if s.zone == BRIDGE then return T.WOOD, nil, 2 end return T.COB end,
-      rail = true, noRail = function(i) return i > a - 14 end, skirt = nil })
+      rail = true, noRail = NO_RAIL.main, skirt = nil })
     r3d.interior(false)
-    paintRoad(segs, S13.land, NUM_SEGS + 1, nextOf, { surf = function(s) return (s.zone == HILL or s.zone == MEADOW) and T.DIRT or T.COB, s.zone == VALLEY and { 232, 222, 200 } or nil end, rail = true, skirt = EARTH, skirtTex = T.LEAF })
+    paintRoad(segs, S13.land, NUM_SEGS + 1, nextOf, { rail = true, skirt = EARTH, skirtTex = T.LEAF, noSkirt = function(i) return S13.onBridge(segs[i]) end, berm = true,
+      surf = function(s)
+        if S13.onBridge(s) then return T.WOOD, nil, 2 end
+        if s.zone == TRAIL then return T.DIRT, { 250, 236, 210 } end
+        return (s.zone == HILL or s.zone == MEADOW) and T.DIRT or T.COB, (s.zone == VALLEY or s.zone == SPRING) and { 232, 222, 200 } or nil
+      end })
     for i = S13.ruin.from + 1, S13.join do if S13.ruin.segs[i].free > 2.5 then S13.ruinGate = i break end end
     local rs, ds, cs = S13.ruin.segs, S13.dare.segs, S13.coop.segs
     paintRoad(rs, S13.ruin.from + 3, S13.join - 2, function(i) return rs[i + 1] end, { use = function(_, s) return s.free > -11 end, lift = .24,
       surf = function(s) return T.DIRT, s.zone == RUIN and { 236, 226, 206 } or { 250, 240, 222 } end, rail = true, skirt = { 146, 116, 82 }, skirtTex = T.LEAF,
-      noSkirt = function(i) return rs[i].free < 6 or i >= S13.dare.from and i < S13.dare.from + 14 end,
-      noRail = function(i, s) return s.free < 2.6 or i > S13.join - 12 or i >= S13.dare.from and i < S13.dare.from + 8 end })
-    paintRoad(ds, S13.dare.from + 3, S13.dare.to - 1, function(i) return ds[i + 1] end, { surf = function() return T.DIRT, { 250, 236, 210 } end, rail = true, skirt = { 146, 116, 82 }, skirtTex = T.LEAF,
-      noRail = function(_, s) return s.apart < 2 or s.free < 2.6 end })
-    paintRoad(cs, S13.coop.from + 3, S13.coop.to - 1, function(i) return cs[i + 1] end, { surf = function() return T.DIRT, { 244, 226, 180 } end, rail = true, skirt = EARTH, noSkirt = function(i) return cs[i].free < 1 end, noRail = function(_, s) return s.apart < 2 or s.free < 2.6 end })
+      noSkirt = function(i) return rs[i].free < 6 end,
+      noRail = NO_RAIL.ruin })
+    paintRoad(ds, S13.dare.from + 3, S13.dare.to - 1, function(i) return ds[i + 1] end, { surf = function() return T.DIRT, { 250, 236, 210 } end, rail = true, skirt = { 146, 116, 82 }, skirtTex = T.LEAF, noRail = NO_RAIL.side })
+    paintRoad(cs, S13.coop.from + 3, S13.coop.to - 1, function(i) return cs[i + 1] end, { surf = function() return T.DIRT, { 244, 226, 180 } end, rail = true, skirt = EARTH, noSkirt = function(i) return cs[i].free < 1 end, noRail = NO_RAIL.side })
     r3d.interior(true)
     HALLE.paintRoads(paintRoad, segs, nextOf)
     local st = { signOnly = true, turbo = T.TURBO }
@@ -620,6 +746,77 @@ return function(G)
     G.ROUTES.paint(S13.coop, st)
     r3d.interior(false)
     G.ROUTES.paint(S13.dare, st)
+  end
+
+  ---------------------------------------------------------------------------
+  -- 4b. Tore: Durch die Oeffnung sieht man den Ort, an dem die Strecke weitergeht
+  ---------------------------------------------------------------------------
+  -- Innenraeume liegen tief unten (IN_Y). Naehert sich ein Fahrer einem Tor, bekommt die Engine beide Seiten genannt
+  -- (r3d.portal) und zeichnet durch die Oeffnung den anderen Ort. Karts, Figuren und Kamera rechnet map/cross um.
+  -- Ein Tor: { out, inn = { x, y, z, yaw } derselbe Punkt draussen und drinnen, enter = geht es hinein?, Oeffnung, Segmente }
+  local SPLIT, SHOW = -500, 95              -- darunter liegt der Innenraum; so nah muss man einem Tor sein
+
+  local function door(from, to, enter, off, halfW, y0, y1, route)
+    local function spot(p, s)
+      local h = sqrt(s.tx * s.tx + s.tz * s.tz)
+      return { x = p.wx + s.tx / h * off, y = p.wy, z = p.wz + s.tz / h * off, yaw = math.atan(s.tx, s.tz) }
+    end
+    local a, b = spot(from.stop, from), spot(to, to)
+    return { out = enter and a or b, inn = enter and b or a, enter = enter, halfW = halfW, y0 = y0, y1 = y1, route = route }
+  end
+
+  local function buildDoors(segs)
+    local a, b, c, rs = S13.cutIn, S13.cutOut, S13.secretCut, S13.secret.segs
+    S13.doors = { door(segs[a], segs[a + 1], true, 0, 6, -1.2, 9.4), door(segs[b], segs[b + 1], false, 0, 6.2, -1, 9.6), door(rs[c], rs[c + 1], true, 2.6, 4.4, -.6, 7.2, S13.secret) }
+  end
+
+  local VD = {}                              -- Tor des Bildes, das gerade entsteht: here = Raum des Fahrers, there = der andere
+  function VD.turn(x, z) return x * VD.c - z * VD.s, x * VD.s + z * VD.c end      -- Richtung aus dem anderen Raum
+  --- Punkt aus dem anderen Raum an die Stelle, wo man ihn durch das Tor sieht. nil: liegt schon hier oder zu weit weg
+  function VD.map(x, y, z)
+    if (y < SPLIT) == VD.low then return nil end
+    local h, t = VD.here, VD.there
+    local dx, dz = x - t.x, z - t.z
+    if dx * dx + dz * dz > SHOW * SHOW then return nil end
+    dx, dz = VD.turn(dx, dz)
+    return h.x + dx, h.y + y - t.y, h.z + dz
+  end
+  --- Kamera, die mit dem Kart gerade durch das Tor geht
+  function VD.cross(x, y, z)
+    local mx, my, mz = VD.map(x, y, z)
+    if mx then return mx, my, mz end
+    return x, y, z
+  end
+
+  --- Tor, durch das dieser Fahrer gerade sieht oder faehrt
+  function S13.viewDoor(pl)
+    if not (S13.stands() and S13.doors and pl) then return nil end
+    local s = G.ROUTES.segFor(pl)
+    if not s then return nil end
+    local low, best, bd = s.inside or false, nil, SHOW
+    for _, d in ipairs(S13.doors) do
+      if not d.route or d.route == pl.route then
+        local p = low and d.inn or d.out
+        local dx, dz = s.wx - p.x, s.wz - p.z
+        local dist = sqrt(dx * dx + dz * dz)
+        local ahead = -(dx * sin(p.yaw) + dz * cos(p.yaw))                       -- noch davor?
+        if dist < bd and (low == d.enter and ahead < 4 or low ~= d.enter and ahead > -4) and ahead > -24 and abs(s.wy - p.y) < 14 then best, bd = d, dist end
+      end
+    end
+    if not best then return nil end
+    VD.door, VD.low, VD.here, VD.there = best, low, low and best.inn or best.out, low and best.out or best.inn
+    VD.dist = bd
+    VD.dyaw = VD.there.yaw - VD.here.yaw
+    VD.c, VD.s = cos(VD.dyaw), sin(VD.dyaw)
+    return VD
+  end
+
+  local function pushDoor()
+    local d = G.viewDoor
+    if not d then return end
+    local h, t, o = d.here, d.there, d.door
+    -- vorn liegt, woher man kommt: draussen (0) beim Hineinfahren, der Innenraum (1) beim Hinausfahren
+    r3d.portal(h.x, h.y, h.z, sin(h.yaw), cos(h.yaw), o.halfW, o.y0, o.y1, t.x, t.y, t.z, d.dyaw, o.enter and 0 or 1, d.low == o.enter, SPLIT)
   end
 
   ---------------------------------------------------------------------------
@@ -632,11 +829,11 @@ return function(G)
     local function add(list, lo, hi, over)
       for i = lo, hi do
         local s = list[i]
-        if s and not s.gap and not s.inside then out[#out + 1] = { s.wx - OX, s.wz - OZ, s.kickBase or s.wy, s.hw, over and over(s) } end
+        if s and not s.gap and not s.inside then out[#out + 1] = { s.wx - OX, s.wz - OZ, s.kickBase or s.wy, s.hw, over and over(s), list } end
       end
     end
     add(segs, 1, S13.cutIn, function(s) local z = s.wz - OZ return s.zone == BRIDGE and z > -150 and z < -48 end)
-    add(segs, S13.land, NUM_SEGS)
+    add(segs, S13.land, NUM_SEGS, S13.onBridge)
     add(S13.ruin.segs, S13.ruin.from, S13.join)
     add(S13.dare.segs, S13.dare.from, S13.dare.to)
     add(S13.coop.segs, S13.coop.from, S13.coop.to)
@@ -647,8 +844,7 @@ return function(G)
   function G.buildCastle3D()
     G.use3d = true
     G.roadTop = 0.30
-    G.SEG_LEN, G.NUM_SEGS = 480, NUM_SEGS
-    G.TRACK_LEN = NUM_SEGS * G.SEG_LEN
+    G.NUM_SEGS = NUM_SEGS
     if r3d.set_res then r3d.set_res(G.res3dMode) end
     r3d.clear()
     G.M3.applySun(G.TRACKS[G.trackIdx])
@@ -656,22 +852,30 @@ return function(G)
     initTextures()
     K.reset()
     R3H.props = {}
-    local segs = buildSegments()
+    local segs, total = buildSegments()
+    G.SEG_LEN = floor(total / NUM_SEGS / WORLD_PER_Z + .5)       -- lange Segmente zaehlen mehr, sonst faehrt man hier schneller als anderswo
+    G.TRACK_LEN = NUM_SEGS * G.SEG_LEN
     addFeatures(segs)
-    if r3d.set_track_spline then r3d.set_track_spline(segs, G.SEG_LEN) end
     addRoutes(segs)
     for _, rt in ipairs({ S13.ruin, S13.dare, S13.coop }) do measureFree(rt, segs) end
-    settle(S13.ruin, segs, S13.join - 80, S13.join)
+    settle(S13.ruin, segs, S13.join - 60, S13.join)
     for i = 1, NUM_SEGS do segs[i].y = 0 end                      -- Hoehe fuer die gemalte Ansicht, die es hier nicht gibt
+    for _, h in ipairs(S13.hops) do hump(h[1], h[2]) end    -- erst jetzt: settle verschiebt den Weg noch
+    if r3d.set_track_spline then r3d.set_track_spline(segs, G.SEG_LEN) end
+    for i = S13.ruin.from - 1, S13.ruin.from + 17 do segs[i].noRailL = true end          -- hier biegt die Umleitung ab
+    for i = 1, S13.cutIn do if segs[i].zone == COURT and abs(segs[i].wz - OZ + 4) < 7 then segs[i].noRailL, segs[i].wallL = true, .92 end end      -- und hier der Geheimgang
+    enclose(segs)
     for _, rt in ipairs({ S13.ruin, S13.dare, S13.secret, S13.coop }) do G.ROUTES.compact(rt.segs, rt.from, rt.to) end
     G.ROUTES.compact(segs, 1, NUM_SEGS)
     G.trackCuts = { [S13.cutIn] = segs[S13.cutIn], [S13.cutOut] = segs[S13.cutOut] }
     CASTLE.build(groundLines(segs))
     buildRoads(segs)
     LIFE.build()
+    DEKO.build(segs)
     r3d.interior(true)
     HALLE.build(HELIX)
     r3d.interior(false)
+    buildDoors(segs)
 
     -- Uebersichtskarte
     local mnx, mxx, mnz, mxz = 1e9, -1e9, 1e9, -1e9
@@ -707,7 +911,7 @@ return function(G)
   function S13.rebuild()
     if S13.built then return end
     S13.built = true
-    S13.ruin.open, S13.dare.open, S13.secret.open, S13.coop.open = false, false, true, true
+    S13.ruin.open, S13.secret.open, S13.coop.open = false, true, true
     LIFE.lights()
   end
 
@@ -720,7 +924,7 @@ return function(G)
 
   function S13.resetRuntime()
     S13.built, S13.raisedAt, S13.siege = false, nil, false
-    S13.ruin.open, S13.dare.open, S13.secret.open, S13.coop.open = true, true, false, false
+    S13.ruin.open, S13.dare.open, S13.secret.open, S13.coop.open = true, true, false, true
     S13.setSky()
     G.EVENTS.plan({
       mid = { run = S13.rebuild },
@@ -733,7 +937,7 @@ return function(G)
     -- Aufgebaut wird schon auf dem Weinberg, bevor der Fuehrende wieder an der Abzweigung ist
     if not S13.built and G.lapStage((G.ROUTES.raceLap() or 1) + 1) > 1 then
       for _, r in ipairs(G.racers or {}) do
-        if not r.route and (r.lap or 1) >= G.ROUTES.raceLap() and r.z > REBUILD_AT * G.SEG_LEN then S13.rebuild() break end
+        if not r.route and (r.lap or 1) >= G.ROUTES.raceLap() and r.z > S13.rebuildAt * G.SEG_LEN then S13.rebuild() break end
       end
     end
     if G.PROG and pl then                                  -- fuer die Aufgaben der Strecke
@@ -741,13 +945,12 @@ return function(G)
       if pl.route == S13.dare and at > S13.dareLand + 3 and (G.fallTimer or 0) <= 0 then G.PROG.run.brook = true end
       if pl.route == S13.secret and at > S13.secretCut + 4 then G.PROG.run.secret = true end
     end
-    if S13.built and not S13.raisedAt and pl and (pl.lap or 1) > 1 and pl.z > RAISE_AT * G.SEG_LEN then raise(now) end
+    if S13.built and not S13.raisedAt and pl and not pl.route and ((pl.lap or 1) > 1 or (pl.lap or 1) == 1 and pl.z > S13.viewAt * G.SEG_LEN) then raise(now) end
     for _, r in ipairs(G.racers or {}) do
       local s = G.ROUTES.segFor(r)
       local part = s and s.inside and 2 or 1
       if r.s13Part and r.s13Part ~= part then
-        r.camCut = true
-        if r == pl then S13.fadeAt = now end
+        if r == pl and not r3d.portal then S13.fadeAt = now end       -- aeltere Engine ohne r3d.portal: kurz abblenden
       end
       r.s13Part = part
     end
@@ -759,6 +962,11 @@ return function(G)
   function S13.pushMeshes(now, near3, cx, cy, cz)
     if r3d.view_group then r3d.view_group((S13.stands() or (cy or 0) < -500) and 1 or 0) end
     LIFE.push(now, near3)
+    pushDoor()
+    -- Tab5: Von der Ebene aus stehen Burg, Graben und Wiese zugleich im Bild, dafuer reicht die Sicht dort weniger weit.
+    -- Im Torhaus sieht man nur Mauern und den Saal, dort noch weniger weit.
+    -- Der Talboden (track13_castle.lua) liegt von hier aus ohnehin hinter dem Burgberg.
+    if not full() and r3d.set_dist_scale then r3d.set_dist_scale((G.view or 1) * (G.viewDoor and G.viewDoor.dist < 60 and not G.viewDoor.low and .4 or (cz or 0) < OZ - 60 and .68 or 1)) end
   end
 
   function S13.drawDecorWorld(now) end

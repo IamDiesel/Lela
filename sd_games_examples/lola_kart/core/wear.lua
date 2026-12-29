@@ -40,7 +40,8 @@ return function(G)
   local CALM = {
     lola = "Passiert den Besten.", snuggles = "Haben wir gleich.", fox = "Nur eine Kleinigkeit.", orange = "Halb so wild.",
     baby = "Heile, heile!", peng_m = "Ganz ruhig, Frack sitzt.", peng_f = "Atmen, Schatz.", girl = "Tief einatmen.",
-    boy = "Weiter geht's gleich.", dobby = "Socke hoch, weiter.", owl = "Ein Konstruktionsfehler.", ferret = "Das puzzeln wir zusammen.",
+    boy = "Weiter geht's gleich.", dobby = "Socke hoch, weiter.", owl = "Ein Konstruktionsfehler.", unicorn = "Wir bleiben jetzt alle ruhig.",
+    ferret = "Das rechnen wir kurz durch.",
   }
   local RANT = { "Quaaak! Was ist DAS?!", "Du elende Rostlaube!", "So ein Mistkarren!", "Wer hat das gebaut?!", "Quak! Quak! QUAAAK!",
     "Schrott! Alles Schrott!", "Ich will den Chef!", "Bei meiner Krone!", "Unerhört! Quak!" }
@@ -352,9 +353,8 @@ return function(G)
     local pressed = on > fingers
     fingers = on
     if IN.manualGas then pressed = pressed or G.inGasEdge
-    elseif G.inSource == "gamepad" or G.inSource == "keyboard" then      -- Gas geht hier von allein: A oder Leertaste
-      pressed = pressed or G.inDriftEdge
-    end
+    elseif G.inSource == "gamepad" and IN.padApi then pressed = pressed or IN.pedalEdge      -- auch wenn das Gas von allein geht
+    elseif G.inSource == "gamepad" or G.inSource == "keyboard" then pressed = pressed or G.inDriftEdge end
     G.inDriftEdge, G.inDrift = false, false
     G.inGas, G.inGasEdge = true, false
     if pressed then tap(MP.localSlot()) end

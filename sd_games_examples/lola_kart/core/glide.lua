@@ -136,7 +136,7 @@ return function(G)
     while rt and (si < rt.from or si >= rt.to) do
       local onto = rt.parent and rt.parent.segs or G.segs
       local m = onto[si < rt.from and rt.from or rt.to] or G.segs[rt.to]
-      x = (si < rt.from and rt.laneA or rt.laneB) + x * rt.hw / m.hw
+      x = (si < rt.from and rt.laneA or rt.laneB) + x * rt.segs[si < rt.from and rt.from or rt.to].hw / m.hw
       rt = rt.parent
     end
     return rt, x

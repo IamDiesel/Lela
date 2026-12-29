@@ -11,16 +11,9 @@ return function(G)
   local CALL_ZONE = { x = 262, y = 176, w = 116, h = 104 }   -- Touch: Tipp aufs eigene Kart
 
   IN.padApi    = (input.pad ~= nil)   -- kann die App einzelne Controller-Tasten melden?
-  IN.device    = nil                  -- "pad" oder "touch": was in AUTO zuletzt benutzt wurde
+  IN.device    = nil                  -- "pad" oder "touch": womit Fahrer 1 gerade spielt
   IN.manualGas = false                -- gibt der Fahrer gerade selbst Gas?
   G.inGas, G.inGasEdge = true, false
-
-  -- Einstellung STEUERUNG (KV "ctrlmod")
-  IN.MODE_NAMES = { "Automatisch", "Touch", "Controller" }
-  function IN.cycleMode(dir)
-    G.ctrlMode = ((G.ctrlMode or 1) - 1 + (dir or 1)) % #IN.MODE_NAMES + 1
-    game.save_kv("ctrlmod", G.ctrlMode)
-  end
 
   -- Nur Tab5: Tastatur und Bildlage. Beides gilt nur im Spiel; danach zaehlt wieder die Einstellung von
   -- Lela OS. Wahl 1 laesst diese auch im Spiel stehen.
@@ -53,36 +46,87 @@ return function(G)
   -- Tastatur gilt als benutzt, bis wieder jemand tippt
   function IN.usesKeys() return IN.keysAt ~= nil and IN.keysAt > (G.MP.lastTouchAt or 0) end
 
-  --- Bestimmt, ob gerade per Controller oder per Touch gefahren wird.
-  -- AUTO merkt sich das zuletzt benutzte Geraet, bis das andere wirklich benutzt wird: So geht beim
-  -- Touch-Fahren mit angestecktem Controller nie ploetzlich das Gas weg.
-  local function pickDevice(hasPad, padUsed, touchActive)
-    if not hasPad then IN.device = "touch"
-    elseif G.ctrlMode == 2 then IN.device = "touch"
-    elseif G.ctrlMode == 3 then IN.device = "pad"
-    elseif padUsed then IN.device = "pad"
-    elseif touchActive and (G.state == "race" or G.state == "countdown") then IN.device = "touch"
-    elseif not IN.device then IN.device = "pad" end
+  --- Spielt Fahrer 1 mit Controller oder mit Touch? Wem Touch gehoert, weiss core/pads.lua. Ohne diese Auskunft (Linux, alte
+  -- App) gilt ein verbundener Controller, bis jemand mit IN.useTouch() wechselt; der naechste Druck holt ihn zurueck.
+  local function pickDevice(hasPad, padUsed)
+    if G.PADS.on then IN.device = G.PADS.touchDriver() == 1 and "touch" or "pad"
+    elseif not hasPad then IN.device = "touch"
+    elseif padUsed or IN.device ~= "touch" or not IN.hadPad then IN.device = "pad" end
+    IN.hadPad = hasPad
     return IN.device
   end
 
-  --- Lenkt gerade die Neigung? Nie, solange der Fahrer einen Controller benutzt: Das Handy haengt dann daran,
-  -- liegt auf dem Tisch oder steckt in der Tasche. IN.padDrives merkt sich das unabhaengig von der Einstellung.
-  local function pickTilt(hasPad, padUsed, touchActive)
-    if not hasPad then IN.padDrives = nil                -- frisch verbunden gilt gleich als benutzt
-    elseif G.ctrlMode == 3 or padUsed or IN.padDrives == nil then IN.padDrives = true
-    elseif touchActive and (G.state == "race" or G.state == "countdown") then IN.padDrives = false end
-    IN.tilting = G.imuOn and G.hasImu and not IN.padDrives
+  -- ===== Mit Touch weiterfahren =====
+  -- Faehrt ein Controller, tut ein Tipp ins Bild nichts. Spielt sonst niemand an diesem Geraet, fragt er, ob es mit Touch
+  -- weitergehen soll, und erst der zweite Tipp wechselt. Ist der Controller weg, steht dafuer ein Knopf da.
+
+  local OFFER, OFFER_T = { x = 215, y = 112, w = 210, h = 30 }, 3.0
+  local offerTill, tapHeld = 0, false
+
+  local function playing()
+    return (G.state == "race" or G.state == "countdown" or G.PARTY and G.PARTY.playing and G.PARTY.playing() ~= nil)
+      and not G.MP.paused and not G.MP.menuQuitConfirm and not G.NAMEPAD.on and not G.FIN.active
+  end
+
+  --- "lost" = Controller weg, "ask" = es wurde schon einmal getippt, "quiet" = ein Tipp wuerde fragen, nil = kein Wechsel
+  local function offer()
+    if IN.device ~= "pad" or not playing() or not G.PADS.touchMay() or G.fingerSeat() then return nil end
+    if G.PADS.lost(1) then return "lost" end
+    if #G.extraSeats() > 0 then return nil end
+    return game.time() < offerTill and "ask" or "quiet"
+  end
+
+  --- Fahrer 1 spielt ab jetzt mit Touch, bis er wieder eine Taste drueckt.
+  function IN.useTouch()
+    for _, e in ipairs(G.PADS.list()) do if e.kind == "pad" and e.driver == 1 then G.PADS.release(e.id) end end
+    IN.device, offerTill = "touch", 0
+  end
+
+  --- Beruehrungen, die beim Spielen zaehlen: nur die des Touch-Spielers.
+  local function playTouches(touches)
+    local tap = #touches > 0 and not tapHeld
+    tapHeld = #touches > 0
+    if IN.device == "touch" then
+      if IN.switching then IN.switching = tapHeld return {} end      -- der Finger vom Wechsel lenkt noch nicht
+      return touches
+    end
+    local what = tap and offer()
+    if what == "quiet" then offerTill = game.time() + OFFER_T
+    elseif what == "ask" or what == "lost" and G.KIT.inside(OFFER, touches[1].x, touches[1].y) then
+      IN.useTouch()
+      IN.switching = true
+      sfx.play("click")
+    end
+    return {}
+  end
+
+  --- Ganz zuletzt gezeichnet, ueber jedem Bild
+  function IN.drawOffer()
+    local what = offer()
+    if what ~= "ask" and what ~= "lost" then return end
+    G.KIT.button(OFFER, "Mit Touch weiterfahren", 11, G.KIT.YELLOW, G.KIT.AMBER_DK, G.KIT.INK)
+    G.KIT.title(320, OFFER.y - 13, what == "lost" and "Controller ist weg" or "Noch einmal tippen", 9, G.KIT.WHITE, G.KIT.INK, 0.5)
+  end
+
+  -- Teilen sich mehrere das Bild auf dem Handy, ist die Neigung zunaechst aus: Der Touch-Spieler wuerde den anderen das Bild
+  -- wegkippen. Wer sie dann einschaltet, schaltet sie nur fuer diese Runde ein, die gespeicherte Einstellung bleibt.
+  local tiltShared = false
+  local function shared() return #G.phoneViews() >= 2 end
+  function IN.tiltOn() if shared() then return tiltShared end return G.imuOn end
+  function IN.toggleTilt()
+    if shared() then tiltShared = not tiltShared return end
+    G.imuOn = not G.imuOn
+    game.save_kv("imu", G.imuOn and 1 or 0)
   end
 
   -- Knopf "Nullen" ueber der Bremse; das Trefferfeld ist groesser als das Bild
   IN.ZERO_BTN = { x = 10, y = 146, w = 76, h = 26 }
   local ZERO_HIT = { x = 0, y = 138, w = 96, h = 38 }
 
-  --- Gibt es den Knopf gerade? Nur im eigenen Vollbild und nur, wenn die Neigung lenkt.
+  --- Gibt es den Knopf gerade? Nur, wenn die Neigung lenkt.
   function IN.canZero()
     return IN.tilting and (G.state == "race" or G.state == "countdown") and not G.MP.paused
-      and not G.FIN.active and #G.splitViews() < 2 and not G.MP.hideTouchButtons()
+      and not G.FIN.active and not G.MP.hideTouchButtons()
   end
 
   --- Die jetzige Haltung ist ab sofort geradeaus. Sie gilt, bis das Spiel neu startet: Ein Rennstart misst dann nicht neu.
@@ -110,11 +154,20 @@ return function(G)
     IN.idleT = (IN.idleT or 0) + dt
     if IN.idleT > 2.5 then
       IN.idleT = -4
-      G.showBubble("Schon geparkt? Gas gibst du mit A!", 2.2, G.C.gold)
+      G.showBubble("Schon geparkt? Gas gibst du mit " .. (G.PADS.keyFor("gas") or "Gas") .. "!", 2.2, G.C.gold)
     end
   end
 
+  --- Gibt es einen Neigungssensor? Android meldet ihn oft erst kurz nach dem Spielstart. Deshalb fragt das Spiel nach,
+  -- bis er da ist. Vorher fehlten Menuezeile und Neigungslenkung bis zum naechsten Start der App.
+  local function findTilt()
+    if G.hasImu or not imu.available() then return end
+    G.hasImu = true
+    G.imuOn = game.load_kv("imu", 0) ~= 0
+  end
+
   function IN.pollFrame(touches)
+    findTilt()
     local src = (input.source and input.source()) or "touch"
     local hasPad = (input.has_gamepad and input.has_gamepad()) and true or false
     local axis = (input.steer_axis and input.steer_axis()) or 0
@@ -136,11 +189,18 @@ return function(G)
       call = input.key ~= nil and input.key() == "q"
     end
 
+    -- Eigenes Gas: Die Tasten werden dann direkt gelesen, weil A sonst auch Drift waere
+    local bits = IN.padApi and input.pad() or 0
+    local dev = pickDevice(hasPad, bits ~= 0 or math.abs(axis) > 0.25 or crossUsed)
+    if dev == "touch" and src == "gamepad" then src = "touch" end      -- verbunden, aber nicht benutzt
+    if #touches > 0 then G.MP.lastTouchAt = game.time() end
+    touches = playTouches(touches)
+    IN.touches = touches
+
     -- Touch-Buttons ueberlagern
     local touchActive = (#touches > 0)
     if touchActive then
       src = "touch"
-      G.MP.lastTouchAt = game.time()
       local hideTouch = G.MP.hideTouchButtons and G.MP.hideTouchButtons()
       for i = 1, #touches do
         local tx, ty = touches[i].x, touches[i].y
@@ -159,15 +219,14 @@ return function(G)
       end
     end
 
-    -- Eigenes Gas: Die Tasten werden dann direkt gelesen, weil A sonst auch Drift waere
-    local bits = IN.padApi and input.pad() or 0
-    local padUsed = bits ~= 0 or math.abs(axis) > 0.25 or crossUsed
-    local dev = pickDevice(hasPad, padUsed, touchActive)
-    pickTilt(hasPad, padUsed, touchActive)
+    IN.tilting = IN.tiltOn() and G.hasImu and dev == "touch"      -- sonst liegt das Handy auf dem Tisch oder haengt am Controller
     if IN.tilting and not touchActive and src ~= "gamepad" and src ~= "keyboard" then src = "imu" end
     if zero and not IN.prevZero and IN.canZero() then IN.zeroTilt() end
     IN.prevZero = zero
     IN.manualGas = IN.padApi and G.gasManual and dev == "pad"
+    -- Die Gastaste selbst, auch wenn das Gas von allein geht: Mit ihr repariert man (core/wear.lua)
+    local pedal = bits & GAS_BITS ~= 0
+    IN.pedalEdge, IN.pedal = pedal and not IN.pedal, pedal
     if IN.manualGas then
       local function held(mask) return (bits & mask) ~= 0 end
       if src ~= "keyboard" then

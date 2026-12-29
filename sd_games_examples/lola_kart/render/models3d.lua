@@ -257,6 +257,50 @@ return function(G)
     local bm = newMesh():box(-0.08, -0.52, -0.08, 0.12, 0.10, 0.08, dark)
     for k = 0, 5 do bm:box(-0.08 - (k + 1) * 0.34, -0.06, -0.04, -0.08 - k * 0.34, 0.06, 0.04, (k % 2 == 0) and C.red or C.white) end
     def("boom", bm)
+    -- Dieselbe Schranke in Blau: laesst sich oeffnen
+    local BLUE = rgb(36, 112, 226)
+    local bo = newMesh():box(-0.08, -0.52, -0.08, 0.12, 0.10, 0.08, dark)
+    for k = 0, 5 do bo:box(-0.08 - (k + 1) * 0.34, -0.06, -0.04, -0.08 - k * 0.34, 0.06, 0.04, (k % 2 == 0) and BLUE or C.white) end
+    def("boomTask", bo)
+    -- Runde Schilder, Mitte im Ursprung, Halbmesser 1, zu sehen von hinten (-z)
+    local function flat(m, pts, z, col)
+      local id = {}
+      for i, p in ipairs(pts) do id[i] = m:vert(p[1], p[2], z) end
+      for i = 2, #pts - 1, 2 do m:face(0, 0, z + 1, col, id[1], id[i], id[i + 1], id[i + 2]) end
+    end
+    local function disc(m, x, y, rx, ry, z, col, n)
+      local p = {}
+      for i = 1, n do local a = (i - 0.5) * 2 * pi / n p[i] = { x + sin(a) * rx, y + cos(a) * ry } end
+      flat(m, p, z, col)
+    end
+    local function rect(m, x0, y0, x1, y1, z, col) flat(m, { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } }, z, col) end
+    local function plate(col)
+      local m = newMesh()
+      disc(m, 0, 0, 1, 1, 0, C.white, 12) disc(m, 0, 0, 0.88, 0.88, -0.04, col, 12)
+      return m
+    end
+    local no = plate(rgb(214, 34, 44))
+    rect(no, -0.62, -0.17, 0.62, 0.17, -0.08, C.white)
+    def("signNo", no)
+    local ink, pink = rgb(40, 34, 60), rgb(236, 72, 153)
+    local mi = plate(BLUE)                                              -- Miau: Katzenkopf mit offenem Mund
+    for s = -1, 1, 2 do flat(mi, { { s * 0.52, 0.62 }, { s * 0.54, 0.02 }, { s * 0.10, 0.34 } }, -0.08, C.white) end
+    disc(mi, 0, -0.08, 0.56, 0.46, -0.10, C.white, 10)
+    for s = -1, 1, 2 do disc(mi, s * 0.24, 0.06, 0.08, 0.11, -0.13, ink, 6) end
+    disc(mi, 0, -0.26, 0.15, 0.17, -0.13, pink, 8)
+    def("signMiau", mi)
+    local it = plate(BLUE)                                              -- Item: die rosa Kiste mit Fragezeichen
+    rect(it, -0.50, -0.50, 0.50, 0.36, -0.08, pink) rect(it, -0.50, 0.36, 0.50, 0.54, -0.08, C.gold)
+    rect(it, -0.22, 0.12, 0.22, 0.24, -0.12, C.white) rect(it, 0.10, -0.08, 0.22, 0.12, -0.12, C.white)
+    rect(it, -0.06, -0.20, 0.22, -0.08, -0.12, C.white) rect(it, -0.06, -0.42, 0.08, -0.28, -0.12, C.white)
+    def("signItem", it)
+    local dr = plate(BLUE)                                              -- Drift: Bogenpfeil
+    for k = 0, 5 do
+      local a, b = -2.2 + k * 0.5, -2.2 + (k + 1) * 0.5
+      flat(dr, { { sin(a) * 0.62, cos(a) * 0.62 - 0.05 }, { sin(b) * 0.62, cos(b) * 0.62 - 0.05 }, { sin(b) * 0.36, cos(b) * 0.36 - 0.05 }, { sin(a) * 0.36, cos(a) * 0.36 - 0.05 } }, -0.08, C.white)
+    end
+    flat(dr, { { 0.18, 0.02 }, { 0.80, 0.14 }, { 0.36, -0.48 } }, -0.08, C.white)
+    def("signDrift", dr)
 
     -- Rundenevents (core/events.lua). Masse 1 = Hoehe des Dings, Ursprung am Boden.
     -- Schatten: flache dunkle Scheibe, die vor allem warnt, was von oben kommt
@@ -323,7 +367,13 @@ return function(G)
     end
     def("car", car)
 
-    -- Kulisse (Hoehe 1, wird beim Einbauen auf die Sprite-Hoehe skaliert). Nur in Detailstufe 2 benutzt.
+  end
+
+  --- Kulisse (Hoehe 1, wird beim Einbauen auf die Sprite-Hoehe skaliert). Nur in Detailstufe 2 benutzt, deshalb zuletzt:
+  -- Auf dem Tab5 ist Platz fuer 96 Modelle (MAX_MESHES), was nicht mehr passt, bleibt ein Bild.
+  local function defineScenery()
+    local rgb = gfx.rgb
+    local dark, wood = rgb(38, 44, 58), rgb(140, 88, 46)
     local g1, g2, g3 = rgb(44, 160, 78), rgb(62, 184, 92), rgb(34, 132, 66)
     def("treeRound", newMesh():prism(5, 0, 0, 0, 0.055, 0.42, 0.04, wood)
       :ball(0, 0.66, 0, 0.32, 6, 4, function(k, i) return ((i + k) % 3 == 0) and g2 or g1 end))
@@ -411,6 +461,7 @@ return function(G)
     r3d.mesh_clear()
     defineAll()
     M3.defineCritters(def, newMesh)
+    defineScenery()
     M3.on = (M3.id.box ~= nil)
   end
 

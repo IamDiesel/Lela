@@ -3,16 +3,13 @@
 -- Eine Seite ist eine Liste von Knoepfen. Der Finger tippt sie an, das Steuerkreuz springt zum naechsten Knopf in der
 -- gedrueckten Richtung, A drueckt ihn. Mehr muss eine Seite darueber nicht wissen.
 --
---   PAGE.new{ items = fn, back = fn, more = fn, guests = fn }    more (Y) und guests duerfen fehlen
+--   PAGE.new{ items = fn, back = fn, more = fn }    more (Y) darf fehlen
 --     items() liefert { id, r = Rechteck, press = fn, draw = fn(r) }; ausserdem moeglich:
---       area = groessere Flaeche fuer den Finger (kleine Knoepfe darin zuerst nennen), turn = fn(-1 oder 1) fuer links/rechts,
---       idle = true: nur zu sehen, nicht fuer den ersten Spieler dieses Geraets
---     guests() liefert je weiterem Controller { p, slot, items, home }: was er druecken darf und wo er anfaengt
+--       area = groessere Flaeche fuer den Finger (kleine Knoepfe darin zuerst nennen), turn = fn(-1 oder 1) fuer links/rechts
 --   page.open(id)                                   oeffnen, Knopf id ist angewaehlt
---   page.update(dt, touches, conf, back) / page.draw() / page.focused(id) / page.hold()
---   page.guest(p, l, r, u, d, ok)                   Tasten eines weiteren Controllers p
+--   page.update(dt, touches, conf, back) / page.draw()
 --
--- Jeder Controller hat seinen eigenen Auswahlrahmen in seiner Spielerfarbe. Gelb heisst dagegen immer: so ist es eingestellt.
+-- Der Auswahlrahmen hat die Farbe des Spielers, der bedient. Gelb heisst dagegen immer: so ist es eingestellt.
 return function(G)
   local PARTY, KIT, MP = G.PARTY, G.KIT, G.MP
   local PAGE = {}
@@ -29,7 +26,7 @@ return function(G)
       local ox, oy = q.x + q.w / 2 - r.x - r.w / 2, q.y + q.h / 2 - r.y - r.h / 2
       local along = ox * dx + oy * dy
       local side = dx ~= 0 and gap(r.y, r.h, q.y, q.h) or gap(r.x, r.w, q.x, q.w)
-      if not it.idle and along > 4 and (dx == 0 or side == 0) then
+      if along > 4 and (dx == 0 or side == 0) then
         local d = along + side * 3 + math.abs(dx ~= 0 and oy or ox) * 0.25
         if not bestD or d < bestD then best, bestD = it, d end
       end
@@ -39,10 +36,9 @@ return function(G)
 
   function PAGE.new(def)
     local page, focus, down = {}, nil, true
-    local guestAt = {}                                   -- [Nummer des Controllers] = sein angewaehlter Knopf
 
     local function find(items, id)
-      for _, it in ipairs(items) do if it.id == id and not it.idle then return it end end
+      for _, it in ipairs(items) do if it.id == id then return it end end
     end
 
     --- Steuerkreuz ab Knopf at: links/rechts dreht an ihm, wenn er das kann, sonst geht es zum naechsten. Liefert den neuen.
@@ -54,32 +50,16 @@ return function(G)
       return to or at
     end
 
-    --- Alle Auswahlrahmen: [Knopf] = Liste der Farben
-    local function rings()
-      local out = {}
-      local function add(id, slot)
-        out[id] = out[id] or {}
-        table.insert(out[id], KIT.SLOT[slot].fill)
-      end
-      if focus then add(focus, MP.localLobbySlot()) end
-      for _, g in ipairs(def.guests and def.guests() or {}) do add((find(g.items, guestAt[g.p.no]) or find(g.items, g.home)).id, g.slot) end
-      return out
-    end
-
     function page.open(id)
-      focus, down, guestAt = id, true, {}
+      focus, down = id, true
       MP.resetMenuNav(0.15)
     end
-    --- Liegt etwas ueber der Seite? Dann darf der Finger, der es schliesst, hier nichts ausloesen.
-    function page.hold() down = true end
-    function page.focused(id) return focus == id end
-
     function page.update(dt, touches, conf, back)
       local items, more = def.items(), MP.pollMore()
       if #touches > 0 and not down then
         down = true
         for _, it in ipairs(items) do
-          if not it.idle and KIT.inside(it.area or it.r, touches[1].x, touches[1].y) then focus = it.id; sfx.play("click"); it.press() return end
+          if KIT.inside(it.area or it.r, touches[1].x, touches[1].y) then focus = it.id; sfx.play("click"); it.press() return end
         end
       elseif #touches == 0 then down = false end
       local at = steer(items, find(items, focus) or items[#items], MP.pollMenuNav(dt))
@@ -89,19 +69,9 @@ return function(G)
       elseif more and def.more then sfx.play("click"); def.more() end
     end
 
-    function page.guest(p, l, r, u, d, ok)
-      for _, g in ipairs(def.guests()) do
-        if g.p == p then
-          local at = steer(g.items, find(g.items, guestAt[p.no]) or find(g.items, g.home), l, r, u, d)
-          guestAt[p.no] = at.id
-          if ok then sfx.play("click"); at.press() end
-        end
-      end
-    end
-
     function page.draw()
-      local items, at = def.items(), rings()
-      for _, it in ipairs(items) do if at[it.id] then KIT.ring(it.r, at[it.id]) end end
+      local items = def.items()
+      for _, it in ipairs(items) do if it.id == focus then KIT.ring(it.r, { KIT.SLOT[MP.localLobbySlot()].fill }) end end
       for _, it in ipairs(items) do it.draw(it.r) end
     end
     return page

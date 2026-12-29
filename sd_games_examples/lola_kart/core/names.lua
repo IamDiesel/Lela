@@ -42,25 +42,30 @@ return function(G)
     return name
   end
 
-  function NAMES.save(text)
-    NAMES.mine = NAMES.clean(NAMES.pretty(text))
-    local list = NAMES.chars(NAMES.mine)
+  --- Einen Namen unter key1, key2, ... merken; liefert ihn so, wie er danach heisst.
+  function NAMES.store(key, text)
+    local name = NAMES.clean(NAMES.pretty(text))
+    local list = NAMES.chars(name)
     for p = 1, PARTS do
       local v = 0
       for i = PER, 1, -1 do
         local c = list[(p - 1) * PER + i]
         v = v * 64 + (c and CODE[UPPER[c] or c:upper()] or c and CODE[c] or 0)
       end
-      game.save_kv("name" .. p, v)
+      game.save_kv(key .. p, v)
     end
+    return name
   end
 
-  function NAMES.load()
+  function NAMES.fetch(key)
     local out = {}
     for p = 1, PARTS do
-      local v = game.load_kv("name" .. p, 0)
+      local v = game.load_kv(key .. p, 0)
       for _ = 1, PER do out[#out + 1] = CHARS[v % 64] or ""; v = v // 64 end
     end
-    NAMES.mine = NAMES.clean(NAMES.pretty(table.concat(out)))
+    return NAMES.clean(NAMES.pretty(table.concat(out)))
   end
+
+  function NAMES.save(text) NAMES.mine = NAMES.store("name", text) end
+  function NAMES.load() NAMES.mine = NAMES.fetch("name") end
 end

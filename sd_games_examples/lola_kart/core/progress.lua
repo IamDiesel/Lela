@@ -389,6 +389,8 @@ return function(G)
     { { function() return PROG.stats.wins >= 10 or PROG.totalMissionsDone() >= 8 end, "10 Siege oder 8 Aufgaben" } },
     { { function() return PROG.totalMissionsDone() >= 4 or PROG.totalTreatsCollected() >= 3 end, "4 Aufgaben oder 3 Leckerlis" } },
     { { function() return PROG.stats.stunt >= 5 or PROG.stats.wins >= 5 end, "5 Stunt-Tricks oder 5 Siege" } },
+    {}, {},                                              -- Krachkauz und Frau Einhorn haben noch keins
+    { { function() return PROG.stats.wins >= 3 or PROG.trackMissionCount(9) >= 1 end, "3 Siege oder 1 Aufgabe im Katzen-GP" } },
   }
 
   --- Hat Fahrer d sein n-tes Kostuem schon verdient?

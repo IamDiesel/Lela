@@ -106,6 +106,9 @@ return function(G)
     return out
   end
 
+  --- Auf Platz s spielt jetzt ein anderes Geraet: Seine Zaehler beginnen von vorn.
+  function PARTY.forgetPad(s) seen[s], remote[s] = nil, nil end
+
   --- Stand sofort statt erst beim naechsten Takt melden (jemand hat "bereit" gedrueckt).
   function PARTY.sendStateSoon() due.state = 0 end
 
@@ -120,6 +123,8 @@ return function(G)
     if G.prepareMenuSprites then G.prepareMenuSprites() end
     if title then PARTY.openSetup() else MP.enterLobby() end
   end
+
+  PARTY.leave = leaveParty                               -- mit Titel: ganz heraus, sonst zurueck in den Raum
 
   local function onField(f)
     if not PARTY.on then
@@ -297,7 +302,7 @@ return function(G)
   -- schaut, stellt in der Pause auf "Nur Lenkrad" um: dann zeigt das Geraet nur Tasten und Platz.
 
   function PARTY.isWheel()
-    if not (PARTY.on and MP.role == "client" and PARTY.S.tv) then return false end
+    if not (PARTY.on and MP.role == "client" and PARTY.S.tv) or G.fingerSeat() then return false end
     if PARTY.wheelPref == nil then PARTY.wheelPref = game.load_kv("party_pad", 0) == 1 end
     return PARTY.wheelPref
   end

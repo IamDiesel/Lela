@@ -36,6 +36,25 @@ return function(G)
     game.save_kv(key(d), kart * 100 + col)
   end
 
+  --- Frau Einhorn steht als Nummer 13 zwischen Krachkauz und Frettchen, das Frettchen ist seitdem Nummer 14.
+  --- Zieht einmalig um, was unter seiner alten Nummer gespeichert ist. Laeuft vor allem anderen Laden.
+  function GARAGE.renumber()
+    if game.load_kv("drvorder", 0) >= 1 then return end
+    local OLD, NEW = 13, 14
+    if game.load_kv("drv", 1) == OLD then game.save_kv("drv", NEW) end
+    for _, what in ipairs({ "gar", "mod" }) do
+      local v = game.load_kv(what .. OLD, 0)
+      if v ~= 0 then game.save_kv(what .. NEW, v); game.save_kv(what .. OLD, 0) end
+    end
+    local cup, out = math.floor(game.load_kv("cup_d", 0)), 0        -- laufender Cup: sechs Fahrer zu je vier Bit
+    for i = 0, 5 do
+      local d = cup >> (i * 4) & 15
+      out = out | (d == OLD and NEW or d) << (i * 4)
+    end
+    if out ~= cup then game.save_kv("cup_d", out) end
+    game.save_kv("drvorder", 1)
+  end
+
   --- Beim Programmstart, wenn der Fortschritt geladen ist. Uebernimmt die alte gemeinsame Einstellung einmalig.
   function GARAGE.load()
     for d = 1, #G.DRIVERS do

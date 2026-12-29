@@ -2,7 +2,11 @@
 --
 --   NAMEPAD.new({ text, done }, area)        Tastatur im Rechteck area, z. B. im Bereich eines Spielers (render/lobby_seats.lua)
 --     .input(links, rechts, hoch, runter, A, B)  .touch(x, y)  .draw()  .drawName(cx, y, groesse)  .closed = fertig oder abgebrochen
---   NAMEPAD.open({ title, text, done })      dieselbe Tastatur ueber den ganzen Bildschirm; update und draw, solange NAMEPAD.on gilt
+--   NAMEPAD.open({ title, text, done, after, anyPad })  dieselbe Tastatur ueber den ganzen Bildschirm; update und draw, solange NAMEPAD.on gilt
+--                                            after() laeuft, wenn sie zu ist, auch nach dem Abbrechen
+--                                            anyPad = true: jeder angeschlossene Controller darf tippen, auch bei Seiten (seite.anyPad)
+--   NAMEPAD.nav(dt)                         links, rechts, hoch, runter fuer solche Seiten, von allen Spielern dieses Geraets
+--   NAMEPAD.show(seite), NAMEPAD.close()     eine andere Seite mit update und draw ebenso ueber alles legen (render/pad_page.lua)
 -- done(text) bekommt den fertigen Namen, abgebrochen wird ohne Aufruf.
 return function(G)
   local KIT, NAMES, MP = G.KIT, G.NAMES, G.MP
@@ -100,27 +104,75 @@ return function(G)
   -- ===== Ueber den ganzen Bildschirm =====
 
   local FULL = { x = 25, y = 112, w = 590, h = 186 }
-  local pad, title, down
+  local pad, title, down, after, page, anyPad
+  local other                                          -- Tasten eines weiteren Spielers dieses Geraets, bis zum naechsten update
 
   function PAD.open(o)
-    pad, title, down = PAD.new(o, FULL), o.title or "Wie heißt du?", true
+    pad, title, down, after, page = PAD.new(o, FULL), o.title or "Wie heißt du?", true, o.after, nil
+    anyPad = o.anyPad
     PAD.on = true
     MP.resetMenuNav(0.15)
     sfx.play("click")
   end
 
-  function PAD.update(dt, touches, conf, back)
+  function PAD.show(p)
+    page, PAD.on, anyPad = p, true, p.anyPad
+    MP.resetMenuNav(0.15)
+  end
+
+  function PAD.close() page, PAD.on, G.menuTouchDown, other = nil, false, true, nil end
+
+  --- Liegt gerade eine Seite offen, die jeder Controller bedienen darf?
+  function PAD.forAll() return PAD.on and anyPad == true end
+
+  --- Tasten eines weiteren Spielers (core/duo.lua): Auch er darf hier tippen, vielleicht hat er die Seite geoeffnet.
+  function PAD.key(l, r, u, d, ok, back)
+    if l or r or u or d or ok or back then other = { l, r, u, d, ok, back } end
+  end
+
+  --- Richtungen des ersten und der weiteren Spieler
+  function PAD.nav(dt)
+    local l, r, u, d = MP.pollMenuNav(dt)
+    local o = other or {}
+    return l or o[1], r or o[2], u or o[3], d or o[4]
+  end
+
+  local function update(dt, touches, conf, back)
+    if page then page.update(dt, touches, conf, back) return end
     if #touches > 0 then
       if not down then down = true; pad.touch(touches[1].x, touches[1].y) end
     else
       down = false
-      local l, r, u, d = MP.pollMenuNav(dt)
+      local l, r, u, d = PAD.nav(dt)
       pad.input(l, r, u, d, conf, back)
     end
-    if pad.closed then PAD.on = false; G.menuTouchDown = true end
+    if pad.closed then
+      PAD.close()
+      if after then after() end
+    end
+  end
+
+  --- Alle Controller ausser dem von Fahrer 1, den liest das Menue ohnehin
+  local function fromAll()
+    local o = {}
+    for _, e in ipairs(G.PADS.edges()) do
+      if e.driver ~= 1 then
+        o[1], o[2], o[3], o[4] = o[1] or e.dir == "l", o[2] or e.dir == "r", o[3] or e.dir == "u", o[4] or e.dir == "d"
+        o[5], o[6] = o[5] or e.ok, o[6] or e.back
+      end
+    end
+    return o
+  end
+
+  function PAD.update(dt, touches, conf, back)
+    if anyPad then other = fromAll() end
+    local o = other or {}
+    update(dt, touches, conf or o[5], back or o[6])
+    other = nil
   end
 
   function PAD.draw()
+    if page then page.draw() return end
     KIT.backdrop("ui_lobby", 170)
     KIT.title(320, 12, title, 17, KIT.YELLOW, KIT.INK, 0.5)
     KIT.panel(120, 44, 400, 48, 12, KIT.WHITE)

@@ -183,7 +183,27 @@ return function(G)
     p("arm_ruestung", .15, .47, 0, 0, -1.4 + sin(now * 3) * .15, .2) p("arm_ruestung", -.15, .47, 0, 0, 0, -.8)
   end } end
 
+  -- Am Hasenbruennele: Katzen mit Hasenohren und echte Hasen, auf dem Bach eine Katze im Schwimmring
+  M.hasenohren = function(new)
+    local m, pink = new():hoop(0, .30, 0, .15, .018, "z", 10, rgb(244, 150, 180)), rgb(250, 170, 196)
+    for _, s in ipairs({ -1, 1 }) do m:limb(s * .07, .42, 0, .035, s * .11, .60, 0, .058, WHITE, 6):limb(s * .11, .60, 0, .058, s * (s > 0 and .24 or .13), s > 0 and .66 or .82, .02, .02, WHITE, 6):limb(s * .075, .45, .03, .015, s * .11, .60, .045, .028, pink, 4) end
+    return m
+  end
+  M.hase = function(new)
+    local f, pink = rgb(238, 232, 222), rgb(250, 160, 184)
+    local m = new():ball(0, .30, -.08, .30, 9, 6, f, .95, 1.2):ball(0, .66, .20, .21, 9, 6, f):ball(0, .34, -.46, .12, 6, 4, WHITE):ball(0, .63, .41, .035, 5, 3, pink)
+    for _, s in ipairs({ -1, 1 }) do
+      m:limb(s * .08, .80, .16, .05, s * .13, 1.24, .06, .035, f, 5):ball(s * .10, .71, .36, .034, 5, 3, DARK):limb(s * .14, .06, .20, .06, s * .14, .05, -.06, .07, f, 5)
+    end
+    return m
+  end
+  M.schwimmring = function(new) return new():hoop(0, .16, 0, .34, .12, "y", 14, K.stripes(rgb(250, 206, 60), WHITE)):ball(0, .52, .42, .15, 8, 5, rgb(250, 206, 60)):limb(0, .20, .40, .08, 0, .46, .42, .08, rgb(250, 206, 60), 6):limb(0, .50, .54, .06, 0, .49, .66, .02, rgb(250, 140, 40), 4) end
+  function A.hasenkatze(fur, ph) return { draw = function(p, now) K.sitter(p, fur, "happy", 0, 0, 0, 1, now, ph, 0) p("hasenohren", 0, .39, .03) end } end
+  function A.hase() return { draw = function(p, now, ph) local t = (now * 1.1 + ph) % 3 p("hase", 0, t < .5 and sin(t * 2 * pi) * .35 or 0, 0, 0, t < .5 and (.25 - t) * .8 or 0) end } end
+  function A.badekatze(fur) return { draw = function(p, now) K.sitter(p, fur, "happy", 0, .02, -.02, 1, now, 0, 0) p("schwimmring") end } end
+
   for name, art in pairs({
+    hasenkatzeA = A.hasenkatze("white", 0), hasenkatzeB = A.hasenkatze("ginger", 2), hasenkatzeC = A.hasenkatze("grey", 4), hase = A.hase(), badekatze = A.badekatze("ginger"),
     bikerA = A.biker({ fur = "ginger", bike = "bike_red", helm = "helm_blue", arms = "hoch" }), bikerB = A.biker({ fur = "tabby", bike = "bike_blue", helm = "helm_red", arms = "superkatze" }),
     bikerC = A.biker({ fur = "white", bike = "bike_pink", helm = "helm_pink" }), foerster = A.foerster(), huhnA = A.huhn(true), huhnB = A.huhn(false), heuritter = A.ritter(),
     koenig = A.sitzer({ fur = "white", hut = "krone" }), gastA = A.sitzer({ fur = "ginger", face = "happy" }), gastB = A.sitzer({ fur = "grey", hut = "ritterhut" }), gastC = A.sitzer({ fur = "tabby", face = "happy" }), gastD = A.sitzer({ fur = "white", hut = "ritterhut", ph = 2 }),

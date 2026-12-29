@@ -1,14 +1,13 @@
--- Lola-Kart 3D · Pfotenparty: Wer spielt mit wem? Die Regeln der Teams und ihr eigener Bildschirm
+-- Lola-Kart 3D · Pfotenparty: Wer spielt mit wem? Die Regeln der Teams und der Raum-Bildschirm "Teams"
 --
 -- Oben waehlt der Gastgeber die Spielart: jeder gegen jeden, immer Paare oder eine feste Anzahl Teams. Darunter steht je
--- Team eine Spalte mit seinen Leuten. Eine Figur antippen (Controller: A oder links/rechts) schiebt sie ins naechste
--- Team, "Hier mitmachen" geht direkt. Der Gastgeber darf jede Figur schieben oder alle auslosen, sonst nur die eigene.
--- Jeder weitere Controller hat seinen eigenen Auswahlrahmen und bewegt damit seine eigene Figur.
+-- Team eine Spalte mit seinen Leuten. Jeder schiebt seine Figur mit links/rechts und bestaetigt mit A (core/flow.lua). Der
+-- Gastgeber kommt mit "hoch" zur Spielart und lost mit Y alle aus; mit dem Finger darf er jede Figur antippen und schieben.
 --
 -- Jedes Geraet kennt die Wahl seines Spielers (PARTY.teamPick) und meldet sie wie Kart und Farbe. Weist der Gastgeber
 -- jemanden zu, schickt er "LKM|TEAM|n", bis dessen Geraet es bestaetigt.
 return function(G)
-  local PARTY, KIT, MP, PAGE = G.PARTY, G.KIT, G.MP, G.PARTY.PAGE
+  local PARTY, KIT, MP, FLOW = G.PARTY, G.KIT, G.MP, G.FLOW
   local SOLO, FREE, PAIRS = 1, 2, 3                      -- Einstellung "mode"
 
   PARTY.TEAMS = { "Team Schnurr", "Team Fauch", "Team Tatze", "Team Miau", "Team Zoomie" }
@@ -132,39 +131,35 @@ return function(G)
     for i, a in ipairs(list) do put(a, (first + i) % n + 1) end
   end
 
-  -- ===== Seite =====
+  -- ===== Bildschirm =====
 
-  local Y_MODE, Y_OPEN, Y_TEAMS, Y_END = 38, 84, 116, 246
+  local Y_MODE, Y_OPEN, Y_TEAMS, Y_END = 34, 68, 100, 271
+  local PAGE, onModes = {}, false                        -- onModes: Der Gastgeber steht oben bei der Spielart
 
-  local function mine(a) return a.p == G.SEATS.me() end
-
-  local function setMode(mode, teams)
-    if mode == FREE then PARTY.set("teams", teams) end
-    PARTY.set("mode", mode)
-    MP.sendLobbyState()
-  end
-
-  local function modeItems(out)
-    local most, mode, now = MP.gridSize() - 1, PARTY.cfg.mode, PARTY.teamChoices()
-    out[#out + 1] = PAGE.button("solo", { x = 12, y = Y_MODE, w = 160, h = 36 }, "Jeder gegen jeden", function() setMode(SOLO) end, now == 0 and "on" or nil, 11)
-    if most < 2 then return end
-    out[#out + 1] = PAGE.button("pairs", { x = 180, y = Y_MODE, w = 120, h = 36 }, "Immer Paare", function() setMode(PAIRS) end, mode == PAIRS and "on" or nil, 11)
-    for t = 2, #PARTY.TEAMS do
-      if t <= most then
-        out[#out + 1] = PAGE.button("free" .. t, { x = 308 + (t - 2) * 81, y = Y_MODE, w = 74, h = 36 }, t .. " Teams", function() setMode(FREE, t) end, mode == FREE and now == t and "on" or nil, 11)
-      end
+  --- Welche Spielarten gibt es? { label, x, w, on = gerade eingestellt, press }
+  local function modes()
+    local most, mode, now, out = MP.gridSize() - 1, PARTY.cfg.mode, PARTY.teamChoices(), {}
+    local function add(label, x, w, on, m, teams)
+      out[#out + 1] = { label = label, r = { x = x, y = Y_MODE, w = w, h = 27 }, on = on, press = function()
+        if teams then PARTY.set("teams", teams) end
+        PARTY.set("mode", m)
+        MP.sendLobbyState()
+        sfx.play("click")
+      end }
     end
+    add("Jeder gegen jeden", 12, 160, now == 0, SOLO)
+    if most < 2 then return out end
+    add("Immer Paare", 180, 120, now > 0 and mode == PAIRS, PAIRS)
+    for t = 2, #PARTY.TEAMS do
+      if t <= most then add(t .. " Teams", 308 + (t - 2) * 81, 74, mode == FREE and now == t, FREE, t) end
+    end
+    return out
   end
 
-  --- Figur mit Namen: wer an diesem Geraet sitzt, in seiner Farbe, die anderen dunkel mit Farbstreifen
-  local function drawChip(a, r)
-    local c = KIT.SLOT[a.slot]
-    KIT.panel(r.x, r.y, r.w, r.h, 6, KIT.INK, 220)
-    if a.p then KIT.panel(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 5, c.fill) else KIT.panel(r.x, r.y, 4, r.h, 2, c.fill) end
-    local size = math.min(r.h - 2, 24)
-    KIT.head(a.drv, r.x + 6, r.y + (r.h - size) / 2, size)
-    local name = a.name ~= "" and a.name or KIT.name(G.DRIVERS[a.drv].name)
-    KIT.title(r.x + size + 10, r.y + r.h / 2 - 4, KIT.fit(name, 8, r.w - size - 14), 8, KIT.WHITE, a.p and c.dark or nil)
+  local function turnMode(dir)
+    local list, at = modes(), 1
+    for i, m in ipairs(list) do if m.on then at = i end end
+    list[(at - 1 + dir) % #list + 1].press()
   end
 
   local function colRect(t, n)
@@ -172,107 +167,118 @@ return function(G)
     return { x = 12 + (t - 1) * (w + 8), y = Y_TEAMS, w = w, h = Y_END - Y_TEAMS }
   end
 
-  --- Figuren in ihrer Spalte oder oben bei "noch offen". Der Gastgeber darf alle schieben, sonst jeder nur seine.
-  local function chips(list, size, n)
-    local out, at = {}, {}
-    for _, a in ipairs(list) do
-      local t = a.team
-      at[t] = (at[t] or 0) + 1
-      local r
-      if t == 0 then r = { x = 84 + (at[0] - 1) * 91, y = Y_OPEN, w = 87, h = 26 }
-      else
-        local c, h = colRect(t, n), math.min(25, 82 / size[t])
-        r = { x = c.x + 6, y = c.y + 20 + (at[t] - 1) * h, w = c.w - 12, h = h - 3 }
-      end
-      out[#out + 1] = { id = "chip" .. a.slot, r = r, press = function() move(a, 1) end, turn = function(dir) move(a, dir) end,
-        idle = MP.role ~= "host" and not mine(a), draw = function(q) drawChip(a, q) end }
-    end
-    return out
+  --- Platz der Figur a in ihrer Spalte oder oben bei "noch offen"; k = die wievielte dort
+  local function chipRect(a, k, size, n)
+    if a.team == 0 then return { x = 84 + (k - 1) * 91, y = Y_OPEN, w = 87, h = 26 } end
+    local c, h = colRect(a.team, n), math.min(34, 144 / size[a.team])
+    return { x = c.x + 6, y = c.y + 22 + (k - 1) * h, w = c.w - 12, h = h - 4 }
   end
 
-  --- "Hier mitmachen" je Team fuer Spieler a; der Finger trifft die ganze Spalte
-  local function joinItems(out, a, size, n)
-    local alone = #G.extraSeats() == 0                   -- zu mehreren gilt der Knopf fuer alle, "Dein Team" waere unklar
-    for t = 1, n do
-      local c, here, full = colRect(t, n), a.team == t, isFull(size, t)
-      local own = here and alone
-      out[#out + 1] = { id = "join" .. t, area = c, r = { x = c.x + 6, y = Y_END - 26, w = c.w - 12, h = 20 },
-        press = function() if not here and not full then put(a, t) end end,
-        draw = function(r)
-          KIT.button(r, own and "Dein Team" or full and "Voll" or "Hier mitmachen", 8, own and KIT.YELLOW or KIT.CARD, own and KIT.AMBER_DK or KIT.INK, own and KIT.INK or full and KIT.SOFT or KIT.WHITE)
-        end }
-    end
-    return out
-  end
-
-  --- Was die weiteren Controller duerfen: ihre Figur schieben und einem Team beitreten
-  local function guests()
-    local out, n, list, size = {}, PARTY.teamChoices(), crew()
-    if n == 0 then return out end
-    local all = chips(list, size, n)
-    for i, a in ipairs(list) do
-      if a.p and not mine(a) then
-        all[i].idle = nil
-        out[#out + 1] = { p = a.p, slot = a.slot, home = all[i].id, items = joinItems({ all[i] }, a, size, n) }
-      end
-    end
-    return out
-  end
-
-  local function items()
-    local out, host = {}, MP.role == "host"
-    if host then modeItems(out) end
+  --- fn(a, rechteck) fuer jede Figur
+  local function eachChip(fn)
     local n, list, size = PARTY.teamChoices(), crew()
-    if n > 0 then
-      for _, it in ipairs(chips(list, size, n)) do out[#out + 1] = it end
-      for _, a in ipairs(list) do if mine(a) then joinItems(out, a, size, n) end end
+    local at = {}
+    for _, a in ipairs(list) do
+      at[a.team] = (at[a.team] or 0) + 1
+      fn(a, chipRect(a, at[a.team], size, n))
     end
-    out[#out + 1] = PAGE.button("back", { x = 12, y = 254, w = 100, h = 44 }, "Zurück", function() MP.setLobbyStep(2, true) end, nil, 11)
-    if host then
-      if n > 0 then out[#out + 1] = PAGE.button("draw", { x = 130, y = 254, w = 190, h = 44 }, G.IN.hint("Y  ", "", "") .. "Alle auslosen", shuffle, nil, 11) end
-      out[#out + 1] = PAGE.button("go", { x = 332, y = 254, w = 293, h = 44 }, "Weiter: Spiel ›", function() MP.setLobbyStep(4, true) end, "go", 17)
-    end
-    return PARTY.addFrame(out, 3)
   end
 
-  local page = PAGE.new({ items = items, guests = guests, back = function() MP.setLobbyStep(2, true) end, more = function() if MP.role == "host" and PARTY.teamChoices() > 0 then shuffle() end end })
+  local function find(p) for _, a in ipairs(crew()) do if a.p == p then return a end end end
 
-  local function drawSolo(list)
+  function PAGE.enter() onModes = false end
+
+  function PAGE.input(p, l, r, u, d, ok, back, more)
+    local isHost = p.no == 0 and MP.role == "host"
+    if isHost and onModes then
+      if l or r then turnMode(r and 1 or -1) elseif d or ok or back then onModes = false; sfx.play("click") end
+      return true
+    end
+    if p.game.MP.ready then return end
+    if isHost and u then onModes = true; sfx.play("click") return true end
+    if isHost and more then
+      if PARTY.teamChoices() > 0 then shuffle(); sfx.play("click") end
+      return true
+    end
+    if (l or r) and PARTY.teamChoices() > 0 then
+      local a = find(p)
+      if a then move(a, r and 1 or -1); sfx.play("click") end
+      return true
+    end
+  end
+
+  function PAGE.touch(x, y)
+    if MP.role == "host" then for _, m in ipairs(modes()) do if KIT.inside(m.r, x, y) then m.press() return end end end
+    local n, me, hit = PARTY.teamChoices(), G.FLOW.finger(), nil
+    if n == 0 then return end
+    eachChip(function(a, r) if KIT.inside(r, x, y) and (MP.role == "host" or a.p == me) then hit = a end end)
+    if hit then
+      if not hit.ready or hit.p ~= me then move(hit, 1); sfx.play("click") end
+      return
+    end
+    if me.game.MP.ready then return end
+    local _, size = crew()
+    for t = 1, n do
+      if KIT.inside(colRect(t, n), x, y) and not isFull(size, t) then put(find(me), t); sfx.play("click") end
+    end
+  end
+
+  --- Figur mit Namen in der Farbe ihres Spielers; wer noch waehlt, hat Pfeile
+  local function drawChip(a, r)
+    local c = KIT.SLOT[a.slot]
+    if not a.ready then KIT.panel(r.x - 1.5, r.y - 1.5, r.w + 3, r.h + 3, 7, KIT.WHITE) end
+    KIT.panel(r.x, r.y, r.w, r.h, 6, c.fill)
+    local size = math.min(r.h - 2, 28)
+    KIT.head(a.drv, r.x + 5, r.y + (r.h - size) / 2, size)
+    local name = a.name ~= "" and a.name or KIT.name(G.DRIVERS[a.drv].name)
+    KIT.title(r.x + size + 9, r.y + r.h / 2 - 4, KIT.fit(name, 8, r.w - size - 28), 8, KIT.WHITE, c.dark)
+    if a.ready then KIT.mark(r.x + r.w - 14, r.y + r.h / 2 - 5, 10, true)
+    elseif a.p then KIT.title(r.x + r.w - 5, r.y + r.h / 2 - 5, "‹ ›", 9, KIT.WHITE, c.dark, 1) end
+  end
+
+  local function drawSolo(list, now)
     KIT.panel(12, Y_OPEN, 616, Y_END - Y_OPEN, 12, KIT.PANEL, 225)
-    KIT.title(320, 100, "Jeder gegen jeden", 18, KIT.YELLOW, nil, 0.5)
-    for i, a in ipairs(list) do KIT.head(a.drv, 320 + (i - 1 - #list / 2) * 70 + 5, 130, 60) end
-    KIT.text(320, 210, MP.role == "host" and MP.gridSize() < 3 and "Teams gibt es ab drei Karts. Mehr Plätze öffnest du unter „Spieler“."
-      or "Alle sammeln Punkte für sich allein.", 8.5, KIT.WHITE, 0.5)
+    KIT.title(320, 82, "Jeder gegen jeden", 18, KIT.YELLOW, nil, 0.5)
+    for i, a in ipairs(list) do
+      local x, c, spr = 320 + (i - 1 - #list / 2) * 98, KIT.SLOT[a.slot], G.ensurePodiumSprite(a.drv)
+      KIT.panel(x + 4, 112, 90, 124, 10, c.dark)
+      KIT.panel(x + 4, 112, 90, 100, 10, c.fill)
+      if spr then gfx.sprite_smooth(spr, x + 49 - 40, 118 - (a.ready and math.abs(math.sin(now * 5 + i)) * 3 or 0), false, 1.1) end
+      KIT.title(x + 49, 219, KIT.fit(a.name ~= "" and a.name or KIT.name(G.DRIVERS[a.drv].name), 8, 80), 8, KIT.WHITE, nil, 0.5)
+      if a.ready then KIT.mark(x + 78, 116, 11, true) end
+    end
+    KIT.text(320, 249, MP.role == "host" and MP.gridSize() < 3 and "Teams gibt es ab drei Karts, auch mit Computergegnern."
+      or "Alle sammeln Leckerlis für sich allein.", 8.5, KIT.WHITE, 0.5)
   end
 
-  local function drawTeams(size, n)
+  local function drawColumns(size, n)
     KIT.title(14, Y_OPEN + 9, size[0] and "Noch offen" or "Alle haben ein Team", 8.5, size[0] and KIT.YELLOW or KIT.WHITE)
     for t = 1, n do
       local r, c = colRect(t, n), PARTY.teamColor(t)
       KIT.panel(r.x, r.y, r.w, r.h, 10, c.dark)
-      KIT.panel(r.x, r.y, r.w, 17, 9, c.fill)
-      KIT.title(r.x + r.w / 2, r.y + 4, PARTY.TEAMS[t], 9, KIT.WHITE, c.dark, 0.5)
-      if not size[t] then KIT.text(r.x + r.w / 2, r.y + 52, "noch leer", 7.5, KIT.WHITE, 0.5) end
+      KIT.panel(r.x, r.y, r.w, 18, 9, c.fill)
+      KIT.title(r.x + r.w / 2, r.y + 5, PARTY.TEAMS[t], 9, KIT.WHITE, c.dark, 0.5)
+      if not size[t] then KIT.text(r.x + r.w / 2, r.y + 70, "noch leer", 8, KIT.WHITE, 0.5) end
     end
   end
 
-  local function legend(n)
-    if n == 0 then return MP.role == "host" and "" or "Der Gastgeber stellt gerade das Spiel ein" end
-    if #G.extraSeats() > 0 then return "Jeder bewegt seinen eigenen Rahmen: links/rechts wechselt dein Team. Wer offen bleibt, wird zugelost." end
-    return (MP.role == "host" and "Figur antippen: nächstes Team." or "Antippen: anderes Team.") .. " Wer offen bleibt, wird zugelost, KI füllt auf."
-  end
-
-  local function draw()
+  function PAGE.draw(now)
     local n, list, size = PARTY.teamChoices(), crew()
-    KIT.backdrop("ui_lobby", 130)
-    if MP.role ~= "host" then KIT.title(14, 48, n == 0 and "" or "In welches Team möchtest du?", 15, KIT.WHITE) end
-    if n == 0 then drawSolo(list) else drawTeams(size, n) end
-    page.draw()
-    KIT.text(12, 314, KIT.fit(legend(n), 7.5, 520), 7.5, KIT.WHITE)
+    if MP.role == "host" then
+      for _, m in ipairs(modes()) do
+        KIT.button(m.r, m.label, 10, m.on and KIT.YELLOW or KIT.CARD, m.on and KIT.AMBER_DK or KIT.INK, m.on and KIT.INK or KIT.WHITE, m.on and onModes and KIT.SLOT[1].fill)
+      end
+    else KIT.title(320, 42, n == 0 and "Der Gastgeber wählt die Spielart" or "In welches Team möchtest du?", 13, KIT.WHITE, KIT.INK, 0.5) end
+    if n == 0 then drawSolo(list, now) return end
+    drawColumns(size, n)
+    eachChip(drawChip)
   end
 
-  PARTY.TEAMSPAGE = page                                 -- eingebaut in party/setup.lua
-  PARTY.drawTeamsPage = draw
-  --- Hier faengt der Fokus an: beim Gastgeber auf "Weiter", beim Mitspieler auf der eigenen Figur
-  function PARTY.teamsFocus() return MP.role == "host" and "go" or "chip" .. MP.slot end
+  function PAGE.hint()
+    if PARTY.teamChoices() == 0 then return MP.role == "host" and G.IN.hint("Hoch  Spielart wählen   ·   A  bestätigen", "Pfeil hoch  Spielart wählen   ·   Enter  bestätigen", "Oben die Spielart antippen") or "" end
+    return G.IN.hint("Links/rechts  Team wechseln   ·   A  bestätigen" .. (MP.role == "host" and "   ·   Hoch  Spielart   ·   Y  auslosen" or ""),
+      "Pfeile  Team wechseln   ·   Enter  bestätigen", "Team antippen. Wer offen bleibt, wird zugelost")
+  end
+
+  FLOW.screen(FLOW.TEAMS, PAGE)
 end

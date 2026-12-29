@@ -187,7 +187,7 @@ return function(G)
       KIT.panel(bx + 3, by + bh - size * 2.1, bw - 6, size * 2, size, KIT.INK, 190)
       KIT.title(x + w / 2, by + bh - size * 1.6, b.run.def.hint, size, KIT.YELLOW, nil, 0.5)
     end
-    if not small and GATE.busy[slot] then PARTY.TOUCH.draw(b.run.def, b.run.st, 1) end
+    if not small and (G.soloView == slot or GATE.busy[slot]) then PARTY.TOUCH.draw(b.run.def, b.run.st, 1, true) end
     if not PARTY.notice(slot) then PARTY.TOUCH.gateKeys(b.run.def, slot, x + w / 2, by + bh + (small and 5 or 6), small and 6 or 8) end
   end
 end
