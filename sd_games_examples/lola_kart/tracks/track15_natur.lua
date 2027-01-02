@@ -110,12 +110,12 @@ return function(G, S15, K)
     return best
   end
 
-  local HX, HZ = P(300, 262)                                -- Rutschenberg
+  local HX, HZ = P(318, 262)                                -- Rutschenberg
   local function height(x, z)
     local out, y, hit = N.nearRoad(x, z)
     local h = .5 * sin(x * .045 + z * .03) + .4 * cos(z * .06 - x * .02)
-    h = h + 21 * math.exp(-1.5 * (((x - HX) / 42) ^ 2 + ((z - HZ) / 46) ^ 2))
-    local rim = max(sm(232, 318, abs(x)), sm(176, 258, abs(z)))      -- rundum bewaldete Huegel, dahinter das Panorama
+    h = h + 21 * math.exp(-1.5 * (((x - HX) / 50) ^ 2 + ((z - HZ) / 46) ^ 2))
+    local rim = max(sm(274, 360, abs(x)), sm(188, 270, abs(z)))      -- rundum bewaldete Huegel, dahinter das Panorama
     h = h + rim * (20 + 9 * sin(x * .031 + z * .019) + 6 * cos(z * .05 + x * .01))
     for _, p in ipairs(N.POOLS) do                            -- rund um die Becken ist es eben
       local d = (depthAt(p, x, z) - 1) * min(p.rx, p.rz)
@@ -355,8 +355,8 @@ return function(G, S15, K)
 
   function N.build(segs)
     N.step = full() and 12 or 30
-    N.x0, N.x1, N.z0, N.z1 = -348, 348, -288, 288
-    if not full() then N.x0, N.x1, N.z0, N.z1 = -330, 330, -270, 270 end
+    N.x0, N.x1, N.z0, N.z1 = -396, 396, -300, 300
+    if not full() then N.x0, N.x1, N.z0, N.z1 = -375, 375, -285, 285 end
     lawn()
     for _, p in ipairs(N.POOLS) do basin(p) end
     for _, b in ipairs(S15.BANDS) do band(b) end
@@ -469,21 +469,21 @@ return function(G, S15, K)
     end
     -- dichter Guertel rund ums Freibad, davor der Zaun des Badegelaendes (S15.bauten)
     for _ = 1, full() and 900 or 500 do
-      local x, z = -335 + 670 * K.rnd(), -275 + 550 * K.rnd()
-      local out = max(abs(x) - 236, abs(z) - 178)
+      local x, z = -377 + 754 * K.rnd(), -287 + 574 * K.rnd()
+      local out = max(abs(x) - 278, abs(z) - 190)
       if out > 0 and out < 70 and N.free(x, z, full() and 3 or 6) and N.trees < (full() and 175 or 84) then tree(x, z, 20 + 9 * K.rnd(), true) end
     end
     if full() then
       for k = 0, 75 do                                         -- Kamm der Huegel
         local a = k / 76 * 2 * pi
-        local x, z = cos(a) * 335, sin(a) * 275
+        local x, z = cos(a) * 377, sin(a) * 287
         N.plant("hain" .. 1 + k % 2, x, z, 15 + 6 * K.rnd(), 0)
       end
     end
     -- einzelne Schattenbaeume auf dem Gelaende
     local n0 = N.trees
     for _ = 1, 700 do
-      local x, z = -232 + 464 * K.rnd(), -174 + 348 * K.rnd()
+      local x, z = -274 + 548 * K.rnd(), -186 + 372 * K.rnd()
       if N.trees - n0 < (full() and 46 or 26) and N.free(x, z, 6) then
         local near = false
         for _, t in ipairs(S15.taken) do if t.tree and (x - t[1]) ^ 2 + (z - t[2]) ^ 2 < 18 ^ 2 then near = true end end

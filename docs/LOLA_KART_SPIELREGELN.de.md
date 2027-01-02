@@ -142,7 +142,9 @@ Reine Anzeige. Auf dem Tab5 gibt es nur den Pfeil (`r3d.decal` fehlt dort).
   ins Wasser (Fluss auf Strecke 6), gibt es den Platsch und danach die Rampe noch einmal.
 - **Zurück auf die Bahn** geht es nur, wo es unten nicht weitergeht: Balkone und Auffahrt auf Strecke 6, Hochlager auf Strecke 7,
   schmale Wege ohne Geländer.
-- **Dicke:** `VERGE.deck` gibt erhöhten Straßen und Landeflächen Seiten und Unterseite, bei Abkürzungen das Feld `thick`.
+- **Dicke:** `VERGE.deck` gibt erhöhten Straßen und Landeflächen Seiten und Unterseite, bei Abkürzungen das Feld `thick`. Mit `foot = Höhe`
+  reichen die Seiten einer Abkürzung bis zu dieser Höhe bis zum Boden (Rutsche auf Strecke 6), sonst schaut man unter der Auffahrt durch.
+- **Hügel vor einer Landezone:** Wer unten ankommt (`r.low`), fährt den Hügel hinauf statt hindurch (`lowGround` in `core/verge.lua`).
 
 ## Treffer und Hindernisse
 
@@ -209,7 +211,7 @@ Gilt in der Partyregel „Schrottkart“ und mit dem Schalter „Verschleiß“ 
 - Treffer kosten 16 % des Zustands, Wände und Rempler je nach Wucht 1 bis 7 %, Turbo 1 % je Sekunde. Das Gedränge der ersten 6 Sekunden zählt nicht.
 - Unter 45 % klappert das Kart, unter 20 % qualmt es, und erst nach mindestens 4 Sekunden Qualm kommt die Panne. Keine Panne in den ersten 12 Sekunden und auf den letzten 10 % des Rennens. Nach der ersten Panne nutzt sich das Kart nur noch zu 30 % ab.
 - Drei Werkzeugkisten je Runde flicken 35 % und sind nach 10 Sekunden wieder da.
-- Panne: Das Kart rollt an den Rand und kann nicht gerammt werden. Der Fahrer steigt aus, jeder Druck aufs Gas (Touch: Pedal, Tab5: Leertaste, mit Lagesensor auch Schütteln) ist ein Hammerschlag. Nach acht Schlägen tritt er gegen das Kart und fährt mit kleinem Turbo weiter. Ohne Drücken hämmert er langsam von allein.
+- Panne: Das Kart rollt an den Rand und kann nicht gerammt werden. Der Fahrer steigt aus, jeder Druck aufs Gas (Touch: Pedal, Tab5: Leertaste, mit Lagesensor auch Schütteln) ist ein Hammerschlag. Nach acht Schlägen tritt er gegen das Kart und fährt mit kleinem Turbo weiter. Ohne Drücken hämmert er langsam von allein. Zu zweit auf einem Handy zählt für den Touch-Spieler jeder Tipp aufs Bild, weil das Pedal im halben Bild klein ist (`onPedal`).
 - Alle tragen es mit Fassung, nur die Ente schimpft (`CALM` und `RANT`).
 - Bilder: 3D-Karts nehmen das Modell des Fahrers mit Beinen und Hammer (`kart3d_repair.lua`), gemalte Karts drei Bilder je Fahrer aus `sprites/fix` (Tab5: `sprites/fix_s`), gebaut von `tools/build_repair_sprites.py`. Geladen wird erst, wenn ein Kart klappert.
 
@@ -707,6 +709,9 @@ Nur wenn die Grafikeinheit zeichnet. Reine Anzeige: Fahren, Regeln und WLAN wiss
 - Ablauf: Drehkreuz am Start (eine Spur ist zu), Fußbecken, Babybecken mit Wassereimer, Rutschenberg, Strömungskanal (in der Mitte schiebt es), Kiosk,
   Liegewiese, Volleyballfeld, Spielplatz, Wellenbad, Zehner mit Sprung ins Becken. In der Mitte des Rennens kommen Wellen, in der letzten Runde ist
   das Wellenbad leer: Dann fahren alle durch das Becken (Umleitung `S15.leer`).
+- Verlauf: Die Punkte stehen im Streckenplan (1500 x 1130). `S15.P` zieht ihn an vier Stellen auseinander, daraus entstehen die Geraden, und alles
+  Gebaute wandert mit. Auf der Bahn liegt immer nur eine Sache auf einmal (Kisten, Turbo, Hindernis, Eis), mit mindestens 6 Abschnitten Abstand,
+  und in den engen Kurven liegt nichts. Vor der Einfahrt zum Raupentunnel bleiben 11 Abschnitte frei.
 - Zehner: Wer durch den schwimmenden Ring (`LEBEN.ringLane`) eintaucht, bekommt Turbo, sonst bremst der Bauchplatscher.
 - Salto: Absprung kurz vor der Kante oder im Flug drücken, nochmal drücken für den nächsten. Ein Salto dauert `PHYS.FLIP` = 0,62 s, der Flug je nach
   Tempo 2,3 bis 4 s. Sauber gelandet gibt jeder Salto mehr Turbo, auch neben dem Ring. Wer noch kopfüber eintaucht, macht einen Bauchplatscher.

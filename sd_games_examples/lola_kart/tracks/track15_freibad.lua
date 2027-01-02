@@ -24,14 +24,22 @@ return function(G)
   G.S15 = S15
 
   local NUM_SEGS = 512
-  local OX, OZ = 380, 320                  -- Freibad-Koordinaten -> Welt (die Kamera braucht positive Werte)
+  local OX, OZ = 420, 336                  -- Freibad-Koordinaten -> Welt (die Kamera braucht positive Werte)
   local WORLD_PER_Z = .0073
   local SCALE = .32
   local JUMP = 1
   S15.OX, S15.OZ = OX, OZ
 
   --- Punkt des Streckenplans (1500 x 1130) -> Freibad-Koordinaten x, z
-  local function P(px, py) return (px - 750) * SCALE, (565 - py) * SCALE end
+  -- Der Plan wird an vier Stellen auseinandergezogen. Daraus entstehen die Geraden: an der Rutschenkuppe (x 345 bis 455),
+  -- zwischen Kanal und Kiosk, am Spielplatz und hinter dem Sprungbecken (x 1100 bis 1140), rund um die Kehre vor dem Ziel
+  -- (y 928 bis 1000) und am Volleyballfeld (y 330 bis 470, nur rechts). Gebautes und Figuren wandern von selbst mit.
+  local function ramp(v, a, b) return max(0, min(1, (v - a) / (b - a))) end
+  local function P(px, py)
+    local x = px + 90 * ramp(px, 345, 455) + 100 * ramp(px, 1100, 1140)
+    local y = py + 60 * ramp(py, 928, 1000) - 110 * ramp(px, 1030, 1190) * (1 - ramp(py, 330, 470))
+    return (x - 845) * SCALE, (590 - y) * SCALE
+  end
   S15.P = P
 
   local Z = { EINGANG = 1, FUSS = 2, BABY = 3, BERG = 4, RUTSCHE = 5, KANAL = 6, KIOSK = 7, WIESE = 8, VOLLEY = 9, SPIEL = 10, WELLE = 11, TURM = 12, SPRUNG = 13, RAUPE = 14, LOCH = 15, KAMI = 16, LEER = 17 }
@@ -42,18 +50,18 @@ return function(G)
     { 640, 1035, 0, 7.6, Z.EINGANG }, { 500, 1035, 0, 7.6, Z.EINGANG }, { 360, 1030, 0, 7.4, Z.EINGANG }, { 236, 988, -.3, 7.2, Z.FUSS }, { 170, 890, -.55, 7.2, Z.BABY },
     { 158, 800, -1, 7.2, Z.BABY }, { 160, 730, -.9, 7.2, Z.BABY }, { 168, 660, 0, 7, Z.BERG }, { 170, 560, 2, 7, Z.BERG }, { 176, 460, 6.5, 7, Z.BERG }, { 200, 370, 12, 7, Z.BERG }, { 246, 285, 18, 7, Z.BERG }, { 310, 212, 22.5, 7, Z.BERG },
     { 385, 192, 23.5, 7, Z.RUTSCHE }, { 440, 262, 19.5, 6.6, Z.RUTSCHE }, { 530, 322, 12, 6.6, Z.RUTSCHE }, { 632, 292, 5, 6.6, Z.RUTSCHE }, { 706, 204, -.7, 6.8, Z.KANAL },
-    { 800, 158, -.95, 7, Z.KANAL }, { 905, 155, -.95, 7, Z.KANAL }, { 1010, 190, -.5, 7.2, Z.KANAL }, { 1120, 190, 0, 7.4, Z.KIOSK }, { 1240, 208, 0, 7.4, Z.KIOSK }, { 1326, 290, 0, 7.4, Z.WIESE }, { 1364, 400, 0, 7.4, Z.WIESE },
+    { 800, 158, -.95, 7, Z.KANAL }, { 905, 155, -.95, 7, Z.KANAL }, { 1010, 140, -.5, 7.2, Z.KANAL }, { 1120, 176, 0, 7.4, Z.KIOSK }, { 1190, 204, 0, 7.4, Z.KIOSK }, { 1286, 246, 0, 7.4, Z.WIESE }, { 1348, 330, 0, 7.4, Z.WIESE }, { 1368, 400, 0, 7.4, Z.WIESE },
     { 1368, 500, 0, 7.4, Z.VOLLEY }, { 1355, 600, 0, 7.2, Z.VOLLEY }, { 1298, 690, 0, 7.2, Z.SPIEL }, { 1190, 715, 0, 7.2, Z.SPIEL }, { 1082, 665, 0, 7.2, Z.SPIEL }, { 1000, 560, 0, 7.2, Z.WELLE },
     { 920, 445, -.6, 7.2, Z.WELLE }, { 820, 376, -.95, 7.2, Z.WELLE }, { 700, 362, -.95, 7.2, Z.WELLE }, { 585, 400, -.7, 7.2, Z.WELLE }, { 505, 490, 0, 7, Z.WELLE },
     { 474, 600, .6, 6.6, Z.TURM }, { 486, 692, 3.2, 6, Z.TURM }, { 526, 745, 6, 5.8, Z.TURM }, { 585, 760, 9, 5.8, Z.TURM }, { 641, 783, 12, 5.8, Z.TURM }, { 665, 838, 15, 5.8, Z.TURM }, { 642, 894, 18, 5.8, Z.TURM }, { 585, 918, 21, 5.8, Z.TURM },
     { 528, 894, 24, 5.8, Z.TURM }, { 505, 838, 27, 5.8, Z.TURM }, { 528, 783, 30, 5.8, Z.TURM }, { 585, 759, 33, 5.8, Z.TURM }, { 640, 770, 34.5, 6, Z.TURM }, { 700, 790, 35, 6.4, Z.TURM }, { 830, 820, 20, 7.6, Z.TURM },
-    { 960, 839, -1, 8.4, Z.SPRUNG }, { 1060, 850, -1, 8, Z.SPRUNG }, { 1135, 865, -.9, 7.6, Z.SPRUNG }, { 1200, 895, .2, 7.4, Z.SPRUNG }, { 1230, 960, 0, 7.4, Z.EINGANG }, { 1165, 1026, 0, 7.6, Z.EINGANG }, { 1000, 1036, 0, 7.6, Z.EINGANG }, { 820, 1035, 0, 7.6, Z.EINGANG },
+    { 960, 839, -1, 8.4, Z.SPRUNG }, { 1060, 850, -1, 8, Z.SPRUNG }, { 1130, 860, -.9, 7.6, Z.SPRUNG }, { 1196, 866, .1, 7.4, Z.SPRUNG }, { 1281, 901, .2, 7.4, Z.SPRUNG }, { 1316, 957, 0, 7.4, Z.EINGANG }, { 1281, 1000, 0, 7.4, Z.EINGANG }, { 1196, 1035, 0, 7.6, Z.EINGANG }, { 1000, 1036, 0, 7.6, Z.EINGANG }, { 820, 1035, 0, 7.6, Z.EINGANG },
   }
   local LIP, LAND = { 712, 793 }, { 952, 838 }
   S15.LIPPX, S15.LANDPX = LIP, LAND
   local RAUPE_PTS = { { 1318, 582, 0 }, { 1262, 598, 0 }, { 1205, 604, 0 }, { 1150, 618, 0 } }
   local LOCH_PTS = { { 374, 168, 23.4 }, { 406, 164, 22.4 }, { 440, 169, 20 }, { 485, 186, 16 }, { 535, 205, 11.5 }, { 590, 186, 7 }, { 640, 166, 3.4 }, { 690, 168, .6 } }
-  local KAMI_PTS = { { 275, 193, 22.3 }, { 290, 160, 23.3 }, { 318, 128, 23.6 }, { 360, 106, 22.6 }, { 420, 94, 18.8 }, { 550, 87, 9 }, { 680, 91, 3.2 }, { 760, 100, .9 }, { 825, 124, -.2 } }
+  local KAMI_PTS = { { 275, 193, 22.3 }, { 290, 160, 23.3 }, { 318, 128, 23.6 }, { 360, 106, 22.6 }, { 420, 94, 18.8 }, { 550, 87, 9 }, { 680, 91, 3.2 }, { 760, 99, .9 }, { 830, 126, -.2 } }
   local LEER_PTS = { { 940, 515, -1.8 }, { 870, 495, -4.1 }, { 760, 486, -4.9 }, { 650, 492, -4.1 }, { 555, 505, -1.6 } }
 
   local T = { TILE = 1, PAVE = 2, GRAVEL = 3, GRASS = 4, SAND = 5, WOOD = 6, AWNING = 7, WATER = 8, HEDGE = 9, SISAL = 10, PLASTER = 11, CLOUD = 12, ROOF = 13, PUDDLE = 14, MAT = 15, TURBO = 16 }
@@ -236,18 +244,18 @@ return function(G)
     end
 
     G.boxSegs = {}
-    for _, p in ipairs({ { 330, 1022 }, { 168, 690 }, { 178, 450 }, { 500, 312 }, { 960, 170 }, { 1270, 232 }, { 1366, 380 }, { 1240, 712 }, { 1020, 590 }, { 760, 365 }, { 476, 640 }, { 1222, 930 } }) do
+    for _, p in ipairs({ { 352, 1029 }, { 174, 480 }, { 1040, 150 }, { 1362, 358 }, { 1040, 615 }, { 760, 365 }, { 476, 640 }, { 1110, 1036 } }) do
       local i = at(p[1], p[2], nil, foot + 30)
-      if p[1] > 1200 and p[2] > 900 then i = at(p[1], p[2], land) end
+      if p[1] > 1100 and p[2] > 900 then i = at(p[1], p[2], land) end
       G.boxSegs[#G.boxSegs + 1] = i
       segs[i].hasBoxes = true
     end
-    for _, p in ipairs({ { 400, 1032, .3 }, { 171, 600, -.3 }, { 222, 325, .3 }, { 575, 322, 0 }, { 1180, 192, -.3 }, { 1366, 440, .35 }, { 1060, 640, -.3 }, { 640, 372, .3 } }) do
+    for _, p in ipairs({ { 171, 620, -.3 }, { 664, 256, 0 }, { 1090, 669, -.3 }, { 640, 372, .3 } }) do
       local s = segs[at(p[1], p[2], nil, foot)]
       s.boost, s.boostLane = true, p[3]
     end
-    for _, i in ipairs({ at(1100, 857, land), lip - 5 }) do segs[i].boost, segs[i].boostLane = true, 0 end
-    for _, p in ipairs({ { 300, 1014, -.35 }, { 1222, 942, .3 } }) do
+    for _, i in ipairs({ at(1020, 846, land), at(940, 1036, land), lip - 5 }) do segs[i].boost, segs[i].boostLane = true, 0 end
+    for _, p in ipairs({ { 1020, 1036, .35 } }) do
       local s = segs[at(p[1], p[2], p[1] > 1000 and land or nil, p[1] < 1000 and foot or nil)]
       s.puddle, s.puddleLane = true, p[3]
     end
@@ -266,7 +274,7 @@ return function(G)
     end
     for i = at(330, 1020), at(180, 912) do segs[i].wy = 0 end
     band("fuss", at(268, 1003), at(208, 958), 11, -.85)
-    local k0, k1 = at(700, 212), at(1000, 186)
+    local k0, k1 = at(700, 212), at(1000, 142)
     band("kanal", k0, k1, 12, -.95)
     for i = k0, k1 do segs[i].conveyorSpd, segs[i].conveyorLane = 170, 0 end
   end
@@ -276,7 +284,7 @@ return function(G)
   local function addRoutes(segs)
     local base = segs[10].ds
     local function finish(rt) for i = rt.from, rt.to do local s = rt.segs[i] s.zMul, s.solidGround, s.shadowY = base / s.ds, true, nil end end
-    local a0, a1 = at(272, 250), at(862, 156)
+    local a0, a1 = at(272, 250), at(880, 155)
     S15.kami = G.ROUTES.add({ name = "Kamikatze", paws = 3, from = a0, to = a1, side = -1, sideB = -1, hw = 3.9, lead = .6, zone = Z.KAMI, archUp = 1.2, aheadTxt = "Mitte halten!",
       edge = { a0 + 16, a1 - 16 }, endBoost = 1.5, winTxt = "KAMIKATZE UEBERLEBT!", missTxt = "PLATSCH! DANEBEN GERUTSCHT!", pts = pts(KAMI_PTS) })
     finish(S15.kami)

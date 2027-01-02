@@ -98,9 +98,10 @@ return function(G)
       return { s.wx + s.rx * off, s.wz + s.rz * off, s.wy + (up or 0) }
     end
     K6.slide = G.ROUTES.add({
-      name = "Rutsche", paws = 1, from = 121, to = 150, side = -1, hw = 3.0, walls = true,
-      pts = { { 79, 155, 3.0 }, { 77.5, 144, 6.5 }, { 77, 132, 6.5 }, { 77, 117, 1.4 }, { 77.5, 109, 0.0 } },
-      boosts = { 141 }, winTxt = "HUIII! RUTSCHEN GEHT IMMER!",
+      name = "Rutsche", paws = 1, from = 121, to = 150, side = -1, hw = 3.4, walls = true,
+      -- Erst flach um die Ecke des Sandkastens, hinauf geht es neben der Hauptstrecke
+      pts = { { 87.6, 160.2, 0.0 }, { 81.0, 154.2, 0.25 }, { 78.0, 145, 3.0 }, { 77, 132, 5.8 }, { 77, 117, 1.4 }, { 77.5, 109, 0.0 } },
+      archUp = 2.2, boosts = { 141 }, winTxt = "HUIII! RUTSCHEN GEHT IMMER!",
     })
     K6.log = G.ROUTES.add({
       name = "Baumstamm", paws = 3, from = 190, to = 244, side = 1, hw = 2.7,
@@ -160,7 +161,7 @@ return function(G)
     -- Rutsche: Holzrampe hinauf, rote Rutschbahn hinunter, Stuetzen darunter
     G.ROUTES.paint(K6.slide, { col = function(i) return (i >= 139) and C.red or pal.wood end,
                                tex = function(i) return (i < 139) and TEX.WOOD or nil end, edge = C.amber, edge2 = C.blue,
-                               turbo = TEX.TURBO, wall = { h = 1.1, col = C.amber }, thick = 0.9, side = pal.woodDk })
+                               turbo = TEX.TURBO, wall = { h = 1.1, col = C.amber }, thick = 0.9, foot = 2.6, side = pal.woodDk })
     G.ROUTES.paint(K6.log, { col = pal.wood, tex = TEX.WOOD, edge = pal.woodDk, lift = 0.40 })
     G.ROUTES.paint(K6.flap, { col = pal.conc, tex = TEX.CONCRETE, edge = C.padCyan, edge2 = C.white, lift = 0.62, turbo = TEX.TURBO,
                               wall = { h = 1.6, col = pal.conc } })
@@ -524,7 +525,7 @@ return function(G)
           r3d.add_box(l0x - 0.5, 0.0, l0z - 0.5, l0x + 0.5, y0 - 0.1, l0z + 0.5, steelC, steelC, concDk, concDk, 165, 60, 0)
           r3d.add_box(r0x - 0.5, 0.0, r0z - 0.5, r0x + 0.5, y0 - 0.1, r0z + 0.5, steelC, steelC, concDk, concDk, 165, 60, 0)
         end
-      elseif (i % 4 == 0) and s0.jumpId == 1 then
+      elseif (i % 4 == 0) and s0.jumpId == 1 and i < 60 then   -- das letzte Brett steckte im Huegel der Landezone
         local lx0, lz0 = s0.wx - s0.rx * 2.4, s0.wz - s0.rz * 2.4
         local rx0, rz0 = s0.wx + s0.rx * 2.4, s0.wz + s0.rz * 2.4
         local ly = math.max(0.2, y0 - 3.6)
@@ -658,11 +659,11 @@ return function(G)
     R3H.addBoxTex(144.0, 0.0, 274.0, 198.0, 4.5, 284.0, hedgeT, hedgeC, hedgeC, concDk, 165, 61, 0, TEX.HEDGE, TEX.HEDGE, 0.12)
 
     -- Spielplatz + Holzburg + Sandkasten
-    R3H.addQuadTex(86, 0.25, 156, 148, 0.25, 156, 148, 0.25, 108, 86, 0.25, 108, sandC, 210, 0, TEX.SAND, 3.0, 3.0)
-    R3H.addBoxTex(84.0, 0.0, 106.0, 150.0, 1.8, 109.0, woodA, woodB, woodDk, woodDk, 170, 61, 0, TEX.WOOD, TEX.WOOD, 0.12)
-    R3H.addBoxTex(84.0, 0.0, 155.0, 150.0, 1.8, 158.0, woodA, woodB, woodDk, woodDk, 170, 61, 0, TEX.WOOD, TEX.WOOD, 0.12)
-    R3H.addBoxTex(84.0, 0.0, 108.0,  87.0, 1.8, 156.0, woodA, woodB, woodDk, woodDk, 170, 61, 0, TEX.WOOD, TEX.WOOD, 0.12)
-    R3H.addBoxTex(147.0, 0.0, 108.0, 150.0, 1.8, 156.0, woodA, woodB, woodDk, woodDk, 170, 61, 0, TEX.WOOD, TEX.WOOD, 0.12)
+    R3H.addQuadTex(92, 0.25, 154, 148, 0.25, 154, 148, 0.25, 108, 92, 0.25, 108, sandC, 210, 0, TEX.SAND, 3.0, 3.0)
+    R3H.addBoxTex(90.0, 0.0, 106.0, 150.0, 1.8, 109.0, woodA, woodB, woodDk, woodDk, 170, 61, 0, TEX.WOOD, TEX.WOOD, 0.12)
+    R3H.addBoxTex(90.0, 0.0, 153.0, 150.0, 1.8, 156.0, woodA, woodB, woodDk, woodDk, 170, 61, 0, TEX.WOOD, TEX.WOOD, 0.12)
+    R3H.addBoxTex(90.0, 0.0, 108.0,  93.0, 1.8, 154.0, woodA, woodB, woodDk, woodDk, 170, 61, 0, TEX.WOOD, TEX.WOOD, 0.12)
+    R3H.addBoxTex(147.0, 0.0, 108.0, 150.0, 1.8, 154.0, woodA, woodB, woodDk, woodDk, 170, 61, 0, TEX.WOOD, TEX.WOOD, 0.12)
     R3H.addBoxTex(96.0, 0.0, 120.0, 110.0, 22.0, 134.0, woodA, woodB, woodDk, woodDk, 220, 61, 0, TEX.WOOD, TEX.WOOD, 0.10)
     R3H.addBoxTex(122.0, 0.0, 124.0, 136.0, 18.0, 138.0, woodA, woodB, woodDk, woodDk, 220, 61, 0, TEX.WOOD, TEX.WOOD, 0.10)
     if r3d.add_tri then
@@ -770,12 +771,12 @@ return function(G)
       end
     end
     if R3H.spr.bushFlower then
-      for _, bp in ipairs({ {108,204}, {132,204}, {154,272}, {188,272}, {82,114}, {154,114}, {152,158}, {140,224} }) do
+      for _, bp in ipairs({ {108,204}, {132,204}, {154,272}, {188,272}, {82,114}, {154,114}, {152,158}, {131,220} }) do
         R3H.addProp(R3H.spr.bushFlower, bp[1], 0.0, bp[2], 4.2, 100.0, false)
       end
     end
     if R3H.spr.lamp then
-      for _, lp in ipairs({ {112,248}, {186,232}, {58,136}, {258,108}, {42,102}, {42,162} }) do
+      for _, lp in ipairs({ {112,248}, {186,232}, {53,136}, {258,108}, {42,102}, {42,162} }) do
         R3H.addProp(R3H.spr.lamp, lp[1], 0.0, lp[2], 8.2, 110.0, false)
         G.NIGHT.lamp(lp[1], 7.1, lp[2], "warm", 2.6, 17)
       end

@@ -181,8 +181,8 @@ return function(G)
     },
     [15] = {
       { segFrac = 0.109, x = -0.72, yOff = 1.2 },  -- im Babybecken
-      { segFrac = 0.424, x =  0.72, yOff = 1.2 },  -- an der Liegewiese
-      { segFrac = 0.590, x = -0.72, yOff = 1.2 },  -- am Rand vom Wellenbad
+      { segFrac = 0.391, x =  0.72, yOff = 1.2 },  -- an der Liegewiese
+      { segFrac = 0.612, x = -0.72, yOff = 1.2 },  -- am Rand vom Wellenbad
     },
   }
 

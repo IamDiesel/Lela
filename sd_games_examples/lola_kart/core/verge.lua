@@ -45,10 +45,25 @@ return function(G)
 
   VERGE.ground = nil        -- Hoehe des Bodens function(x, z) der aktuellen Strecke; nil = 0
   VERGE.water = nil         -- Wasserflaechen { {x0,z0,x1,z1} } der aktuellen Strecke
+  local mounds = {}         -- Huegel unter den Landezonen (VERGE.paint): wer unten ankommt, faehrt hinauf statt hindurch
 
-  function VERGE.clear() VERGE.ground, VERGE.water = nil, nil end
+  function VERGE.clear() VERGE.ground, VERGE.water, mounds = nil, nil, {} end
 
   local function groundAt(x, z) return VERGE.ground and VERGE.ground(x, z) or 0 end
+
+  --- Boden samt der Stirnseite der Landezonen, fuer Karts, die unten fahren
+  local function lowGround(x, z)
+    local y = groundAt(x, z)
+    for _, m in ipairs(mounds) do
+      local dx, dz = x - m.x, z - m.z
+      local back, off = -(dx * m.tx + dz * m.tz), dx * m.rx + dz * m.rz
+      if back > -3 and back < m.run then
+        local out = max(0, abs(off) - m.half) / ((off < 0) and m.bankL or m.bankR)
+        y = max(y, m.top * (1 - out - max(0, back) / m.run))
+      end
+    end
+    return y
+  end
 
   local function wet(x, z)
     for _, w in ipairs(VERGE.water or {}) do
@@ -164,7 +179,7 @@ return function(G)
   function VERGE.build(segs, spec)
     local n, reach = #segs, spec.reach or REACH
     local room, kind = { [-1] = {}, [1] = {} }, { [-1] = {}, [1] = {} }
-    VERGE.ground, VERGE.water = spec.ground, spec.water
+    VERGE.ground, VERGE.water, mounds = spec.ground, spec.water, {}
     spec.chunks = makeChunks(segs, spec)
     for i = spec.from, spec.to do
       local s, near = segs[i], nil
@@ -350,7 +365,7 @@ return function(G)
   -- wx, wz = Ort des Karts
   -- low = faehrt unten neben einer Rampe (r.low)
   function VERGE.lift(s, x, y, wx, wz, low)
-    if low then return groundAt(wx, wz) - y - 0.42 end
+    if low then return lowGround(wx, wz) - y - 0.42 end
     if not (s and s.verge) then return 0 end
     local d = (abs(x) - 1) * s.hw
     if d <= 0 then return 0 end
@@ -385,12 +400,17 @@ return function(G)
           local wl, wr = -(a.hw + CURB), a.hw + CURB
           local x0, z0 = p(wl, 0); local x1, z1 = p(wr, 0)
           local x2, z2 = p(wr, run); local x3, z3 = p(wl, run)
+          local flat = sqrt(a.tx * a.tx + a.tz * a.tz)
+          mounds[#mounds + 1] = { x = a.wx, z = a.wz, tx = a.tx / flat, tz = a.tz / flat, rx = a.rx, rz = a.rz, half = wr,
+                                  bankL = a.bankL or 0.1, bankR = a.bankR or 0.1, top = a.wy + 0.42, run = run * flat }
           R3H.addQuadTex(x0, a.wy + 0.42, z0, x1, a.wy + 0.42, z1, x2, -0.05, z2, x3, -0.05, z3, col, 200, 1, tex, 1.0, 0.6)
           for side = -1, 1, 2 do             -- Ecken
             local bank = (side < 0) and a.bankL or a.bankR
             if bank then
               local tx, tz = p(side * wr, 0); local fx, fz = p(side * (wr + bank), 0); local gx, gz = p(side * wr, run)
-              r3d.add_tri(tx, a.wy + 0.45 + CURB_H, tz, fx, -0.05, fz, gx, -0.05, gz, col, 200, 1)
+              local y, u = a.wy + 0.45 + CURB_H, bank / (2 * wr)
+              if tex then r3d.add_tri(tx, y, tz, fx, -0.05, fz, gx, -0.05, gz, col, 200, 1, tex, 0, 0, u, 0.6, 0, 0.6)
+              else r3d.add_tri(tx, y, tz, fx, -0.05, fz, gx, -0.05, gz, col, 200, 1) end
             end
           end
         end

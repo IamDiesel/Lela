@@ -204,6 +204,7 @@ local function newSeat(A, no, real, restore, toHost)
     B.gasManual = A.gasManual
     B.freeDrive = A.freeDrive
     B.assistOn = A.assistOn
+    B.sharedPhone = #A.phoneViews() >= 2                -- mehrere Fenster auf dem Handy
     B.imuOn, B.hasImu = A.IN.tiltOn(), S.isTouch() and A.hasImu
     B.IN.zeroed = B.IN.zeroed or A.IN.zeroed
     B.MP.paused = false

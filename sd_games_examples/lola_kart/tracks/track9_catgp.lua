@@ -467,8 +467,10 @@ return function(G)
     end
     -- Rasenstreifen rund um den Teich (schliesst das Kachel-Loch)
     do
-      local px0, px1 = floor(pond.x0 / CELL) * CELL, floor(pond.x1 / CELL + 1) * CELL
-      local pz0, pz1 = floor(pond.z0 / CELL) * CELL, floor(pond.z1 / CELL + 1) * CELL
+      -- Dasselbe Raster wie oben: Es beginnt bei GX0/GZ0, nicht bei 0
+      local function grid(v, g0, g1, up) return min(g0 + floor((v - g0) / CELL + (up and 1 or 0)) * CELL, g1) end
+      local px0, px1 = grid(pond.x0, GX0, GX1), grid(pond.x1, GX0, GX1, true)
+      local pz0, pz1 = grid(pond.z0, GZ0, GZ1), grid(pond.z1, GZ0, GZ1, true)
       local function lawnRect(x0, z0, x1, z1)
         if x1 - x0 > 0.1 and z1 - z0 > 0.1 then
           R3H.addQuadTex(x0, GROUND_Y, z1, x1, GROUND_Y, z1, x1, GROUND_Y, z0, x0, GROUND_Y, z0, col.lawn, 260, 0, TX.LAWN,

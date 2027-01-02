@@ -338,6 +338,12 @@ return function(G)
   local pollBase, steerBase = IN.pollFrame, IN.gatherSteerAndActions
   local fingers = 0
 
+  --- Im geteilten Bild ist das Pedal nur halb so gross und steht im Fenster des Fahrers. Er muss es nicht treffen, sein Kart
+  --- steht ja: Dort zaehlt jeder Tipp. sharedPhone = so sieht es ein weiterer Fahrer, gesetzt in core/duo.lua.
+  local function onPedal(t)
+    return G.sharedPhone or #G.phoneViews() >= 2 or G.hitRect(W.PEDAL, t.x, t.y)
+  end
+
   --- Waehrend der Panne gehoeren die Gastaste und das grosse Pedal der Reparatur.
   function IN.pollFrame(touches)
     if not mine() then fingers = 9 return pollBase(touches) end
@@ -345,15 +351,15 @@ return function(G)
     if MP.hideTouchButtons() then rest = touches
     else
       for _, t in ipairs(touches) do
-        if G.hitRect(W.PEDAL, t.x, t.y) then on = on + 1 else rest[#rest + 1] = t end
+        if onPedal(t) then on = on + 1 else rest[#rest + 1] = t end
       end
     end
     if on > 0 then MP.lastTouchAt = game.time() end
     pollBase(rest)
     local pressed = on > fingers
     fingers = on
-    if IN.manualGas then pressed = pressed or G.inGasEdge
-    elseif G.inSource == "gamepad" and IN.padApi then pressed = pressed or IN.pedalEdge      -- auch wenn das Gas von allein geht
+    -- Die Taste selbst, nicht G.inGasEdge: Das Gas gilt hier als gedrueckt (unten), eine Flanke gaebe es dort nie
+    if G.inSource == "gamepad" and IN.padApi then pressed = pressed or IN.pedalEdge
     elseif G.inSource == "gamepad" or G.inSource == "keyboard" then pressed = pressed or G.inDriftEdge end
     G.inDriftEdge, G.inDrift = false, false
     G.inGas, G.inGasEdge = true, false

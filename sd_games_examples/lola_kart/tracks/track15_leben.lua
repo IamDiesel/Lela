@@ -66,8 +66,8 @@ return function(G, S15, K)
       else K.quad({ x, s.wy + 2.8, z - .3 }, { x, s.wy + 2.8, z + .3 }, { x, s.wy, z + .3 }, { x, s.wy, z - .3 }, { 250, 250, 250 }) end
     end
     sprenger = S15.at(1352, 360)
-    for _, q in ipairs({ { 1172, 190, -.5 }, { 1172, 190, .5 }, { 1262, 224, 0 } }) do snacks[#snacks + 1] = { seg = S15.at(q[1], q[2]), lane = q[3], kind = #snacks % 2, got = -9 } end
-    for _, q in ipairs({ { 1110, 860, S15.chairs[1] }, { 860, 155, S15.chairs[2] } }) do
+    for _, q in ipairs({ { 1160, 192, -.5 }, { 1160, 192, .5 } }) do snacks[#snacks + 1] = { seg = S15.at(q[1], q[2]), lane = q[3], kind = #snacks % 2, got = -9 } end
+    for _, q in ipairs({ { 1165, 861, S15.chairs[1] }, { 935, 163, S15.chairs[2] } }) do
       if q[3] and q[3][1] then rings[#rings + 1] = { seg = S15.at(q[1], q[2], q[1] > 1000 and S15.land or 1, q[1] > 1000 and G.NUM_SEGS or S15.foot), from = q[3], shot = -99, lane = 0 } end
     end
     L.fences(S15.leer, "leer")
@@ -105,12 +105,10 @@ return function(G, S15, K)
 
   function L.reset()
     add({ kind = "s15eimer", seg = S15.eimer, lane = -.42, half = .44, pose = bucketPose, hitKey = "eimerHit", hitTxt = "PLATSCH! DER EIMER!", okTxt = "TROCKEN GEBLIEBEN!" })
-    add({ kind = "s15volley", seg = S15.at(1367, 470), phase = 0, half = .36, pose = volleyPose, hitKey = "ballHit", okKey = "ballOk", hitTxt = "KOPFBALL!", okTxt = "AN DEN BAELLEN VORBEI!" })
-    add({ kind = "s15volley", seg = S15.at(1362, 555), phase = .5, half = .36, pose = volleyPose, hitKey = "ballHit", okKey = "ballOk", hitTxt = "KOPFBALL!", okTxt = "AN DEN BAELLEN VORBEI!" })
+    add({ kind = "s15volley", seg = S15.at(1368, 430), phase = 0, half = .36, pose = volleyPose, hitKey = "ballHit", okKey = "ballOk", hitTxt = "KOPFBALL!", okTxt = "AN DEN BAELLEN VORBEI!" })
     local function swing(kind, i, amp, spd, phase, low, h, hit, ok, a, b) return add({ kind = kind, seg = i, amp = amp, spd = spd, phase = phase, low = low, h = h, hitKey = hit, okKey = ok, hitTxt = a, okTxt = b }) end
     swing("ball", S15.at(430, 1034, 1, 90), .74, 1.1, 0, true, 2.6, "ballHit", "ballOk", "BOING! STRANDBALL!", "UEBER DEN BALL GEHUEPFT!")
-    swing("ball", S15.at(1350, 345), .74, 1.3, 2, true, 2.6, "ballHit", "ballOk", "BOING! STRANDBALL!", "UEBER DEN BALL GEHUEPFT!")
-    swing(G.M3.id and G.M3.id.wespe and "wespen" or "beetle", S15.at(1232, 205), .66, 1.2, 1, false, 2.4, "wespeHit", nil, "PIEKS! WESPEN!", "AN DEN WESPEN VORBEI!")
+    swing(G.M3.id and G.M3.id.wespe and "wespen" or "beetle", S15.at(1108, 172), .66, 1.2, 1, false, 2.4, "wespeHit", nil, "PIEKS! WESPEN!", "AN DEN WESPEN VORBEI!")
   end
 
   ---------------------------------------------------------------------------

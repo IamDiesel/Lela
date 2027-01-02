@@ -15,7 +15,7 @@ return function(G)
   MP.customLastTrack = 1
 
   MP.PORT = 42110
-  MP.PROTO = 44        -- Paketformat und Streckenverlauf; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
+  MP.PROTO = 45        -- Paketformat und Streckenverlauf; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
   MP.active = false
   MP.role = "none"
   MP.lobbyView = "search"

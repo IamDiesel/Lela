@@ -1217,6 +1217,16 @@ return function(G)
           r3d.add_quad(x2, y0 + 0.08, z2, x3, y1 + 0.08, z3, x3, y1 - t, z3, x2, y0 - t, z2, st.side, 190, 1)
           r3d.add_quad(x0, y0 - t, z0, x2, y0 - t, z2, x3, y1 - t, z3, x1, y1 - t, z1, st.side, 150, 1)
         end
+        if st.foot and min(a.wy, b.wy) < st.foot and max(a.wy, b.wy) > 0.1 then   -- niedriges Stueck: Seiten bis zum Boden, sonst schaut man darunter durch
+          for s = -1, 1, 2 do
+            local function at(q, hw, cut)           -- zur Hauptstrecke hin an der Schnittkante des Belags
+              if s == -side and q.apart < 0 then return p(q, s * cut) end
+              return p(q, s * (hw + cw))
+            end
+            local x0, z0 = at(a, ha, ia); local x1, z1 = at(b, hb, ib)
+            r3d.add_quad(x1, y1 + 0.08, z1, x0, y0 + 0.08, z0, x0, -0.05, z0, x1, -0.05, z1, st.side, 190, 1)
+          end
+        end
         if a.boost then
           local q0x, q0z = p(a, -ha * 0.5); local q1x, q1z = p(a, ha * 0.5)
           local q2x, q2z = p(b, hb * 0.5);  local q3x, q3z = p(b, -hb * 0.5)

@@ -824,7 +824,7 @@ return function(G, S15, K, W)
 
   local function grounds()
     local n = full() and 96 or 28
-    local function q(k) local a = k / n * 2 * pi local c, s = cos(a), sin(a) local r = (abs(c) ^ 6 + abs(s) ^ 6) ^ (-1 / 6) return c * r * 238, s * r * 180 end
+    local function q(k) local a = k / n * 2 * pi local c, s = cos(a), sin(a) local r = (abs(c) ^ 6 + abs(s) ^ 6) ^ (-1 / 6) return c * r * 280, s * r * 192 end
     K.maxD = full() and 300 or 0
     for k = 0, n - 1 do
       local x0, z0 = q(k) local x1, z1 = q(k + 1)
@@ -852,7 +852,7 @@ return function(G, S15, K, W)
     local c0 = K.count
     local function mark(n, fn) fn(segs) K.maxD, K.solid = 0, false B.cnt[#B.cnt + 1] = n .. "=" .. K.count - c0 c0 = K.count end
     mark("zehner", tower) mark("eingang", entrance) mark("baby", baby) mark("rutschen", slides) mark("kanal", canal) mark("kiosk", kiosk) mark("volley", volley) mark("spiel", playground) mark("sprung", diving) mark("welle", waves)
-    S15.chairs = { { chair(1235, 850) }, { chair(890, 300) } }
+    S15.chairs = { { chair(1215, 815) }, { chair(890, 300) } }
     mark("sitz", function() end) mark("wege", paths) mark("wiese", meadow) mark("zaun", grounds)
   end
   return B
