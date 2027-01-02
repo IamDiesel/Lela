@@ -54,6 +54,7 @@ static bool   s_atlasValid = false;
 
 // Bildziel. Im geteilten Bild hat jedes Fenster darin seinen Platz.
 static GLuint s_fbo = 0, s_colorTex = 0, s_depthTex = 0;
+static GLuint s_fbo2 = 0, s_colorTex2 = 0, s_plainFbo2 = 0;     // zweites Bildziel, siehe otherPicture()
 static int    s_w = 0, s_h = 0;
 struct Cell { int x = 0, y = 0, w = 0, h = 0; };
 static Cell   s_cell;                        // hier wird gerade gezeichnet
@@ -262,6 +263,8 @@ static constexpr EGLint WINDOW_BIT = EGL_WINDOW_BIT;
 static constexpr EGLint WINDOW_BIT = 0;
 #endif
 static GLuint target2D(GLenum fmt, int w, int h);
+static GLuint noDepth();                              // das Bildziel ohne Tiefe, damit man die Tiefe lesen kann
+static void   otherPicture();                         // ab jetzt ins zweite Bildziel malen, das erste darf gelesen werden
 static void   dropChanged();
 // Messprogramm: Teile im laufenden Bild abschalten und die Zeiten vergleichen (g_gpuSkip)
 #ifdef R3D_GPU_AB
@@ -389,6 +392,7 @@ static GLuint target2D(GLenum fmt, int w, int h) {
 static bool ensureTarget(int w, int h) {
     if (s_w == w && s_h == h) return true;
     if (s_fbo) { glDeleteFramebuffers(1, &s_fbo); glDeleteTextures(1, &s_colorTex); glDeleteTextures(1, &s_depthTex); }
+    if (s_fbo2) { glDeleteFramebuffers(1, &s_fbo2); glDeleteFramebuffers(1, &s_plainFbo2); glDeleteTextures(1, &s_colorTex2); s_fbo2 = 0; }
     s_colorTex = target2D(GL_RGBA8, w, h);
     s_depthTex = target2D(GL_DEPTH_COMPONENT24, w, h);
     glGenFramebuffers(1, &s_fbo);
@@ -397,6 +401,26 @@ static bool ensureTarget(int w, int h) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, s_depthTex, 0);
     s_w = w; s_h = h;
     return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE && glGetError() == GL_NO_ERROR;
+}
+
+static GLuint noDepth() { return s_plainFbo; }
+
+// Das fertige Bild noch einmal durch ein Programm schicken: Statt es wegzukopieren und die Tiefe ab- und wieder
+// anzuhaengen (das S21 fiel damit am Strand von 60 auf 26 Bilder), tauschen zwei feste Bildziele die Rollen.
+static void otherPicture() {
+    if (!s_fbo2) {
+        s_colorTex2 = target2D(GL_RGBA8, s_w, s_h);
+        glGenFramebuffers(1, &s_fbo2);
+        glBindFramebuffer(GL_FRAMEBUFFER, s_fbo2);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_colorTex2, 0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, s_depthTex, 0);
+        glGenFramebuffers(1, &s_plainFbo2);
+        glBindFramebuffer(GL_FRAMEBUFFER, s_plainFbo2);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_colorTex2, 0);
+    }
+    std::swap(s_fbo, s_fbo2);
+    std::swap(s_colorTex, s_colorTex2);
+    std::swap(s_plainFbo, s_plainFbo2);
 }
 
 static bool ensureDepth(Depth& d, int w, int h) {

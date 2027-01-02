@@ -476,7 +476,7 @@ Der Prozessor rechnet in beiden Fällen Spiel, Gegner, Ton und die Lage der Drei
 - Effekte und Wetter sehen auf beiden Wegen gleich aus. **Wer eine Formel in `LuaRenderer3DFx.h` oder `LuaRenderer3DAtmo.h` ändert, ändert sie auch in `LuaRenderer3DGpuLook.h`.** Wasser ist mit der Grafikeinheit immer fein gerechnet.
 - Der Prozessor springt von selbst ein bei Räumen und Minispielen mit eigenen 3D-Körpern und wenn die Grafikeinheit nicht bereit ist. `r3d.gpu()` liefert den Grund, leer heißt Grafikeinheit.
 - Beim Umschalten beginnen „Effekte“ und „Wetter“ auf „Automatisch“ wieder mit der höchsten Stufe.
-- **Tempo**: Spiegelung und Eckenschatten werden halb so fein gesucht und dann scharf eingerechnet. Die Zeitmessung der Grafikeinheit (`GL_TIME_ELAPSED`) läuft nur im Messprogramm (`R3D_GPU_AB`): In der App hielt sie das S21 bei niedrigem Takt, das Freibad lief mit allem nur mit rund 42 statt 53 Bildern.
+- **Tempo**: Spiegelung und Eckenschatten werden halb so fein gesucht und dann scharf eingerechnet. Die Zeitmessung der Grafikeinheit (`GL_TIME_ELAPSED`) läuft nur im Messprogramm (`R3D_GPU_AB`): In der App hielt sie das S21 bei niedrigem Takt, das Freibad lief mit allem nur mit rund 42 statt 53 Bildern. Bildziele (Framebuffer) nie im laufenden Bild umbauen: Das An- und Abhängen der Tiefe samt Kopie des Bildes drückte den Strand von 60 auf 25 Bilder. Stattdessen tauschen zwei feste Bildziele (`otherPicture`).
 
 ### Partikel, Flauschfell, Gras und Palmen (`render/gpu_particles.lua`)
 
@@ -539,7 +539,7 @@ Nur wenn die Grafikeinheit zeichnet. Reine Anzeige: Fahren, Regeln und WLAN wiss
 - **Schatten**: zwei Schattenkarten aus Sicht der Sonne. Die große (Strecke) wird nur neu gezeichnet, wenn die Kamera 14 Einheiten weiter oder die Sonne gewandert ist, die kleine (Karts, Figuren) in jedem Bild. Gemalte Figuren werfen den Schatten ihres Bildes aus dem vorigen Bild.
 - **Lichter**: höchstens 32 je Fenster. Lampen an der Strecke kommen wie bisher über `G.NIGHT` und `r3d.lamp`, der Turbo leuchtet zusätzlich auf den Boden.
 - **Glut**: `r3d.gl_glow_tex(platz, glut)` lässt einen Texturplatz von selbst leuchten (Lava, Turbofelder). Sie steht als 1 − Alpha im Bild, daraus werden Leuchten und Hitzeflimmern.
-- **Automatisch** ist eine eigene Stufe; was fest gewählt ist, bleibt immer so. Unter 54 Bildern je Sekunde fallen bei den Schaltern auf „Automatisch“ der Reihe nach weg: Strahlen, Leuchten, Nebel, weiche Schatten (`LIGHT.watchSpeed`, vor „Effekte“ und Wetter). Der Schalter zeigt dann, was übrig ist, etwa „Automatisch: Nebel“. Wer einen Schalter ändert, probiert wieder alles aus.
+- **Automatisch** ist eine eigene Stufe; was fest gewählt ist, bleibt immer so. Unter 54 Bildern je Sekunde fallen bei den Schaltern auf „Automatisch“ der Reihe nach weg: Strahlen, Leuchten, Nebel, weiche Schatten (`LIGHT.watchSpeed`, vor „Effekte“ und Wetter). Der Schalter zeigt dann, was übrig ist, etwa „Automatisch: Nebel“. Läuft das Rennen 6 Sekunden lang mit mindestens 57 Bildern, kommt ein Schritt zurück. Stockt es kurz danach wieder, verdoppelt sich diese Wartezeit bis zum nächsten Rennen. Wer einen Schalter ändert, probiert wieder alles aus.
 - **Tempo**: Auf dem Handy kostet jeder eigene Durchgang rund 0,7 ms, egal wie klein das Bild ist. Lieber mehr in einem Durchgang rechnen als viele kleine. Beim Messen nie auf das fertige Bild warten, sonst taktet die Grafikeinheit herunter.
 
 ### Himmel, Tageszeit und Wetter (`core/weather.lua`, `render/atmosphere.lua`, `src/gui/game/LuaRenderer3DAtmo.h`)

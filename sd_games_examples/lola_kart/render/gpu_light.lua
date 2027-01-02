@@ -26,8 +26,8 @@ return function(G)
   function L.available() return r3d and r3d.gl_light and true or false end
   function L.get(key) return L.mode[key] end
 
-  -- Stockt das Bild laenger, faellt bei den Schaltern auf "Automatisch" weg, was am wenigsten fehlt. Jede Aenderung an den
-  -- Schaltern versucht es wieder voll.
+  -- Stockt das Bild laenger, faellt bei den Schaltern auf "Automatisch" weg, was am wenigsten fehlt. Laeuft es wieder
+  -- fluessig, kommt es Schritt fuer Schritt zurueck. Jede Aenderung an den Schaltern versucht es wieder voll.
   local SAVE = { { "gfxfog", 1 }, { "gfxbloom", 0 }, { "gfxfog", 0 }, { "gfxshad", 1 } }      -- der Reihe nach: Schluessel, hoechste Stufe
   local KEY = { "gfxau", "gfxas" }                       -- KV: so viele Schritte sind gespart, ein Bild und geteiltes Bild
   local saved, view = { 0, 0 }, 1
@@ -53,21 +53,44 @@ return function(G)
     for i, k in ipairs(KEY) do saved[i] = 0; game.save_kv(k, 0) end
   end
 
-  local SLOW_FPS, SLOW_TIME = 54, 2.0                    -- so lange unter 54 Bildern je Sekunde, dann ein Schritt
-  local slowT, avgDt = 0, 1 / 60
+  local SLOW_FPS, SLOW_TIME = 54, 2.0                    -- so lange unter 54 Bildern je Sekunde, dann ein Schritt weniger
+  local FAST_FPS, CALM_FAST_FPS, FAST_TIME = 57, 29, 6.0 -- so lange darueber, dann ein Schritt mehr
+  local PROBE_TIME = 20                                  -- stockt es so bald nach einem Schritt mehr, war er zu viel
+  local slowT, fastT, avgDt = 0, 0, 1 / 60
+  local wait, sinceUp = FAST_TIME, PROBE_TIME            -- Wartezeit bis zum naechsten Schritt mehr, Zeit seit dem letzten
+  local lastRace = 0
+
+  local function setSaved(n)
+    slowT, fastT, avgDt, saved[view] = 0, 0, 1 / 60, n
+    game.save_kv(KEY[view], n)
+  end
+
   --- Je Bild im Rennen, vor den anderen Sparstufen. true, solange das Bild stockt und hier noch etwas zu sparen ist.
   function L.watchSpeed(dt)
     if not (G.GPU.on and G.use3d and (G.detail3d or 2) >= 2) then return false end
-    local now = G.isSplit(G.splitViews()) and 2 or 1
-    if now ~= view then view, slowT, avgDt = now, 0, 1 / 60 end
+    local now, race = G.isSplit(G.splitViews()) and 2 or 1, G.raceTime or 0
+    if now ~= view or race < lastRace then               -- anderes Bild oder neues Rennen: unbefangen neu probieren
+      view, slowT, fastT, avgDt, wait, sinceUp = now, 0, 0, 1 / 60, FAST_TIME, PROBE_TIME
+    end
+    lastRace, sinceUp = race, sinceUp + dt
+    avgDt = avgDt + (min(dt, 0.1) - avgDt) * 0.05
+    slowT = avgDt > G.slowDt(SLOW_FPS) and slowT + dt or 0
+    fastT = avgDt < 1 / (G.isCalm() and CALM_FAST_FPS or FAST_FPS) and fastT + dt or 0
+
+    if fastT > wait and saved[view] > 0 then
+      local n = saved[view]
+      while n > 1 and not isAuto(SAVE[n][1]) do n = n - 1 end      -- fest Gewaehltes zaehlt nicht als Schritt
+      setSaved(n - 1)
+      sinceUp = 0
+      return false
+    end
+
     local nxt = saved[view] + 1
     while SAVE[nxt] and (not isAuto(SAVE[nxt][1]) or level(SAVE[nxt][1]) <= SAVE[nxt][2]) do nxt = nxt + 1 end      -- fest gewaehlt oder schon weg
     if not SAVE[nxt] then return false end
-    avgDt = avgDt + (min(dt, 0.1) - avgDt) * 0.05
-    slowT = avgDt > G.slowDt(SLOW_FPS) and slowT + dt or 0
     if slowT > SLOW_TIME then
-      slowT, avgDt, saved[view] = 0, 1 / 60, nxt
-      game.save_kv(KEY[view], nxt)
+      if sinceUp < PROBE_TIME then wait = wait * 2 end             -- damit es nicht staendig hin und her springt
+      setSaved(nxt)
     end
     return slowT > 0
   end

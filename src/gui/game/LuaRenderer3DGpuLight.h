@@ -36,7 +36,7 @@ static std::vector<ShadowSprite> s_spritesNow[SHADOW_CELLS], s_spritesLast[SHADO
 static LightView s_lv = {};
 static bool      s_lvOn = false;                   // s_lv gehoert zum Fenster, das gerade gezeichnet wird
 
-static GLuint s_progShadow, s_progShadowSprite, s_progGather, s_progHalo, s_progFinal, s_progAdd;
+static GLuint s_progShadow, s_progShadowSprite, s_progGather, s_progHalo, s_progFinal, s_progBlur, s_progAdd;
 static GLint  s_uShRows, s_uShTop, s_uSsRows;
 static GLuint s_smooth, s_lightUbo, s_tileTex, s_geoVao, s_geoVbo, s_dynVao, s_dynVbo, s_sprVao, s_sprVbo;
 static int    s_geoVerts = 0;
@@ -48,7 +48,7 @@ static uint32_t s_geoRev = 0;
 static bool   s_lightReady = false;
 
 // Zwischenbilder je Fenstergroesse. Jeder eigene Durchgang kostet auf dem Handy rund 0,7 ms, deshalb nur wenige und kleine.
-enum { POST_BRIGHT, POST_SHAFT, POST_GLOW, POST_COPY, POST_TEX };      // dreimal 1/8, dann volle Groesse
+enum { POST_BRIGHT, POST_SHAFT, POST_GLOW, POST_COPY, POST_BLUR, POST_TEX };      // dreimal 1/8, dann volle Groesse
 struct PostSet { int w = 0, h = 0; GLuint tex[POST_TEX] = {}, fbo[POST_TEX] = {}; int sw[POST_TEX] = {}, sh[POST_TEX] = {}; };
 static PostSet s_post[2];                          // zwei Groessen: im geteilten Bild sind die Fenster manchmal verschieden gross
 static int     s_postNext = 0;
@@ -233,6 +233,7 @@ uniform highp sampler2D uDepth;
 uniform highp vec4 uSrc;
 uniform highp vec2 uTexel;
 uniform mediump vec2 uFrom;      // Schwelle (0 = kein Leuchten), Staerke der Strahlen (0 = keine)
+uniform highp float uKartZ;      // Abstand des eigenen Karts; Gruen = was dahinter liegt und verwischen darf
 in vec2 vUv;
 in vec2 vAt;
 layout(location = 0) out mediump vec4 oCol;
@@ -248,10 +249,11 @@ void main() {
     mediump vec4 s = vec4(0.0);
     if (uFrom.x > 0.0) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) s += take(vec2(float(x), float(y)) * 2.7);
     oCol = s / 9.0;
-    oShaft = vec4(0.0);
+    float iz = textureLod(uDepth, vUv, 0.0).r * 65536.0;
+    oShaft = vec4(0.0, smoothstep(uKartZ + 2.0, uKartZ + 9.0, 54000.0 / max(iz, 20.0)), 0.0, 0.0);
     if (uFrom.y <= 0.0) return;
     vec3 ray = gfxRay(vAt * vec2(2.0 * lRight.w, 2.0 * lUp.w));
-    float iz = textureLod(uDepth, vUv, 0.0).r * 65536.0, far = min(54000.0 / max(iz, 100.0), 62.0);
+    float far = min(54000.0 / max(iz, 100.0), 62.0);
     const int N = 10;
     float jit = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
     float sum = 0.0, step = far / float(N);
@@ -263,7 +265,7 @@ void main() {
         sum += (all(lessThan(abs(q.xy - 0.5), vec2(0.495))) ? textureLod(uShadowS, q, 0.0) : 1.0) * (1.0 - 0.5 * z / 62.0);
     }
     float c = max(dot(normalize(ray), lSun.xyz), 0.0);
-    oShaft = vec4(sum * step / 62.0 * (0.16 + 0.84 * c * c * c * c) * uFrom.y);
+    oShaft.r = sum * step / 62.0 * (0.16 + 0.84 * c * c * c * c) * uFrom.y;
 })";
 // Enger und weiter Schein und die geglaetteten Sonnenstrahlen in einem Bild; Alpha = Glut fuer das Hitzeflimmern
 static const char* FS_HALO = R"(#version 300 es
@@ -298,19 +300,42 @@ uniform mediump sampler2D uBloom;
 in highp vec2 vAt;
 out mediump vec4 oCol;
 void main() { oCol = vec4(textureLod(uBloom, vAt, 0.0).rgb, 0.0); })";
-static const char* FS_FINAL = R"(#version 300 es
+// Bewegungsunschaerfe in halber Aufloesung, zur Mitte hin gezogen; Alpha = wie stark. In voller kostete sie das S21 im Turbo 12 Bilder.
+static const char* FS_BLUR = R"(#version 300 es
 precision highp float;
-uniform mediump sampler2D uImage, uBloom;
+uniform mediump sampler2D uImage, uShaft;
 uniform highp sampler2D uDepth;
 uniform highp vec4 uSrc;
-uniform highp vec4 uMove;        // Flimmern, Unschaerfe, Abstand des eigenen Karts, Zeit
+uniform mediump float uTurbo;
+uniform highp float uKartZ;
 in vec2 vUv;
 in vec2 vAt;
 out mediump vec4 oCol;
-mediump float behind(vec2 uv) {
-    highp float z = 54000.0 / max(textureLod(uDepth, uv, 0.0).r * 65536.0, 20.0);
-    return smoothstep(uMove.z + 2.0, uMove.z + 9.0, z);
-}
+void main() {
+    vec2 d = vAt - vec2(0.5, 0.42);
+    mediump float k = smoothstep(0.10, 0.62, length(d * vec2(1.0, 0.75))) * uTurbo;
+    oCol = vec4(0.0);
+    if (k <= 0.01) return;
+    k *= smoothstep(uKartZ + 2.0, uKartZ + 9.0, 54000.0 / max(textureLod(uDepth, vUv, 0.0).r * 65536.0, 20.0));
+    if (k <= 0.01) return;
+    float jit = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+    mediump vec3 sum = textureLod(uImage, vUv, 0.0).rgb;
+    mediump float n = 1.0;
+    for (int i = 0; i < 7; i++) {
+        vec2 q = vAt - d * k * 0.07 * (float(i) + jit) * (1.0 / 7.0);
+        mediump float w = textureLod(uShaft, q, 0.0).g;      // das eigene Kart verwischt nicht mit
+        sum += textureLod(uImage, uSrc.xy + q * uSrc.zw, 0.0).rgb * w;
+        n += w;
+    }
+    oCol = vec4(sum / n, k);
+})";
+static const char* FS_FINAL = R"(#version 300 es
+precision highp float;
+uniform mediump sampler2D uImage, uBloom, uBlur;
+uniform highp vec4 uMove;        // Flimmern, Unschaerfe, frei, Zeit
+in vec2 vUv;
+in vec2 vAt;
+out mediump vec4 oCol;
 void main() {
     vec2 at = vAt;
     if (uMove.x > 0.0) {
@@ -321,21 +346,8 @@ void main() {
     }
     mediump vec3 c = textureLod(uImage, at, 0.0).rgb;
     if (uMove.y > 0.0) {
-        vec2 d = at - vec2(0.5, 0.42);
-        mediump float own = behind(uSrc.xy + at * uSrc.zw);
-        mediump float k = own * smoothstep(0.10, 0.62, length(d * vec2(1.0, 0.75))) * uMove.y;
-        if (k > 0.01) {
-            float jit = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
-            mediump vec3 sum = c;
-            mediump float n = 1.0;
-            for (int i = 0; i < 7; i++) {
-                vec2 q = at - d * k * 0.07 * (float(i) + jit) * (1.0 / 7.0);
-                mediump float w = behind(uSrc.xy + q * uSrc.zw);
-                sum += textureLod(uImage, q, 0.0).rgb * w;
-                n += w;
-            }
-            c = sum / n;
-        }
+        mediump vec4 b = textureLod(uBlur, at, 0.0);
+        c = mix(c, b.rgb, smoothstep(0.02, 0.14, b.a));
     }
     mediump vec3 add = textureLod(uBloom, vAt, 0.0).rgb;
     oCol = vec4(c + add * (1.0 - c), 1.0);
@@ -382,7 +394,8 @@ static bool setupLight() {
     s_progHalo         = program(VS_POST, FS_HALO);
     s_progAdd          = program(VS_POST, FS_ADD);
     s_progFinal        = program(VS_POST, FS_FINAL);
-    if (!s_progShadow || !s_progShadowSprite || !s_progGather || !s_progHalo || !s_progAdd || !s_progFinal) return false;
+    s_progBlur         = program(VS_POST, FS_BLUR);
+    if (!s_progShadow || !s_progShadowSprite || !s_progGather || !s_progHalo || !s_progAdd || !s_progFinal || !s_progBlur) return false;
     lightLinked(s_progGather);
     for (GLuint p : { s_progAdd, s_progFinal, s_progGather }) {
         glUseProgram(p);
@@ -391,9 +404,14 @@ static bool setupLight() {
         glUniform1i(uni(p, "uShaft"), 2);
         glUniform1i(uni(p, "uDepth"), 3);
     }
-    glUseProgram(s_progHalo);
-    glUniform1i(uni(s_progHalo, "uImage"), 0);
-    glUniform1i(uni(s_progHalo, "uShaft"), 2);
+    for (GLuint p : { s_progHalo, s_progBlur }) {
+        glUseProgram(p);
+        glUniform1i(uni(p, "uImage"), 0);
+        glUniform1i(uni(p, "uShaft"), 2);
+    }
+    glUniform1i(uni(s_progBlur, "uDepth"), 3);
+    glUseProgram(s_progFinal);
+    glUniform1i(uni(s_progFinal, "uBlur"), 2);
     s_uShRows = uni(s_progShadow, "uRows");
     s_uShTop  = uni(s_progShadow, "uTop");
     s_uSsRows = uni(s_progShadowSprite, "uRows");
@@ -736,7 +754,7 @@ static PostSet& postSet(int w, int h) {
     s_postNext ^= 1;
     if (p.w) { glDeleteTextures(POST_TEX, p.tex); glDeleteFramebuffers(POST_TEX, p.fbo); }
     glActiveTexture(GL_TEXTURE0);
-    static const int PART[POST_TEX] = { 8, 8, 8, 1 };
+    static const int PART[POST_TEX] = { 8, 8, 8, 1, 2 };
     for (int i = 0; i < POST_TEX; i++) {
         p.sw[i] = std::max(4, w / PART[i]); p.sh[i] = std::max(4, h / PART[i]);
         p.tex[i] = smoothTex(GL_RGBA8, p.sw[i], p.sh[i]);
@@ -784,10 +802,10 @@ static void lightPost(const LightView& v) {
     glBindVertexArray(s_emptyVao);
 
     const bool needBloom = bloom || (heat && embers);
-    if (needBloom || shaft) {
-        const float k = bloom ? L.glow : 0.0f;
+    if (needBloom || shaft || blur) {
         glUseProgram(s_progGather);
         glUniform2f(uni(s_progGather, "uFrom"), needBloom ? L.glowFrom : 0.0f, shaft ? L.shaft : 0.0f);
+        glUniform1f(uni(s_progGather, "uKartZ"), L.kartZ);
         glActiveTexture(GL_TEXTURE0 + 3);
         glBindTexture(GL_TEXTURE_2D, v.depth);
         glActiveTexture(GL_TEXTURE0);
@@ -795,6 +813,9 @@ static void lightPost(const LightView& v) {
         glBindSampler(0, s_smooth);                            // das Bildziel selbst bleibt auf "naechster Punkt"
         postPass(s_progGather, P, POST_BRIGHT, v.color, 1.0f / (float)v.tw, 1.0f / (float)v.th, rect);
         glBindSampler(0, 0);
+    }
+    if (needBloom || shaft) {
+        const float k = bloom ? L.glow : 0.0f;
         glUseProgram(s_progHalo);
         glUniform2f(uni(s_progHalo, "uGlow"), needBloom ? std::max(k, 0.001f) : 0.0f, k * (L.bloom > 1 ? 1.5f : 1.1f));
         glUniform4f(uni(s_progHalo, "uShaftCol"), L.shaftCol[0], L.shaftCol[1], L.shaftCol[2], shaft ? 1.0f : 0.0f);
@@ -802,27 +823,42 @@ static void lightPost(const LightView& v) {
         postPass(s_progHalo, P, POST_GLOW, P.tex[POST_BRIGHT], 1.0f / (float)P.sw[POST_BRIGHT], 1.0f / (float)P.sh[POST_BRIGHT]);
     }
 
+    if (blur) {
+        glUseProgram(s_progBlur);
+        glUniform1f(uni(s_progBlur, "uTurbo"), L.turbo);
+        glUniform1f(uni(s_progBlur, "uKartZ"), L.kartZ);
+        glActiveTexture(GL_TEXTURE0 + 3); glBindTexture(GL_TEXTURE_2D, v.depth);
+        glActiveTexture(GL_TEXTURE0 + 2); glBindTexture(GL_TEXTURE_2D, P.tex[POST_SHAFT]);
+        glActiveTexture(GL_TEXTURE0);
+        glBindSampler(0, s_smooth);
+        postPass(s_progBlur, P, POST_BLUR, v.color, 1.0f / (float)v.tw, 1.0f / (float)v.th, rect);
+        glBindSampler(0, 0);
+    }
+
     const bool copy = blur || (heat && embers);
-    if (copy) {
+    const bool whole = copy && v.w == v.tw && v.h == v.th;       // geteiltes Bild: die anderen Fenster muessen stehen bleiben
+    if (copy && !whole) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, v.fbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, P.fbo[POST_COPY]);
         dropOld(GL_DRAW_FRAMEBUFFER);
         glBlitFramebuffer(v.x, v.y, v.x + v.w, v.y + v.h, 0, 0, v.w, v.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
     const GLuint prog = copy ? s_progFinal : s_progAdd;
-    glBindFramebuffer(GL_FRAMEBUFFER, v.fbo);
-    if (copy) glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, 0, 0);      // die Tiefe wird gleich gelesen
+    if (whole) otherPicture();
+    glBindFramebuffer(GL_FRAMEBUFFER, copy ? noDepth() : v.fbo);     // die Tiefe wird gleich gelesen
+    if (whole) { dropOld(); glBindSampler(0, s_smooth); }
     glViewport(v.x, v.y, v.w, v.h);
     glUseProgram(prog);
     glUniform4fv(uni(prog, "uSrc"), 1, rect);
     if (copy) glUniform4f(uni(prog, "uMove"), heat && embers ? 1.0f : 0.0f, blur ? L.turbo : 0.0f, L.kartZ, fmodf(v.time, 600.0f));
-    glActiveTexture(GL_TEXTURE0);     glBindTexture(GL_TEXTURE_2D, P.tex[POST_COPY]);
+    glActiveTexture(GL_TEXTURE0);     glBindTexture(GL_TEXTURE_2D, whole ? v.color : P.tex[POST_COPY]);
     glActiveTexture(GL_TEXTURE0 + 1); glBindTexture(GL_TEXTURE_2D, needBloom || shaft ? P.tex[POST_GLOW] : 0);
-    glActiveTexture(GL_TEXTURE0 + 3); glBindTexture(GL_TEXTURE_2D, v.depth);
+    glActiveTexture(GL_TEXTURE0 + 2); glBindTexture(GL_TEXTURE_2D, blur ? P.tex[POST_BLUR] : 0);
+    glActiveTexture(GL_TEXTURE0 + 3); glBindTexture(GL_TEXTURE_2D, 0);
     if (!copy) { glEnable(GL_BLEND); glBlendFunc(GL_ONE_MINUS_DST_COLOR, GL_ONE); }
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glDisable(GL_BLEND);
+    glBindSampler(0, 0);
     for (int i = 3; i >= 0; i--) { glActiveTexture(GL_TEXTURE0 + i); glBindTexture(GL_TEXTURE_2D, 0); }
-    if (copy) glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, v.depth, 0);
     glViewport(0, 0, v.tw, v.th);
 }
