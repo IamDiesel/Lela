@@ -61,6 +61,7 @@ game.load_module("render/gpu.lua")(G)
 game.load_module("render/surfaces.lua")(G)
 game.load_module("render/night_lights.lua")(G)
 game.load_module("render/atmosphere.lua")(G)
+game.load_module("render/gpu_light.lua")(G)         -- nach Himmel und Lampen, es hoert ihnen zu
 game.load_module("render/kit.lua")(G)
 game.load_module("render/kart_anim.lua")(G)
 game.load_module("render/drift_fx.lua")(G)
@@ -149,6 +150,7 @@ function on_init()
   G.TRAIL.init()
   G.PARTS.init()
   G.ATMO.init()
+  if G.LIGHT.init then G.LIGHT.init() end
   G.pipeOn     = G.pipeAvail and (r3d.set_pipeline(true) ~= false) or false
 
   G.selGpCup   = G.clamp(game.load_kv("gpcup", 1), 1, #G.GP_CUPS)
@@ -242,7 +244,7 @@ function on_update(dt)
 
   MP.pollNet(dt)
   G.LOADER.pump()
-  if G.state == "race" and not G.SURF.watchSpeed(dt) and not G.ATMO.watchSpeed(dt) then G.M3.watchSpeed(dt) end   -- erst Effekte sparen, dann Wetter, dann Sichtweite
+  if G.state == "race" and not G.LIGHT.watchSpeed(dt) and not G.SURF.watchSpeed(dt) and not G.ATMO.watchSpeed(dt) then G.M3.watchSpeed(dt) end   -- erst Licht, dann Effekte sparen, dann Wetter, dann Sichtweite
 
   if G.state == "dev_shot" and G.DEVSHOT then
     G.DEVSHOT.update(dt, touches, confEdge, backEdge, startEdge)

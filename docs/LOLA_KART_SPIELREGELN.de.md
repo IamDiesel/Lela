@@ -461,11 +461,21 @@ Die Strecken stellen Hindernisse weiter als einfache Kästen auf. Bei „3D-Deta
 
 ### Zeichnen mit: Prozessor oder Grafikeinheit (`render/gpu.lua`, `src/gui/game/LuaRenderer3DGpu.cpp`)
 
-Schalter „Zeichnen mit“ in den Bildoptionen, nur in der Android-App (Übersetzungsschalter `R3D_GPU`), ab Werk „Prozessor“, KV `gpu`. Probe: Der Prozessor rechnet weiter Spiel, Gegner, Ton und die Lage der Dreiecke. Die Grafikeinheit füllt das 3D-Bild (OpenGL ES 3), danach malt der Prozessor Figuren und Anzeigen darüber.
+Schalter „Zeichnen mit“ unter Optionen, Bild, nur in der Android-App (Übersetzungsschalter `R3D_GPU`), ab Werk „Prozessor“, KV `gpu`. Reine Anzeige: Fahrverhalten, WLAN und PROTO sind nicht berührt. Das Tab5 kennt den Schalter nicht.
 
-- Bei „Grafikeinheit“ sind Effekte und Wetter aus und ihre Zeilen ausgeblendet, die eigenen Einstellungen bleiben gespeichert.
-- Der Prozessor springt von selbst ein bei Strecken mit Wasser oder Lava (6, 7, 8, 9, 12, 14, 15), Räumen und Minispielen mit eigenen 3D-Körpern. `r3d.gpu()` liefert den Grund, leer heißt Grafikeinheit. Mit ihr laufen 5, 10, 11 und 13.
-- Fahrverhalten und WLAN sind davon nicht berührt. Das Tab5 kennt den Schalter nicht.
+Der Prozessor rechnet in beiden Fällen Spiel, Gegner, Ton und die Lage der Dreiecke. Die Grafikeinheit (OpenGL ES 3) malt Strecke, Karts, Figuren, Rauch und Anzeigen und zeigt das Bild selbst an, auch am Fernseher und im geteilten Bild. Zurückgeholt wird es nur für Bildschirmfotos.
+
+| Datei (`src/gui/game/`) | Was darin steht |
+|---|---|
+| `LuaRenderer3DGpu.cpp` | Ablauf je Fenster, Strecke, Himmel, Anzeigen auf dem Bildschirm |
+| `LuaRenderer3DGpuCanvas.h` | alles Gemalte: Figuren, Rauch, Schrift, Lampen, Regen, Anzeigen |
+| `LuaRenderer3DGpuLook.h` | Beläge, Wasser, Lava, Edelsteine, Eckenschatten, Tageslicht, Dunst, Spiegelung, Himmelskuppel |
+| `LuaRenderer3DGpuLight.h`, `LuaRenderer3DGpuParticles.h`, `…Fur.h`, `…Grass.h` | Licht, Partikel, Fell und Gras, siehe unten |
+
+- Ablauf je Fenster: Schattenkarten; Strecke und Karts in ein Zwischenbild, dazu Glätte, Neigung und Texturplatz; Himmel; Wasser und Edelsteine; dann in einem Durchgang Eckenschatten, Licht und Dunst; Sterne, Fenster und Laternen; Spiegelung; Partikel und Figuren; Leuchten; Anzeigen. Sind Effekte, Wetter und Licht aus, entfällt das Zwischenbild.
+- Effekte und Wetter sehen auf beiden Wegen gleich aus. **Wer eine Formel in `LuaRenderer3DFx.h` oder `LuaRenderer3DAtmo.h` ändert, ändert sie auch in `LuaRenderer3DGpuLook.h`.** Wasser ist mit der Grafikeinheit immer fein gerechnet.
+- Der Prozessor springt von selbst ein bei Räumen und Minispielen mit eigenen 3D-Körpern und wenn die Grafikeinheit nicht bereit ist. `r3d.gpu()` liefert den Grund, leer heißt Grafikeinheit.
+- Beim Umschalten beginnen „Effekte“ und „Wetter“ auf „Automatisch“ wieder mit der höchsten Stufe.
 
 ### Partikel, Flauschfell, Gras und Palmen (`render/gpu_particles.lua`)
 
@@ -510,6 +520,26 @@ Schalter „Drift und Spuren“ in den Bildoptionen, nur auf Android und Linux. 
 - Wo die Hinterräder den Boden berühren, sagt `FX.tires` (Bildschirm): beim 3D-Kart aus dem Modell (`o.tires` in `kart3d.lua`), beim gemalten aus der Tabelle `TIRES` in `renderer2d.lua`. Alle Effekte an den Rädern benutzen das.
 - Farbe von Spur und Rauch je Strecke steht in `LOOK` (Schnee, Traumwelt, Sand), sonst Gummi auf Asphalt.
 - Gezeichnet wird nach `r3d.render` direkt ins Bild und gegen den Tiefenpuffer geprüft (`r3d.decal`, `r3d.spark`, `r3d.glow`). Die Dreieckslisten bleiben davon frei.
+
+### Licht, Schatten, Nebel und Leuchten (`render/gpu_light.lua`, `src/gui/game/LuaRenderer3DGpuLight.h`)
+
+Nur wenn die Grafikeinheit zeichnet. Reine Anzeige: Fahren, Regeln und WLAN wissen nichts davon. Mit „Prozessor“ und auf dem Tab5 bleibt alles wie ohne diese Dateien. Jeder Effekt hat seinen eigenen Schalter (Optionen, Bild, „Licht und Wetter“, die Bewegungsunschärfe unter „Partikel und Bewegung“):
+
+| Schalter | KV | Stufen | ab Werk |
+| --- | --- | --- | --- |
+| Leuchten | `gfxbloom` | Aus, Dezent, Kräftig | Dezent |
+| Schatten | `gfxshad` | Aus, Einfach, Weich | Weich |
+| Lichter | `gfxlight` | Aus, Wenige, Viele | Viele |
+| Nebel und Strahlen | `gfxfog` | Aus, Nebel, Mit Strahlen | Mit Strahlen |
+| Hitzeflimmern | `gfxheat` | Aus, An | An |
+| Bewegungsunschärfe | `gfxblur` | Aus, An | An |
+
+- **Aussehen je Strecke** steht in `TRACKS` in `render/gpu_light.lua`: Stärke der Schatten, Bodennebel, Strahlen, bei Innenräumen die Höhe der Decke. Neue Strecken brauchen dort eine Zeile, sonst gilt `PLAIN`. Tageszeit und Wetter kommen aus `render/atmosphere.lua`.
+- **Schatten**: zwei Schattenkarten aus Sicht der Sonne. Die große (Strecke) wird nur neu gezeichnet, wenn die Kamera 14 Einheiten weiter oder die Sonne gewandert ist, die kleine (Karts, Figuren) in jedem Bild. Gemalte Figuren werfen den Schatten ihres Bildes aus dem vorigen Bild.
+- **Lichter**: höchstens 32 je Fenster. Lampen an der Strecke kommen wie bisher über `G.NIGHT` und `r3d.lamp`, der Turbo leuchtet zusätzlich auf den Boden.
+- **Glut**: `r3d.gl_glow_tex(platz, glut)` lässt einen Texturplatz von selbst leuchten (Lava, Turbofelder). Sie steht als 1 − Alpha im Bild, daraus werden Leuchten und Hitzeflimmern.
+- **Spart von selbst**: Unter 54 Bildern je Sekunde fallen der Reihe nach weg: Strahlen, Leuchten, Nebel, weiche Schatten (`LIGHT.watchSpeed`, vor „Effekte“ und Wetter). Der Schalter zeigt dann „(spart)“. Wer einen Schalter ändert, probiert wieder alles aus.
+- **Tempo**: Auf dem Handy kostet jeder eigene Durchgang rund 0,7 ms, egal wie klein das Bild ist. Lieber mehr in einem Durchgang rechnen als viele kleine. Beim Messen nie auf das fertige Bild warten, sonst taktet die Grafikeinheit herunter.
 
 ### Himmel, Tageszeit und Wetter (`core/weather.lua`, `render/atmosphere.lua`, `src/gui/game/LuaRenderer3DAtmo.h`)
 

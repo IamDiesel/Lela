@@ -5,6 +5,11 @@
 #include <vector>
 #include <type_traits>
 #include "LuaRenderer3D.h"
+#ifdef R3D_GPU
+#include <array>
+#include <map>
+#include <unordered_map>
+#endif
 #include "GamePixelFont.h"
 #include "GameUiKit.h"
 #include "LuaRenderer3DGpu.h"
@@ -1762,8 +1767,6 @@ static float s_cover[4] = {};
 static bool  s_coverOn  = false;
 #include "LuaRenderer3DAtmo.h"
 #ifdef R3D_GPU
-//! Flach und ohne Wellen: Das malt die Grafikeinheit einfach halb durchsichtig
-static inline bool isPuddle(const Liquid& q) { return q.kind == LIQ_SHALLOW && q.wave <= 0.0f; }
 static bool     s_gpuWanted = false;          // r3d.gpu(true)
 static bool     s_gpuFrame  = false;          // dieses Bild fuellt die Grafikeinheit
 static R3dGpu::Times s_gpuTimes = {};
@@ -3116,10 +3119,16 @@ static void ensureWorker() {
 }
 #endif
 
+#ifdef R3D_GPU
+static void lifeClear();
+#endif
 void clear() {
     waitPipelineIdle(); // laufendes Pipeline-Bild darf nicht auf geaenderte Daten treffen
     ensureQuads();
     ensureTexAtlas();
+#ifdef R3D_GPU
+    lifeClear();
+#endif
     s_quadCnt    = 0;
     s_dynCnt     = 0;
     s_kartInst.clear();
@@ -3928,6 +3937,29 @@ void setLiquidFine(bool on) {
 #endif
 }
 
+#ifndef ESP_PLATFORM
+// Himmelsfarben in Blickrichtung: 0 = Horizont, 15 = hoch oben
+static void skyTowards(float yaw, float sky[16][3]) {
+    for (int k = 0; k < 16; k++) {
+        if (!s_skyUsePano || !s_skyPano || !s_skyPano->rgb) {
+            for (int m = 0; m < 3; m++) sky[k][m] = 0.86f - 0.012f * (float)k;     // drinnen: helle Decke
+            continue;
+        }
+        const int pw = (int)s_skyPano->w, ph = (int)s_skyPano->h;
+        int sy = (int)((float)ph * (0.80f - 0.78f * (float)k / 15.0f));
+        sy = sy < 0 ? 0 : (sy >= ph ? ph - 1 : sy);
+        const int cxp = (int)(yaw / 6.2831853f * (float)pw);
+        float sum[3] = {};
+        for (int j = -8; j < 8; j++) {
+            float c[3];
+            rgbOf(s_skyPano->rgb[sy * pw + (((cxp + j * pw / 96) % pw) + pw) % pw], c);
+            for (int m = 0; m < 3; m++) sum[m] += c[m] / 16.0f;
+        }
+        for (int m = 0; m < 3; m++) sky[k][m] = sum[m];
+    }
+}
+#endif
+
 // Je Bild vor der Projektion: Wellen weiterbewegen
 static void updateLiquids(float timeSec, int rh, float halfHR, float fovRY, float yaw, float pitch) {
     bool any = false;
@@ -3956,9 +3988,9 @@ static void updateLiquids(float timeSec, int rh, float halfHR, float fovRY, floa
             const float a = (q.kind == LIQ_LAVA) ? 0.35f : 1.0f;
             s_liqF->offU[s][0] = fmodf(t * 0.62f, 256.0f);     s_liqF->offV[s][0] = fmodf(t * 0.78f * a, 256.0f);
             s_liqF->offU[s][1] = fmodf(-t * 1.10f * a, 256.0f); s_liqF->offV[s][1] = fmodf(t * 0.55f, 256.0f);
-            if (q.kind != LIQ_LAVA) { open = true; if (q.wave > 0.0f) liqBuildSwell(s, yaw); }
+            if (q.kind != LIQ_LAVA) { open = true; if (q.wave > 0.0f && !s_gpuFrame) liqBuildSwell(s, yaw); }
         }
-        if (!open) return;
+        if (!open || s_gpuFrame) return;                       // die Grafikeinheit rechnet den Rest je Bildpunkt
         // Neigung und Farbtabellen haengen nur von der Blickrichtung ab. Dreht sich die Kamera kaum, ist je Bild hoechstens
         // eines von beiden dran. Springt sie (Schnitt, geteilter Bildschirm), werden beide sofort neu gerechnet.
         static float yawTilt = 99.0f, yawPal = 99.0f;
@@ -3984,25 +4016,8 @@ static void updateLiquids(float timeSec, int rh, float halfHR, float fovRY, floa
         // Auch ohne Drehung ab und zu, weil Himmel und Sonne wechseln koennen
         if (!jump && ((turn & 1) || (away(yawPal) <= 0.004f && (turn & 15)))) return;
         yawPal = yaw;
-        // Himmelsfarben in Blickrichtung: 0 = Horizont, 15 = hoch oben
         float sky[16][3];
-        for (int k = 0; k < 16; k++) {
-            if (s_skyUsePano && s_skyPano && s_skyPano->rgb) {
-                const int pw = (int)s_skyPano->w, ph = (int)s_skyPano->h;
-                int sy = (int)((float)ph * (0.80f - 0.78f * (float)k / 15.0f));
-                sy = sy < 0 ? 0 : (sy >= ph ? ph - 1 : sy);
-                const int cxp = (int)(yaw / 6.2831853f * (float)pw);
-                float sum[3] = {};
-                for (int j = -8; j < 8; j++) {
-                    float c[3];
-                    rgbOf(s_skyPano->rgb[sy * pw + (((cxp + j * pw / 96) % pw) + pw) % pw], c);
-                    for (int m = 0; m < 3; m++) sum[m] += c[m] / 16.0f;
-                }
-                for (int m = 0; m < 3; m++) sky[k][m] = sum[m];
-            } else {
-                for (int m = 0; m < 3; m++) sky[k][m] = 0.86f - 0.012f * (float)k;     // drinnen: helle Decke
-            }
-        }
+        skyTowards(yaw, sky);
         liqBuildFineWater(sky, yaw);
         return;
     }
@@ -4119,7 +4134,14 @@ int defineMesh(const float* verts, int vertCnt, const MeshFace* faces, int faceC
     return id;
 }
 
+#ifdef R3D_GPU
+#include "LuaRenderer3DGpuLife.h"
+#endif
+
 void clearMeshes(bool onlyKarts) {
+#ifdef R3D_GPU
+    R3dGpu::furClear();
+#endif
     if (!onlyKarts) s_meshCnt = s_meshVCnt = s_meshFCnt = 0;
     s_kartCnt = s_kartVCnt = s_kartFCnt = 0;
     s_kartInst.clear();
@@ -4245,6 +4267,9 @@ bool addMesh(int id, float wx, float wy, float wz, float yaw, float scale, float
     s_dynCnt = 0;
     s_gridReady = false;
     transformMesh(m, s_quads + s_quadCnt, wx, wy, wz, yaw, scale, 0.0f, 0.0f, maxDist);
+#ifdef R3D_GPU
+    plantTree(id, s_quadCnt, m.fCnt, wx, wy, wz, scale);
+#endif
     s_quadCnt += m.fCnt;
     return true;
 }
@@ -4923,14 +4948,32 @@ R3D_HOT static void projectQuad(const Quad3D& q, int liqShade, float camX, float
 
 #ifdef R3D_GPU
     if (s_gpuFrame) {
-        if (liq) useCol = GameGfx::blend565(liq->deep, liq->light, 110);     // nur Pfuetzen, siehe gpuReason
         const bool image = useTex >= 128;
-        static constexpr uint8_t PUDDLE_COVER = 120;
         static const uint8_t LIGHT[5] = { 128, 159, 191, 223, 255 };      // dieselben Stufen wie fastShadeTex565
-        const uint8_t light = liq ? PUDDLE_COVER : image ? (painted ? q.lum : (uint8_t)255) : LIGHT[shadeLvl >= 7 ? 4 : (shadeLvl <= 3 ? 0 : shadeLvl - 3)];
-        R3dGpu::Vert* d = R3dGpu::reserve(cCnt, liq ? R3dGpu::CLEAR : image ? (uint8_t)(useTex - 127) : (uint8_t)0);
-        for (int i = 0; d && i < cCnt; i++)
-            d[i] = { sv[i].x, sv[i].y, sv[i].iz, clipped[i].u, clipped[i].v, useCol, image ? (uint8_t)255 : liq ? (uint8_t)0 : useTex, light };
+        R3dGpu::Vert o = {};
+        o.col = useCol; o.tex = image ? 0 : useTex;
+        o.light = image ? (painted ? q.lum : (uint8_t)255) : LIGHT[shadeLvl >= 7 ? 4 : (shadeLvl <= 3 ? 0 : shadeLvl - 3)];
+        uint8_t kind = image ? (uint8_t)(useTex - 127) : (uint8_t)0;
+        if (liq) {
+            kind = liq->kind == LIQ_LAVA ? R3dGpu::P_LAVA : R3dGpu::P_WATER;
+            if (kind == R3dGpu::P_LAVA || !liqFlat || liq->clear <= 0.0f) o.col = 0;
+        } else if (glass) {
+            const GlassLook look = glassLook(q, useCol, cdx, cdy, cdz, fovRX / fmaxf(cvz, Z_NEAR));
+            kind = R3dGpu::P_GLASS;
+            o.col = look.mul; o.cu = look.add; o.lu = look.bend; o.flags = look.back ? R3dGpu::VF_BACK : 0;
+        } else if (hd) {
+            kind = R3dGpu::P_SURFACE;
+            surfaceLight(q, s_surf[useTex - 1].relief, o.lu, o.lv);
+            if (q.ny * q.ny > 3.0f * (q.nx * q.nx + q.nz * q.nz)) o.flags = R3dGpu::VF_FLOOR;
+        }
+        const bool coatOn = q.coat && allInFront && !overX && !overY && !kind == !image;
+        if (coatOn) o.flags |= R3dGpu::VF_COAT;
+        R3dGpu::Vert* d = R3dGpu::reserve(cCnt, kind);
+        for (int i = 0; d && i < cCnt; i++) {
+            d[i] = o;
+            d[i].x = sv[i].x; d[i].y = sv[i].y; d[i].iz = sv[i].iz; d[i].u = clipped[i].u; d[i].v = clipped[i].v;
+            if (coatOn) { d[i].cu = (uint16_t)((q.nrmX[i] + 128) * 257); d[i].cv = (uint16_t)((q.nrmY[i] + 128) * 257); }
+        }
         return;
     }
 #endif
@@ -5066,6 +5109,10 @@ static inline void projectPrimitive(int qi, float camX, float camY, float camZ,
             projectQuad(c, shade, camX, camY, camZ, halfWR, halfHR, fovRX, fovRY, tanX, tanY, rw, rh, timeSec, outBuf, outCnt, outCap, part);
         }
     };
+#ifdef R3D_GPU
+    Quad3D moved;
+    if (s_gpuFrame && swayQuad(qi, moved)) { one(moved, 0); return; }
+#endif
     if (!splitWater(q, camX, camZ, one)) one(q, 0);
 }
 
@@ -5268,6 +5315,49 @@ static bool prepareSprite3D(int outW, int outH, const DecodedPng& png,
     return true;
 }
 
+#ifdef R3D_GPU
+// ----- Fuer die Schatten der Grafikeinheit: Dreiecke der Strecke (nur neu, wenn sie sich aendert) und der Karts (jedes Bild) -----
+static std::vector<float> s_worldTris, s_dynTris;
+static uint32_t s_worldRev = 1, s_worldTrisRev = 0;
+
+static void pushTris(std::vector<float>& out, const Quad3D& q) {
+    if (q.texId && q.texId <= MAX_TEX && s_liq[q.texId - 1].kind != LIQ_NONE) return;
+    static const int AT[6] = { 0, 1, 2, 0, 2, 3 };
+    for (int i = 0; i < ((q.flags & 4) ? 3 : 6); i++) { const int c = AT[i]; out.insert(out.end(), { q.x[c], q.y[c], q.z[c] }); }
+}
+
+static void collectDyn() {
+    s_dynTris.clear();
+    if (!s_gpuFrame || !R3dGpu::lightOn()) return;
+    for (int i = s_quadCnt; i < s_quadCnt + s_dynCnt; i++) pushTris(s_dynTris, s_quads[i]);
+    std::vector<float> at;
+    for (const KartInst& k : s_kartInst) {
+        const MeshDef& m = s_meshes[k.id - 1];
+        const float sy = sinf(k.yaw), cy = cosf(k.yaw), sp = sinf(k.pitch), cp = cosf(k.pitch), sr = sinf(k.roll), cr = cosf(k.roll);
+        const float M[9] = { cy * cr + sy * sp * sr, -cy * sr + sy * sp * cr, sy * cp,  cp * sr, cp * cr, -sp,  -sy * cr + cy * sp * sr, sy * sr + cy * sp * cr, cy * cp };
+        at.resize((size_t)m.vCnt * 3);
+        const float* V = s_meshV + (size_t)m.v0 * 3;
+        const float o[3] = { k.x, k.y, k.z };
+        for (int i = 0; i < m.vCnt; i++, V += 3)
+            for (int r = 0; r < 3; r++) at[(size_t)i * 3 + r] = o[r] + k.scale * (M[r * 3] * V[0] + M[r * 3 + 1] * V[1] + M[r * 3 + 2] * V[2]);
+        for (int f = 0; f < m.fCnt; f++) {
+            const MeshFace& mf = s_meshF[m.f0 + f];
+            static const int C[6] = { 0, 1, 2, 0, 2, 3 };
+            for (int i = 0; i < (mf.v[3] == 0xFFFFu ? 3 : 6); i++) { const float* p = &at[(size_t)mf.v[C[i]] * 3]; s_dynTris.insert(s_dynTris.end(), p, p + 3); }
+        }
+    }
+}
+
+static R3dGpu::WorldGeo worldGeo() {
+    if (s_worldTrisRev != s_worldRev) {
+        s_worldTrisRev = s_worldRev;
+        s_worldTris.clear();
+        for (int i = 0; i < s_quadCnt; i++) pushTris(s_worldTris, s_quads[i]);
+    }
+    return { s_worldTris.data(), (int)(s_worldTris.size() / 3), s_worldRev, s_dynTris.data(), (int)(s_dynTris.size() / 3) };
+}
+#endif
+
 #ifndef ESP_PLATFORM
 // Rechnet die aufgestellten Kart-Teile um, nur die der Kamera zugewandten Flaechen
 //! Ein Teil aufstellen, die sichtbaren Flaechen ab s_quads[at]. Liefert, wie viele es sind.
@@ -5349,7 +5439,13 @@ static void kartWork() {
 //! Jedes Teil hat seinen eigenen Abschnitt, so gross wie alle seine Flaechen. Deshalb koennen die Threads sich nicht stoeren.
 static void placeKarts(float camX, float camY, float camZ) {
     s_kartRange.clear();
+#ifdef R3D_GPU
+    collectDyn();
+#endif
     if (s_kartInst.empty()) return;
+#ifdef R3D_GPU
+    if (s_gpuFrame && R3dGpu::furOn()) pushFur();
+#endif
     const int first = s_quadCnt + s_dynCnt, end = std::min(MAX_QUADS, s_quadCnt + MAX_DYN_QUADS);
     int at = first;
     for (const KartInst& k : s_kartInst) {
@@ -5659,10 +5755,6 @@ static const char* gpuReason(bool expand) {
     if (!s_gpuWanted)      return "aus";
     if (s_onlyMeshes)      return "freigestellte Modelle";
     if (expand)            return "halbe Aufloesung";
-    if (s_dome.on || s_atmo.on) return "Himmel und Wetter";
-    if (s_fxMask)          return "Effekte";
-    for (int i = 0; i < MAX_TEX; i++)
-        if (s_liq[i].kind != LIQ_NONE && !isPuddle(s_liq[i]) && (s_trackTex & (1u << i))) return "Wasser oder Lava";
     if (!R3dGpu::ready())  return R3dGpu::info();
     return nullptr;
 }
@@ -5670,10 +5762,105 @@ static char s_gpuWhy[160] = "aus";
 
 // Zweite Haelfte des Zeichnens, statt der Streifen auf dem Prozessor
 static int s_gpuCell = 0, s_gpuZw = 0;
+static bool s_liqWasGpu = false;             // die Farbtabellen des Prozessors sind veraltet
+
+// Was die Grafikeinheit ausser den Flaechen wissen muss: Belaege, Wasser, Licht, Himmel
+static R3dGpu::Look s_gpuLook;
+static R3dGpu::DomeIn s_gpuDome;
+
+static void gpuLook(R3dGpu::Frame& f, int w, int h) {
+    R3dGpu::Camera& C = f.cam;
+    C = { { s_camX, s_camY, s_camZ }, { s_rx, s_ry, s_rz }, { s_ux, s_uy, s_uz }, { s_fx, s_fy, s_fz }, s_jobHalfWR, s_jobHalfHR, s_jobFovRX,
+          atan2f(s_fx, s_fz), asinf(clampRangeF(s_fy, -1.0f, 1.0f)), s_atmoNow };
+    R3dGpu::Look& L = s_gpuLook;
+    L = R3dGpu::Look();
+    f.look = &L;
+    s_atmoFrame = atmoOn();
+    L.fx = s_fxMask;
+    L.atmo = s_atmoFrame;
+    s_fxJob = { nullptr, w, h, s_jobHalfWR, s_jobHalfHR, s_jobFovRX, false, false, false, false };
+    if (s_atmoFrame) {
+        cloudMapEnsure();
+        if (s_atmo.lamps > 0.0f) lampRects(w, h); else s_lampCnt = 0;
+        rippleStep(s_atmoNow);
+    }
+    const auto rgb4 = [](uint16_t c, float* o) { rgbOf(c, o); };
+    if (s_fxMask & FX_SURFACE) {
+        groundEnsure();
+        L.macro = s_groundMacro; L.pool = s_groundPool;
+        for (int i = 0; i < MAX_TEX; i++) {
+            const Surface& S = s_surf[i];
+            if (!S.tex || S.kind == SURF_NONE) continue;
+            const float wet = (s_fxMask & FX_REFLECT) || s_wetness > 0.0f || S.wet > 0.0f ? surfaceWetness(S) : 0.0f;
+            L.surf[i] = S.tex; L.surfRev[i] = S.hash | 1u;
+            L.surfP[i][0] = (float)S.gloss; L.surfP[i][1] = wet;
+            L.surfP[i][2] = s_wetness > 0.0f ? s_wetness * SURF_SOAK[S.kind] * 20.0f : 0.0f; L.surfP[i][3] = s_atmoFrame && s_rippleOn ? 1.0f : 0.0f;
+        }
+        if (s_atmoFrame && s_rippleOn) L.ripple = &s_ripple[0][0];
+        if (s_atmoFrame && s_cloudMap[1]) { L.cloud = s_cloudMap[1]; L.cloudP[0] = s_atmo.shadow; L.cloudP[1] = s_atmo.cloud; L.cloudP[2] = s_atmo.driftX; L.cloudP[3] = s_atmo.driftZ; }
+    }
+    if (s_fxMask & FX_COAT) L.coat = s_coatEnv;
+    const float yaw = C.yaw;
+    for (int i = 0; i < MAX_TEX && s_liqF; i++) {
+        const Liquid& q = s_liq[i];
+        if (q.kind == LIQ_NONE) continue;
+        if (!L.liquids) {
+            L.liquids = true;
+            L.slopeX = s_liqF->sx; L.slopeZ = s_liqF->sz; L.web = s_liqF->web[0];
+            float sky[16][3];
+            skyTowards(yaw, sky);
+            for (int k = 0; k < 16; k++) for (int m = 0; m < 3; m++) L.sky[k][m] = sky[k][m];
+            float daz = atan2f(s_sunX, s_sunZ) - yaw;
+            daz = atan2f(sinf(daz), cosf(daz));
+            L.sunWater[0] = (s_sunStrength > 0.0f && s_skyUsePano) ? expf(-daz * daz * 3.2f) : 0.0f;
+            L.sunWater[1] = asinf(clampRangeF(s_sunY, -1.0f, 1.0f));
+        }
+        for (int k = 0; k < 2; k++) { L.liqOff[i][k * 2] = s_liqF->offU[i][k] / 256.0f; L.liqOff[i][k * 2 + 1] = s_liqF->offV[i][k] / 256.0f; }
+        rgb4(q.deep, L.liqDeep[i]); rgb4(q.light, L.liqLight[i]);
+        L.liqPar[i][0] = (float)q.kind; L.liqPar[i][1] = q.wave; L.liqPar[i][2] = q.clear;
+        if (q.kind == LIQ_LAVA) {                                // Mischfarbe fuer die Ferne
+            float avg[3];
+            rgbOf(s_texAvg[i], avg);
+            L.liqDeep[i][3] = avg[0]; L.liqLight[i][3] = avg[1]; L.liqPar[i][3] = avg[2];
+        }
+        const Swell& sw = s_swell[i];
+        for (int k = 0; k < SWELL_N && q.wave > 0.0f; k++) { L.swellPh[i][k] = sw.ph[k]; L.swellG[i][k] = sw.a[k] * (sw.kx[k] * sinf(yaw) + sw.kz[k] * cosf(yaw)) * 460.0f; }
+    }
+    L.wetMin = 0.12f + 0.20f * fmaxf(s_wetness, 0.0f);
+    const float sf = s_sunX * s_fx + s_sunY * s_fy + s_sunZ * s_fz;
+    if (s_skyUsePano && s_sunStrength > 0.0f && sf > 0.05f && s_sunGlint > 0.02f) {
+        L.sun[0] = s_jobHalfWR + s_jobFovRX * (s_sunX * s_rx + s_sunY * s_ry + s_sunZ * s_rz) / sf;
+        L.sun[1] = s_jobHalfHR - s_jobFovRX * (s_sunX * s_ux + s_sunY * s_uy + s_sunZ * s_uz) / sf;
+        L.sun[2] = s_sunGlint;
+        rgb4(s_sunGlintCol, L.sunCol);
+    }
+    if (s_atmoFrame) {
+        const Atmo& A = s_atmo;
+        for (int k = 0; k < 3; k++) { L.light[k] = A.light[k]; L.haze[k] = A.haze[k]; L.glow[k] = A.glow[k]; }
+        L.hazeP[0] = A.hazeStart; L.hazeP[1] = fmaxf(A.hazeLen, 0.1f); L.hazeP[2] = A.hazeMax; L.discAz = A.discAz;
+        for (int i = 0; i < s_lampCnt && i < R3dGpu::LAMPS; i++) {
+            const Lamp& S = s_lamps[i];
+            R3dGpu::LampIn& o = L.lamps[L.lampCnt++];
+            for (int k = 0; k < 3; k++) { o.p[k] = S.p[k]; o.d[k] = S.d[k]; o.col[k] = LAMP_COL[S.kind][k] * S.power; }
+            o.range = S.range; o.spread = fmaxf(S.spread, 0.0f); o.tail = S.kind == LAMP_TAIL ? 1.0f : 0.0f;
+            o.x0 = S.x0; o.x1 = S.x1; o.y0 = S.y0; o.y1 = S.y1;
+        }
+    }
+    if (s_dome.on && s_dome.ready && s_skyUsePano) {
+        R3dGpu::DomeIn& D = s_gpuDome;
+        for (int i = 0; i < 3; i++) { D.px[i] = s_dome.px[i].data(); D.gen[i] = s_dome.gen[i]; D.rows[i] = s_dome.rows[i]; }
+        D.w = DOME_W; D.h = DOME_H; D.front = s_dome.front; D.last = s_dome.last; D.mixNew = (float)s_dome.blend() / 256.0f;
+        D.disc = s_disc.on; D.dx = s_disc.x; D.dy = s_disc.y; D.dr = s_disc.r; D.halo = s_disc.halo; D.haloPower = s_atmo.discHalo;
+        for (int k = 0; k < 3; k++) D.discCol[k] = s_atmo.discCol[k];
+        D.cover = s_atmo.cover; D.corona = s_atmo.corona;
+        L.dome = &D;
+    }
+}
 
 static bool gpuDraw(int w, int h, uint16_t bgCol) {
     R3dGpu::Frame f;
     f.w = w; f.h = h;
+    gpuLook(f, w, h);
     f.zw = s_zw; f.zh = s_zh; f.zStepX = 1 << s_zShiftX; f.zStepY = 1 << s_zShiftY;
     f.texIdx = s_texIdx; f.texPal = s_texPal; f.texRev = s_texRev;
     f.texCount = MAX_TEX; f.texMips = TEX_MIPS; f.texShades = SHADE_LEVELS; f.palColors = MAX_PAL_COLORS;
@@ -5684,10 +5871,22 @@ static bool gpuDraw(int w, int h, uint16_t bgCol) {
         f.panoTopY = s_skyPanoTopY; f.panoBotY = s_skyPanoBotY; f.panoH = s_skyPanoH;
         f.uStart16 = s_skyUStart16; f.uDu16 = s_skyUDu16;
     }
+    R3dGpu::worldView({ { s_camX, s_camY, s_camZ }, { s_rx, s_ry, s_rz }, { s_ux, s_uy, s_uz }, { s_fx, s_fy, s_fz }, s_fov });
+    growGrass();
+    R3dGpu::WorldGeo world;
+    if (R3dGpu::lightOn()) { world = worldGeo(); f.world = &world; }
     const bool ok = R3dGpu::scene(f);
     // Was verdeckt ist, beantwortet der Tiefenpuffer eines frueheren Bildes; solange es keinen gibt, ist alles zu sehen
     if (ok && !R3dGpu::depth(s_gpuCell, s_zw, s_zh, s_zbufHalf) && s_gpuZw != s_zw) memset(s_zbufHalf, 0, (size_t)s_zw * s_zh * sizeof(uint16_t));
     s_gpuZw = s_zw;
+    if (ok) {
+        if (s_atmoFrame) {
+            starsDraw(nullptr, w, h, s_atmoNow);
+            panesDraw(nullptr, w, h, s_jobFovRX, s_jobHalfWR, s_jobHalfHR, s_atmoNow);
+            glowsDraw(nullptr, w, h, s_jobFovRX, s_jobHalfWR, s_jobHalfHR, false);
+        }
+        R3dGpu::worldLit();
+    }
     s_drawnTris = R3dGpu::triangles();
     return ok;
 }
@@ -5753,10 +5952,16 @@ static void renderInternal(uint16_t* fb, int w, int h, int outW, int outH,
         else if (!s_onlyMeshes) R3dGpu::endCell();
     }
 #endif
+#ifdef R3D_GPU
+    const bool liqFine = s_liqFine;
+    if (s_gpuFrame) s_liqFine = true;                 // Wasser kostet dort fast nichts
+    else if (s_liqWasGpu && !s_onlyMeshes) { s_liqDirty = true; s_liqWasGpu = false; }
+#endif
     runPhase1Setup(rw, rh, bandH, outW, outH, camX, camY, camZ, yaw, pitch, outFov);
 #ifdef R3D_GPU
     if (s_gpuFrame) {
         s_gpuFrame = false;
+        s_liqFine = liqFine; s_liqWasGpu = true;
         s_perfPhase1Us = micros() - tStartUs;
         gpuDraw(rw, rh, bgCol);                       // geht es schief, zeichnet ab dem naechsten Bild wieder der Prozessor
         s_lastRenderUs = micros() - tStartUs;
@@ -6465,7 +6670,13 @@ R3D_HOT static bool drawSpritePngCore(uint16_t* fb, int w, int h, const DecodedP
     if (!project(wx, wy, wz, cxF, byF, vz, scF)) return false;
 #ifndef ESP_PLATFORM
     SpriteTint tintTab;
+#ifdef R3D_GPU
+    float gpuTint[6];
+    const bool tinted = R3dGpu::canvas() ? s_atmo.on : spriteTint(tintTab, wx, wy, wz, vz);
+    if (tinted && R3dGpu::canvas()) lightAt(wx, wy, wz, vz, gpuTint, gpuTint + 3);
+#else
     const bool tinted = spriteTint(tintTab, wx, wy, wz, vz);
+#endif
     const auto lit = [&](uint16_t c) { return tinted ? tintTab.map(c) : c; };
 #else
     const auto lit = [](uint16_t c) { return c; };
@@ -6507,7 +6718,7 @@ R3D_HOT static bool drawSpritePngCore(uint16_t* fb, int w, int h, const DecodedP
             x[0] = l + shearPx; x[1] = l + (float)sw + shearPx; x[2] = l + (float)sw; x[3] = l;
             y[0] = y[1] = (float)by0; y[2] = y[3] = (float)bottomY;
         }
-        R3dGpu::image(png, x, y, iz, flipX, w >= 800);
+        R3dGpu::image(png, x, y, iz, flipX, w >= 800, tinted ? gpuTint : nullptr);
         return true;
     }
 #endif

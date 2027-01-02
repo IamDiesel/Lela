@@ -70,8 +70,8 @@ return function(G)
   local KEY = { "fxau", "fxas" }                     -- KV je Eintrag von FX.auto
   local view = 1                                     -- 1 ein Bild, 2 geteiltes Bild
 
-  -- Bei "3D-Details: Sparsam" und beim Zeichnen mit der Grafikeinheit (render/gpu.lua) bleibt alles aus und der Schalter fehlt im Menue
-  function FX.offered() return (G.detail3d or 2) >= 2 and not G.GPU.on end
+  -- Bei "3D-Details: Sparsam" bleibt alles aus und der Schalter fehlt im Menue
+  function FX.offered() return (G.detail3d or 2) >= 2 end
   local function refresh() r3d.set_effects(FX.offered() and MASK[(FX.mode > 0) and FX.mode or FX.auto[view]] or 0) end
 
   function FX.init()

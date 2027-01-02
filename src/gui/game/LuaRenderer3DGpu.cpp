@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <initializer_list>
 #include <unordered_map>
 #include <vector>
 
@@ -71,6 +72,10 @@ static std::vector<const DecodedPng*> s_changed;
 static bool s_changedAll = false;
 
 static std::vector<uint32_t> s_index;
+static std::vector<int> s_glass;
+static GLuint s_mirrorPano = 0;
+static bool   s_lit = false, s_worldOpen = false;
+static void   worldDone();
 
 static GLuint s_query[RING];
 static bool   s_hasQuery = false, s_queryUsed[RING] = {};
@@ -98,7 +103,10 @@ layout(location = 0) in highp vec3 aPos;      // Bildpunkt x, y und iz
 layout(location = 1) in highp vec2 aUv;
 layout(location = 2) in highp uint aCol;
 layout(location = 3) in highp uvec2 aLook;    // Texturplatz, Helligkeit
+layout(location = 5) in mediump uint aFlags;
+layout(location = 6) in highp uvec2 aCoat;    // Platz im Spiegelbild des Klarlacks
 uniform highp vec4 uView;                     // 2 / Breite, 2 / Hoehe, Ecke des Fensters
+out highp vec3 vCoat;
 out highp vec2 vUv;
 flat out mediump vec3 vCol;
 flat out mediump float vLight;
@@ -111,6 +119,7 @@ void main() {
     vCol = vec3(float(aCol >> 11), float((aCol >> 5) & 63u), float(aCol & 31u)) * vec3(1.0 / 31.0, 1.0 / 63.0, 1.0 / 31.0);
     vLight = float(aLook.y) * (1.0 / 255.0);
     vTex = int(aLook.x);
+    vCoat = vec3(vec2(aCoat) * (1.0 / 65535.0), (aFlags & 2u) != 0u ? 1.0 : 0.0);
 })";
 
 // Dieselbe Wahl der Texturstufe wie pickMip: Dichte laengs und quer geometrisch gemittelt
@@ -122,14 +131,22 @@ in vec2 vUv;
 flat in mediump vec3 vCol;
 flat in mediump float vLight;
 flat in mediump int vTex;
-out mediump vec4 oCol;
+in highp vec3 vCoat;
+uniform mediump sampler2D uCoat;
+layout(location = 0) out mediump vec4 oCol;
+layout(location = 1) out mediump vec4 oInfo;
 void main() {
     vec2 t = vUv * 32.0, dx = dFdx(t), dy = dFdy(t);
-    if (vTex == 0) { oCol = vec4(vCol, vLight); return; }
-    float d = dot(dx, dx) * dot(dy, dy);
-    int mip = d > 4.0 ? clamp(int(ceil((log2(d) - 2.0) * 0.25)), 0, 4) : 0;
-    ivec2 p = (ivec2(floor(t)) & 31) >> mip;
-    oCol = vec4(texelFetch(uAtlas, ivec3(p, vTex - 1), mip).rgb * vLight, 1.0);
+    vec3 c = vCol;
+    if (vTex != 0) {
+        float d = dot(dx, dx) * dot(dy, dy);
+        int mip = d > 4.0 ? clamp(int(ceil((log2(d) - 2.0) * 0.25)), 0, 4) : 0;
+        ivec2 p = (ivec2(floor(t)) & 31) >> mip;
+        c = texelFetch(uAtlas, ivec3(p, vTex - 1), mip).rgb * vLight;
+    }
+    if (vCoat.z > 0.5) { mediump vec4 e = textureLod(uCoat, vCoat.xy, 0.0); c = mix(c, e.rgb, e.a); }
+    oCol = vec4(c, 1.0);
+    oInfo = vec4(0.0, 0.5, 0.5, float(vTex) / 255.0);
 })";
 
 static const char* FS_IMAGE = R"(#version 300 es
@@ -139,8 +156,16 @@ in vec2 vUv;
 flat in mediump vec3 vCol;
 flat in mediump float vLight;
 flat in mediump int vTex;
-out mediump vec4 oCol;
-void main() { oCol = vec4(textureLod(uImage, vUv, 0.0).rgb * vLight, 1.0); })";
+in highp vec3 vCoat;
+uniform mediump sampler2D uCoat;
+layout(location = 0) out mediump vec4 oCol;
+layout(location = 1) out mediump vec4 oInfo;
+void main() {
+    vec3 c = textureLod(uImage, vUv, 0.0).rgb * vLight;
+    if (vCoat.z > 0.5) { mediump vec4 e = textureLod(uCoat, vCoat.xy, 0.0); c = mix(c, e.rgb, e.a); }
+    oCol = vec4(c, 1.0);
+    oInfo = vec4(0.0, 0.5, 0.5, 127.0 / 255.0);
+})";
 
 // Ein Dreieck ueber das ganze Bild, in der groessten Entfernung
 static const char* VS_FULL = R"(#version 300 es
@@ -239,6 +264,19 @@ static constexpr EGLint WINDOW_BIT = 0;
 static GLuint target2D(GLenum fmt, int w, int h);
 static void   dropChanged();
 #include "LuaRenderer3DGpuCanvas.h"
+#if __has_include("LuaRenderer3DGpuLight.h")
+#define R3D_GPU_LIGHT
+#include "LuaRenderer3DGpuLight.h"
+#else
+bool lightOn() { return false; }
+#endif
+#include "LuaRenderer3DGpuLook.h"
+
+#include "LuaRenderer3DGpuParticles.h"
+static GLuint imageTex(const DecodedPng* p);
+#include "LuaRenderer3DGpuFur.h"
+#include "LuaRenderer3DGpuGrass.h"
+void worldView(const View& v) { s_view = v; }
 
 static bool setup() {
     s_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -267,6 +305,9 @@ static bool setup() {
     s_progDepth = program(VS_FULL, FS_DEPTH);
     s_progShow  = program(VS_SHOW, FS_SHOW);
     if (!s_progAtlas || !s_progImage || !s_progSky || !s_progDepth || !s_progShow || !setupCanvas()) return fail("Programme");
+#ifdef R3D_GPU_LIGHT
+    if (!setupLight()) return fail("Programme fuer Licht");
+#endif
     s_uShowRect = glGetUniformLocation(s_progShow, "uRect");
     s_uSkyOrg    = glGetUniformLocation(s_progSky, "uOrg");
     s_uDepthOrg  = glGetUniformLocation(s_progDepth, "uOrg");
@@ -292,8 +333,12 @@ static bool setup() {
         glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vert), at(offsetof(Vert, u)));
         glVertexAttribIPointer(2, 1, GL_UNSIGNED_SHORT, sizeof(Vert), at(offsetof(Vert, col)));
         glVertexAttribIPointer(3, 2, GL_UNSIGNED_BYTE, sizeof(Vert), at(offsetof(Vert, tex)));
-        for (int a = 0; a < 4; a++) glEnableVertexAttribArray(a);
+        glVertexAttribIPointer(4, 2, GL_BYTE, sizeof(Vert), at(offsetof(Vert, lu)));
+        glVertexAttribIPointer(5, 1, GL_UNSIGNED_BYTE, sizeof(Vert), at(offsetof(Vert, flags)));
+        glVertexAttribIPointer(6, 2, GL_UNSIGNED_SHORT, sizeof(Vert), at(offsetof(Vert, cu)));
+        for (int a = 0; a < 7; a++) glEnableVertexAttribArray(a);
     }
+    for (GLuint p : { s_progAtlas, s_progImage }) { glUseProgram(p); glUniform1i(glGetUniformLocation(p, "uCoat"), 4); }
     const char* ext = (const char*)glGetString(GL_EXTENSIONS);
     s_getQuery64 = (PFNGLGETQUERYOBJECTUI64VEXTPROC)eglGetProcAddress("glGetQueryObjectui64vEXT");
     s_hasQuery = ext && strstr(ext, "GL_EXT_disjoint_timer_query") && s_getQuery64;
@@ -522,11 +567,22 @@ bool scene(const Frame& f) {
     s_index.resize(indices);
     uint32_t at[256];
     memcpy(at, start, sizeof(at));
-    for (int i = 0; i < prims; i++) {
-        const Prim& p = s_prims[i];
+    const auto fan = [&](const Prim& p) {
         uint32_t* d = s_index.data() + at[p.image];
         for (int k = 1; k + 1 < p.n; k++) { *d++ = p.first; *d++ = p.first + k; *d++ = p.first + k + 1; }
         if (p.n > 2) at[p.image] += (uint32_t)(p.n - 2) * 3;
+    };
+    s_glass.clear();
+    for (int i = 0; i < prims; i++) { if (s_prims[i].image == P_GLASS) s_glass.push_back(i); else fan(s_prims[i]); }
+    // Edelsteine: erst alle Rueckseiten, dann die Vorderseiten, jeweils von hinten nach vorn
+    uint32_t glassBack = 0;
+    if (!s_glass.empty()) {
+        std::sort(s_glass.begin(), s_glass.end(), [](int a, int b) {
+            const Vert& p = s_verts[s_prims[a].first]; const Vert& q = s_verts[s_prims[b].first];
+            if ((p.flags ^ q.flags) & VF_BACK) return (p.flags & VF_BACK) != 0;
+            return p.iz != q.iz ? p.iz < q.iz : p.x < q.x;
+        });
+        for (int i : s_glass) { fan(s_prims[i]); if (s_verts[s_prims[i].first].flags & VF_BACK) glassBack = at[P_GLASS] - start[P_GLASS]; }
     }
     s_tris = (int)(indices / 3);
 
@@ -536,70 +592,172 @@ bool scene(const Frame& f) {
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts * sizeof(Vert)), s_verts, GL_STREAM_DRAW);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(indices * sizeof(uint32_t)), s_index.data(), GL_STREAM_DRAW);
 
+    // Effekte, Wetter und Licht brauchen die Szene erst einmal wie gemalt, sonst geht es gleich ins Bildziel
+    static Look NONE;
+    const Look& L = f.look ? *f.look : NONE;
+    const auto count = [&](int k) { return (GLsizei)(start[k + 1] - start[k]); };
+    const auto draw = [&](int k) { glDrawElements(GL_TRIANGLES, count(k), GL_UNSIGNED_INT, (const void*)(size_t)(start[k] * sizeof(uint32_t))); };
+    bool lit = false;
+#ifdef R3D_GPU_LIGHT
+    lit = lightOn();
+#endif
+    s_lookOn = lit || L.fx || L.atmo || L.dome;
+    const bool liquid = count(P_LAVA) > 0 || count(P_WATER) > 0;
+    const GLuint pano = f.pano && !L.dome ? imageTex(f.pano) : 0;
+    s_cam = f.cam;
+    if (s_lookOn || liquid) {
+        if (!setupLook()) return fail("Programme fuer Effekte");
+        if (!ensureLookTargets()) return fail("Bildziele fuer Effekte");
+        uploadLook(L);
+        fillView(f, L, pano);
+    }
+#ifdef R3D_GPU_LIGHT
+    lit = lit && s_pResolveLit;
+    lightShadow(lightView(), f.world ? *f.world : WorldGeo{});       // auch ohne Licht, es raeumt dann auf
+#endif
+    const GLuint into = s_lookOn ? s_sceneFbo : s_fbo;
+    glBindFramebuffer(GL_FRAMEBUFFER, into);
+    glViewport(0, 0, s_w, s_h);
+    glBindVertexArray(s_vao[s_ring]);
     glEnable(GL_SCISSOR_TEST);
     glScissor(s_cell.x, s_cell.y, s_cell.w, s_cell.h);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glDepthFunc(GL_GREATER);
-    if (!first) glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
-    glActiveTexture(GL_TEXTURE0);
+    glClearDepthf(0.0f);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    if (!first || s_lookOn) glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
 
     const float vx = 2.0f / (float)s_w, vy = 2.0f / (float)s_h, ox = (float)s_cell.x * vx - 1.0f, oy = (float)s_cell.y * vy - 1.0f;
-    if (start[1] > 0) {
+    if (L.coat && s_coatTex) bindTex(4, GL_TEXTURE_2D, s_coatTex);
+    glActiveTexture(GL_TEXTURE0);
+    if (count(0) > 0) {
         glUseProgram(s_progAtlas);
         glUniform4f(s_uAtlasView, vx, vy, ox, oy);
         glBindTexture(GL_TEXTURE_2D_ARRAY, s_atlas);
-        glDrawElements(GL_TRIANGLES, (GLsizei)start[1], GL_UNSIGNED_INT, nullptr);
+        draw(0);
     }
     bool bound = false;
-    for (int i = 0; i < f.imageCount && i + 1 < CLEAR; i++) {
-        const uint32_t a = start[i + 1], n = start[i + 2] - a;
-        if (n == 0) continue;
+    for (int i = 0; i < f.imageCount && i + 1 < P_SURFACE; i++) {
+        if (count(i + 1) == 0) continue;
         const GLuint tex = imageTex(f.images[i]);
         if (!tex) continue;
         if (!bound) { glUseProgram(s_progImage); glUniform4f(s_uImageView, vx, vy, ox, oy); bound = true; }
         glBindTexture(GL_TEXTURE_2D, tex);
-        glDrawElements(GL_TRIANGLES, (GLsizei)n, GL_UNSIGNED_INT, (const void*)(size_t)(a * sizeof(uint32_t)));
+        draw(i + 1);
     }
+    if (count(P_SURFACE) > 0 && s_lookOn && s_surfTex) {
+        glUseProgram(s_pSurface);
+        glUniform4f(s_uSurfaceView, vx, vy, ox, oy);
+        bindTex(1, GL_TEXTURE_2D_ARRAY, s_slopeTex);
+        bindTex(2, GL_TEXTURE_2D, s_macroTex);
+        bindTex(3, GL_TEXTURE_2D, s_poolTex);
+        bindTex(4, GL_TEXTURE_2D, s_rippleTex);
+        bindTex(9, GL_TEXTURE_2D, s_cloudTex);
+        bindTex(0, GL_TEXTURE_2D_ARRAY, s_surfTex);
+        draw(P_SURFACE);
+    }
+    const auto liquids = [&](int k) {
+        glUseProgram(s_pLiquid);
+        glUniform4f(s_uLiquidView, vx, vy, ox, oy);
+        bindTex(1, GL_TEXTURE_2D, s_webTex);
+        bindTex(0, GL_TEXTURE_2D, s_liqSlopeTex);
+        draw(k);
+    };
+    if (count(P_LAVA) > 0) liquids(P_LAVA);
+
+    drawFur();
+    drawGrass();
+    glDepthMask(GL_TRUE);
+    glBindVertexArray(s_vao[s_ring]);
 
     // Himmel nur dort, wo noch nichts steht
-    const GLuint pano = f.pano ? imageTex(f.pano) : 0;
+    glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(s_emptyVao);
-    glUseProgram(s_progSky);
     glDepthFunc(GL_GEQUAL);
     glDepthMask(GL_FALSE);
-    glUniform2i(s_uSkyOrg, s_cell.x, s_cell.y);
-    glUniform4i(s_uSkyRange, f.panoTopY, f.panoBotY, f.panoH > 0 ? f.panoH : 1, pano ? 1 : 0);
-    glUniform2f(s_uSkyU, (float)f.uStart16 / 65536.0f, (float)f.uDu16 / 65536.0f);
-    color3(s_uSkyTop, pano ? f.skyTopCol : f.bgCol);
-    color3(s_uSkyGround, f.skyGroundCol);
-    if (pano) glBindTexture(GL_TEXTURE_2D, pano);
+    if (s_lookOn) {
+        glUseProgram(s_pSky);
+        if (L.dome) { bindTex(1, GL_TEXTURE_2D, s_domeTex[L.dome->last]); bindTex(0, GL_TEXTURE_2D, s_domeTex[L.dome->front]); }
+        else        bindTex(0, GL_TEXTURE_2D, pano);
+    } else {
+        glUseProgram(s_progSky);
+        glUniform2i(s_uSkyOrg, s_cell.x, s_cell.y);
+        glUniform4i(s_uSkyRange, f.panoTopY, f.panoBotY, f.panoH > 0 ? f.panoH : 1, pano ? 1 : 0);
+        glUniform2f(s_uSkyU, (float)f.uStart16 / 65536.0f, (float)f.uDu16 / 65536.0f);
+        color3(s_uSkyTop, pano ? f.skyTopCol : f.bgCol);
+        color3(s_uSkyGround, f.skyGroundCol);
+        if (pano) glBindTexture(GL_TEXTURE_2D, pano);
+    }
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
-    // Durchsichtiges zuletzt; es schreibt keine Tiefe
-    if (start[CLEAR + 1] > start[CLEAR]) {
+    // Wasser und Edelsteine lesen, was hinter ihnen steht
+    glDepthFunc(GL_GREATER);
+    if (count(P_WATER) > 0) {
+        copyBelow(into);
         glBindVertexArray(s_vao[s_ring]);
-        glUseProgram(s_progAtlas);
-        glBindTexture(GL_TEXTURE_2D_ARRAY, s_atlas);
-        glDepthFunc(GL_GREATER);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glDrawElements(GL_TRIANGLES, (GLsizei)(start[CLEAR + 1] - start[CLEAR]), GL_UNSIGNED_INT, (const void*)(size_t)(start[CLEAR] * sizeof(uint32_t)));
-        glDisable(GL_BLEND);
-        glBindVertexArray(s_emptyVao);
+        glDepthMask(GL_TRUE);
+        liquids(P_WATER);
     }
-
-    s_canvas = true;
+    if (count(P_GLASS) > 0 && s_lookOn) {
+        static const GLenum ONLY[2] = { GL_COLOR_ATTACHMENT0, GL_NONE }, BOTH[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+        glDrawBuffers(2, ONLY);
+        glDepthMask(GL_FALSE);
+        glBindVertexArray(s_vao[s_ring]);
+        glUseProgram(s_pGlass);
+        glUniform4f(s_uGlassView, vx, vy, ox, oy);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_SRC_ALPHA);
+        if (glassBack > 0) glDrawElements(GL_TRIANGLES, (GLsizei)glassBack, GL_UNSIGNED_INT, (const void*)(size_t)(start[P_GLASS] * sizeof(uint32_t)));
+        glDisable(GL_BLEND);
+        copyBelow(into);
+        glDrawElements(GL_TRIANGLES, count(P_GLASS) - (GLsizei)glassBack, GL_UNSIGNED_INT, (const void*)(size_t)((start[P_GLASS] + glassBack) * sizeof(uint32_t)));
+        glDrawBuffers(2, BOTH);
+    }
+    glDepthMask(GL_FALSE);
+    if (s_lookOn) resolveLook(L, lit);
+    s_mirrorDue = s_lookOn && (L.fx & 4);
+    s_mirrorPano = pano;
+    s_look.dome = L.dome;
+    glBindFramebuffer(GL_FRAMEBUFFER, s_fbo);
+    fullCell();
+    glActiveTexture(GL_TEXTURE0);
+    s_lit = lit;
+    s_canvas = s_worldOpen = true;
     return true;
+}
+
+// Was schon gesammelt ist (Sterne, Fenster, Laternen), spiegelt sich noch im nassen Boden
+void worldLit() {
+    if (!s_canvas) return;
+    if (s_mirrorDue) {
+        flushQuads();
+        mirrorLook(s_mirrorPano);
+        s_mirrorDue = false;
+        glBindFramebuffer(GL_FRAMEBUFFER, s_fbo);
+        fullCell();
+        glActiveTexture(GL_TEXTURE0);
+    }
+}
+
+// Ab hier kommen die Anzeigen: Die Welt dieses Fensters ist fertig
+static void worldDone() {
+    if (!s_worldOpen) return;
+    s_worldOpen = false;
+#ifdef R3D_GPU_LIGHT
+    { flushQuads(); lightPost(lightView()); glBindFramebuffer(GL_FRAMEBUFFER, s_fbo); glEnable(GL_SCISSOR_TEST); fullCell(); glActiveTexture(GL_TEXTURE0); }
+#endif
 }
 
 bool canvas() { return s_canvas; }
 int  canvasW() { return s_cell.w; }
 int  canvasH() { return s_cell.h; }
 
+void worldEnd() { if (s_canvas) worldDone(); }
+
 void endCell() {
-    if (s_canvas) flushQuads();
+    if (s_canvas) { worldDone(); flushQuads(); }
     s_canvas = false;
 }
 
@@ -659,6 +817,7 @@ static void sendDepths() {
 bool finish(uint16_t* fb, Times& t) {
     const uint32_t t0 = nowUs();
     if (!s_open) return false;
+    worldDone();
     flushQuads();
     sendDepths();
     if (s_hasQuery) { glEndQuery(GL_TIME_ELAPSED_EXT); s_queryUsed[s_queryAt] = true; }

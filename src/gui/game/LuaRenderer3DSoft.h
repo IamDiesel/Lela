@@ -150,3 +150,10 @@ void drawGlow(float wx, float wy, float wz, float radius, uint16_t col, uint8_t 
         }
     }
 }
+
+#ifdef R3D_GPU
+void burstMotes(R3dGpu::Burst b) {
+    for (int i = 0; i < b.cols; i++) b.col[i] = litColor(b.col[i], b.pos[0], b.pos[1], b.pos[2]);
+    R3dGpu::motesBurst(b);
+}
+#endif

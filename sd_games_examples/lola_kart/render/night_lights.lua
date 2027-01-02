@@ -119,7 +119,8 @@ return function(G)
   function N.draw(now, cs, level, power, split)
     local cx, cz, yaw = cs.cam3dX, cs.cam3dZ, cs.cam3dYaw
     local fx, fz = sin(yaw), cos(yaw)
-    local count, most = 0, level >= 2 and (split and MAX_POOLS // 2 or MAX_POOLS) or 0
+    local pools = G.LIGHT and G.LIGHT.pools() or MAX_POOLS               -- die Grafikeinheit schafft mehr
+    local count, most = 0, level >= 2 and (split and pools // 2 or pools) or 0
     local flare = r3d.flare
     for i = 1, #lights do
       local L = lights[i]

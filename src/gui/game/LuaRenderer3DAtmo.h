@@ -90,6 +90,8 @@ struct Dome {
     std::vector<uint16_t> px565[3];         // dasselbe fuer Spiegelungen, Lack und Wasser
     DecodedPng png[3];
     int  front = 0, last = 0, row = 0;
+    uint32_t gen[3] = {};                   // zaehlt, wie oft ein Bild neu begonnen wurde, und seine fertigen Zeilen
+    int  rows[3] = {};
     inline int build() const { return front == last ? (front + 1) % 3 : 3 - front - last; }
     inline uint32_t blend() const { return front == last ? 256u : (uint32_t)(row * 256 / DOME_H); }     // Anteil des neuesten Bildes
     Atmo p;                                 // Zustand, mit dem der laufende Umbau begonnen hat
@@ -166,9 +168,12 @@ static void domeBuildRow(int y) {
     }
 }
 
+static uint32_t s_domeCount = 0;
+
 static void domeStart() {                                                // neuer Umbau mit dem heutigen Zustand
     Dome& D = s_dome;
     D.p = s_atmo; D.row = 0;
+    D.gen[D.build()] = ++s_domeCount; D.rows[D.build()] = 0;
     for (int x = 0; x < DOME_W; x++) {
         const float a = ((float)x + 0.5f) * (6.2831853f / DOME_W);
         float d = a - D.p.discAz; d = atan2f(sinf(d), cosf(d));
@@ -185,6 +190,7 @@ static void domeStep(int rows) {
     while (rows-- > 0) {
         if (D.row == 0) domeStart();
         domeBuildRow(D.row);
+        D.rows[D.build()] = D.row + 1;
         if (++D.row >= DOME_H) {
             const int done = D.build();
             D.last = D.ready ? D.front : done;                           // der erste Himmel steht sofort
@@ -344,13 +350,16 @@ static void starsDraw(uint16_t* fb, int w, int h, float now) {
     const int size = h >= 500 ? 2 : 1;
     for (const Star& s : s_stars) {
         const int x = (int)domeX(s.az), y = (int)domeY(s.te);
-        if (x < 1 || y < 1 || x + size >= w || y + size >= h || s_fxZ[(size_t)y * w + x]) continue;
+        if (x < 1 || y < 1 || x + size >= w || y + size >= h || (fb && s_fxZ[(size_t)y * w + x])) continue;
         const int dy = (int)(((float)(y - s_skyPanoTopY)) * DOME_H / (float)s_skyPanoH), dx = (int)(s.az * (DOME_W / 6.2831853f)) & (DOME_W - 1);
         const float open = 1.0f - (float)(dome[(size_t)(dy < 0 ? 0 : (dy >= DOME_H ? DOME_H - 1 : dy)) * DOME_W + dx] >> 24) * (1.0f / 255.0f);
         const float tw = 0.80f + 0.20f * sinf(now * (1.4f + (float)(s.phase & 7) * 0.4f) + (float)s.phase);
         const int a = (int)((float)s.mag * open * open * s_atmo.stars * tw * (32.0f / 255.0f));
         if (a <= 0) continue;
         const int n = s.mag > 150 ? size : 1;
+#ifdef R3D_GPU
+        if (!fb) { R3dGpu::rect((float)x, (float)y, (float)n, (float)n, 0xFFFE, (uint8_t)std::min(255, a * 8), 0.0f); continue; }      // Tiefe 0: nur vor dem Himmel
+#endif
         for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) if (!s_fxZ[(size_t)(y + j) * w + x + i]) { uint16_t& c = fb[(size_t)(y + j) * w + x + i]; c = blend565(c, 0xFFFE, (uint32_t)a); }
     }
 }
@@ -668,6 +677,9 @@ static void glowsDraw(uint16_t* fb, int w, int h, float fov, float halfW, float 
         const float r = clampRangeF(G.r * fov / z, 1.5f, (float)h * 0.22f);
         if (px < 0.0f || py < 0.0f || px >= (float)w || py >= (float)h) continue;
         if (frontZ((int)px, (int)py, w, Z_SCALE / fmaxf(z - 0.35f, 0.9f))) continue;
+#ifdef R3D_GPU
+        if (R3dGpu::canvas()) { R3dGpu::halo(px, py, r, G.col, G.power, 0, false); continue; }
+#endif
         const float inv = 1.0f / (r * r);
         const uint16_t core = blend565(G.col, 0xFFFF, 12);
         const int x0 = (int)fmaxf(px - r, 0.0f), x1 = (int)fminf(px + r + 1.0f, (float)w), y0 = (int)fmaxf(py - r, 0.0f), y1 = (int)fminf(py + r + 1.0f, (float)h);
@@ -712,12 +724,14 @@ static void panesDraw(uint16_t* fb, int w, int h, float fov, float halfW, float 
         const float tx = -P.nz, tz = P.nx;
         float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
         bool cut = false;
+        float qx[4], qy[4], qz[4];
         for (int c = 0; c < 4; c++) {
             const float su = (c & 1) ? P.hw : -P.hw, ex = dx + tx * su, ey = dy + ((c & 2) ? P.hh : -P.hh), ez = dz + tz * su;
             const float vz = ex * s_fx + ey * s_fy + ez * s_fz;
             if (vz < 1.0f) { cut = true; break; }
             const float px = halfW + fov * (ex * s_rx + ey * s_ry + ez * s_rz) / vz, py = halfH - fov * (ex * s_ux + ey * s_uy + ez * s_uz) / vz;
             x0 = fminf(x0, px); x1 = fmaxf(x1, px); y0 = fminf(y0, py); y1 = fmaxf(y1, py);
+            qx[c] = px; qy[c] = py; qz[c] = Z_SCALE / fmaxf(vz * 0.99f - 0.20f, 0.9f);
         }
         if (cut) continue;
         const int ix0 = (int)fmaxf(x0, 0.0f), ix1 = (int)fminf(x1 + 1.0f, (float)w), iy0 = (int)fmaxf(y0, 0.0f), iy1 = (int)fminf(y1 + 1.0f, (float)h);
@@ -728,6 +742,16 @@ static void panesDraw(uint16_t* fb, int w, int h, float fov, float halfW, float 
                     * clampRangeF((reach - dist) * 0.05f, 0.0f, 1.0f);
         if (P.look == 3) power *= 0.62f + 0.22f * sinf((float)now * 0.0031f + (float)i) + 0.12f * sinf((float)now * 0.0117f);
         const bool detail = ix1 - ix0 >= 6;
+#ifdef R3D_GPU
+        if (!fb) {
+            static const int AT[4] = { 2, 3, 1, 0 };             // oben links, oben rechts, unten rechts, unten links
+            float x[4], y[4], iz[4];
+            const uint8_t k = (uint8_t)(power * 255.0f), al[4] = { k, k, k, k };
+            for (int c = 0; c < 4; c++) { x[c] = qx[AT[c]]; y[c] = qy[AT[c]]; iz[c] = qz[AT[c]]; }
+            if (k) R3dGpu::shaded(x, y, iz, P.col, al, detail && (P.look == 1 || P.look == 2) ? P.look : 0, true);
+            continue;
+        }
+#endif
         const float invF = 1.0f / fov;
         // Schraeg gesehen aendert sich die Tiefe je Bildpunkt stark, der Tiefenspeicher ist groeber als das Bild
         const float slope = 3.0f * invF * (fabsf(s_rx * P.nx + s_rz * P.nz) + fabsf(s_ux * P.nx + s_uz * P.nz));
@@ -765,6 +789,9 @@ static void runRows(int h, void (*rows)(int y0, int y1));    // in LuaRenderer3D
 
 static void flareSpot(float cx, float cy, float r, const float* col, float power, Flare shape) {
     if (power < 0.012f || r < 1.0f || s_spotCnt >= 9) return;
+#ifdef R3D_GPU
+    if (R3dGpu::canvas()) { R3dGpu::halo(cx, cy, r, join565(col, 1.0f, 0.5f), power, shape == Flare::Glow ? 1 : 2, true); return; }
+#endif
     FlareSpot& F = s_spot[s_spotCnt++];
     F.cx = cx; F.cy = cy; F.r = r;
     auto& tab = F.tab;
@@ -840,6 +867,18 @@ static void sunFlare(uint16_t* fb, int w, int h) {
         const float len = RAY[i][1] * H * (0.45f + 0.55f * power), c = cosf(RAY[i][0]), s = sinf(RAY[i][0]);
         const bool flat = fabsf(c) > fabsf(s);
         const int n = (int)(len * (flat ? fabsf(c) : fabsf(s)));
+#ifdef R3D_GPU
+        if (R3dGpu::canvas()) {                                  // zwei spitze Dreiecke, in der Mitte am hellsten
+            const float mid = (0.6f + H * 0.0032f) * 0.8f;
+            for (int e = -1; e <= 1; e += 2) {
+                const float ex = cx + (float)e * len * c, ey = cy + (float)e * len * s;
+                const float x[4] = { cx - s * mid, ex, ex, cx + s * mid }, y[4] = { cy + c * mid, ey, ey, cy - c * mid }, iz[4] = { 65534.0f, 65534.0f, 65534.0f, 65534.0f };
+                const uint8_t k = (uint8_t)(0.45f * power * 255.0f), al[4] = { k, 0, 0, k };
+                R3dGpu::shaded(x, y, iz, s_sunGlintCol, al, 0, false);
+            }
+            continue;
+        }
+#endif
         for (int k = -n; k <= n; k++) {
             const float q = 1.0f - fabsf((float)k) / (float)(n + 1), a = q * q * 0.62f * power;
             const float fx = cx + (flat ? (float)k : (float)k * c / s), fy = cy + (flat ? (float)k * s / c : (float)k);
@@ -913,6 +952,9 @@ static void precipDraw(uint16_t* fb, int w, int h, float fov, float halfW, float
             const float r = clampRangeF(0.055f * fov / z, 0.8f, 5.0f);
             const uint32_t a = (uint32_t)clampRangeF(30.0f - z * 0.45f, 8.0f, 28.0f);
             const int n = (int)ceilf(r);
+#ifdef R3D_GPU
+            if (R3dGpu::canvas()) { R3dGpu::glow(ax, ay, r * 1.25f, Z_SCALE / z, 1.0f, col, (uint8_t)std::min(255u, a * 9u), false); continue; }
+#endif
             for (int j = -n; j <= n; j++) for (int k = -n; k <= n; k++) {
                 const int X = (int)ax + k, Y = (int)ay + j;
                 const float e = 1.0f - (float)(j * j + k * k) / (r * r + 0.3f);
@@ -926,6 +968,17 @@ static void precipDraw(uint16_t* fb, int w, int h, float fov, float halfW, float
         const float full = fmaxf(fmaxf(fabsf(dx), fabsf(dy)), 1.0f), ix = dx / full, iy = dy / full;
         const float a0 = clampRangeF(22.0f - z * 0.40f, 6.0f, 19.0f);
         const int wide = (int)clampRangeF(perPx * 14.0f / z + perPx * 0.55f, 1.0f, 4.0f);      // nahe Tropfen sind dicker
+#ifdef R3D_GPU
+        if (R3dGpu::canvas()) {
+            const float ex = ax + ix * (float)n, ey = ay + iy * (float)n, hw = (float)wide * 0.5f, k = Z_SCALE / z;
+            const bool lying = fabsf(ix) > fabsf(iy);
+            const float ox = lying ? 0.0f : hw, oy = lying ? hw : 0.0f;
+            const float x[4] = { ax - ox, ax + ox, ex + ox, ex - ox }, y[4] = { ay - oy, ay + oy, ey + oy, ey - oy }, iz4[4] = { k, k, k, k };
+            const uint8_t a1 = (uint8_t)(a0 * 7.9f), a2 = (uint8_t)(a0 * 3.2f), al[4] = { a1, a1, a2, a2 };
+            R3dGpu::shaded(x, y, iz4, col, al, 0, false);
+            continue;
+        }
+#endif
         for (int s = 0; s < n; s++) {
             const int X = (int)(ax + ix * (float)s), Y = (int)(ay + iy * (float)s);
             if (X < 0 || Y < 0 || X + wide > w || Y >= h) break;
@@ -945,6 +998,14 @@ static void precipDraw(uint16_t* fb, int w, int h, float fov, float halfW, float
         const float iz = (float)s_zbufHalf[(y >> s_outZShiftY) * s_zw + (x >> s_outZShiftX)];
         if (iz < 900.0f) continue;
         const int r = (int)clampRangeF(iz * fov * (0.10f / Z_SCALE), 1.0f, 4.0f);
+#ifdef R3D_GPU
+        if (R3dGpu::canvas()) {
+            R3dGpu::rect((float)(x - r + 1), (float)y, (float)(2 * r - 1), 1.0f, 0xEF9F, 88, 65534.0f);
+            R3dGpu::rect((float)(x - r), (float)(y - 1), 1.0f, 1.0f, 0xEF9F, 88, 65534.0f);
+            R3dGpu::rect((float)(x + r), (float)(y - 1), 1.0f, 1.0f, 0xEF9F, 88, 65534.0f);
+            continue;
+        }
+#endif
         for (int k = -r; k <= r; k++) {
             const int Y = y - ((k < 0 ? -k : k) >= r ? 1 : 0);
             uint16_t& c = fb[(size_t)Y * w + x + k];

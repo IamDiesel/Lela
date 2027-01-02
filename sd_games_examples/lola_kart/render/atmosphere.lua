@@ -33,7 +33,7 @@ return function(G)
 
   -- ===== Schalter =====
 
-  function A.offered() return (G.detail3d or 2) >= 2 and not G.GPU.on end
+  function A.offered() return (G.detail3d or 2) >= 2 end
   local function setting()
     if not (G.use3d and A.offered()) then return 0 end
     if A.mode > 0 then return A.mode - 1 end

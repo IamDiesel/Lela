@@ -5,8 +5,8 @@
 // Was in der Welt steht, wird so von Huegeln und Karts verdeckt, Anzeigen liegen mit NEAR immer vorn.
 #pragma once
 
-struct Quad2 { float x, y, iz, u, v; uint8_t col[4]; uint8_t kind[4]; };
-enum Kind : uint8_t { K_SOLID, K_MASK, K_IMAGE, K_CUTOUT, K_CIRCLE, K_GLOW, K_LIGHT, K_READY };
+struct Quad2 { float x, y, iz, u, v; uint8_t col[4]; uint8_t kind[4]; uint8_t add[4]; };   // add: Dunst, zaehlt zur Farbe dazu
+enum Kind : uint8_t { K_SOLID, K_MASK, K_IMAGE, K_CUTOUT, K_CIRCLE, K_GLOW, K_LIGHT, K_READY, K_PANE, K_HALO, K_SHINE, K_RING };
 struct Batch { uint32_t first, count; GLuint tex; bool glow; };
 
 static constexpr int MASK_SZ = 2048, MAX_QUADS = 40000;
@@ -27,6 +27,8 @@ layout(location = 0) in highp vec3 aPos;
 layout(location = 1) in highp vec2 aUv;
 layout(location = 2) in mediump vec4 aCol;
 layout(location = 3) in mediump uvec4 aKind;
+layout(location = 4) in mediump vec4 aAdd;
+out mediump vec3 vAdd;
 uniform highp vec4 uView;
 out highp vec2 vUv;
 out mediump vec4 vCol;
@@ -34,7 +36,8 @@ flat out mediump ivec2 vKind;
 flat out highp float vIz;
 void main() {
     gl_Position = vec4(aPos.xy * uView.xy + uView.zw, aPos.z * (2.0 / 65536.0) - 1.0, 1.0);
-    vUv = aUv; vCol = aCol; vKind = ivec2(aKind.xy); vIz = aPos.z;
+    if (aKind.x == 8u) gl_Position *= 54000.0 / aPos.z;      // Fenster an der Wand: richtig verzerrt
+    vUv = aUv; vCol = aCol; vAdd = aAdd.rgb; vKind = ivec2(aKind.xy); vIz = aPos.z;
 })";
 
 // Farben kommen mit der Deckkraft malgenommen heraus. Licht dazuzaehlen heisst dann einfach: Deckkraft 0.
@@ -44,6 +47,7 @@ uniform mediump sampler2D uImage;
 uniform mediump sampler2D uMask;
 in vec2 vUv;
 in mediump vec4 vCol;
+in mediump vec3 vAdd;
 flat in mediump ivec2 vKind;
 flat in highp float vIz;
 out mediump vec4 oCol;
@@ -57,12 +61,33 @@ void main() {
         mediump vec4 t = textureLod(uImage, vUv, 0.0);
         if (vKind.x == 3) { if (t.a < 0.43) discard; t.a = 1.0; }
         else { if (t.a < 0.065) discard; if (t.a > 0.959) t.a = 1.0; }
-        c *= t;
+        c = vec4(t.rgb * c.rgb * (255.0 / 128.0) + vAdd, t.a * c.a);      // Farbfaktor bis 2, siehe image()
+        c.rgb = min(c.rgb, vec3(1.0));
     } else if (vKind.x == 7) {
         oCol = textureLod(uImage, vUv, 0.0);
         return;
     } else if (vKind.x == 4) {
         if (dot(vUv, vUv) > 1.0) discard;
+    } else if (vKind.x == 8) {
+        float u = abs(vUv.x), v = vUv.y;
+        if (vKind.y == 1 && (u < 0.07 || abs(v) < 0.08)) discard;
+        if (vKind.y == 2) {                                  // Umriss einer sitzenden Katze, wie catShape
+            float body = v + 1.0, head = v + 0.02;
+            if (u * u * 5.0 + body * body * 1.3 < 1.0 || u * u * 9.0 + head * head * 11.0 < 1.0) discard;
+            if (v > 0.05 && v < 0.52 && abs(u - 0.21) < (0.52 - v) * 0.30) discard;
+        }
+        c.a *= (26.0 - 6.0 * v * v - 5.0 * u * u) / 32.0;
+    } else if (vKind.x >= 9) {
+        float r2 = dot(vUv, vUv), r = sqrt(r2), k;
+        if (r2 >= 1.0) discard;
+        if (vKind.x == 9) {                                  // Lampe, wie glowsDraw
+            float q = 1.0 - r2;
+            k = q * q * (q * q * 0.85 + 0.22);
+            if (q > 0.80 && c.a > 0.25) c.rgb = mix(c.rgb, vec3(1.0), 0.375);
+        } else if (vKind.x == 10) k = (1.0 - r) * (1.0 - r);
+        else k = (0.45 + 0.55 * smoothstep(0.55, 0.93, r)) * (1.0 - smoothstep(0.93, 1.0, r));
+        c.a = min(c.a * 2.0 * k, 1.0);
+        if (vKind.y == 1) { oCol = vec4(c.rgb * c.a, 0.0); return; }
     }
     oCol = vec4(c.rgb * c.a, c.a);
 })";
@@ -114,7 +139,8 @@ static bool setupCanvas() {
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Quad2), at(offsetof(Quad2, u)));
     glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Quad2), at(offsetof(Quad2, col)));
     glVertexAttribIPointer(3, 4, GL_UNSIGNED_BYTE, sizeof(Quad2), at(offsetof(Quad2, kind)));
-    for (int a = 0; a < 4; a++) glEnableVertexAttribArray(a);
+    glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Quad2), at(offsetof(Quad2, add)));
+    for (int a = 0; a < 5; a++) glEnableVertexAttribArray(a);
     std::vector<uint32_t> idx;
     idx.reserve(MAX_QUADS * 6);
     for (uint32_t i = 0; i < (uint32_t)MAX_QUADS * 4; i += 4) for (uint32_t k : { 0u, 1u, 2u, 0u, 2u, 3u }) idx.push_back(i + k);
@@ -173,8 +199,16 @@ static void paint(Quad2* q, uint16_t c, uint8_t alpha, Kind kind, uint8_t extra 
     for (int i = 0; i < 4; i++) {
         q[i].col[0] = r; q[i].col[1] = g; q[i].col[2] = b; q[i].col[3] = alpha;
         q[i].kind[0] = kind; q[i].kind[1] = extra; q[i].kind[2] = q[i].kind[3] = 0;
+        memset(q[i].add, 0, 4);
     }
 }
+
+#if __has_include("LuaRenderer3DGpuLight.h")
+static void lightSprite(const DecodedPng& p, const float x[4], const float y[4], float iz);
+static void lightTint(const float x[4], const float y[4], float iz, float mul[3], float add[3]);
+#endif
+
+static uint8_t to255(float v) { return (uint8_t)(v <= 0.0f ? 0 : v >= 1.0f ? 255 : (int)(v * 255.0f + 0.5f)); }
 
 static void place(Quad2* q, float x0, float y0, float x1, float y1, float iz, float u0, float v0, float u1, float v1) {
     q[0].x = x0; q[0].y = y0; q[0].u = u0; q[0].v = v0;
@@ -238,14 +272,16 @@ static void tidyCanvas() {
 
 void masksCleared() { s_maskStale = true; }
 
-void rect(float x, float y, float w, float h, uint16_t col, uint8_t alpha) {
+void rect(float x, float y, float w, float h, uint16_t col, uint8_t alpha, float iz) {
     if (w <= 0.0f || h <= 0.0f || alpha == 0) return;
+    if (iz >= NEAR) worldDone();
     Quad2* q = addQuad(0, false);
-    place(q, x, y, x + w, y + h, NEAR, 0, 0, 0, 0);
+    place(q, x, y, x + w, y + h, iz, 0, 0, 0, 0);
     paint(q, col, alpha, K_SOLID);
 }
 
 void gradient(float y0, float y1, const uint8_t top[3], const uint8_t bottom[3]) {
+    worldDone();
     Quad2* q = addQuad(0, false);
     place(q, 0, y0, (float)s_cell.w, y1, NEAR, 0, 0, 0, 0);
     paint(q, 0, 255, K_SOLID);
@@ -253,6 +289,7 @@ void gradient(float y0, float y1, const uint8_t top[3], const uint8_t bottom[3])
 }
 
 void circle(float cx, float cy, float r, uint16_t col) {
+    worldDone();
     Quad2* q = addQuad(0, false);
     const float e = (r + 0.5f) / sqrtf(r * r + 0.4f);             // dieselben Bildpunkte wie zeilenweise gefuellt
     place(q, cx - r, cy - r, cx + r + 1.0f, cy + r + 1.0f, NEAR, -e, -e, e, e);
@@ -260,6 +297,7 @@ void circle(float cx, float cy, float r, uint16_t col) {
 }
 
 void line(int x0, int y0, int x1, int y1, uint16_t col) {
+    worldDone();
     Quad2* q = addQuad(0, false);
     const bool flat = abs(x1 - x0) >= abs(y1 - y0);
     if (flat ? x1 < x0 : y1 < y0) { std::swap(x0, x1); std::swap(y0, y1); }
@@ -287,6 +325,7 @@ void glow(float cx, float cy, float r, float iz, float soft, uint16_t col, uint8
 
 void mask(const uint8_t* a, int w, int h, float x, float y, uint16_t col, uint8_t alpha) {
     if (!a || w <= 0 || h <= 0 || w > MASK_SZ || h > MASK_SZ) return;
+    worldDone();
     auto it = s_maskAt.find(a);
     if (it == s_maskAt.end()) {
         if (s_maskX + w > MASK_SZ) { s_maskX = 0; s_maskY += s_maskRow; s_maskRow = 0; }
@@ -306,22 +345,54 @@ void mask(const uint8_t* a, int w, int h, float x, float y, uint16_t col, uint8_
     paint(q, col, alpha, K_MASK);
 }
 
-void image(const DecodedPng& p, const float x[4], const float y[4], float iz, bool flip, bool cutout) {
+void image(const DecodedPng& p, const float x[4], const float y[4], float iz, bool flip, bool cutout, const float* tint) {
     dropChanged();
+    if (iz >= NEAR) worldDone();
+#if __has_include("LuaRenderer3DGpuLight.h")
+    float lit[6] = { 1, 1, 1, 0, 0, 0 };
+    if (iz < NEAR) {
+        lightSprite(p, x, y, iz);
+        lightTint(x, y, iz, lit, lit + 3);                       // liegt ueber dem Tageslicht
+        for (int k = 0; tint && k < 3; k++) { lit[k + 3] += tint[k + 3] * lit[k]; lit[k] *= tint[k]; }
+        tint = lit;
+    }
+#endif
     Quad2* q = addQuad(paintedTex((uint64_t)(uintptr_t)&p, p.rgb, p.alpha, p.w, p.h), false);
     const float l = flip ? 1.0f : 0.0f;
     const float u[4] = { l, 1.0f - l, 1.0f - l, l };
     for (int i = 0; i < 4; i++) { q[i].x = x[i]; q[i].y = y[i]; q[i].iz = iz; q[i].u = u[i]; q[i].v = i < 2 ? 0.0f : 1.0f; }
     paint(q, 0xFFFF, 255, cutout ? K_CUTOUT : K_IMAGE);
+    for (int i = 0; i < 4; i++) for (int k = 0; k < 3; k++) {
+        q[i].col[k] = tint ? to255(tint[k] * (128.0f / 255.0f)) : 128;
+        q[i].add[k] = tint ? to255(tint[k + 3]) : 0;
+    }
+}
+
+void halo(float cx, float cy, float r, uint16_t col, float power, int shape, bool add) {
+    Quad2* q = addQuad(0, false);
+    place(q, cx - r, cy - r, cx + r, cy + r, NEAR, -1, -1, 1, 1);
+    paint(q, col, to255(power * 0.5f), shape == 0 ? K_HALO : shape == 1 ? K_SHINE : K_RING, add ? 1 : 0);
+}
+
+void shaded(const float x[4], const float y[4], const float iz[4], uint16_t col, const uint8_t alpha[4], int look, bool pane) {
+    Quad2* q = addQuad(0, false);
+    paint(q, col, 255, pane ? K_PANE : K_SOLID, (uint8_t)look);
+    for (int i = 0; i < 4; i++) {
+        q[i].x = x[i]; q[i].y = y[i]; q[i].iz = iz[i]; q[i].col[3] = alpha[i];
+        q[i].u = i == 1 || i == 2 ? 1.0f : -1.0f; q[i].v = i < 2 ? 1.0f : -1.0f;
+    }
 }
 
 void bitmap(uint32_t id, const uint16_t* rgb, const uint8_t* a, int w, int h, float x, float y) {
+    worldDone();
     Quad2* q = addQuad(paintedTex((uint64_t)id | 1ull << 63, rgb, a, w, h), false);
     place(q, x, y, x + (float)w, y + (float)h, NEAR, 0, 0, 1, 1);
     paint(q, 0xFFFF, 255, K_IMAGE);
+    for (int i = 0; i < 4; i++) q[i].col[0] = q[i].col[1] = q[i].col[2] = 128;
 }
 
 void paste(const uint16_t* rgb, int stride, int w, int h, int empty, float x, float y, float dw, float dh, bool smooth) {
+    worldDone();
     glActiveTexture(GL_TEXTURE0);
     const GLuint t = upload(rgb, nullptr, w, h, stride, empty);
     if (smooth) { glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR); }

@@ -15,6 +15,14 @@ extern "C" {
 }
 
 #include "LuaR3dMeshBindings.h"
+#if defined(R3D_GPU) && __has_include("LuaR3dLightBindings.h")
+#include "LuaR3dLightBindings.h"
+#define R3D_LIGHT_LUA
+#endif
+#if defined(R3D_GPU) && __has_include("LuaR3dParticleBindings.h")
+#include "LuaR3dParticleBindings.h"
+#define R3D_PARTICLE_LUA
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -1960,7 +1968,15 @@ static void registerLuaApi(lua_State* L) {
         { nullptr, nullptr }
     };
     LuaR3dMesh::paintSource = [](lua_State* l, int arg) -> const DecodedPng* { return spritePng(l, arg); };
-    luaL_newlib(L, r3dLib); LuaR3dMesh::registerInto(L); lua_setglobal(L, "r3d");
+    luaL_newlib(L, r3dLib); LuaR3dMesh::registerInto(L);
+#ifdef R3D_LIGHT_LUA
+    luaL_setfuncs(L, LuaR3dLight::LIGHT_FUNCS, 0);
+    lua_pushcfunction(L, [](lua_State*) -> int { R3dGpu::worldEnd(); return 0; }); lua_setfield(L, -2, "gl_world_end");
+#endif
+#ifdef R3D_PARTICLE_LUA
+    luaL_setfuncs(L, LuaR3dParticles::PARTICLE_FUNCS, 0);
+#endif
+    lua_setglobal(L, "r3d");
 
     static const luaL_Reg netLib[] = {
         { "open", l_net_open }, { "close", l_net_close },

@@ -8,12 +8,19 @@
 // kommt (Figuren, Rauch, Schrift, Anzeigen), sammelt LuaRenderer3DGpuCanvas.h. show() bringt das fertige Bild auf die Flaeche der
 // App. Niemand wartet dabei auf die Grafikeinheit und nichts kommt zurueck, ausser auf Verlangen (finish mit Ziel).
 //
-// Noch nicht hier: Wasser und Lava, Belaege, Schatten, Spiegelungen, Klarlack, Edelsteine, Wetter. Braucht ein Bild etwas davon,
-// zeichnet es der Prozessor (gpuReason in LuaRenderer3D.cpp).
+// Wasser, Belaege, Spiegelungen, Himmel und Wetter: LuaRenderer3DGpuLook.h. Licht und Schatten: LuaRenderer3DGpuLight.h,
+// Partikel und Fell: LuaRenderer3DGpuParticles.h. Was hier nicht geht, zeichnet der Prozessor (gpuReason in LuaRenderer3D.cpp).
 #pragma once
 #ifdef R3D_GPU
+#include <vector>
 #include <stdint.h>
 #include "GameMediaDecode.h"
+
+#if __has_include("LuaRenderer3DLight.h")
+#include "LuaRenderer3DLight.h"
+#else
+namespace R3dGpu { struct WorldGeo { const float* xyz; int verts; uint32_t rev; const float* dyn; int dynVerts; }; }
+#endif
 
 namespace R3dGpu {
 
@@ -22,18 +29,66 @@ struct Vert {
     float    x, y, iz, u, v;
     uint16_t col;            // einfarbige Flaechen: Farbe samt Nebel
     uint8_t  tex;            // 0 = einfarbig, 1..16 = Texturplatz, 255 = eigenes Bild (Prim::image)
-    uint8_t  light;          // Helligkeit, 255 = unveraendert; bei CLEAR die Deckkraft
+    uint8_t  light;          // Helligkeit, 255 = unveraendert
+    int8_t   lu, lv;         // Belag: Sonne laengs der Texturachsen; Edelstein: lu = Versatz des Hintergrunds
+    uint8_t  flags, pad;     // VF_...
+    uint16_t cu, cv;         // Klarlack: Platz im Spiegelbild (65535 = Rand); Edelstein: cu = Zugabe (565), col = Faktor
 };
-//! Prim::image fuer einfarbige, durchsichtige Flaechen: kommen nach allem anderen
-static constexpr uint8_t CLEAR = 255;
+enum : uint8_t { VF_FLOOR = 1, VF_COAT = 2, VF_FLAT = 4, VF_BACK = 8 };
+//! Prim::image: 0 = Farbe oder Texturplatz, 1 + Nummer in Frame::images, dazu diese Sonderfaelle in der Reihenfolge des Zeichnens
+enum : uint8_t { P_SURFACE = 200, P_LAVA = 201, P_WATER = 202, P_GLASS = 203 };
 //! Ebenes Vieleck mit n Ecken ab first
 struct Prim {
     uint32_t first;
     uint8_t  n;
-    uint8_t  image;          // 0 = Farbe oder Texturplatz, sonst 1 + Nummer in Frame::images
+    uint8_t  image;          // siehe oben
+};
+
+static constexpr int SLOTS = 16, LAMPS = 48;
+
+//! Kamera eines Fensters. Ein Bildpunkt (x, y) in Sichttiefe z liegt bei pos + z * (fwd + (x - halfW) / fov * right + (halfH - y) / fov * up)
+struct Camera { float pos[3], right[3], up[3], fwd[3], halfW, halfH, fov, yaw, pitch, time; };
+
+//! Fuer eigene Durchgaenge (LuaRenderer3DGpuParticles.h): Bildziel, Texturen, Platz des Fensters
+struct SceneView { unsigned fbo, color, depth; int tw, th, x, y, w, h, cell; Camera cam; };
+
+struct LampIn { float p[3], range, d[3], spread, col[3], tail; int x0, x1, y0, y1; };
+
+//! Himmelskuppel: drei Bilder, eins davon im Bau (siehe Dome in LuaRenderer3DAtmo.h)
+struct DomeIn {
+    const uint32_t* px[3]; uint32_t gen[3]; int rows[3];     // gen: neuer Inhalt, rows: so viele Zeilen stehen schon
+    int   w, h, front, last;
+    float mixNew;
+    bool  disc; float dx, dy, dr, halo, haloPower, discCol[3], cover, corona;
+};
+
+//! Alles, was ueber gemalte Flaechen hinausgeht. fx = Bits aus LuaRenderer3DFx.h
+struct Look {
+    int   fx = 0;
+    bool  atmo = false;
+    // Belaege: je Platz 256 x 256 Texel mit Fernstufen (Farbe 565, Neigung), dazu Politur, Anteil nasser Stellen, Grundnaesse
+    const uint32_t* surf[SLOTS] = {}; uint32_t surfRev[SLOTS] = {}; float surfP[SLOTS][4] = {};
+    const uint8_t* macro = nullptr; const uint8_t* pool = nullptr;      // 128 x 128
+    const int8_t* ripple = nullptr;                                     // 64 x 64 x 2 oder nullptr
+    const uint8_t* cloud = nullptr; float cloudP[4] = {};               // 128 x 128; Staerke, Anteil, Versatz
+    const uint32_t* coat = nullptr;                                     // 64 x 64, Farbe 565 | Deckkraft (0..32) << 16
+    // Fluessigkeiten
+    bool  liquids = false;
+    const int8_t* slopeX = nullptr; const int8_t* slopeZ = nullptr; const uint8_t* web = nullptr;     // 256 x 256
+    float liqOff[SLOTS][4] = {}, liqDeep[SLOTS][4] = {}, liqLight[SLOTS][4] = {}, liqPar[SLOTS][4] = {}, swellPh[SLOTS][4] = {}, swellG[SLOTS][4] = {};
+    float sky[16][4] = {}, sunWater[2] = {};
+    // Spiegelung
+    float wetMin = 0.12f, sun[4] = {}, sunCol[3] = {};                  // sun: Ort im Bild, Staerke
+    // Tageslicht
+    float light[3] = { 1, 1, 1 }, haze[3] = {}, glow[3] = {}, hazeP[3] = {}, discAz = 0.0f;
+    LampIn lamps[LAMPS]; int lampCnt = 0;
+    const DomeIn* dome = nullptr;
 };
 
 struct Frame {
+    Camera    cam = {};
+    const Look* look = nullptr;
+    const WorldGeo* world = nullptr;   // nur gefuellt, wenn lightOn()
     int       w = 0, h = 0;
     int       zw = 0, zh = 0, zStepX = 1, zStepY = 1;      // kleiner Tiefenpuffer: jeder zStep-te Bildpunkt
     // Texturplaetze: Palettenbilder aller Stufen, siehe buildPalettedTex
@@ -78,7 +133,7 @@ void whole();                                 // ab jetzt ueber alle Fenster zei
 void abandon();                               // Bild verwerfen, der Prozessor malt es neu
 bool finish(uint16_t* fb, Times& t);          // Bild fertig; fb != nullptr: auch dorthin kopieren (dann wird gewartet)
 
-void rect(float x, float y, float w, float h, uint16_t col, uint8_t alpha);
+void rect(float x, float y, float w, float h, uint16_t col, uint8_t alpha, float iz = NEAR);
 void gradient(float y0, float y1, const uint8_t top[3], const uint8_t bottom[3]);
 void circle(float cx, float cy, float r, uint16_t col);
 void line(int x0, int y0, int x1, int y1, uint16_t col);
@@ -89,7 +144,14 @@ void glow(float cx, float cy, float r, float iz, float soft, uint16_t col, uint8
 void mask(const uint8_t* a, int w, int h, float x, float y, uint16_t col, uint8_t alpha);
 void masksCleared();
 //! Ecken: oben links, oben rechts, unten rechts, unten links. cutout: nur ganz deckend oder gar nicht
-void image(const DecodedPng& p, const float x[4], const float y[4], float iz, bool flip, bool cutout);
+//! tint: Farbe * tint[0..2] + tint[3..5], nullptr = wie gemalt
+void image(const DecodedPng& p, const float x[4], const float y[4], float iz, bool flip, bool cutout, const float* tint = nullptr);
+//! Leuchtpunkt mit weichem Hof, Ring oder Schein (shape 0 Lampe, 1 Schein, 2 Ring); add = dazuzaehlen
+void halo(float cx, float cy, float r, uint16_t col, float power, int shape, bool add);
+//! Viereck mit Verlauf: Deckkraft je Ecke. look: 0 glatt, 1 Fensterkreuz, 2 Katze im Fenster
+void shaded(const float x[4], const float y[4], const float iz[4], uint16_t col, const uint8_t alpha[4], int look, bool pane);
+//! Alles bisher Gesammelte gehoert noch zur Welt: zeichnen, dann Spiegelungen im nassen Boden und Partikel
+void worldLit();
 void clippedImage(const DecodedPng& p, float x, float y, float w, float h, float yEnd, float shear, bool flip);
 //! Fertig skaliertes Bild unter einer festen Nummer
 void bitmap(uint32_t id, const uint16_t* rgb, const uint8_t* a, int w, int h, float x, float y);
@@ -104,6 +166,11 @@ bool broken();
 int  triangles();
 //! Der Inhalt dieses Bildes hat sich geaendert oder es wird freigegeben; nullptr = alle. Aus jedem Thread erlaubt.
 void imageChanged(const DecodedPng* png);
+void worldEnd();                              // Welt fertig, es folgen die Anzeigen (kommt sonst von selbst mit der ersten Anzeige)
+bool lightOn();                               // braucht das Licht die Dreiecke der Welt (Frame::world)?
+#include "LuaRenderer3DGpuParticlesApi.h"
+void worldView(const View& v);                // Kamera des Fensters, vor scene()
+
 //! Name der Grafikeinheit oder warum es keine gibt
 const char* info();
 

@@ -549,7 +549,7 @@ R3D_HOT static void writeSpanCoat(uint16_t* crow, const uint16_t* zrow, int sx0,
 // Jede Facette ist eine Rechnung je Dreieck: Hintergrund * mul + add. Flach gesehene Facetten spiegeln mehr und lassen
 // weniger durch. In den Tiefenpuffer kommt nichts, Schatten und Spiegelungen gelten also weiter dem Hintergrund.
 
-struct GlassLook { uint16_t mul, add; int8_t bend; };
+struct GlassLook { uint16_t mul, add; int8_t bend; bool back; };
 
 static GlassLook glassLook(const Quad3D& q, uint16_t col, float dx, float dy, float dz, float pxPerUnit) {
     static const float LIGHT[2][3] = { { 0.35f, 0.87f, 0.35f }, { -0.48f, -0.62f, 0.62f } };    // Oeffnung oben, Lava unten
@@ -582,7 +582,7 @@ static GlassLook glassLook(const Quad3D& q, uint16_t col, float dx, float dy, fl
         return (uint16_t)(((int)(v[0] * 31.0f + 0.5f) << 11) | ((int)(v[1] * 63.0f + 0.5f) << 5) | (int)(v[2] * 31.0f + 0.5f));
     };
     const float side = nx * s_rx + ny * s_ry + nz * s_rz;
-    return { pack(mul), pack(add), (int8_t)(back ? 0.0f : clampRangeF(-side * q.rad * 0.35f * pxPerUnit, -100.0f, 100.0f)) };
+    return { pack(mul), pack(add), (int8_t)(back ? 0.0f : clampRangeF(-side * q.rad * 0.35f * pxPerUnit, -100.0f, 100.0f)), back };
 }
 
 R3D_HOT static void writeSpanGlass(uint16_t* crow, uint16_t* zrow, int sx0, int len, int rw, int32_t iz, int32_t step12, const Tri2D& tr) {

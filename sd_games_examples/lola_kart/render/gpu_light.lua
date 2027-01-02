@@ -1,0 +1,230 @@
+-- Lola-Kart 3D · Licht, Schatten, Nebel und Leuchten, nur wenn die Grafikeinheit zeichnet (render/gpu.lua)
+--
+-- Hier steht, wie das Licht auf jeder Strecke und zu jeder Tageszeit aussieht. Gerechnet wird in LuaRenderer3DGpuLight.h.
+-- Alles ist reine Anzeige: Fahren, Regeln und WLAN wissen nichts davon. Jeder Effekt hat seinen eigenen Schalter (ROWS).
+-- Kennt die App das nicht (Tab5) oder zeichnet der Prozessor, sieht das Spiel aus wie ohne diese Datei.
+return function(G)
+  local L = { mode = {} }
+  G.LIGHT = L
+  local sin, cos, sqrt, min, max, abs = math.sin, math.cos, math.sqrt, math.min, math.max, math.abs
+
+  -- Schluessel im Spielstand (KV), Name, Stufen, Hinweis, Vorgabe
+  local ROWS = {
+    { "gfxbloom", "Leuchten", { [0] = "Aus", "Dezent", "Kräftig" }, "Lava, Turbo, Fackeln und Lampen strahlen", 1 },
+    { "gfxshad", "Schatten", { [0] = "Aus", "Einfach", "Weich" }, "Karts und Bäume werfen Schatten, die mit der Sonne wandern", 2 },
+    { "gfxlight", "Lichter", { [0] = "Aus", "Wenige", "Viele" }, "Fackeln und Laternen huschen über die Karts", 2 },
+    { "gfxfog", "Nebel und Strahlen", { [0] = "Aus", "Nebel", "Mit Strahlen" }, "Bodennebel, dazu Strahlen durch Bäume und Ruinen", 2 },
+    { "gfxheat", "Hitzeflimmern", { [0] = "Aus", "An" }, "Über der Lava flimmert die Luft", 1 },
+    { "gfxblur", "Bewegungsunschärfe", { [0] = "Aus", "An" }, "Beim Turbo verwischt der Rand des Bildes", 1 },
+  }
+  L.rows = ROWS
+  local BY = {}
+  for _, r in ipairs(ROWS) do BY[r[1]] = r; L.mode[r[1]] = r[5] end
+
+  function L.available() return r3d and r3d.gl_light and true or false end
+  function L.get(key) return L.mode[key] end
+
+  -- Stockt das Bild laenger, faellt von selbst weg, was am wenigsten fehlt. Jede Aenderung an den Schaltern versucht es wieder voll.
+  local SAVE = { { "gfxfog", 1 }, { "gfxbloom", 0 }, { "gfxfog", 0 }, { "gfxshad", 1 } }      -- der Reihe nach: Schluessel, hoechste Stufe
+  local KEY = { "gfxau", "gfxas" }                       -- KV: so viele Schritte sind gespart, ein Bild und geteiltes Bild
+  local saved, view = { 0, 0 }, 1
+
+  --- Was gerade wirklich gezeichnet wird
+  local function level(key)
+    local n = L.mode[key]
+    for i = 1, saved[view] do if SAVE[i][1] == key then n = min(n, SAVE[i][2]) end end
+    return n
+  end
+
+  function L.label(key)
+    local names, now = BY[key][3], level(key)
+    return now == L.mode[key] and names[now] or names[now] .. " (spart)"
+  end
+  function L.cycle(key, dir)
+    L.mode[key] = (L.mode[key] + (dir or 1)) % (#BY[key][3] + 1)
+    game.save_kv(key, L.mode[key])
+    for i, k in ipairs(KEY) do saved[i] = 0; game.save_kv(k, 0) end
+  end
+
+  local SLOW_FPS, SLOW_TIME = 54, 2.0                    -- so lange unter 54 Bildern je Sekunde, dann ein Schritt
+  local slowT, avgDt = 0, 1 / 60
+  --- Je Bild im Rennen, vor den anderen Sparstufen. true, solange das Bild stockt und hier noch etwas zu sparen ist.
+  function L.watchSpeed(dt)
+    if not (G.GPU.on and G.use3d and (G.detail3d or 2) >= 2) then return false end
+    local now = G.isSplit(G.splitViews()) and 2 or 1
+    if now ~= view then view, slowT, avgDt = now, 0, 1 / 60 end
+    local nxt = saved[view] + 1
+    while SAVE[nxt] and level(SAVE[nxt][1]) <= SAVE[nxt][2] do nxt = nxt + 1 end      -- ist schon aus
+    if not SAVE[nxt] then return false end
+    avgDt = avgDt + (min(dt, 0.1) - avgDt) * 0.05
+    slowT = avgDt > G.slowDt(SLOW_FPS) and slowT + dt or 0
+    if slowT > SLOW_TIME then
+      slowT, avgDt, saved[view] = 0, 1 / 60, nxt
+      game.save_kv(KEY[view], nxt)
+    end
+    return slowT > 0
+  end
+
+  --- So viele Lampen an der Strecke beleuchten hoechstens den Boden (render/night_lights.lua), nil = wie ohne Grafikeinheit
+  function L.pools() end
+
+  if not L.available() then return end
+
+  if G.SET then
+    for _, r in ipairs(ROWS) do
+      local key = r[1]
+      G.SET.add(key == "gfxblur" and "move" or "light", { id = key, label = r[2], hint = r[4], needs = G.SET.NEEDS_GPU,
+        value = function() return L.label(key) end, press = function(dir) L.cycle(key, dir) end })
+    end
+  end
+
+  local clamp = G.clamp
+  local function mix(a, b, f) return a + (b - a) * f end
+  local function active() return G.GPU.on and G.use3d and (G.detail3d or 2) >= 2 end
+
+  -- ===== Strecken =====
+  -- shade  Staerke der Schatten bei klarem Licht
+  -- roof   Innenraum: Was hoeher ueber der Kamera liegt (Decke), wirft keinen Schatten; das Licht kommt von sun der Strecke
+  -- mist   Bodennebel: Farbe, Dichte, so schnell nimmt er nach oben ab, hoechste Deckung
+  -- shaft  Staerke der Sonnenstrahlen
+  local TRACKS = {
+    [5]  = { shade = 0.55, roof = 14 },
+    [6]  = { shade = 0.85, mist = { { 0.80, 0.86, 0.90 }, 0.0045, 0.16, 0.45 }, shaft = 0.45 },
+    [7]  = { shade = 0.50, roof = 14 },
+    [8]  = { shade = 0.70, mist = { { 0.70, 0.78, 0.92 }, 0.0060, 0.14, 0.50 }, shaft = 0.35 },
+    [9]  = { shade = 0.85, mist = { { 0.84, 0.88, 0.90 }, 0.0030, 0.18, 0.40 }, shaft = 0.40 },
+    [10] = { shade = 0.50, mist = { { 0.62, 0.52, 0.86 }, 0.0090, 0.20, 0.50 } },
+    [11] = { shade = 0.50, roof = 14 },
+    [12] = { shade = 0.85, mist = { { 0.88, 0.90, 0.86 }, 0.0025, 0.16, 0.35 }, shaft = 0.45 },
+    [13] = { shade = 0.85, mist = { { 0.74, 0.78, 0.86 }, 0.0060, 0.15, 0.50 }, shaft = 0.55 },
+    [14] = { shade = 0.60, mist = { { 0.68, 0.79, 0.70 }, 0.0060, 0.13, 0.55 }, shaft = 0.90 },
+    [15] = { shade = 0.80, mist = { { 0.84, 0.92, 0.96 }, 0.0020, 0.18, 0.35 }, shaft = 0.35 },
+  }
+  local PLAIN = { shade = 0.6 }
+
+  -- ===== Was die Strecke ohnehin meldet, mithoeren =====
+
+  local sky                                              -- letzter Himmel aus render/atmosphere.lua, nil = keiner
+  local atmo, lamp, clear, liquid, genTex, loadTex = r3d.atmo, r3d.lamp, r3d.clear, r3d.set_tex_liquid, r3d.gen_tex, r3d.load_tex
+  local LAVA, EMBER, CHEVRON = 2, 1.0, 0.35
+  if atmo then function r3d.atmo(p) sky = p; return atmo(p) end end
+  function r3d.clear(...) r3d.gl_glow_tex(); return clear(...) end
+  if liquid then function r3d.set_tex_liquid(slot, kind, ...) r3d.gl_glow_tex(slot, kind == LAVA and EMBER or 0); return liquid(slot, kind, ...) end end
+  function r3d.gen_tex(slot, preset, ...) r3d.gl_glow_tex(slot, preset == "turbo_chevron" and CHEVRON or 0); return genTex(slot, preset, ...) end
+  function r3d.load_tex(slot, ...) r3d.gl_glow_tex(slot, 0); return loadTex(slot, ...) end
+
+  -- Lampen der Karts und der Strecke. Farben wie LAMP_COL in LuaRenderer3DAtmo.h
+  local COL = { { 1.00, 0.93, 0.74 }, { 1.05, 0.16, 0.10 }, { 1.05, 0.72, 0.36 }, { 0.35, 0.85, 1.10 }, { 0.16, 1.05, 0.92 },
+                { 0.24, 0.50, 1.25 }, { 0.78, 0.30, 1.25 }, { 1.20, 0.34, 0.80 }, { 0.52, 1.10, 0.32 }, { 1.25, 0.60, 0.20 } }
+  if lamp then
+    function r3d.lamp(kind, x, y, z, dx, dy, dz, range, spread, power)
+      if not active() then return lamp(kind, x, y, z, dx, dy, dz, range, spread, power) end
+      local c, p = COL[kind], (power or 1) * (sky and sky.lamps or 1)
+      if c and p > 0.02 then r3d.gl_lamp(x, y, z, range, c[1] * p, c[2] * p, c[3] * p, dx, dy, dz, spread) end
+    end
+  end
+
+  function L.pools()
+    if not active() or L.mode.gfxlight == 0 then return nil end
+    return L.mode.gfxlight == 2 and 24 or 12
+  end
+
+  function L.init()
+    for _, r in ipairs(ROWS) do L.mode[r[1]] = clamp(game.load_kv(r[1], r[5]), 0, #r[3]) end
+    for i, k in ipairs(KEY) do saved[i] = clamp(game.load_kv(k, 0), 0, #SAVE) end
+  end
+
+  -- ===== Je Kamerabild =====
+
+  local OFF = { bloom = 0, shadow = 0, lights = 0, fog = 0, heat = 0, blur = 0, shade = 0, fogDense = 0, shaft = 0, glow = 0, turbo = 0 }
+  local P = { sun = {}, shadeCol = {}, fogCol = {}, fogSun = {}, shaftCol = {} }
+
+  local function set(t, r, g, b) t[1], t[2], t[3] = r, g, b end
+
+  -- Richtung zum Licht, Helligkeit des Tages 0..1, wie klar der Himmel ist 0..1
+  local function sunNow(meta, T)
+    local s = meta.sun or { 0.45, 0.80, -0.40 }
+    if T.roof or not sky or not sky.discAz or (sky.lamps or 0) < 0 then
+      local n = sqrt(s[1] * s[1] + s[2] * s[2] + s[3] * s[3])
+      set(P.sun, s[1] / n, s[2] / n, s[3] / n)
+      return 1, 1
+    end
+    -- Die Scheibe steht am Himmel viel tiefer, als es der Uhrzeit entspricht. Die Schatten fallen in ihre Gegenrichtung,
+    -- aber so lang, wie man es um diese Zeit erwartet.
+    local el = clamp(sky.discEl * 3.3, 0.30, 0.95)
+    set(P.sun, sin(sky.discAz) * cos(el), sin(el), cos(sky.discAz) * cos(el))
+    local l = sky.light
+    return clamp((l[1] + l[2] + l[3]) / 3, 0, 1), 1 - clamp(((sky.cloud or 0) - 0.55) / 0.4, 0, 1)
+  end
+
+  local function turboLamps(now)
+    for _, r in ipairs(G.racers) do
+      if (r.boostTimer or 0) > 0 and r.z then
+        local x, y, z, tx, _, tz = G.evalTrack3D(r.z, r.x, r.route)
+        local dx, dz = x - G.cam3dX, z - G.cam3dZ
+        if dx * dx + dz * dz < 80 * 80 then
+          local p = min(1, r.boostTimer * 3) * (0.85 + 0.15 * sin(now * 31 + r.z))
+          r3d.gl_lamp(x - tx * 2.4, y + 0.9, z - tz * 2.4, 9, 1.25 * p, 0.62 * p, 0.22 * p)
+        end
+      end
+    end
+  end
+
+  local function before(now, cs, pl, split)
+    local M, T, meta = L.mode, TRACKS[G.trackIdx] or PLAIN, G.TRACKS[G.trackIdx] or {}
+    local day, free = sunNow(meta, T)
+    local night = 1 - clamp((day - 0.45) / 0.4, 0, 1)
+    P.bloom, P.shadow, P.lights, P.fog, P.heat, P.blur = level("gfxbloom"), level("gfxshad"), M.gfxlight, level("gfxfog"), M.gfxheat, M.gfxblur
+    P.top = T.roof or 1000
+    -- Unter Dach (Burg, Tunnel, Hoehle): kein Nebel, und die Decke nimmt nicht das ganze Licht
+    local seg = pl and G.ROUTES.segFor(pl)
+    local inside = not T.roof and seg and (seg.inside or (seg.tunnel or 0) > 0) and 1 or 0
+    cs.lightIn = cs.lightIn and cs.lightIn + clamp(inside - cs.lightIn, -0.05, 0.05) or inside
+    local open = 1 - cs.lightIn
+
+    -- Schatten: tags blau, abends violett, nachts nur ein Hauch vom Mond
+    P.shade = T.shade * mix(0.25, 1, free) * mix(1, 0.55, night) * mix(0.30, 1, open)
+    local low = T.roof and 0 or 1 - clamp((P.sun[2] - 0.30) / 0.35, 0, 1)
+    set(P.shadeCol, mix(0.48, 0.46, low), mix(0.53, 0.46, low), mix(0.70, 0.66, low))
+
+    -- Bodennebel auf der Hoehe des Fahrers, sanft nachgefuehrt
+    local m = T.mist
+    P.fogDense = 0
+    if m then
+      local _, y = G.evalTrack3D(pl.z, pl.x, pl.route)
+      cs.mistY = cs.mistY and abs(cs.mistY - y) < 30 and cs.mistY + (y - cs.mistY) * 0.03 or y
+      local hour = sky and G.WEATHER.on and G.WEATHER.state().hour or 12
+      local early, rain = clamp((9.5 - hour) / 2.5, 0, 1), sky and sky.drops or 0
+      local lr, lg, lb = 1, 1, 1
+      if sky and sky.light then lr, lg, lb = sky.light[1], sky.light[2], sky.light[3] end
+      P.fogDense = m[2] * (0.6 + 0.9 * early + 0.9 * night + 0.9 * rain) * open
+      P.fogBase, P.fogFall, P.fogMax = cs.mistY, m[3], m[4] * 0.8
+      set(P.fogCol, m[1][1] * lr, m[1][2] * lg, m[1][3] * lb)
+      local g = sky and sky.glow or { 1, 0.95, 0.82 }
+      set(P.fogSun, mix(P.fogCol[1], g[1], 0.6 * free), mix(P.fogCol[2], g[2], 0.6 * free), mix(P.fogCol[3], g[3], 0.6 * free))
+    end
+    P.shaft = (T.shaft or 0) * free * mix(1, 0.35, night) * mix(0.75, 1.25, low)
+    local d = sky and sky.discCol or { 1, 0.94, 0.78 }
+    set(P.shaftCol, d[1], d[2] * mix(1, 0.92, low), d[3] * 0.85)
+
+    P.glow = (M.gfxbloom == 2 and 0.80 or 0.45) * mix(0.8, 1.15, night)
+    P.glowFrom = mix(0.86, 0.66, night)
+
+    local want = pl and (pl.boostTimer or 0) > 0 and G.state == "race" and 1 or 0
+    cs.turboBlur = (cs.turboBlur or 0) + (want - (cs.turboBlur or 0)) * (want > 0 and 0.18 or 0.10)
+    P.turbo, P.kartZ = cs.turboBlur * (split and 0.8 or 1), cs.camBack3d or 9.8
+    r3d.gl_light(P)
+    if M.gfxlight > 0 then turboLamps(now) end
+  end
+
+  local first, last = G.ATMO.before, G.ATMO.after
+  function G.ATMO.before(now, cs, pl, split)
+    first(now, cs, pl, split)
+    if active() then before(now, cs, pl, split) end
+  end
+  --- Die Welt ist gezeichnet: fuer Menues und andere Szenen wieder alles aus. Nachbearbeitet wird von selbst vor der ersten Anzeige.
+  function G.ATMO.after()
+    last()
+    if active() then r3d.gl_light(OFF) end
+  end
+end

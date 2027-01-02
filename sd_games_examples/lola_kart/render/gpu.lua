@@ -1,8 +1,7 @@
 -- Lola-Kart 3D · Schalter "Zeichnen mit": Prozessor oder Grafikeinheit (nur Android, KV "gpu")
 --
 -- Wer das Bild fuellt, entscheidet allein die Engine (r3d.gpu, LuaRenderer3DGpu.h). Strecken und Regeln wissen davon nichts.
--- Probe: Die Grafikeinheit kann noch keine Effekte, kein Wetter und kein Wasser. Ist sie gewaehlt, sind Effekte und Wetter
--- deshalb aus, und Strecken mit Wasser oder Lava zeichnet weiter der Prozessor. Die eigenen Einstellungen dazu bleiben gespeichert.
+-- Effekte, Wetter und Wasser malt sie genauso; dazu kommen Licht (gpu_light.lua) und Partikel, Fell und Gras (gpu_particles.lua).
 -- Kennt die App das nicht (Tab5), fehlt der Schalter und G.GPU.on bleibt aus.
 return function(G)
   local GPU = { on = false }
@@ -19,7 +18,12 @@ return function(G)
     GPU.on = not GPU.on
     game.save_kv("gpu", GPU.on and 1 or 0)
     r3d.gpu(GPU.on)
-    G.M3.refreshDetail()                                   -- Effekte aus oder wieder an
+    -- Was "Automatisch" fuer den einen Weg gefunden hat, gilt nicht fuer den anderen: neu ausprobieren
+    for m, top in pairs({ [G.SURF] = 4, [G.ATMO] = 2 }) do
+      if m.auto and m.mode == 0 then m.auto[1], m.auto[2] = top, top end
+    end
+    for key, top in pairs({ fxau = 4, fxas = 4, wfxau = 2, wfxas = 2 }) do game.save_kv(key, top) end
+    G.M3.refreshDetail()
   end
 
   --- Beschriftung fuer die Optionen; sagt auch, wenn hier trotzdem der Prozessor zeichnet

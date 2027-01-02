@@ -207,6 +207,7 @@ inline int l_glow(lua_State* L) {
 #endif
 
 #ifdef R3D_GPU
+#include "LuaR3dGpuFxBindings.h"
 // r3d.gpu(an): Bild von der Grafikeinheit fuellen lassen. Ohne Wert nur fragen. -> "" wenn sie das letzte Bild gezeichnet hat,
 // sonst der Grund, dazu Auftrag, Warten, Zurueckholen und reine Rechenzeit in Millisekunden
 inline int l_gpu(lua_State* L) {
@@ -259,7 +260,9 @@ inline void registerInto(lua_State* L) {
         { "set_tex_surface", l_set_tex_surface }, { "set_effects", l_set_effects }, { "mesh_coat", l_mesh_coat }, { "mesh_glass", l_mesh_glass },
         { "decal", l_decal }, { "spark", l_spark }, { "glow", l_glow },
 #ifdef R3D_GPU
-        { "gpu", l_gpu },
+        { "gpu", l_gpu }, { "motes", l_motes }, { "motes_reset", l_motes_reset }, { "motes_step", l_motes_step }, { "motes_draw", l_motes_draw },
+        { "fur", l_fur }, { "mesh_fur", l_mesh_fur },
+        { "sway", l_sway }, { "mesh_sway", l_mesh_sway }, { "brush", l_brush },
 #endif
         { "atmo", l_atmo }, { "lamp", l_lamp }, { "flare", l_flare }, { "pane", l_pane },
 #endif

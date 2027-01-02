@@ -240,6 +240,12 @@ void pushOverlayLine(int x0, int y0, int x1, int y1, uint16_t col);
 //! Glow: runder Fleck, add = leuchtet, sonst Rauch.
 void drawDecal(const float p[12], uint16_t col, uint8_t alpha);
 void drawSpark(float ax, float ay, float az, float bx, float by, float bz, float width, uint16_t col, uint8_t alpha);
+#ifdef R3D_GPU
+void setMeshFur(int id, float length, bool face, const uint16_t* cols, int colCnt);
+void setMeshSway(int id, float force);
+void setSway(int level, float high);
+void burstMotes(R3dGpu::Burst b);      // Partikel ausstossen, Farben bekommen das Licht der Stelle
+#endif
 void drawGlow(float x, float y, float z, float radius, uint16_t col, uint8_t alpha, bool add);
 #endif
 void pushOverlayText(int x, int y, const char* str, uint16_t col, int scale, bool micro);
