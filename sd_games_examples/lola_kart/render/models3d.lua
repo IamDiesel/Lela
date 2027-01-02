@@ -185,8 +185,10 @@ return function(G)
     def("bricks", br)
 
     -- Eisflaeche mit ein paar Eiszapfen am Rand
-    local ice = newMesh():prism(8, 0, 0, 0, 1.15, 0.07, 1.05, rgb(150, 214, 240), rgb(196, 240, 255))
-    ice:prism(3, -0.75, 0.35, 0.05, 0.16, 0.62, 0, C.white):prism(3, 0.70, -0.30, 0.05, 0.13, 0.48, 0, C.white)
+    local ice = newMesh():prism(8, 0, 0, 0, 1.15, 0.07, 1.05, rgb(64, 150, 214), rgb(150, 222, 255))
+    for i, k in ipairs({ { -.75, .35, .17, .62 }, { .70, -.30, .14, .50 }, { .30, .72, .12, .40 }, { -.35, -.70, .12, .42 } }) do
+      ice:prism(4, k[1], k[2], 0.05, k[3], k[4], 0, i % 2 == 0 and rgb(120, 200, 246) or C.white)
+    end
     def("ice", ice)
 
     -- Gewitterwolke des Entenkuekens
@@ -418,7 +420,7 @@ return function(G)
 
   M3.VIEW_NAMES = { [0] = "Automatisch", "Normal", "Weit", "Sehr weit" }
   local VIEW_MUL = { 1.0, 1.5, 2.2 }
-  local SLOW_DT, SLOW_TIME = 1 / 54, 2.5   -- so lange unter 54 Bildern je Sekunde, dann eine Stufe weniger
+  local SLOW_FPS, SLOW_TIME = 54, 2.5   -- so lange unter 54 Bildern je Sekunde, dann eine Stufe weniger
   local slowT, avgDt = 0, 1 / 60
 
   local function applyView()
@@ -440,7 +442,7 @@ return function(G)
   function M3.watchSpeed(dt)
     if G.viewMode ~= 0 or G.pipeAvail or G.viewAuto <= 1 or not G.use3d then return end
     avgDt = avgDt + (min(dt, 0.1) - avgDt) * 0.05
-    slowT = (avgDt > SLOW_DT) and slowT + dt or 0
+    slowT = (avgDt > G.slowDt(SLOW_FPS)) and slowT + dt or 0
     if slowT > SLOW_TIME then
       slowT, avgDt = 0, 1 / 60
       G.viewAuto = G.viewAuto - 1
@@ -531,7 +533,7 @@ return function(G)
   local function pushBoxRow(now, list, segs, route)
     for _, bSeg in ipairs(list) do
       local s = segs[bSeg]
-      if s and dist2(s.wx, s.wy, s.wz, 110) then
+      if s and not (segs.hide and segs.hide(bSeg)) and dist2(s.wx, s.wy, s.wz, 110) then      -- hide: hier fehlt die Bahn gerade (Strecke 13)
         for _, slot in ipairs(s.boxSlots or G.ALL_BOX_SLOTS) do
           local back = (G.boxRespawn[bSeg * 10 + slot] or 0)
           if back <= now then
@@ -559,18 +561,29 @@ return function(G)
 
   local TRAP_MESH = { bricks = "bricks", fake_box = "fakeBox", ice_patch = "ice", crab = "crab" }
 
+  --- Hoehe und Neigung des Belags, auf dem ein Gegenstand liegt. Die Streckenlinie selbst liegt darunter, je Strecke anders tief.
+  local lie = {}
+  local function ground(it)
+    lie.route = it.route
+    return G.K3GROUND.at(lie, it.z, it.x)
+  end
+
   local function pushTrapsAndShots(now, py)
     for _, tr in ipairs(G.traps) do
       local x, y, z, tx, _, tz = G.evalTrack3D(tr.z, tr.x, tr.route)
       if dist2(x, y, z, 75) and math.abs(y - py) < 10 then
         local h = heading(tx, tz)
+        if tr.kind == "crab" or not tr.gy then tr.gy, tr.along, tr.across = ground(tr) end
+        y = tr.gy
         if tr.kind == "fake_box" then
           -- dreht sich wie eine echte Box, nur ein bisschen zu aufgeregt
-          r3d.mesh(M3.id.fakeBox, x, y + 1.25 + sin(now * 4) * 0.16, z, h + now * 2.2, 1.0, 0.18, sin(now * 13) * 0.05)
+          r3d.mesh(M3.id.fakeBox, x, y + 0.85 + sin(now * 4) * 0.16, z, h + now * 2.2, 1.0, 0.18, sin(now * 13) * 0.05)
         elseif tr.kind == "crab" then
-          r3d.mesh(M3.id.crab, x, y + 0.35 + math.abs(sin(now * 14)) * 0.12, z, h, 1.9, 0, sin(now * 14) * 0.12)
+          r3d.mesh(M3.id.crab, x, y + math.abs(sin(now * 14)) * 0.12, z, h, 1.9, 0, sin(now * 14) * 0.12)
         else
-          r3d.mesh(M3.id[TRAP_MESH[tr.kind] or "napf"], x, y + 0.12, z, h + (tr.z % 7), 1.0)
+          local turn = tr.z % 7
+          local pitch, tilt = G.K3GROUND.tilt(tr.along, tr.across, turn)
+          r3d.mesh(M3.id[TRAP_MESH[tr.kind] or "napf"], x, y, z, h + turn, tr.kind == "ice_patch" and 1.6 or 1.15, pitch, tilt)
         end
       end
     end
@@ -579,7 +592,7 @@ return function(G)
       if dist2(x, y, z, 75) and math.abs(y - py) < 10 then
         local big = (s.kind == "beachball")
         local hop = (s.kind == "soccer") and math.abs(sin(now * 10)) * 0.55 or big and math.abs(sin(now * 5)) * 1.4 or 0
-        r3d.mesh(M3.id[s.kind or "yarn"] or M3.id.yarn, x, y + (big and 1.6 or 0.75) + hop, z, heading(tx, tz), big and 1.5 or 1.0, now * (big and 7 or 13))
+        r3d.mesh(M3.id[s.kind or "yarn"] or M3.id.yarn, x, ground(s) + (big and 1.5 or 0.7) + hop, z, heading(tx, tz), big and 1.5 or 1.0, now * (big and 7 or 13))
       end
     end
     G.BEACH.pushMeshes(now, dist2)

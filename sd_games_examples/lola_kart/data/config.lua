@@ -130,9 +130,9 @@ return function(G)
 
   G.GP_CUPS = {
     { id = "retro",   name = "Retro-Cup",       short = "Retro",     tag = "4x 2D Klassiker",          tracks = { 1, 2, 3, 4 } },
-    { id = "alltag",  name = "Abenteuer-Cup",   short = "Abenteuer", tag = "5x 3D Zuhause, Stadt, Burg", tracks = { 5, 6, 7, 11, 13 } },
-    { id = "spezial", name = "Traum-Cup",       short = "Traum",     tag = "4x 3D Winter, GP, Traum, Strand", tracks = { 8, 9, 10, 12 } },
-    { id = "all",     name = "Alle Grand Prix", short = "Alle Cups", tag = "Alle 13 Rennen!",          isAll = true, tracks = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 } },
+    { id = "alltag",  name = "Abenteuer-Cup",   short = "Abenteuer", tag = "6x 3D Zuhause, Burg, Tempel", tracks = { 5, 6, 7, 11, 13, 14 } },
+    { id = "spezial", name = "Traum-Cup",       short = "Traum",     tag = "5x 3D Winter, GP, Traum, Strand, Bad", tracks = { 8, 9, 10, 12, 15 } },
+    { id = "all",     name = "Alle Grand Prix", short = "Alle Cups", tag = "Alle 15 Rennen!",          isAll = true, tracks = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 } },
     { id = "custom",  name = "Eigener Cup",     short = "Eigener",   tag = "Frei zusammenstellbar",   isCustom = true, tracks = { 5, 8, 9, 10 } },
   }
 

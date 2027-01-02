@@ -170,7 +170,12 @@ return function(G)
         if rt == K6.slide and a.wy > 1.5 then
           for side = -1, 1, 2 do
             local x, z = a.wx + a.rx * (a.hw - 0.2) * side, a.wz + a.rz * (a.hw - 0.2) * side
-            r3d.add_box(x - 0.3, 0, z - 0.3, x + 0.3, a.wy + 0.2, z + 0.3, C.blue, C.blue, C.blue, C.blue, 150, 60, 0)
+            local free = true                          -- keine Stuetze auf der Fahrbahn der Hauptstrecke
+            for k = rt.from - 12, rt.to + 12 do
+              local m = segs[k]
+              if m and (m.wx - x) ^ 2 + (m.wz - z) ^ 2 < (m.hw + 1.4) ^ 2 and m.wy < a.wy then free = false break end
+            end
+            if free then r3d.add_box(x - 0.3, 0, z - 0.3, x + 0.3, a.wy + 0.2, z + 0.3, C.blue, C.blue, C.blue, C.blue, 150, 60, 0) end
           end
         elseif rt == K6.log and a.apart > 0.5 then
           -- runder Bauch des Stamms: zwei schraege Seiten bis zur Unterkante

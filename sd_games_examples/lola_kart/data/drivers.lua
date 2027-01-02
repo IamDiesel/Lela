@@ -1,34 +1,35 @@
 return function(G)
   -- Fahrer inkl. individueller KI-Persoenlichkeit (ehrliches Fahren ohne Rubberbanding!)
-  -- skins: Kostueme in der Reihenfolge der Auswahl (Bilder drv_<id>_skin, drv_<id>_skin2, siehe G.skinSuffix)
+  -- skins: Kostueme in der Reihenfolge der Auswahl (Bilder drv_<id>_skin, drv_<id>_skin2, drv_<id>_skin3, siehe G.skinSuffix)
+  -- stage: Kostueme, die auch auf dem Podium und in der Katzbalgerei eigene Bilder haben (siehe G.stageId)
   G.DRIVERS = {
-    { id = "lola",     name = "Lola",          skins = { "Astronaut" },   drvFile = "sprites/drv_lola.png",     podiumFile = "sprites/podium_lola.png",     col = {236, 72, 153}, defKart = 2, defCol = 2, altKart = 2, altCol = 2,
+    { id = "lola",     name = "Lola",          skins = { "Astronaut", "Meisterdetektivin" },   drvFile = "sprites/drv_lola.png",     podiumFile = "sprites/podium_lola.png",     col = {236, 72, 153}, defKart = 2, defCol = 2, altKart = 2, altCol = 2,
       ai = { pace = 0.995, corner = 0.92, dodge = 0.90, boostHunt = 0.85, itemFreq = 0.80, jitter = 0.05, driftBias = 0.85 } },
-    { id = "snuggles", name = "Mr. Snuggles",  skins = { "Gentleman" },   drvFile = "sprites/drv_snuggles.png", podiumFile = "sprites/podium_snuggles.png", col = {59, 130, 246}, defKart = 1, defCol = 3, altKart = 1, altCol = 3,
+    { id = "snuggles", name = "Mr. Snuggles",  skins = { "Gentleman", "Meisterdetektiv" },   drvFile = "sprites/drv_snuggles.png", podiumFile = "sprites/podium_snuggles.png", col = {59, 130, 246}, defKart = 1, defCol = 3, altKart = 1, altCol = 3,
       ai = { pace = 1.000, corner = 0.96, dodge = 0.88, boostHunt = 0.78, itemFreq = 0.75, jitter = 0.04, driftBias = 0.95 } },
     { id = "fox",      name = "Fuchs",         skins = { "Rennfahrer", "Falsches Kueken" },  drvFile = "sprites/drv_fox.png",      podiumFile = "sprites/podium_fox.png",      col = {22, 163, 74},  defKart = 4, defCol = 4, altKart = 4, altCol = 4,
       ai = { pace = 0.990, corner = 0.88, dodge = 0.85, boostHunt = 0.96, itemFreq = 0.92, jitter = 0.07, driftBias = 0.80 } },
-    { id = "duck",     name = "Entenkueken",   skins = { "Kaiser-Ente" }, drvFile = "sprites/drv_duck.png",     podiumFile = "sprites/podium_duck.png",     col = {234, 179, 8},  defKart = 10, defCol = 1, altKart = 10, altCol = 1,
+    { id = "duck",     name = "Entenkueken",   skins = { "Kaiser-Ente", "Bademeister", "Falscher Fuchs" }, drvFile = "sprites/drv_duck.png",     podiumFile = "sprites/podium_duck.png",     col = {234, 179, 8},  defKart = 10, defCol = 1, altKart = 10, altCol = 1,
       ai = { pace = 0.960, corner = 0.78, dodge = 0.68, boostHunt = 0.82, itemFreq = 0.70, jitter = 0.11, driftBias = 0.45 } },
-    { id = "orange",   name = "Oranger Kater", skins = { "Bandit" },      drvFile = "sprites/drv_orange.png",   podiumFile = "sprites/podium_orange.png",   col = {249, 115, 22}, defKart = 6, defCol = 1, altKart = 3, altCol = 1,
+    { id = "orange",   name = "Oranger Kater", skins = { "Bandit", "Don Lachs" },      drvFile = "sprites/drv_orange.png",   podiumFile = "sprites/podium_orange.png",   col = {249, 115, 22}, defKart = 6, defCol = 1, altKart = 3, altCol = 1,
       ai = { pace = 0.985, corner = 0.74, dodge = 0.62, boostHunt = 0.90, itemFreq = 0.98, jitter = 0.14, driftBias = 0.70 } },
     { id = "baby",     name = "Baby",          skins = { "Super-Baby", "Dino-Baby" },  drvFile = "sprites/drv_baby.png",     podiumFile = "sprites/podium_baby.png",     col = {139, 92, 246}, defKart = 1, defCol = 7, altKart = 1, altCol = 7,
       ai = { pace = 0.945, corner = 0.70, dodge = 0.52, boostHunt = 0.48, itemFreq = 0.55, jitter = 0.18, driftBias = 0.25 } },
-    { id = "dobby",    name = "Dobby",         skins = { "Gold-Socke" },  drvFile = "sprites/drv_dobby.png",    podiumFile = "sprites/podium_dobby.png",    col = {226, 232, 240},defKart = 7, defCol = 6, altKart = 2, altCol = 6,
+    { id = "dobby",    name = "Dobby",         skins = { "Gold-Socke", "Disco-Dobby" },  drvFile = "sprites/drv_dobby.png",    podiumFile = "sprites/podium_dobby.png",    col = {226, 232, 240},defKart = 7, defCol = 6, altKart = 2, altCol = 6,
       ai = { pace = 0.972, corner = 0.90, dodge = 0.92, boostHunt = 0.72, itemFreq = 0.60, jitter = 0.04, driftBias = 0.55 } },
-    { id = "peng_m",   name = "Herr Pinguin",  skins = { "Muay Thai" },   drvFile = "sprites/drv_peng_m.png",   podiumFile = "sprites/podium_peng_m.png",   col = {14, 165, 233}, defKart = 8, defCol = 10, altKart = 4, altCol = 3,
+    { id = "peng_m",   name = "Herr Pinguin",  skins = { "Muay Thai", "Hawaiiurlaub" },   drvFile = "sprites/drv_peng_m.png",   podiumFile = "sprites/podium_peng_m.png",   col = {14, 165, 233}, defKart = 8, defCol = 10, altKart = 4, altCol = 3,
       ai = { pace = 0.982, corner = 0.95, dodge = 0.84, boostHunt = 0.74, itemFreq = 0.70, jitter = 0.05, driftBias = 0.92 } },
-    { id = "peng_f",   name = "Frau Pinguin",  skins = { "Muay Thai" },   drvFile = "sprites/drv_peng_f.png",   podiumFile = "sprites/podium_peng_f.png",   col = {20, 184, 166}, defKart = 2, defCol = 8, altKart = 2, altCol = 8,
+    { id = "peng_f",   name = "Frau Pinguin",  skins = { "Muay Thai", "Rockstar" },   drvFile = "sprites/drv_peng_f.png",   podiumFile = "sprites/podium_peng_f.png",   col = {20, 184, 166}, defKart = 2, defCol = 8, altKart = 2, altCol = 8,
       ai = { pace = 0.978, corner = 0.93, dodge = 0.86, boostHunt = 0.80, itemFreq = 0.72, jitter = 0.06, driftBias = 0.88 } },
-    { id = "girl",     name = "Girl",          skins = { "Kung-Fu" },     drvFile = "sprites/drv_girl.png",     podiumFile = "sprites/podium_girl.png",     col = {168, 85, 247}, defKart = 9, defCol = 12, altKart = 1, altCol = 2,
+    { id = "girl",     name = "Girl",          skins = { "Kung-Fu", "Zauberschuelerin" },     drvFile = "sprites/drv_girl.png",     podiumFile = "sprites/podium_girl.png",     col = {168, 85, 247}, defKart = 9, defCol = 12, altKart = 1, altCol = 2,
       ai = { pace = 0.992, corner = 0.95, dodge = 0.91, boostHunt = 0.84, itemFreq = 0.82, jitter = 0.04, driftBias = 0.86 } },
-    { id = "boy",      name = "Boy",           skins = { "Gamer" },       drvFile = "sprites/drv_boy.png",      podiumFile = "sprites/podium_boy.png",      col = {56, 189, 248}, defKart = 5, defCol = 11, altKart = 4, altCol = 6,
+    { id = "boy",      name = "Boy",           skins = { "Gamer", "Ritter Kochtopf" },       drvFile = "sprites/drv_boy.png",      podiumFile = "sprites/podium_boy.png",      col = {56, 189, 248}, defKart = 5, defCol = 11, altKart = 4, altCol = 6,
       ai = { pace = 0.986, corner = 0.87, dodge = 0.83, boostHunt = 0.93, itemFreq = 0.90, jitter = 0.08, driftBias = 0.82 } },
-    { id = "owl",      name = "Krachkauz", skins = {},   drvFile = "sprites/drv_owl.png",      podiumFile = "sprites/podium_owl.png",      col = {190, 40, 52},  defKart = 1, defCol = 1, altKart = 1, altCol = 1,
+    { id = "owl",      name = "Krachkauz", skins = { "Nachtschicht" },   drvFile = "sprites/drv_owl.png",      podiumFile = "sprites/podium_owl.png",      col = {190, 40, 52},  defKart = 1, defCol = 1, altKart = 1, altCol = 1,
       ai = { pace = 0.988, corner = 0.97, dodge = 0.93, boostHunt = 0.76, itemFreq = 0.66, jitter = 0.03, driftBias = 0.78 } },
-    { id = "unicorn",  name = "Frau Einhorn",  skins = {},   drvFile = "sprites/drv_unicorn.png",  podiumFile = "sprites/podium_unicorn.png",  col = {196, 112, 222}, defKart = 8, defCol = 7, altKart = 4, altCol = 7,
+    { id = "unicorn",  name = "Frau Einhorn",  skins = { "Spielleiterin" },   drvFile = "sprites/drv_unicorn.png",  podiumFile = "sprites/podium_unicorn.png",  col = {196, 112, 222}, defKart = 8, defCol = 7, altKart = 4, altCol = 7,
       ai = { pace = 0.989, corner = 0.94, dodge = 0.94, boostHunt = 0.80, itemFreq = 0.86, jitter = 0.04, driftBias = 0.80 } },
-    { id = "ferret",   name = "Frettchen",     skins = { "Formel 1" }, drvFile = "sprites/drv_ferret.png",   podiumFile = "sprites/podium_ferret.png",   col = {20, 150, 142}, defKart = 1, defCol = 6, altKart = 1, altCol = 6,
+    { id = "ferret",   name = "Frettchen",     skins = { "Formel 1" }, stage = { true }, drvFile = "sprites/drv_ferret.png",   podiumFile = "sprites/podium_ferret.png",   col = {20, 150, 142}, defKart = 1, defCol = 6, altKart = 1, altCol = 6,
       ai = { pace = 0.988, corner = 0.95, dodge = 0.92, boostHunt = 0.90, itemFreq = 0.74, jitter = 0.05, driftBias = 0.82 } },
   }
 

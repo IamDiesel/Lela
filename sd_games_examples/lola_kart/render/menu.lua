@@ -62,6 +62,9 @@ return function(G)
   local IN_KARTS = { "fox", "snuggles", "lola" }
   local CHEERING = { "boy", "orange", "peng_m", "girl" }
   local cast, castFor = nil, nil
+  -- So gross stehen sie nur hier: eigene Bilder in vierfacher Groesse (tools/big_sprites). Am Tab5 bleiben die kleinen,
+  -- sein Bildschirm zeigt das Spiel in 640 x 332 und der Speicher ist knapp.
+  local function big() return G.FOLK.capable or nil end
 
   local function freeCast()
     if not cast then return end
@@ -85,16 +88,24 @@ return function(G)
     local mine = cast
     G.LOADER.run("startcast", function()
       for _, c in ipairs(mine.cheer) do
-        c.spr = gfx.load_sprite("sprites/podium_" .. c.id .. "_win_a.png")
+        c.spr = gfx.load_sprite((big() and "sprites/big/podium_" or "sprites/podium_") .. c.id .. "_win_a.png")
         G.LOADER.pause()
       end
     end)
   end
 
+  --- Gehoert dem Spieler schon ein Kostuem dieses Fahrers?
+  local function anySkin(d)
+    for n = 1, #G.DRIVERS[d].skins do
+      if G.PROG and G.PROG.isDriverSkinUnlocked(d, n) then return true end
+    end
+    return false
+  end
+
   --- Figur in ihrem Kart; cx = Mitte, by = Unterkante.
   local function drawKart(key, d, cx, by, scale)
     local kart, col = G.GARAGE.of(d)
-    local t = G.GARAGE.look(key, d, kart, col, G.getDriverSkinActive(d), G.MODS.code(d))
+    local t = G.GARAGE.look(key, d, kart, col, G.getDriverSkinActive(d), G.MODS.code(d), nil, big())
     G.ANIM.seated(t, cx, by, scale, game.time(), d)
   end
 
@@ -109,7 +120,7 @@ return function(G)
     local spots = { { 400, 200, 1.42 }, { 582, 206, 1.30 }, { 486, 202, 1.46 } }
     for i, c in ipairs(cast.cheer) do
       local s = spots[i]
-      if c.spr then gfx.sprite_smooth(c.spr, s[1] - 42 * s[3] + slide(0.25), s[2] - 92 * s[3] + hop(now, i * 2.1, 7), false, s[3]) end
+      if c.spr then gfx.sprite_smooth(c.spr, s[1] - 42 * s[3] + slide(0.25), s[2] - 92 * s[3] + hop(now, i * 2.1, 7), false, big() and s[3] / 4 or s[3]) end
     end
     local bob = floor(sin(now * 9) * 1.4 + 0.5) / 2
     if cast.karts[1] then drawKart("start2", cast.karts[1], 352 + slide(0.12), 272 - bob, 1.42) end
@@ -237,7 +248,7 @@ return function(G)
     -- Kostueme: durchschalten, sobald eines frei ist. Was noch fehlt, steht im Feld oder, wenn es angewaehlt ist, darueber.
     local missing, need
     if G.PROG then missing, need = G.PROG.nextDriverSkin(d) end
-    local some = G.PROG and G.PROG.isDriverSkinUnlocked(d, 1) or G.PROG and G.PROG.isDriverSkinUnlocked(d, 2)
+    local some = anySkin(d)
     if some and missing and f == SKIN then
       local txt = de(missing) .. ": " .. need
       KIT.text(518, 206, txt, sizeFor(KIT.textWidth, txt, 6.5, 208), KIT.YELLOW, 0.5)

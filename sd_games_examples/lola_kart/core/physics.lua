@@ -13,12 +13,13 @@ return function(G)
     local wL = lim or (sg and type(sg.wallL) == "number") and sg.wallL or 1.05
     local wR = lim or (sg and type(sg.wallR) == "number") and sg.wallR or 1.05
     if hitSide < 0 then r.x = -wL + 0.06 else r.x = wR - 0.06 end
+    local yaw, turned = G.FREE.fold(r)      -- turned: faehrt gegen die Richtung (core/free_drive.lua)
     if (r.wallBumpCd or 0) > 0 then
-      r.relYaw = G.clamp((r.relYaw or 0) * 0.5 - hitSide * 0.05, -0.5, 0.5)
+      r.relYaw = G.FREE.unfold(G.clamp(yaw * 0.5 - hitSide * 0.05, -0.5, 0.5), turned)
       return
     end
     r.wallBumpCd = 0.22
-    r.relYaw = G.clamp(-(r.relYaw or 0) * 0.28 - hitSide * 0.14, -0.45, 0.45)
+    r.relYaw = G.FREE.unfold(G.clamp(-yaw * 0.28 - hitSide * 0.14, -0.45, 0.45), turned)
     r.wallSparkTimer = 0.26
     r.wallSparkSide  = hitSide
     G.WEAR.hurt(r, "wall", isHard and 1 or 0)
@@ -189,8 +190,18 @@ return function(G)
     end
   end
 
+  --- Salto im Kart (r.flipAt = Beginn): wie weit das Kart gerade gedreht ist, 0 bis 2 pi, nil = gar nicht.
+  PHYS.FLIP = 0.62
+  function PHYS.flipAngle(r, now)
+    local u = r.flipAt and (now - r.flipAt) / PHYS.FLIP or -1
+    if u < 0 or u >= 1 then return nil end
+    return (0.5 * u + 0.5 * u * u * (3 - 2 * u)) * 2 * math.pi
+  end
+
   --- true kurz vor einer Stelle, an der das Kart gleich abhebt (die Drift-Taste heisst dann ABSPRUNG!).
   function PHYS.takeOffAhead(r)
+    local tm = G.TRACKS[G.trackIdx]
+    if r and tm and tm.canFlip and tm.canFlip(r) then return true end
     if not (G.use3d and r) or r.route or G.airAlt > 0.1 or G.gliderTimer > 0 then return false end
     local first = math.floor(r.z / G.SEG_LEN)
     for k = 1, math.ceil(r.speed * 0.45 / G.SEG_LEN) do
@@ -382,12 +393,12 @@ return function(G)
       return false
     end
     spinDur = spinDur * G.MODS.perf(r).spin       -- robuste Karts fangen sich schneller
-    r.spinTimer = spinDur
+    r.spinTimer = G.SPIN.time(spinDur)
     r.speed = r.speed * spdMul
-    r.safeTimer = spinDur + SAFE_AFTER_HIT
+    r.safeTimer = spinDur + SAFE_AFTER_HIT        -- der Schutz bleibt gleich lang, auch wenn der Dreher kuerzer ist
     r.blinkTimer = math.max(1.6, r.safeTimer)
     r.squashY = 0.25
-    G.spawnEmote(r, "dizzy", spinDur)
+    G.spawnEmote(r, "dizzy", G.SPIN.dizzy(spinDur))
     if r.isPlayer then
       G.releaseDrift(false)
       G.camShake = math.max(G.camShake or 0, 0.28)
@@ -398,15 +409,48 @@ return function(G)
     return true
   end
 
+  -- Pfuetzen, Schlagloecher und Wassernaepfe: wer langsam ist, holpert nur durch; wer schnell ist, dreht sich genau einmal
+  local PUDDLE = {
+    slow   = 0.30,    -- darunter (Anteil der Hoechstgeschwindigkeit der Klasse) gibt es keinen Dreher
+    drag   = 0.85,    -- so viel Tempo bleibt beim langsamen Durchfahren
+    half   = 0.36,    -- halbe Breite einer Pfuetze
+    margin = 0.10,    -- erst so weit neben dem Rand gilt man als draussen (kein Flattern an der Kante)
+  }
+
+  --- Kart `r` beruehrt gerade eine Pfuetze zum ersten Mal: langsam genug, um nur durchzuholpern?
+  -- Dann wird es einmal leicht gebremst (true). Sonst false, und der Aufrufer dreht es.
+  function PUDDLE.wade(r, maxSpd, sound)
+    if r.speed >= maxSpd * PUDDLE.slow then return false end
+    if not PHYS.ownsRacer(r) then return true end    -- Tempo und Stauchen rechnet das Geraet dieses Fahrers
+    r.speed = r.speed * PUDDLE.drag
+    r.squashY = 0.16
+    if r.isPlayer then
+      G.camShake = math.max(G.camShake or 0, 0.10)
+      sfx.play(sound)
+    end
+    return true
+  end
+
+  PHYS.trip = absorbOrSpin                      -- fuer Fallen, die eine Strecke selbst rechnet (Strecke 14)
+
+  --- Streckenfaktor unter `o` (Kart, Geschoss oder Falle): Auf einer kuerzeren Route zaehlt jeder Meter mehr, bei der Ruine
+  -- der Burg das 2,6-Fache. Tempo von Geschossen und Reichweiten in Streckeneinheiten immer damit malnehmen, sonst haengen
+  -- die Karts das Geschoss dort ab und Hupe, Fallen und Welle reichen weniger Meter weit.
+  local function throwRate(o)
+    local s = G.ROUTES.segFor(o)
+    return s and s.zMul or 1
+  end
+  PHYS.roadRate = throwRate
+
   --- Druckwelle um Kart `r` (Hupe, Chi-Stoss, Schnuller-Welle, Saug-Wirbel): trifft alle Karts im
   --- Umkreis und fegt Wurfgeschosse weg. Schild und Stern gelten fuer alle gleich; bei Karts,
   --- die ein anderes Geraet steuert, entscheidet dieses selbst (HIT-Paket).
   local function blastWave(r, rIdx, w)
-    G.hornWaves[#G.hornWaves + 1] = { z = r.z, x = r.x, life = w.life, maxLife = w.life, col = w.col }
-    local hits = 0
+    G.hornWaves[#G.hornWaves + 1] = { z = r.z, x = r.x, life = w.life, maxLife = w.life, col = w.col, route = r.route }
+    local hits, rate = 0, throwRate(r)
     for j = 1, #G.racers do
       local other = G.racers[j]
-      if j ~= rIdx and w.range and G.ROUTES.sameRoad(r, other) and PHYS.zDist(other.z, r.z) < w.range
+      if j ~= rIdx and w.range and G.ROUTES.sameRoad(r, other) and PHYS.zDist(other.z, r.z) < w.range * rate
          and math.abs(other.x - r.x) < w.halfW and other.starTimer <= 0 then
         hits = hits + 1
         if PHYS.ownsRacer(other) then
@@ -417,7 +461,7 @@ return function(G)
       end
     end
     for yi = #G.yarns, 1, -1 do
-      if PHYS.zDist(G.yarns[yi].z, r.z) < w.sweep then table.remove(G.yarns, yi) end
+      if PHYS.zDist(G.yarns[yi].z, r.z) < w.sweep * rate then table.remove(G.yarns, yi) end
     end
     return hits
   end
@@ -465,19 +509,20 @@ return function(G)
     if (a.bumpCd or 0) > 0 and (b.bumpCd or 0) > 0 then return end
     a.bumpCd, b.bumpCd = 0.35, 0.35
     G.FUN.onBump(a, b)
-    local rel = a.speed - b.speed
+    local against = G.FREE.back(a) ~= G.FREE.back(b)      -- frontal: Die Tempi zaehlen gegeneinander
+    local rel = G.FREE.along(a) - G.FREE.along(b)
     local hard = G.clamp(math.abs(rel) / (G.SPEED_TIERS[G.speedTier].maxSpd * 0.30), 0, 1)
     local kick = BUMP_KICK * (0.7 + 0.8 * hard)
     G.WEAR.hurt(a, "bump", hard)
     G.WEAR.hurt(b, "bump", hard)
     if ownA then
       a.bumpVx = side * kick * 2 * sa
-      a.speed = math.max(0, a.speed - rel * 0.45 * sa)
+      a.speed = math.max(0, a.speed - (against and math.abs(rel) or G.FREE.back(a) and -rel or rel) * 0.45 * sa)
       a.squashY = 0.06 + 0.08 * hard
     end
     if ownB then
       b.bumpVx = -side * kick * 2 * sb
-      b.speed = math.max(0, b.speed + rel * 0.45 * sb)
+      b.speed = math.max(0, b.speed + (against and -math.abs(rel) or G.FREE.back(b) and -rel or rel) * 0.45 * sb)
       b.squashY = 0.06 + 0.08 * hard
     end
     if a.isPlayer or b.isPlayer then
@@ -580,6 +625,14 @@ return function(G)
     r.item = G.BEACH.pick(r) or pickByGap(r)
   end
 
+  --- Fahrbahn eines Zielsuchers: die des Ziels, sobald sie dort beginnt. Ist das Ziel schon hinter der Muendung, bleibt er
+  -- bis dahin auf seiner eigenen, statt unsichtbar auf die Hauptstrecke zu springen.
+  local function chaseRoad(y, tgt)
+    local rt, own = G.ROUTES.at(tgt.route, y.z), y.route
+    if rt then return rt end
+    return own and G.ROUTES.at(own, tgt.z) ~= own and own or nil
+  end
+
   --- Leichte Zielhilfe fuer den Fussball: Querversatz je Sekunde, mit dem er beim naechsten Kart
   --- in Reichweite ankommt. nil, wenn vorn niemand ist (dann entscheidet der Lenkausschlag).
   function PHYS.aimShot(r, rIdx)
@@ -589,7 +642,7 @@ return function(G)
       if i ~= rIdx and dz > 60 and dz < bestDz then best, bestDz = o, dz end
     end
     if not best then return nil end
-    local closing = math.max(1500, G.SPEED_TIERS[G.speedTier].yarnSpd * 1.10 - best.speed)
+    local closing = math.max(1500, G.SPEED_TIERS[G.speedTier].yarnSpd * 1.10 - best.speed) * throwRate(r)
     return G.clamp((best.x - r.x) * closing / bestDz, -1.15, 1.15)
   end
 
@@ -599,6 +652,7 @@ return function(G)
     local it = r.item
     r.item = nil
     local isPl = r.isPlayer
+    local behind = G.FREE.back(r) and -1 or 1      -- hinter dem Kart: wer falsch herum faehrt, laesst Fallen auf der anderen Seite fallen
     local function play(name) PHYS.playAt(name, r) end
     -- Wurf-Items und Fallen meldet das Geraet, das dieses Kart steuert (der Host also auch fuer die KI)
     local function sync(kind, z, x, tgt, vx)
@@ -642,7 +696,7 @@ return function(G)
         G.showBubble((hits > 0) and "MIAU-HUPE!! ALLE WEGGEBLAST!" or "MIAU-HUPE!! KNALLER!", 1.5, G.C.gold)
       end
     elseif it == "napf" then
-      local tz = (r.z - 140 + G.TRACK_LEN) % G.TRACK_LEN
+      local tz = (r.z - 140 * behind * throwRate(r) + G.TRACK_LEN) % G.TRACK_LEN
       local tx = G.clamp(r.x, -0.85, 0.85)
       G.traps[#G.traps + 1] = { z = tz, x = tx, owner = rIdx, life = 18.0, route = G.ROUTES.at(r.route, tz) }
       sync("napf", tz, tx, 0)
@@ -690,7 +744,7 @@ return function(G)
         G.showBubble("ABKUERZUNG NACHGELESEN! +TURBO", 1.7, G.C.padCyan)
       end
     elseif it == "brick_trap" then
-      local tz = (r.z - 145 + G.TRACK_LEN) % G.TRACK_LEN
+      local tz = (r.z - 145 * behind * throwRate(r) + G.TRACK_LEN) % G.TRACK_LEN
       local tx = G.clamp(r.x, -0.82, 0.82)
       G.traps[#G.traps + 1] = { z = tz, x = tx, owner = rIdx, life = 22.0, kind = "bricks", route = G.ROUTES.at(r.route, tz) }
       r.boostTimer = math.max(r.boostTimer, 1.40)   -- schnell weg vom Tatort
@@ -747,7 +801,7 @@ return function(G)
         G.showBubble("FLAUSCH-SCHILD!! UNSTOPPBAR!", 1.7, G.C.padCyan)
       end
     elseif it == "fake_box" then
-      local tz = (r.z - 140 + G.TRACK_LEN) % G.TRACK_LEN
+      local tz = (r.z - 140 * throwRate(r) + G.TRACK_LEN) % G.TRACK_LEN
       local tx = G.clamp(r.x, -0.82, 0.82)
       G.traps[#G.traps + 1] = { z = tz, x = tx, owner = rIdx, life = 26.0, kind = "fake_box", route = G.ROUTES.at(r.route, tz) }
       sync("fake_box", tz, tx, 0)
@@ -803,7 +857,7 @@ return function(G)
     elseif it == "ice_trail" then
       local offs = { { 120, -0.22 }, { 260, 0.30 } }
       for _, o in ipairs(offs) do
-        local tz = (r.z - o[1] + G.TRACK_LEN) % G.TRACK_LEN
+        local tz = (r.z - o[1] * throwRate(r) + G.TRACK_LEN) % G.TRACK_LEN
         local tx = G.clamp(r.x + o[2], -0.84, 0.84)
         G.traps[#G.traps + 1] = { z = tz, x = tx, owner = rIdx, life = 20.0, kind = "ice_patch", route = G.ROUTES.at(r.route, tz) }
         sync("ice_patch", tz, tx, 0)
@@ -948,7 +1002,8 @@ return function(G)
     game.set_hud(string.format("%s %d/%d beendet · %d. Platz!", G.gpCupName or "Cup", G.gpRaceIdx, G.getActiveGpCount(), pl.rank))
   end
 
-  local GRID_STEP = 115   -- Abstand zweier Startplaetze entlang der Strecke
+  -- Zwei versetzte Reihen wie im Rennsport. Abstand zweier Startplaetze entlang der Strecke; Karts rempeln unter 95
+  local GRID_STEP = 170
 
   --- Neues Kart auf Startplatz `place` (1 = ganz vorn).
   local function newRacer(slot, drv, kartIdx, place, skill)
@@ -1014,7 +1069,12 @@ return function(G)
     return grid
   end
 
+  local lastTrack = nil     -- Strecke des letzten Rennens
+
   function PHYS.startRace()
+    -- Tab5: Die Bilder zweier Strecken und Fahrerfelder passen nicht zusammen in den Speicher
+    if G.pipeAvail and lastTrack and lastTrack ~= G.trackIdx then G.freeRaceSprites() end
+    lastTrack = G.trackIdx
     G.freeMenuSprites()
     G.LOADER.finish()
     G.raceCredited = false
@@ -1031,6 +1091,7 @@ return function(G)
     G.buildTrack()
     G.OBST.apply()
     G.WEAR.start(false)
+    G.SPIN.start()
     PHYS.markCrests()
     G.racers = {}
     G.yarns = {}
@@ -1100,6 +1161,7 @@ return function(G)
     G.trickCooldown = 0
     G.camShake = 0
 
+    G.ANIM.free()      -- Radbilder des letzten Rennens weg, bevor die Karts neu gebaut werden: am Tab5 fehlt sonst der Platz
     local diff = G.AI_DIFFS[G.aiDiff or 2] or G.AI_DIFFS[2]
     local skills = G.SPEED_TIERS[G.speedTier].aiSkills
 
@@ -1146,6 +1208,7 @@ return function(G)
     if G.prepareRaceSprites then G.prepareRaceSprites(G.racers) end
     G.preloadGliders()
     G.K3D.prepareRace()
+    G.ANIM.prepare(G.racers)
     G.lastSorted = nil
     if G.PROG and G.PROG.onRaceStart then G.PROG.onRaceStart() end
 
@@ -1277,6 +1340,34 @@ return function(G)
     PHYS.startRace()
   end
 
+  -- Zocken am Start: Wer Gas (oder Item) erst bei Gelb drueckt, bekommt Turbo, je schneller, desto laenger. Bei Rot platzt der
+  -- Motor. Solange die Ampel dunkel ist, zaehlt nichts, auch nicht, wenn man die Taste von da an haelt.
+  local RED_AT, YELLOW_AT, GREEN_AT = 0.80, 1.80, 2.80
+  local ROCKET_T, FADE_T = 0.45, 0.80             -- bis hier Raketenstart; ab hier nur noch der kleinste Turbo
+  local BLOWN_T = 0.90                            -- so lange zieht der geplatzte Motor nicht, egal wie "Drehen bei Treffern" steht
+
+  --- Wie war der Druck am Start? "early", "rocket" oder "mini", dazu die Sekunden nach Gelb. nil = nichts gedrueckt
+  function PHYS.startGrade()
+    if not G.startRevActive or not G.startRevAt then return nil end
+    local late = G.startRevAt - YELLOW_AT
+    return late < 0 and "early" or late <= ROCKET_T and "rocket" or "mini", late
+  end
+
+  --- Turbo je nach Reaktion (Sekunden nach Gelb), fuer Spieler und Gegner gleich
+  function PHYS.rocketStart(r, late)
+    local good = 1.0 - G.clamp(late / FADE_T, 0, 1)      -- 1 = genau bei Gelb, 0 = viel zu spaet
+    r.boostTimer = 0.45 + 1.95 * good
+    r.speed = G.SPEED_TIERS[G.speedTier].maxSpd * (0.52 + 0.44 * good)
+  end
+
+  --- Zu frueh: Der Motor platzt und zieht eine Weile nicht.
+  function PHYS.blowStart(r)
+    r.spinTimer = G.SPIN.time(0.90)
+    r.speed, r.blownTimer = 55, BLOWN_T
+    G.spawnEmote(r, "dizzy", 1.15)
+    PHYS.playAt("engine_blow", r)
+  end
+
   function PHYS.updateCountdown(dt)
     local pl = G.MP.localPlayer()
     if G.MP.active and not G.cdSyncReady then
@@ -1285,8 +1376,8 @@ return function(G)
     end
     G.cdTimer = G.cdTimer + dt
 
-    -- Ampel-Phasen: 0..0.8 aus, 0.8..1.8 ROT, 1.8..2.8 GELB, >=2.8 GRUEN
-    local phase = (G.cdTimer >= 2.80) and 3 or ((G.cdTimer >= 1.80) and 2 or ((G.cdTimer >= 0.80) and 1 or 0))
+    -- Ampel-Phasen: 0 aus, 1 ROT, 2 GELB, 3 GRUEN
+    local phase = (G.cdTimer >= GREEN_AT) and 3 or ((G.cdTimer >= YELLOW_AT) and 2 or ((G.cdTimer >= RED_AT) and 1 or 0))
     if phase ~= G.cdLast then
       G.cdLast = phase
       if phase == 1 then sfx.play("cd_red")
@@ -1294,14 +1385,8 @@ return function(G)
       elseif phase == 3 then sfx.play("go") end
     end
 
-    -- Startboost ueber ITEM-Button: Motor starten, hochdrehen & bei hohem Drehmoment halten!
-    if G.inItemEdge and not G.startRevActive and G.cdTimer >= 0.05 then
-      G.startRevActive = true
-      G.startRevAt = G.cdTimer
-    end
-    -- Gastaste des Controllers: zaehlt erst ab dem Raketenfenster. Wer frueher drueckt, faehrt ganz
-    -- normal los (Gas schon vor dem Start zu halten ist natuerlich) statt den Motor zu sprengen.
-    if G.IN.manualGas and G.inGasEdge and not G.startRevActive and G.cdTimer >= 1.55 then
+    -- Der erste Druck ab Rot gilt: Item-Taste oder Gastaste des Controllers
+    if (G.inItemEdge or G.IN.manualGas and G.inGasEdge) and not G.startRevActive and phase >= 1 and phase < 3 then
       G.startRevActive = true
       G.startRevAt = G.cdTimer
     end
@@ -1320,36 +1405,30 @@ return function(G)
       if sfx.engine then sfx.engine(G.MODS.bank(pl), startVoice(0.12), 0.16, 0.0, 0.0, startBeak, not G.MP.paused, 0.0, 0.0) end
     end
 
-    if G.cdTimer >= 2.80 then
+    if G.cdTimer >= GREEN_AT then
       G.state = "race"
       G.raceTime = 0
+      G.AI.launch()
       G.cdGreenFade = 0.80
       local plDrv = (pl and pl.drv) or G.selDriver
       local bCol = (G.trackIdx == 2) and G.C.green or ((G.trackIdx == 3 or G.trackIdx == 5) and G.C.pink or ((G.trackIdx == 4 or G.trackIdx == 7) and G.C.gold or G.C.orange))
-      if G.startRevActive and G.startRevAt and pl then
-        if G.startRevAt < 1.55 then
-          -- Zu frueh gedrueckt -> Motorplatzer!
-          pl.spinTimer = 0.90
-          pl.speed = 55
+      local grade, late = PHYS.startGrade()
+      if grade and pl then
+        if grade == "early" then
+          PHYS.blowStart(pl)
           G.startBlowSmoke = 1.25
           G.camShake = 0.36
-          sfx.play("engine_blow")
-          G.spawnEmote(pl, "dizzy", 1.15)
-          G.showBubble("MOTOR GEPLATZT! ZU FRUEH!", 1.8, G.C.red)
-        elseif G.startRevAt <= 2.35 then
-          -- Perfektes Fenster zwischen Rot->Gelb (eher bei Gelb) -> Raketenstart!
-          pl.boostTimer = 2.05
-          pl.speed = G.SPEED_TIERS[G.speedTier].maxSpd * 0.96
+          G.showBubble("MOTOR GEPLATZT! NOCH ROT!", 1.8, G.C.red)
+        elseif grade == "rocket" then
+          PHYS.rocketStart(pl, late)
           pl.squashY = -0.24
           G.startBurnoutTimer = 0.90
           sfx.play("boost")
           G.spawnEmote(pl, "star", 1.4)
-          G.showBubble("RAKETENSTART!! VOLLGAS!", 1.8, G.C.gold)
+          G.showBubble((string.format("RAKETENSTART! NACH %.2f S", late):gsub("%.", ",")), 1.8, G.C.gold)
           if G.PROG then G.PROG.onRocketStart() end
         else
-          -- Zu spaet gedrueckt -> nur kleiner Bonus
-          pl.boostTimer = 0.45
-          pl.speed = G.SPEED_TIERS[G.speedTier].maxSpd * 0.52
+          PHYS.rocketStart(pl, late)
           G.showBubble("MINI-START!", 1.3, G.C.padCyan)
         end
       else
@@ -1372,6 +1451,12 @@ return function(G)
     if G.camShake > 0 then G.camShake = math.max(0, G.camShake - dt * 1.4) end
     if (G.curbClickCd or 0) > 0 then G.curbClickCd = math.max(0, G.curbClickCd - dt) end
     if (G.startBurnoutTimer or 0) > 0 then G.startBurnoutTimer = math.max(0, G.startBurnoutTimer - dt) end
+    for _, r in ipairs(G.racers) do
+      if (r.blownTimer or 0) > 0 then
+        r.blownTimer = r.blownTimer - dt
+        r.speed = math.min(r.speed, 55)
+      end
+    end
     if (G.startBlowSmoke or 0) > 0 then G.startBlowSmoke = math.max(0, G.startBlowSmoke - dt) end
     if (G.cdGreenFade or 0) > 0 then G.cdGreenFade = math.max(0, G.cdGreenFade - dt) end
     if G.trickTimer > 0 then G.trickTimer = math.max(0, G.trickTimer - dt) end
@@ -1427,7 +1512,10 @@ return function(G)
       local here = G.ROUTES.segFor(pl)
       local airborne = G.airAlt > 0.02 or G.hopZ > 3
                        or (here and not pl.low and (here.gap or here.glide or here.launchBoost))
-      stepPerfectJump(pl, (driftEdge or bothEdge or imuDriftEdge) and not G.drifting, airborne, now)
+      local pressed = (driftEdge or bothEdge or imuDriftEdge) and not G.drifting
+      stepPerfectJump(pl, pressed, airborne, now)
+      -- Salto im Kart: Strecken mit hohem Sprung nehmen den Druck in der Luft selbst (tracks/track15_leben.lua)
+      if tmUpd and tmUpd.airTrick and tmUpd.airTrick(pl, pressed, now) then driftEdge, bothEdge, imuDriftEdge = false, false, false end
     end
 
     -- Stunt-Trick Boost waehrend Rampe/Sprung!
@@ -1445,7 +1533,13 @@ return function(G)
     -- Plattform-sauberes Driften: Gamepad/Keyboard = HOLD-TO-DRIFT! Loslassen = Sofort-Turbo!
     local isHoldMode = (G.inSource == "gamepad" or G.inSource == "keyboard")
     if isHoldMode then
-      if driftEdge and not G.drifting and pl and pl.speed > 420 then
+      -- Zu frueh gedrueckt (vor dem Start, nach einem Rempler, beim Anfahren) und gehalten: Der Drift beginnt, sobald Tempo
+      -- und Lenkung reichen. Sonst taete die Taste nichts, bis man sie loslaesst.
+      local ready = pl and pl.speed > 420 and pl.spinTimer <= 0
+      if not G.inDrift then G.driftWaits = false
+      elseif G.raceTime < 0.25 or driftEdge and not ready then G.driftWaits = true end
+      if not G.drifting and ready and (driftEdge or G.driftWaits and math.abs(rawSteer) > 0.16) then
+        G.driftWaits = false
         G.startDriftHop("hold")
       elseif driftRelEdge and G.drifting and G.driftSource == "hold" then
         G.releaseDrift(true)
@@ -1624,7 +1718,7 @@ return function(G)
 
     -- Windschatten / Schnurr-Sog fuer den Spieler pruefen
     if pl and not pl.finished and pl.spinTimer <= 0 and pl.speed > maxSpd * 0.55 then
-      if PHYS.findDraft(pl) then
+      if not G.FREE.back(pl) and PHYS.findDraft(pl) then
         pl.draftTimer = (pl.draftTimer or 0) + dt
         if pl.draftTimer >= G.DRAFT_TIME then
           pl.draftTimer = 0
@@ -1764,8 +1858,11 @@ return function(G)
           end
         end
 
+        local freeGear = G.FREE.gear(r, dt, maxSpd, rawSteer, brakeHeld, isAirborne, spinning)
         if spinning then
           r.speed = math.max(0, r.speed - maxSpd * 1.05 * dt)
+        elseif freeGear and not brakeHeld then      -- der Rueckwaertsgang rollt noch aus
+          r.postBoostTarget = nil
         elseif brakeHeld then
           r.postBoostTarget = nil
           r.speed = math.max(0, r.speed - maxSpd * 1.45 * dt)
@@ -1849,15 +1946,17 @@ return function(G)
           steerInput = steerInput * 1.24
         end
         if spinning then steerInput = 0 end
+        local yawWas = r.relYaw or 0
         local spdFrac = G.clamp(r.speed / maxSpd, offRoad and 0.32 or 0.15, 1.1)
 
         if G.use3d then
           if G.assistOn and not isAirborne then
-            if math.abs(rawSteer) < 0.08 and math.abs(r.x) > 0.65 then
+            if math.abs(rawSteer) < 0.08 and math.abs(r.x) > 0.65 and not r.free then
               r.x = r.x - G.clamp(r.x * 0.85, -0.9, 0.9) * dt
             end
             -- Die Hilfe richtet das Kart gerade; im Drift wuerde sie es sonst geradeaus rutschen lassen
-            if not G.drifting then r.relYaw = r.relYaw * math.exp(-1.6 * dt) end
+            -- (im freien Raum nur, solange niemand lenkt)
+            if not G.drifting and not ((r.free or G.freeDrive) and math.abs(rawSteer) >= 0.08) then G.FREE.straighten(r, math.exp(-1.6 * dt)) end
           end
           if G.gliderTimer > 0 then
             -- Traeges, geschmeidiges Segel-Banking: Kurven entstehen aus der Schraeglage!
@@ -1869,17 +1968,29 @@ return function(G)
             G.airRoll = G.airRoll * math.exp(-8.0 * dt)
             G.airPitch = G.airPitch * math.exp(-8.0 * dt)
             local turnSpd = (G.drifting and 1.18 or 1.25) * kp.hndMul
-            r.relYaw = r.relYaw + steerInput * turnSpd * spdFrac * dt
+            r.relYaw = r.relYaw + steerInput * turnSpd * spdFrac * dt + G.FREE.turn(r, dt, steerInput)
           end
+          -- Freier Raum (core/routes.lua): Hier halten nur die sichtbaren Waende auf
+          local roomStep, blocked = G.ROUTES.roomStep(r, dt, maxSpd, function(side, hard)
+            local x, yaw = r.x, r.relYaw
+            emitWallBump(r, side, hard, true, math.abs(r.x) + 0.06)
+            r.x, r.relYaw = x, yaw
+          end)
+          if roomStep then
+            playerDzStep = roomStep
+            G.driftStuck, G.driftYaw = G.drifting and blocked and (G.driftStuck or 0) + dt or 0, nil
+          else
           local cosR = math.cos(r.relYaw)
+          local free = G.FREE.on(r)
+          local go = free and r.speed - (r.rev or 0) or r.speed      -- negativ: Rueckwaertsgang
           local zMul = sg.zMul or 1.0   -- auf einer kuerzeren Route zaehlt jeder Meter mehr
-          local dzStep = r.speed * math.max(0.20, cosR) * dt * zMul
+          local dzStep = go * (free and cosR or math.max(0.20, cosR)) * dt * zMul
           local dTrackYaw = (sg.dYaw or 0) * (dzStep / G.SEG_LEN)
           local maxYaw = G.drifting and 0.82 or 1.15
           -- Schmale Wege ohne Gelaender fuehren das Kart ein Stueck mit in die Kurve (rt.lead), sonst sind sie
           -- fuer Menschen kaum zu halten
           if r.route then dTrackYaw = dTrackYaw * (1 - G.ROUTES.leadNow(r)) end
-          r.relYaw = G.clamp(r.relYaw - dTrackYaw, -maxYaw, maxYaw)
+          r.relYaw = G.FREE.limit(r, r.relYaw - dTrackYaw, yawWas, maxYaw, maxSpd, isAirborne)
           -- Dreht sich das Kart im Drift wirklich? Quer an einer Wand oder am Anschlag entlang zu rutschen laedt nichts
           if G.drifting and not isAirborne then
             local turned = (r.relYaw - (G.driftYaw or r.relYaw) + dTrackYaw) * G.driftDir
@@ -1888,7 +1999,7 @@ return function(G)
           else
             G.driftStuck, G.driftYaw = 0, nil
           end
-          local worldStep = r.speed * zMul * ((sg.ds or 4.8) / G.SEG_LEN) * dt
+          local worldStep = go * zMul * ((sg.ds or 4.8) / G.SEG_LEN) * dt
           local nextX = r.x + (worldStep * math.sin(r.relYaw)) / (sg.hw or 6.0)
 
           local prevX = r.x
@@ -1898,25 +2009,30 @@ return function(G)
             G.VERGE.rideLow(r, sg, prevX, dt)
           elseif math.abs(nextX) > 1.0 and not isAirborne and G.ROUTES.cross(r) then
             sg = G.ROUTES.segFor(r) or sg
-            dzStep = r.speed * math.max(0.20, math.cos(r.relYaw)) * dt * (sg.zMul or 1.0)
+            dzStep = go * (free and math.cos(r.relYaw) or math.max(0.20, math.cos(r.relYaw))) * dt * (sg.zMul or 1.0)
           else
             local side = (nextX < 0) and -1 or 1
             local wall = (side < 0) and sg.wallL or (side > 0) and sg.wallR or nil
-            local mouth = G.ROUTES.mouth(sg, side)       -- vor einer Abkuerzung endet die Wand
+            local mouth = G.ROUTES.mouth(sg, side, r)       -- vor einer Abkuerzung endet die Wand
             r.rtMerge = math.max(0, (r.rtMerge or 0) - dt)
             if isAirborne and wall and not mouth and (sg.closed or (sg.tunnel or 0) > 0 and not (sg.gap or sg.glide)) then -- zwischen Mauern: auch im Sprung nicht hindurch
               r.x = side * math.min(math.abs(nextX), math.max(wall - 0.02, math.abs(prevX) - 1.6 * dt))
+            elseif isAirborne and sg.fenced and not mouth and not (sg.gap or sg.glide) then      -- Zaun neben dem Randstreifen: auch huepfend nicht hinueber
+              local lim = wall or (side < 0 and sg.limL or sg.limR) or 2.45
+              r.x = side * math.min(math.abs(nextX), math.max(lim - 0.02, math.abs(prevX) - 1.6 * dt))
             elseif isAirborne then
-              r.x = G.clamp(nextX, -2.45, 2.45)
+              local far = sg.airLim or 2.45                                    -- airLim: So breit ist die Landung
+              r.x = G.clamp(nextX, -far, far)
             elseif mouth and nextX * side <= mouth then
               r.x = nextX
             elseif wall and nextX * side > wall then
               -- Von einer Abkuerzung gekommen oder ihre Einfahrt verpasst: sanft hereinschieben
-              if r.rtMerge > 0 or prevX * side > wall + 0.02 then
+              -- (soft: Dort liegt eine andere Fahrbahn daneben, man sieht also keine Wand, an der man abprallen koennte)
+              if r.rtMerge > 0 or prevX * side > wall + 0.02 or side < 0 and sg.softL or side > 0 and sg.softR then
                 r.x = side * math.max(wall - 0.02, math.abs(prevX) - 1.6 * dt)
-                if r.relYaw * side > 0 then r.relYaw = r.relYaw * math.exp(-7.0 * dt) end
-              else
-                emitWallBump(r, side, math.abs(r.relYaw) > 0.38 and r.speed > maxSpd * 0.55, true)
+                if math.sin(r.relYaw) * side > 0 then G.FREE.straighten(r, math.exp(-7.0 * dt)) end
+              elseif not G.FREE.lean(r, side, wall, dt, maxSpd, prevX) then
+                emitWallBump(r, side, math.abs(G.FREE.fold(r)) > 0.38 and r.speed > maxSpd * 0.55, true)
               end
             else
               G.VERGE.limit(r, sg, prevX, dt)
@@ -1926,7 +2042,7 @@ return function(G)
             local over = math.abs(r.x) - r.landLim
             if over > 0 then r.x = r.x - ((r.x < 0) and -1 or 1) * math.min(over, r.landRate * dt) else r.landLim = nil end
           end
-          playerDzStep = dzStep
+          playerDzStep = G.FREE.hold(r, r.z, r.z + dzStep) - r.z
 
           local canFall = (not isAirborne) and (not r.low) and (not sg.gap) and (not sg.glide) and (not sg.launchBoost)
                           and (G.gliderTimer <= 0) and ((G.airAlt or 0) <= 0.15) and ((sg.wy or 0) >= 4.0)
@@ -1947,6 +2063,7 @@ return function(G)
             local tmFall = G.TRACKS[G.trackIdx]
             G.showBubble(G.trackQuip(r.drv, "fall", (tmFall and tmFall.fallTxt) or "WHOA!! ABGESTUERZT!"),
                          1.3, G.C.orange)
+          end
           end
         else
           local effCurvePush = G.assistOn and (tier.curvePush * 0.45) or tier.curvePush
@@ -1977,6 +2094,7 @@ return function(G)
       elseif r.isRemote or ((G.MP.role == "client") and not r.isPlayer) then
         local rxAgo = now - (r.netRxAt or 0)
         if r.isRemote and rxAgo > 5.0 and G.MP.role == "host" then
+          if math.abs(r.relYaw or 0) > 1.2 then r.relYaw = 0 end
           r.isRemote, r.lostGuest = false, true      -- der Computer faehrt weiter, bis er sich wieder meldet
           r.netAlt, r.netAir, r.netSail, r.netDrift = nil, nil, nil, false
         elseif not r.mirrored then      -- mirrored: faehrt an diesem Geraet, core/duo.lua uebernimmt den Stand direkt
@@ -1994,7 +2112,7 @@ return function(G)
       -- Streckenfortschritt & Rundenwertung
       local oldZ = r.z
       if not r.isRemote and not ((G.MP.role == "client") and not r.isPlayer) then
-        r.z = r.z + ((r.isPlayer and G.use3d) and playerDzStep or r.speed * dt * (sg.zMul or 1.0))
+        r.z = r.z + ((r.isPlayer and G.use3d) and playerDzStep or (r.speed - (r.isPlayer and r.rev or 0)) * dt * (sg.zMul or 1.0))
         if r.z >= G.TRACK_LEN then
           r.z = r.z - G.TRACK_LEN
           if not r.finished then
@@ -2018,7 +2136,7 @@ return function(G)
                   PHYS.creditRace(r)
                   G.FIN.start(r)
                 end
-              else
+              elseif not G.FREE.lapKnown(r) then
                 sfx.play("lap")
                 if r.lap == G.TOTAL_LAPS then
                   G.finalLapBannerTimer = 2.2
@@ -2033,6 +2151,9 @@ return function(G)
               r.finished = true; r.finishTime = G.raceTime
             end
           end
+        elseif r.z < 0 and G.FREE.on(r) then      -- rueckwaerts ueber die Ziellinie
+          r.z = r.z + G.TRACK_LEN
+          G.FREE.lapBack(r)
         elseif oldZ < 0 then
           r.z = r.z + G.TRACK_LEN
         end
@@ -2044,7 +2165,8 @@ return function(G)
       end
 
       local plFalling = r.isPlayer and ((G.fallTimer or 0) > 0 or r.low ~= nil)   -- nichts auf der Bahn erreichbar
-      if not plFalling and sg.boost and math.abs(r.x - sg.boostLane) < (sg.boostHalf or 0.36) and not spinning then
+      local against = r.isPlayer and G.FREE.against(r)      -- Turbofelder und Rampen wirken nur in Fahrtrichtung
+      if not against and not plFalling and sg.boost and math.abs(r.x - sg.boostLane) < (sg.boostHalf or 0.36) and not spinning then
         if r.isPlayer and r.boostTimer <= 0.1 then
           sfx.play("boost")
           G.spawnEmote(r, "star", 0.9)
@@ -2057,7 +2179,7 @@ return function(G)
 
       -- Ballon-Ring auf einer Flugstrecke: Durchflug in seiner Spur gibt Turbo (einmal je Runde)
       local ring = sg.airRing
-      if ring and ring.kind == "turbo" and not plFalling and math.abs(r.x - ring.lane) < (ring.half or 0.42) then
+      if ring and ring.kind == "turbo" and not against and not plFalling and math.abs(r.x - ring.lane) < (ring.half or 0.42) then
         r._ringLap = r._ringLap or {}
         if r._ringLap[segIdx] ~= r.lap then
           r._ringLap[segIdx] = r.lap
@@ -2074,7 +2196,7 @@ return function(G)
       if not r.isRemote then G.EVENTS.step(r) end
       G.CLASSIC.step(r, oldZ, dt)
       local curSgAfter = G.ROUTES.segFor(r) or sg
-      if r.isPlayer and (G.SPLASH.busy() or r.low or plFalling) then
+      if r.isPlayer and (G.SPLASH.busy() or r.low or plFalling or against) then
         -- haengt im Wasser, faellt oder faehrt unten neben der Rampe: weder Absprung noch Landung
       elseif curSgAfter.launchBoost then
         if (not r.isPlayer) or math.abs(r.x) <= 0.85 then
@@ -2164,13 +2286,13 @@ return function(G)
       end
       if not curSgAfter.launchBoost and r.isPlayer then r._lastLaunchSeg = nil end
 
-      if r.isPlayer and curSgAfter.crest and not plFalling and not spinning and not r.low
+      if r.isPlayer and curSgAfter.crest and not against and not plFalling and not spinning and not r.low
          and G.airAlt <= 0 and G.gliderTimer <= 0 and (G.hopZ < 8 or pressedJustNow(now)) then
         local lift = PHYS.crestLift(curSgAfter, r.speed)
         if lift then startShortFlight(lift, now) end
       end
 
-      if not plFalling and sg.jumpRamp and math.abs(r.x - sg.rampLane) < (sg.rampHalf or 0.38) and not spinning then
+      if not plFalling and not against and sg.jumpRamp and math.abs(r.x - sg.rampLane) < (sg.rampHalf or 0.38) and not spinning then
         if r.isPlayer and (G.hopZ < 8 or pressedJustNow(now)) and G.airAlt < 0.25 then
           local mega = (sg.megaRamp == true)
           if G.use3d and r.speed > maxSpd * RAMP_SPEED then
@@ -2190,13 +2312,20 @@ return function(G)
         end
       end
 
-      if not plFalling and sg.puddle and math.abs(r.x - sg.puddleLane) < 0.36 and not starActive and not spinning and r.blinkTimer <= 0 and not PHYS.isAloft(r) then
+      -- Pfuetze: gewertet wird nur die erste Beruehrung mit dem Boden. `inPuddle` bleibt gesetzt, bis das Kart ganz draussen ist.
+      if not (sg.puddle and math.abs(r.x - sg.puddleLane) < PUDDLE.half + (r.inPuddle and PUDDLE.margin or 0)) then
+        r.inPuddle = nil
+      elseif not r.inPuddle and not plFalling and not PHYS.isAloft(r) then
+        r.inPuddle = true
         local dry = sg.pothole and G.ATMO.fill() < 0.3                   -- Schlagloch ohne Wasser (render/shapes3d.lua)
-        local spun = absorbOrSpin(r, 1.05, 0.55, dry and "RUMMS! SCHLAGLOCH!" or G.trackQuip(r.drv, "puddle", (G.trackIdx >= 3) and G.TRACKS[G.trackIdx].puddleTxt or G.getQuip(r.drv, "puddle")), G.C.blue)
-        if not r.isPlayer then r.targetLane = (sg.puddleLane > 0) and -0.55 or 0.55
-        elseif spun then
-          if G.PROG then G.PROG.onPuddleHit() end
-          sfx.play(dry and "bump" or "splash")
+        local sound = dry and "bump" or "splash"
+        if not starActive and not spinning and r.blinkTimer <= 0 and not PUDDLE.wade(r, maxSpd, sound) then
+          local spun = absorbOrSpin(r, 1.05, 0.55, dry and "RUMMS! SCHLAGLOCH!" or G.trackQuip(r.drv, "puddle", (G.trackIdx >= 3) and G.TRACKS[G.trackIdx].puddleTxt or G.getQuip(r.drv, "puddle")), G.C.blue)
+          if not r.isPlayer then r.targetLane = (sg.puddleLane > 0) and -0.55 or 0.55
+          elseif spun then
+            if G.PROG then G.PROG.onPuddleHit() end
+            sfx.play(sound)
+          end
         end
       end
 
@@ -2222,7 +2351,7 @@ return function(G)
       for j = i + 1, #G.racers do
         local a, b = G.racers[i], G.racers[j]
         local dz = PHYS.zDist(a.z, b.z)
-        if dz < 95 and math.abs(a.x - b.x) < 0.32 and G.ROUTES.sameRoad(a, b) and not (G.WEAR.parked(a) or G.WEAR.parked(b)) then
+        if math.abs(a.x - b.x) < 0.32 and G.ROUTES.sameRoad(a, b) and dz < 95 * throwRate(a) and not (G.WEAR.parked(a) or G.WEAR.parked(b)) then
           if a.starTimer > 0 and b.spinTimer <= 0 and b.blinkTimer <= 0 then
             absorbOrSpin(b, 1.4, 0.4, nil, nil, i, "ram")
             if a.isPlayer then
@@ -2285,7 +2414,7 @@ return function(G)
       if y.kind == "soccer" or y.kind == "beachball" then
         local beach = (y.kind == "beachball")      -- gross, langsam, trifft bis zu drei Karts
         local ballSpd = beach and maxSpd * 1.55 or math.max(baseYarnSpd * 1.10, maxSpd * 2.1)
-        local stepZ = ballSpd * dt
+        local stepZ = ballSpd * throwRate(y) * dt
         y.z = (y.z + stepZ) % G.TRACK_LEN
         y.x = y.x + (y.vx or 0.6) * dt
         if y.x > 0.92 then y.x = 0.92; y.vx = -math.abs(y.vx or 0.6)
@@ -2317,7 +2446,7 @@ return function(G)
         local tgt = (y.target and G.racers[y.target]) or nil
         local yarnSpd = isSnow and (baseYarnSpd * 1.12) or baseYarnSpd
         if tgt then
-          y.route = tgt.route   -- die Verfolgung geht auch in die Abkuerzung
+          y.route = chaseRoad(y, tgt)   -- die Verfolgung geht auch in die Abkuerzung
           yarnSpd = math.max(yarnSpd, (tgt.speed or 0) + maxSpd * (isSnow and 1.05 or 0.95))
           local relD = (tgt.z - y.z + G.TRACK_LEN) % G.TRACK_LEN
           if y.target == localSl and relD < minWarnDist then
@@ -2326,7 +2455,7 @@ return function(G)
           end
           if y.owner == localSl then ownerTracking = true end
         end
-        local stepZ = yarnSpd * dt
+        local stepZ = yarnSpd * throwRate(y) * dt
         y.z = (y.z + stepZ) % G.TRACK_LEN
         if tgt then
           local prevRel = (tgt.z - prevZ + G.TRACK_LEN) % G.TRACK_LEN
@@ -2395,6 +2524,7 @@ return function(G)
       tr.life = tr.life - dt
       if tr.kind == "crab" then tr.x = G.BEACH.crabLane(tr) end      -- flitzt quer ueber die Bahn
       local hitW, reach, msg, msgC, spinT, spdM, hitSnd = table.unpack(TRAPS[tr.kind or "napf"] or TRAPS.napf)
+      reach = reach * throwRate(tr)
       for ri = 1, #G.racers do
         local r = G.racers[ri]
         if r.route == tr.route and r.spinTimer <= 0 and r.starTimer <= 0 and r.blinkTimer <= 0 and not PHYS.isAloft(r) then
@@ -2447,7 +2577,22 @@ return function(G)
           local r = G.racers[ri]
           local dz = r.route and 1e9 or math.abs(r.z - ob.z)
           if dz > G.TRACK_LEN * 0.5 then dz = math.abs(G.TRACK_LEN - dz) end
-          if ob.prize then
+          -- Wassernapf (Strecke 11): dieselben Regeln wie eine Pfuetze. wet = schon gewertet oder nur durchgeholpert
+          local wet = false
+          if ob.kind == "bowl" then
+            local out = r.inBowl == ob and PUDDLE.margin or 0
+            if dz >= (r.isPlayer and 96 or 90) + out * 100 or math.abs(r.x - ox) >= hitHalf + out then
+              if r.inBowl == ob then r.inBowl = nil end
+            elseif r.inBowl == ob then
+              wet = true
+            elseif not (r.isPlayer and (G.hopZ >= 16 or G.gliderTimer > 0)) then
+              r.inBowl = ob
+              wet = r.starTimer > 0 or r.blinkTimer > 0 or r.spinTimer > 0 or PUDDLE.wade(r, maxSpd, "splash")
+            end
+          end
+          if wet then
+            if r.isPlayer then ob.alertedLap = r.lap end
+          elseif ob.prize then
             if dz < 110 and math.abs(r.x - ox) < hitHalf and r.spinTimer <= 0 then
               if PHYS.ownsRacer(r) then G.EVENTS.collect(r, ob) else ob.takenTurn = ob.turn end
             end
@@ -2756,7 +2901,8 @@ return function(G)
         end
       end
       local baseIdx = (math.floor(pl.z / G.SEG_LEN) % G.NUM_SEGS) + 1
-      if G.use3d and (pl.lap == 1 or pl.route and pl.route.zone) then
+      G.FREE.hint(pl, dt)
+      if G.use3d and not G.FREE.seen(pl) and (pl.lap == 1 or pl.route and pl.route.zone) then
         local zNow = G.ROUTES.segFor(pl, baseIdx).zone or 1
         if zNow ~= G.lastZoneId then
           G.lastZoneId = zNow

@@ -140,11 +140,12 @@ return function(G)
   function PARTY.enterCeremony(phase)
     local S = PARTY.S
     S.final = PARTY.standings()
-    local order = {}
+    local order, skins = {}, {}
     for _, e in ipairs(S.final) do for _, s in ipairs(e.slots) do order[#order + 1] = S.field[s].drv end end
+    for _, f in ipairs(S.field) do skins[f.drv] = G.OUTFIT.skin(f.look) end
     if not loaded then
       PARTY.freeScreens()
-      G.loadCeremonySpritesForOrder(order, true)
+      G.loadCeremonySpritesForOrder(order, true, skins)
       G.pickCeremonySigns(order)
       loaded = true
     end

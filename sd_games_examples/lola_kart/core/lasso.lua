@@ -12,7 +12,7 @@ return function(G)
   G.LASSO = L
 
   local CAUGHT, BALL, BIN, REVERSE = 1, 2, 3, 4          -- Ausgang eines Wurfs, steht auch im Paket
-  local RANGE, MIN_AHEAD, EMPTY_THROW = 4200, 60, 1500   -- Reichweite nach vorn; Flugweite, wenn niemand da ist
+  local RANGE, MIN_AHEAD, EMPTY_THROW = 4200, 60, 1500   -- Reichweite nach vorn; Flugweite, wenn niemand da ist (alle mal PHYS.roadRate)
   local AIM_RATE, CATCH_X = 1.5, 0.36                    -- so traege zielt das Lasso nach, so nah muss es landen
   local PERFECT = 0.24                                   -- so kurz vorher gehuepft: Leine verkehrt
   local BIN_CHANCE, BOT_DODGE = 0.2, { 0.12, 0.22, 0.34 } -- je Schwierigkeit
@@ -42,10 +42,11 @@ return function(G)
 
   --- Vordermann in Reichweite, sonst nil
   function L.target(r, idx)
-    local best, bd = nil, RANGE
+    local rate = G.PHYS.roadRate(r)
+    local best, bd = nil, RANGE * rate
     for i, o in ipairs(G.racers) do
       local d = ahead(r, o)
-      if i ~= idx and d > MIN_AHEAD and d < bd and not o.finished and not atGate(i) and not G.WEAR.parked(o) and G.ROUTES.sameRoad(r, o)
+      if i ~= idx and d > MIN_AHEAD * rate and d < bd and not o.finished and not atGate(i) and not G.WEAR.parked(o) and G.ROUTES.sameRoad(r, o)
          and not (state[i] and state[i].kind == "caught") then best, bd = i, d end
     end
     return best, bd
@@ -54,8 +55,9 @@ return function(G)
   local function throw(slot, target)
     local r, t = G.racers[slot], G.racers[target or 0]
     if not r then return end
-    local d = t and ahead(r, t) or EMPTY_THROW
-    throws[#throws + 1] = { by = slot, target = t and target, t = 0, time = 0.6 + d / 6500, aim = t and t.x or r.x, dist = d }
+    local rate = G.PHYS.roadRate(r)
+    local d = t and ahead(r, t) or EMPTY_THROW * rate
+    throws[#throws + 1] = { by = slot, target = t and target, t = 0, time = 0.6 + d / (6500 * rate), aim = t and t.x or r.x, dist = d }
     if t and t.isPlayer then
       sfx.play("homing_warn")
       G.showBubble("LASSO VON HINTEN! SPRING!", 1.3, G.C.red)
@@ -158,7 +160,8 @@ return function(G)
     if s.t <= 0 or r.finished or atGate(slot) or (o and (o.finished or atGate(s.other))) then state[slot] = nil return end
     if s.kind == "pull" and o then                       -- vorbeigezogen: loslassen, mit Restschwung weiter
       local past = ahead(o, r)
-      if past > PASSED and past < RANGE then
+      local rate = G.PHYS.roadRate(r)
+      if past > PASSED * rate and past < RANGE * rate then
         if G.PHYS.ownsRacer(r) then r.boostTimer = math.min(r.boostTimer, 0.6) end
         state[slot] = nil
         if state[s.other] and state[s.other].kind == "caught" then state[s.other] = nil end

@@ -89,6 +89,12 @@ return function(G)
   end
 
   PARTY.addGame({ id = "dose", name = "Dosenöffner", hint = "Viermal im grünen Stück drücken!", gate = true, action = "Drücken",
-                  sync = { st = {}, p = { { "a", 2 }, { "hits" }, { "lock", 1 }, { "pop", 1 } } },
+                  sync = { st = {}, p = { { "a", 2 }, { "hits" }, { "lock", 1 }, { "pop", 1 } },
+                           follow = function(st, dt)                      -- zwischen zwei Paketen kreist der Zeiger weiter
+                             for _, p in ipairs(st.p) do
+                               p.dir, p.pop = p.hits % 2 == 0 and 1 or -1, math.max(0, p.pop - dt * 3)
+                               if p.lock > 0 then p.lock = p.lock - dt elseif not p.doneAt then p.a = (p.a + p.dir * speed(p) * dt) % TAU end
+                             end
+                           end },
                   new = new, step = step, bot = bot, draw = draw })
 end

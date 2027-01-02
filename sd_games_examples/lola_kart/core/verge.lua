@@ -295,13 +295,14 @@ return function(G)
     local x = r.x * side
     if x <= lim then return end
     if what == "water" then G.SPLASH.start(r) return end
-    local outward = (r.relYaw or 0) * side
+    if what == "solid" and G.FREE.lean(r, side, lim, dt, G.SPEED_TIERS[G.speedTier].maxSpd, prevX) then return end
+    local outward = G.FREE.fold(r) * side
     if what == "solid" and outward > 0.1 and prevX * side <= lim then
       G.PHYS.wallBump(r, side, outward > 0.5 and r.speed > G.SPEED_TIERS[G.speedTier].maxSpd * 0.5, true, lim)
       return
     end
     r.x = side * max(lim, min(x, prevX * side - SLIDE * dt))
-    if outward > 0 then r.relYaw = r.relYaw * math.exp(-7.0 * dt) end
+    if outward > 0 then G.FREE.straighten(r, math.exp(-7.0 * dt)) end
   end
 
   --- Seite (-1/1), auf der ein Sturz von diesem Segment auf befahrbarem Boden (oder im Wasser) endet, sonst nil
@@ -340,7 +341,8 @@ return function(G)
     if x > far then x = max(far, min(x, was - SLIDE * dt))
     elseif x < near then x = min(near, max(x, was + SLIDE * dt))
     else return end
-    r.x, r.relYaw = side * x, r.relYaw * math.exp(-7.0 * dt)
+    r.x = side * x
+    G.FREE.straighten(r, math.exp(-7.0 * dt))
   end
 
   --- Hoehe eines Karts neben der Fahrbahn gegenueber der Fahrbahn: rauf auf den Randstein, runter auf den Rasen.

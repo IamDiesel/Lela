@@ -36,7 +36,7 @@ return function(G)
   function ART.preload(field)
     if next(store) == nil then G.freeRaceSprites() end
     for _, pose in ipairs(POSES) do
-      for _, f in ipairs(field) do if sprite(G.DRIVERS[f.drv].id .. "_" .. pose) == nil then return end end
+      for _, f in ipairs(field) do if sprite(G.stageId(f.drv, G.OUTFIT.skin(f.look)) .. "_" .. pose) == nil then return end end
     end
   end
 
@@ -80,7 +80,7 @@ return function(G)
   end
 
   local function fighter(st, pen, c, i, p, MOVES, K)
-    local id, slot = G.DRIVERS[p.drv].id, KIT.SLOT[(i - 1) % #KIT.SLOT + 1]
+    local id, slot = G.stageId(p.drv, p.skin), KIT.SLOT[(i - 1) % #KIT.SLOT + 1]
     local a = p.act > 0 and MOVES.of(p.drv)[p.act] or nil
     local s, x, y = p.dir, p.x, p.y
     if p.y ~= p.seenY then p.rising, p.seenY = p.y < (p.seenY or p.y), p.y end      -- steigt sie oder faellt sie?
@@ -153,6 +153,12 @@ return function(G)
   --- Der Kampf ist etwas weiter weg als die Anzeige: Welt mit `pen`, Leben und Texte mit `hud`.
   function ART.draw(st, hud, floor, MOVES, WORDS, K)
     local c, pen = PARTY.colors(), PARTY.pen(hud.box, 176, 110, -8)
+    if st.done then                                       -- entschieden: Jubel, siehe fight_finale.lua
+      local f, vw, vh, left, top = PARTY.FINALE.update(st, floor)
+      pen = PARTY.pen(hud.box, vw, vh, left, top)
+      arena(st, pen, c, f.floor, K)
+      return PARTY.FINALE.draw(st, f, pen, hud, c, figure)
+    end
     arena(st, pen, c, floor, K)
     for i, p in ipairs(st.p) do if not p.doneAt and p.out <= 0 then fighter(st, pen, c, i, p, MOVES, K) end end
     for _, s in ipairs(st.shots) do

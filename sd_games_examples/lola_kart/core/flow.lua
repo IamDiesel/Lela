@@ -43,7 +43,10 @@ return function(G)
   function FLOW.screen(step, page) screens[step] = page end
 
   --- Alle Bildschirme dieses Raums in ihrer Reihenfolge
-  local function steps() return MP.partyRoom and { FIG, LOOK, MODS, TEAMS, GAME } or { FIG, LOOK, MODS, GAME } end
+  local function steps()
+    if MP.partyRoom and G.PARTY.tryRoom then return { FIG, GAME } end      -- Minispiele ueben
+    return MP.partyRoom and { FIG, LOOK, MODS, TEAMS, GAME } or { FIG, LOOK, MODS, GAME }
+  end
   local function indexOf(step) for i, s in ipairs(steps()) do if s == step then return i end end return 1 end
 
   function FLOW.on() return G.state == "mp_lobby" and (MP.role == "host" or MP.role == "client") and (MP.lobbyStep or 1) >= FIG end
@@ -144,7 +147,7 @@ return function(G)
 
   local function mine(...) FLOW.input(G.SEATS.me(), ...) end
 
-  function FLOW.barRect() return (MP.lobbyStep == FIG or MP.lobbyStep == GAME) and BAR_SLIM or FLOW.BAR end
+  function FLOW.barRect() return (MP.lobbyStep == FIG or MP.lobbyStep == GAME and not G.PARTY.tryRoom) and BAR_SLIM or FLOW.BAR end
 
   local function touch(x, y)
     local tab = G.LOBBY.tabAt(x, y)
@@ -279,7 +282,8 @@ return function(G)
     if full then return "Alle bereit, weiter geht's!", true end
     local count = humans > 1 and n .. " von " .. humans .. " bereit" or ""
     if MP.ready then return count .. (MP.role == "host" and "" or ", gleich geht es weiter"), false end
-    return TITLE[MP.lobbyStep] .. (count ~= "" and "   ·   " .. count or ""), false
+    local title = MP.lobbyStep == FIG and G.PARTY.tryRoom and "Wer spielt mit?" or TITLE[MP.lobbyStep]
+    return title .. (count ~= "" and "   ·   " .. count or ""), false
   end
 
   local function drawBar(now)

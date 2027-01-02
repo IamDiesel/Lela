@@ -776,6 +776,8 @@ return function(G)
         if s0.ramp then chL, chR, cuA, cuB = 0.45, 0.45, col.red, C.white end
         if s0.wallL and s0.isRoad then chL = 0.18 end
         if s0.isRoad then chR = 0.5 end
+        if s0.openL then chL = 0.10 end              -- an Abzweig und Einmuendung kein Wall quer ueber der Bahn
+        if s0.openR then chR = 0.10 end
         local cuCol = odd and cuA or cuB
         local lo0x, lo0z = l0x - s0.rx * cw, l0z - s0.rz * cw
         local ro0x, ro0z = r0x + s0.rx * cw, r0z + s0.rz * cw
@@ -794,6 +796,8 @@ return function(G)
             local g0 = finalGround(ex0 + s0.rx * side * 4, ez0 + s0.rz * side * 4)
             local g1 = finalGround(ex1 + s2.rx * side * 4, ez1 + s2.rz * side * 4)
             local top0, top1 = y0 + 0.3, s2.wy + 0.75
+            local open = side < 0 and (s0.openL or s2.openL) or side > 0 and (s0.openR or s2.openR)
+            if open then top0, top1 = y0 - 0.08, s2.wy + (y0 - s0.wy) - 0.08 end          -- hier rollt man hinueber
             if (top0 - g0) > 0.9 or (top1 - g1) > 0.9 then
               local cc = s0.ramp and col.woodDk or col.snowShd
               r3d.add_quad(ex1, top1, ez1, ex0, top0, ez0, ex0 + s0.rx*side*4, g0 - 0.4, ez0 + s0.rz*side*4,

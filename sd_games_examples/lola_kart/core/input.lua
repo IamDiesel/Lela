@@ -4,10 +4,10 @@ return function(G)
 
   -- Tastenbits aus input.pad() (nur Android/Linux mit aktueller App; auf dem Tab5 gibt es kein Pad)
   local PAD_A, PAD_B, PAD_X, PAD_Y, PAD_L1, PAD_R1, PAD_L2, PAD_R2 = 1, 2, 4, 8, 16, 32, 64, 128
-  local GAS_BITS, BRAKE_BITS = PAD_A | PAD_R2, PAD_B | PAD_L2
+  local GAS_BITS, BRAKE_BITS = PAD_A | PAD_R2, PAD_B
   local DRIFT_BITS, ITEM_BITS = PAD_R1, PAD_X | PAD_L1
 
-  local CALL_BIT = PAD_Y              -- Miau! (siehe core/fun.lua)
+  local CALL_BITS = PAD_L2 | PAD_Y    -- Miau! Oeffnet auch Tore und Tueren (siehe core/fun.lua)
   local CALL_ZONE = { x = 262, y = 176, w = 116, h = 104 }   -- Touch: Tipp aufs eigene Kart
 
   IN.padApi    = (input.pad ~= nil)   -- kann die App einzelne Controller-Tasten melden?
@@ -240,7 +240,7 @@ return function(G)
     else
       G.inGas, G.inGasEdge = true, false
     end
-    if (bits & CALL_BIT) ~= 0 then call, itm = true, (bits & ITEM_BITS) ~= 0 end
+    if (bits & CALL_BITS) ~= 0 then call, itm = true, (bits & ITEM_BITS) ~= 0 end
     G.inCallEdge = call and not G.prevCall
     G.prevCall   = call
 

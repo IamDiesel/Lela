@@ -392,6 +392,10 @@ return function(G)
       local victim, by = tonumber(f[3]), tonumber(f[4])
       if victim and by and not isMe(victim) and FUN.stats and FUN.stats[victim] and FUN.stats[by] then
         countHit(victim, by, f[5])
+        if G.SPIN.off() then                         -- kein Dreher, der den Treffer zeigt: Sternchen und Klang kommen von hier
+          G.spawnEmote(G.racers[victim], "dizzy", G.SPIN.dizzy(1))
+          G.PHYS.playAt("spin", G.racers[victim])
+        end
         if isMe(by) and G.PROG and THROWN[f[5]] then G.PROG.onYarnHit() end
       end
       relay(msg, victim)

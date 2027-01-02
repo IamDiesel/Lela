@@ -13,11 +13,11 @@ return function(G)
   local VW, VH = 160, 100
   PARTY.VW, PARTY.VH = VW, VH
 
-  --- vw, vh, left: anderer Ausschnitt als 160 x 100 ab 0, zum Beispiel fuer eine groessere Arena
-  function PARTY.pen(box, vw, vh, left)
+  --- vw, vh, left, top: anderer Ausschnitt als 160 x 100 ab 0, zum Beispiel fuer eine groessere Arena
+  function PARTY.pen(box, vw, vh, left, top)
     vw, vh = vw or VW, vh or VH
     local k = math.min(box.w / vw, box.h / vh)
-    local ox, oy = box.x + (box.w - vw * k) / 2 - (left or 0) * k, box.y + (box.h - vh * k) / 2
+    local ox, oy = box.x + (box.w - vw * k) / 2 - (left or 0) * k, box.y + (box.h - vh * k) / 2 - (top or 0) * k
     local x0, y0, x1, y1 = box.x, box.y, box.x + box.w, box.y + box.h
     local pen = { k = k, box = box }
     -- sichtbarer Bereich in gedachten Punkten, etwas groesser als 160 x 100, wenn der Kasten breiter ist

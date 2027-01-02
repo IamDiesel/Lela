@@ -227,8 +227,8 @@ return function(G)
 
     -- Auspuff- & Reifenfunken beim Hochdrehen / Raketenstart
     if revving or burnout then
-      local inSweet = revving and G.startRevAt and (G.startRevAt >= 1.55 and G.startRevAt <= 2.35)
-      local tooEarly = revving and G.startRevAt and (G.startRevAt < 1.55)
+      local grade = revving and G.PHYS.startGrade()
+      local inSweet, tooEarly = grade == "rocket", grade == "early"
       local spC = tooEarly and C.red or ((inSweet or burnout) and C.gold or C.orange)
       local nSp = (burnout or inSweet) and 4 or 3
       local exDef, nozzles = FX.getExhaustNozzles(r, kx, ky, scale or 1.0)
@@ -429,7 +429,7 @@ return function(G)
   function FX.drawHornWaves3D(camPy)
     local pY = camPy or G.cam3dY or 0
     for _, hw in ipairs(G.hornWaves) do
-      local hx, hy, hz = G.evalTrack3D(hw.z, hw.x)
+      local hx, hy, hz = G.evalTrack3D(hw.z, hw.x, hw.route)
       local dx, dz = hx - G.cam3dX, hz - G.cam3dZ
       if (dx * dx + dz * dz) < 4900 and math.abs(hy - pY) < 12.0 then
         local vis, sx, sy, sc = r3d.project(hx, hy + 0.6, hz, true)
@@ -647,6 +647,8 @@ return function(G)
       tRoadA,  tRoadB,  tLine,  tPad    = C.t1RoadA,  C.t1RoadB,  C.t1Line,  C.t1Pad
     end
 
+    tPad = G.SIGNS.padColor(tPad)
+
     local dx = -segs[baseIdx].curve * frac
     local xOffset = -(dx * frac)
     local scaleBot = (G.H - horizonY) / G.CAM_H
@@ -657,6 +659,7 @@ return function(G)
     local proj = {}
     local CL = G.CLASSIC
     local classic = CL.def ~= nil
+    G.SIGNS.begin2D()
 
     for n = 1, G.DRAW_DIST do
       local sIdx = ((baseIdx + n - 1) % G.NUM_SEGS) + 1
@@ -690,7 +693,7 @@ return function(G)
         local roadC  = alt and tRoadA  or tRoadB
         if classic then roadC = CL.roadCol(sIdx, roadC, alt) end
         local lineC  = (math.floor((sIdx - 1) / 2) % 2 == 0) and tLine or 0
-        local padC   = sg.jumpRamp and C.rampGold or (sg.boost and tPad or 0)
+        local padC   = sg.jumpRamp and G.SIGNS.padColor(C.rampGold) or (sg.boost and tPad or 0)
         local padLn  = sg.jumpRamp and sg.rampLane or sg.boostLane
         local pudC   = sg.puddle and tPuddle or 0
         local check  = (sIdx <= 3)
@@ -769,17 +772,19 @@ return function(G)
         local bSc = clamp(p.scale * 0.90, 0.07, 1.4)
         for slot = 1, 3 do
           if (G.boxRespawn[sIdx * 10 + slot] or 0) <= now then
+            G.SIGNS.ground2D("good", p, G.LANES[slot], 38)
             gfx.sprite_3d(G.sprBox, p.sx + G.LANES[slot] * p.rw, p.sy - 6 * p.scale + bob, bSc, 0, p.clipY, false)
           end
         end
       end
 
-      if classic then CL.drawAt(sIdx, p, n, now) end
+      if classic then CL.signsAt(sIdx, p, now) CL.drawAt(sIdx, p, n, now) end
 
       if hasTraps then
         for _, tr in ipairs(G.traps) do
           local tIdx = (math.floor(tr.z / G.SEG_LEN) % G.NUM_SEGS) + 1
           if tIdx == sIdx then
+            if tr.kind ~= "fake_box" or n <= G.SIGNS.LURE_SEGS then G.SIGNS.ground2D("bad", p, tr.x, 36, 44) end
             if tr.kind == "bricks" then
               local bw = math.max(3, math.floor(14 * p.scale))
               local bh = math.max(2, math.floor(9 * p.scale))
@@ -897,6 +902,7 @@ return function(G)
       end
     end
 
+    G.SIGNS.badges2D()
     if classic then CL.drawOver(pl, lastPlX, horizonY, now) end
 
     if isSplit then

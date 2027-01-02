@@ -26,14 +26,14 @@ return function(G)
   local sin, cos, atan, sqrt, floor = math.sin, math.cos, math.atan, math.sqrt, math.floor
   local min, max, pi, clamp = math.min, math.max, math.pi, G.clamp
   local HEAD, TAIL, TURBO = 1, 2, 4          -- Lampenarten der Engine
-  local PANO = { [6] = "6", [8] = "8", [9] = "6", [12] = "12", [13] = "6" }
+  local PANO = { [6] = "6", [8] = "8", [9] = "6", [12] = "12", [13] = "6", [14] = "14", [15] = "6" }
 
   local KEY = { "wfxau", "wfxas" }
   local view = 1                                      -- 1 ein Bild, 2 geteiltes Bild
 
   -- ===== Schalter =====
 
-  function A.offered() return (G.detail3d or 2) >= 2 end
+  function A.offered() return (G.detail3d or 2) >= 2 and not G.GPU.on end
   local function setting()
     if not (G.use3d and A.offered()) then return 0 end
     if A.mode > 0 then return A.mode - 1 end
@@ -75,7 +75,7 @@ return function(G)
     game.save_kv("wfx", A.mode)
   end
 
-  local SLOW_DT, SLOW_TIME = 1 / 52, 2.0               -- wie bei den Effekten (render/surfaces.lua)
+  local SLOW_FPS, SLOW_TIME = 52, 2.0               -- wie bei den Effekten (render/surfaces.lua)
   local slowT, avgDt = 0, 1 / 60
 
   --- Je Bild im Rennen, nachdem die Effekte nichts mehr zu sparen haben. true, solange hier noch etwas geht.
@@ -84,7 +84,7 @@ return function(G)
     if now ~= view then view, slowT, avgDt = now, 0, 1 / 60 end
     if A.mode ~= 0 or (A.hallDark and setting() or A.level()) <= 1 then return false end
     avgDt = avgDt + (min(dt, 0.1) - avgDt) * 0.05
-    slowT = (avgDt > SLOW_DT) and slowT + dt or 0
+    slowT = (avgDt > G.slowDt(SLOW_FPS)) and slowT + dt or 0
     if slowT > SLOW_TIME then
       slowT, avgDt = 0, 1 / 60
       A.auto[view] = 1
@@ -237,6 +237,7 @@ return function(G)
     white, red = gfx.rgb(255, 244, 214), gfx.rgb(255, 58, 40)
   end
 
+  local headMul = 1                                     -- in hellen Hoehlen leuchten die Scheinwerfer schwaecher (Strecke 14)
   local CURVE_LIGHT = 0.14                              -- Bogenmass bei vollem Einschlag
   local function kartLights(now, cs, pl, level, split)
     local cx, cy, cz = cs.cam3dX, cs.cam3dY, cs.cam3dZ
@@ -254,7 +255,7 @@ return function(G)
         local alt, hop, sail = G.PHYS.airOf(r)
         if r.isPlayer then alt, hop = G.airAlt, G.hopZ end
         y = y + alt + hop * 0.012
-        r3d.lamp(HEAD, x + fx * 1.3, y + 0.8, z + fz * 1.3, lx, ty / n * (lx * tx + lz * tz) / n - 0.09, lz, 40, 0.13, r == pl and 0.95 or 0.75)
+        r3d.lamp(HEAD, x + fx * 1.3, y + 0.8, z + fz * 1.3, lx, ty / n * (lx * tx + lz * tz) / n - 0.09, lz, 40, 0.13, (r == pl and 0.95 or 0.75) * headMul)
         local behind = -(dx * fx + dz * fz) < 0                          -- sieht die Kamera das Heck?
         local boost = (r.boostTimer or 0) > 0
         if behind then
@@ -317,16 +318,24 @@ return function(G)
     local roof = ((seg and seg.tunnel or 0) > 0 or inCave and G.trackIdx == 12) and 1 or 0
     cs.roof = cs.roof and cs.roof + clamp(roof - cs.roof, -0.05, 0.05) or roof
     local open = 1 - cs.roof
-    for k = 1, 3 do P.light[k] = mix(1, C.light[k], open) end
+    local cave = G.TRACKS[G.trackIdx].caveLight                            -- Strecke mit echten Hoehlen: dort ist es daemmrig (Strecke 14)
+    for k = 1, 3 do P.light[k] = mix(cave and cave[k] or 1, C.light[k], open) end
     local dense = P.hazeMax
     P.hazeMax = dense * open
-    P.lamps = lampsOn * mix(0.5, 1, open)
+    if cave then                                                            -- im Dickicht faellt nur wenig Licht durchs Laub
+      local thick = seg and seg.thick and 1 or 0
+      cs.thick = cs.thick and cs.thick + clamp(thick - cs.thick, -0.03, 0.03) or thick
+      for k = 1, 3 do P.light[k] = P.light[k] * mix(1, cave.thick[k], cs.thick) end
+    end
+    P.lamps = cave and mix(cave.lamps, lampsOn, open) or lampsOn * mix(0.5, 1, open)
+    headMul = cave and mix(cave.head or 1, 1, open) or 1
     P.windows = dusk()
     P.wet = P.wetness * open
     local drops = P.drops * (open > 0.6 and 1 or 0)
     if G.WEATHER.def.snow then P.snow, P.rain = drops, 0 else P.snow, P.rain = 0, drops end
     r3d.atmo(P)
     P.hazeMax = dense
+    if cave then G.TRACKS[G.trackIdx].lights(now, cs, cs.roof, P.lamps, split) end
     if P.lamps > 0.03 then
       kartLights(now, cs, pl, level, split)
       -- Lichter an der Strecke (render/night_lights.lua) gehen schon im Abendrot an, bei Nacht leuchten sie voll

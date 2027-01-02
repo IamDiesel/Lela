@@ -75,7 +75,7 @@ return function(G)
   }
 
   -- Strecken merken sich ihre Wege in eigenen Feldern (z. B. K9.lily). Hier stehen die Tabellen, in denen das vorkommt.
-  local ROUTE_HOLDERS = { "Z5", "K6", "K7", "J8", "K9", "Z10", "Z11", "S12", "S13" }
+  local ROUTE_HOLDERS = { "Z5", "K6", "K7", "J8", "K9", "Z10", "Z11", "S12", "S13", "S14", "S15" }
 
   --- Vergisst in einer Streckentabelle alle Felder, die auf einen Weg aus `old` zeigen.
   local function dropRouteFields(holder, old)
@@ -147,6 +147,8 @@ return function(G)
   --   hw (halbe Breite), sideB (Seite der Einmuendung, sonst wie side), open (false = noch gesperrt)
   --   back (Segment, an dem man nach einem Patzer weiterfaehrt; sonst kurz vor der Abzweigung)
   --   door = "flap" (statt der Schranke haengt dort eine Katzenklappe, die Kulisse baut die Strecke), doorH (ihre Hoehe)
+  --   rise = Miau-Tor faehrt wie ein Fallgitter um so viel nach oben (sonst schwingt die Klappe nach vorn auf)
+  --   endLane = Querlage auf der Hauptstrecke, an der die Route einmuendet (sonst am Rand)
   --   shutter (Segment einer Schranke, die nur zeigt, ob die Route offen ist), boosts = { Segmente mit Turbofeld }
   --   walls (seitliche Begrenzung), gate + task oder pads + missTxt
   --   leap = { kick, from, to } (Segmente: Rampe, erstes und letztes Segment der Luecke), kickHalf (halbe Rampenbreite)
@@ -169,8 +171,9 @@ return function(G)
   end
 
   --- Aeusserste Querlage in einer offenen Einfahrt auf dieser Seite, sonst nil.
-  function ROUTES.mouth(m, side)
+  function ROUTES.mouth(m, side, r)
     local o = m.mouth
+    if o and o.rt.task == "pfand" and r and not r.item then return nil end      -- ohne Pfand bleibt man auf der Hauptstrecke
     return o and o.side == side and o.rt.open and o.lim or nil
   end
 
@@ -184,7 +187,7 @@ return function(G)
     rt.doorUntil, rt.doorT = 0, 0
     local base = baseSegs(rt)
     local A, B = base[rt.from], base[rt.to]
-    rt.laneA, rt.laneB = rt.detour and 0 or rt.side * 0.95, rt.detour and 0 or rt.sideB * 0.95
+    rt.laneA, rt.laneB = rt.detour and 0 or rt.side * 0.95, rt.detour and 0 or rt.endLane or rt.sideB * 0.95
 
     -- Stuetzpunkte: Abzweig, Zwischenpunkte, Einmuendung; davor/dahinter je ein Punkt in Fahrtrichtung,
     -- damit die Route ohne Knick anschliesst
@@ -260,6 +263,11 @@ return function(G)
       local m = base[i]
       s.apart = sqrt((s.wx - m.wx) ^ 2 + (s.wz - m.wz) ^ 2) - m.hw - s.hw
       if s.apart < 0.5 then s.solidGround = true end
+      -- Wo noch keine Wand steht (ROUTES.paint malt sie erst ab 0.8), prallt man auch an keiner ab: sanft fuehren
+      if s.apart < 1.2 then s.softL, s.softR = true, true end
+      if s.apart < 1.6 then                   -- hier rollt man hinueber: Die Hauptstrecke laesst Waelle am Rand flach (openL/openR)
+        m[((i < (rt.from + rt.to) * 0.5) and rt.side or rt.sideB) < 0 and "openL" or "openR"] = true
+      end
     end
     for i = rt.from, rt.to - 1 do
       local d = segs[i + 1].yaw - segs[i].yaw
@@ -278,12 +286,17 @@ return function(G)
     end
     if rt.leap then
       local k = segs[rt.leap.kick]
-      k.jumpRamp, k.megaRamp, k.rampLane, k.rampHalf, k.rampTxt = true, true, 0, rt.kickHalf or 0.38, rt.kickTxt
+      k.jumpRamp, k.megaRamp, k.rampLane, k.rampHalf, k.rampTxt = true, true, 0, (rt.kickHalf or 0.38) + (rt.solidKick and 0 or 0.1), rt.kickTxt      -- + 0.1: Wer mit einem Rad auf der Rampe ist, hebt auch ab
     end
     if rt.slippery then for i = rt.from + 2, rt.to - 1 do segs[i].slippery = true end end
     rt.uses = 0
     rt.segs = segs
     if not rt.detour then openMouth(rt) end
+    for k = -7, 7 do                          -- auch die Hauptstrecke hat an Abzweig und Einmuendung keine sichtbare Wand
+      local p, q = base[rt.from + k], base[rt.to + k]
+      if p then p[rt.side < 0 and "softL" or "softR"] = true if k <= 0 and not rt.detour then p[rt.side < 0 and "openL" or "openR"] = true end end
+      if q then q[rt.sideB < 0 and "softL" or "softR"] = true if k >= 0 and not rt.detour then q[rt.sideB < 0 and "openL" or "openR"] = true end end
+    end
     ROUTES.list[rt.id] = rt
     return rt
   end
@@ -329,7 +342,14 @@ return function(G)
     end
     local function mix(k) return a[k] + (b[k] - a[k]) * t end
     local rx, rz, off = mix("rx"), mix("rz"), x * mix("hw")            -- eine Route darf unterwegs breiter werden
-    return mix("wx") + rx * off, mix("wy"), mix("wz") + rz * off, mix("tx"), mix("ty"), mix("tz"), rx, rz, i
+    local up = 0
+    if a.deck or b.deck then              -- hier liegt die Hauptstrecke schon auf der Route: Das Kart steht auf dem oberen Belag
+      local u = G.clamp((x + 1) * 2, 0, 4)
+      local k = min(3, floor(u))
+      local function at(d) return d and d[k + 1] + (d[k + 2] - d[k + 1]) * (u - k) or 0 end
+      up = at(a.deck) + (at(b.deck) - at(a.deck)) * t
+    end
+    return mix("wx") + rx * off, mix("wy") + up, mix("wz") + rz * off, mix("tx"), mix("ty"), mix("tz"), rx, rz, i
   end
 
   --- true, wenn eine Route durch den Quader fuehrt (fuer Kulissen, die sonst im Weg stuenden).
@@ -404,7 +424,145 @@ return function(G)
     end
     r.z, r.x = z % G.TRACK_LEN, x
     local turn = (old.yaw - new.yaw + pi) % (2 * pi) - pi
-    r.relYaw = G.clamp((r.relYaw or 0) + turn, -1.15, 1.15)
+    local yaw = (r.relYaw or 0) + turn
+    r.relYaw = G.FREE.on(r) and G.FREE.wrap(yaw) or G.clamp(yaw, -1.15, 1.15)
+  end
+
+  -- ===== Freier Raum =====
+  -- Traegt ein Segment der Hauptstrecke `room`, faehrt der eigene Fahrer dort frei im ganzen Raum, aufgehalten wird er nur
+  -- von dessen Waenden (sight = dieselben ohne offene Durchgaenge, fuer die Kamera). room = { first, last (Segmente), route (Weg, der im Raum endet), enter(x, z) (steht das Kart von dort
+  -- schon im Raum?), walls = { { ax, az, bx, bz } }, goal(x, z) (wohin ein Kart gedreht wird, das vor einer Wand steht) }
+  local KART_R, BACK = 1.35, 2.6            -- halbe Breite des Karts; weiter als 150 Grad dreht man sich nicht gegen die Fahrtrichtung
+
+  --- Findet z und x auf der Hauptstrecke zum Ort (wx, wz), ausgehend von einer Stelle in der Naehe.
+  local function solve(z, x, wx, wz)
+    local h = G.SEG_LEN * 0.05
+    for _ = 1, 5 do
+      local px, _, pz = G.evalTrack3D(z, x)
+      local ax, _, az = G.evalTrack3D(z + h, x)
+      local bx, _, bz = G.evalTrack3D(z, x + 0.05)
+      local ux, uz, vx, vz = (ax - px) / h, (az - pz) / h, (bx - px) / 0.05, (bz - pz) / 0.05
+      local ex, ez, det = wx - px, wz - pz, ux * vz - uz * vx
+      if abs(det) < 1e-9 or ex * ex + ez * ez < 1e-6 then break end
+      z = z + G.clamp((ex * vz - ez * vx) / det, -G.SEG_LEN, G.SEG_LEN)
+      x = x + G.clamp((ux * ez - uz * ex) / det, -1, 1)
+    end
+    return z, x
+  end
+
+  --- Schiebt den Kreis um (x, z) aus den Waenden. Liefert Ort und Richtung weg von der Wand.
+  local function pushOut(walls, x, z, r)
+    local nx, nz
+    for _ = 1, 3 do
+      local deep, dx, dz = 0, 0, 0
+      for _, w in ipairs(walls) do
+        local ex, ez = w[3] - w[1], w[4] - w[2]
+        local t = G.clamp(((x - w[1]) * ex + (z - w[2]) * ez) / (ex * ex + ez * ez), 0, 1)
+        local ox, oz = x - w[1] - ex * t, z - w[2] - ez * t
+        local d = math.sqrt(ox * ox + oz * oz)
+        if r - d > deep and d > 1e-6 then deep, dx, dz = r - d, ox / d, oz / d end
+      end
+      if deep <= 1e-4 then break end
+      x, z, nx, nz = x + dx * deep, z + dz * deep, dx, dz
+    end
+    return x, z, nx, nz
+  end
+
+  --- Kamera im freien Raum: wie weit sie vom Kart (px, pz) auf dem Weg nach (cx, cz) kommt, ohne durch eine Wand zu sehen (0..1).
+  function ROUTES.roomSight(room, px, pz, cx, cz)
+    local best, dx, dz = 1, cx - px, cz - pz
+    for _, w in ipairs(room.sight) do
+      local ex, ez = w[3] - w[1], w[4] - w[2]
+      local det = dx * ez - dz * ex
+      if abs(det) > 1e-6 then
+        local ax, az = w[1] - px, w[2] - pz
+        local t, u = (ax * ez - az * ex) / det, (ax * dz - az * dx) / det
+        if t > 0 and t * .95 < best and u >= 0 and u <= 1 then best = t * .95 end      -- knapp davor bleiben
+      end
+    end
+    return best
+  end
+  function ROUTES.roomPush(room, x, z) return pushOut(room.sight, x, z, 0.9) end
+
+  --- Ein Schritt des eigenen Fahrers im freien Raum. Liefert den Fortschritt auf der Strecke oder nil, wenn er nicht in einem ist.
+  -- bump(seite, hart) = Anstossen (PHYS)
+  function ROUTES.roomStep(r, dt, maxSpd, bump)
+    local si, seg = segOf(r.z), nil
+    if r.route then
+      local room = r.route.room
+      if not room or si < r.route.from + 10 then return nil end
+      local wx, _, wz, tx, _, tz = G.evalTrack3D(r.z, r.x, r.route)
+      if not room.enter(wx, wz) then return nil end
+      local i, t, d = locate(mainSeg, room.first, room.last, wx, wz)
+      if not i then return nil end
+      local face, rt = math.atan(tx, tz) + (r.relYaw or 0), r.route
+      r.z, r.x = solve((i - 1 + t) * G.SEG_LEN, d / mainSeg(i).hw, wx, wz)
+      local _, _, _, mx, _, mz = G.evalTrack3D(r.z, r.x)
+      r.relYaw = (face - math.atan(mx, mz) + pi) % (2 * pi) - pi
+      ROUTES.done(r, rt, true)
+      r.free, seg, si = room, mainSeg(i), i
+    else
+      seg = mainSeg(si)
+      if seg.room then r.free = seg.room
+      elseif r.free then
+        local room = r.free
+        local wall = r.x < 0 and seg.wallL or seg.wallR
+        -- hinter dem Ausgang gelten wieder die Grenzen der Strecke, aber erst, wenn das Kart dazwischen steht
+        if si < room.first - 6 or si > room.last + 3 or si > room.last and abs(r.x) <= (wall or 1) then r.free = nil end
+      end
+    end
+    local room = r.free
+    if not room then return nil end
+    local wx, _, wz, tx, _, tz = G.evalTrack3D(r.z, r.x)
+    local wide = G.FREE.on(r) and pi or BACK                -- freies Fahren: auch ganz umdrehen
+    local rev = G.FREE.on(r) and r.rev or 0
+    local face = math.atan(tx, tz) + G.clamp(r.relYaw or 0, -wide, wide)
+    local way = (r.speed - rev) * (seg.ds or 4.8) / G.SEG_LEN * dt
+    local n = max(1, math.ceil(abs(way) / 0.9))
+    local hit, touch = false, false
+    for _ = 1, n do
+      local sx, sz = math.sin(face), math.cos(face)
+      local x, z, nx, nz = pushOut(room.walls, wx + sx * way / n, wz + sz * way / n, KART_R)
+      wx, wz, touch = x, z, touch or nx ~= nil
+      if nx and rev > 0 then r.rev = r.rev * math.exp(-6 * dt)
+      elseif nx and not r.turning and sx * nx + sz * nz < -0.02 then
+        -- an der Wand entlang drehen: in die Richtung, in die das Kart schon zeigt, sonst dorthin, wo es weitergeht
+        local ax, az = -nz, nx
+        local along = ax * sx + az * sz
+        if abs(along) < 0.35 then
+          local gx, gz = room.goal(wx, wz)
+          along = ax * (gx - wx) + az * (gz - wz)
+        end
+        if along < 0 then ax, az = -ax, -az end
+        local turn = (math.atan(ax, az) - face + pi) % (2 * pi) - pi
+        if not hit then
+          hit = true
+          local hard = -(sx * nx + sz * nz)
+          if hard > 0.3 and (r.wallBumpCd or 0) <= 0 then bump(turn > 0 and -1 or 1, hard > 0.6 and r.speed > maxSpd * 0.55) end
+        end
+        if (r.stuck or 0) < 0.2 then face = face + G.clamp(turn, -4.5 * dt / n, 4.5 * dt / n) end
+      end
+    end
+    -- In einer Ecke geht es weder links noch rechts weiter: Das Kart wird langsam und dreht sich von selbst zum Ausgang
+    -- (Es steht auch, wer zwischen zwei Waenden nur hin und her zittert: gemessen wird der Weg seit dem letzten Merkpunkt)
+    local at = r.roomAt
+    if not at then at = { x = wx, z = wz, t = 0 } r.roomAt = at end
+    if (wx - at.x) ^ 2 + (wz - at.z) ^ 2 > 1.4 or way < 3 * dt then at.x, at.z, at.t = wx, wz, 0 else at.t = at.t + dt end
+    if touch and at.t > 0.3 then r.stuck, at.t = 0.8, 0          -- eine gute halbe Sekunde Zeit zum Herausdrehen
+    else r.stuck = max(0, (r.stuck or 0) - dt) end
+    if r.stuck > 0.2 then
+      local gx, gz = room.goal(wx, wz)
+      local road = math.atan(tx, tz)
+      local want = G.clamp((math.atan(gx - wx, gz - wz) - road + pi) % (2 * pi) - pi, -BACK, BACK)
+      face = face + G.clamp(want - ((face - road + pi) % (2 * pi) - pi), -5 * dt, 5 * dt)
+      r.speed = max(maxSpd * 0.25, r.speed * math.exp(-3 * dt))
+    end
+    local z, x = solve(r.z, r.x, wx, wz)
+    local _, _, _, mx, _, mz = G.evalTrack3D(z, x)
+    local step = z - r.z
+    r.x = x
+    r.relYaw = G.clamp((face - math.atan(mx, mz) + pi) % (2 * pi) - pi, -wide, wide)
+    return step, touch
   end
 
   --- Umleitung: Das Kart steht schon auf ihrem Anfang, es wechselt nur die Zaehlung.
@@ -558,6 +716,19 @@ return function(G)
 
   -- Genauer Sprung: ueber der Luecke muss das Kart in der Luft sein. Wer die Rampe verfehlt oder zu langsam
   -- ist, haengt im Hindernis.
+  local RAMP_BACK, RAMP_H, RAMP_EDGE = 2, 1.7, 0.10      -- der Keil beginnt so viele Segmente vor rt.leap.kick, seine Hoehe, weiche Seitenkante
+  --- Hoehe der schmalen Sprungrampe ueber der Bahn an der Stelle (zPos, x). Hinter der Kante laeuft sie als Flugbahn aus, damit das Kart
+  --- nicht durchsackt. Strecken mit solidKick heben ihre Fahrbahn selbst an.
+  function ROUTES.rampLift(rt, zPos, x)
+    if rt.solidKick then return 0 end
+    local a, lip, land = rt.leap.kick - RAMP_BACK, rt.leap.kick + 1, rt.leap.to + 1
+    local p = zPos / G.SEG_LEN + 1
+    if p <= a or p >= land then return 0 end
+    local side = 1 - max(0, abs(x) - (rt.kickHalf or 0.38)) / RAMP_EDGE
+    if side <= 0 then return 0 end
+    return RAMP_H * side * (p <= lip and (p - a) / (lip - a) or 1 - ((p - lip) / (land - lip)) ^ 2)
+  end
+
   local function stepLeap(r, rt, si)
     if si < rt.leap.from or si > rt.leap.to then return end
     local over
@@ -571,17 +742,29 @@ return function(G)
     local si = segOf(r.z)
     if not r.route then
       for _, o in ipairs(ROUTES.list) do
-        if o.detour and o.open and si >= o.from and si <= o.from + 2 then takeDetour(r, o) end
+        if o.detour and o.open and si >= o.from and si <= o.from + 2 and not G.FREE.against(r) then takeDetour(r, o)
+        elseif o.detour and o.open and si < o.to and si >= o.to - 3 and G.FREE.against(r) then      -- von hinten auf die Umleitung
+          r.x = (r.x - o.laneB) * baseSegs(o)[o.to].hw / o.segs[o.to].hw
+          r.route, r.rtGoal, r.rtGateDone, r.rtPad, r.rtWaitAt, r.rtInAt = o, nil, true, 0, nil, o.from
+        end
       end
     end
     local rt = r.route
     if rt then
+      if si < rt.from and G.FREE.against(r) then                  -- zur Einfahrt wieder hinaus
+        r.x = rt.laneA + r.x * rt.segs[rt.from].hw / baseSegs(rt)[rt.from].hw
+        ROUTES.done(r, rt, false)
+        return
+      end
       if si >= rt.to or si < rt.from - 4 then leave(r) return end
       if r.isPlayer and crossOut(r, si) then return end
       if rt.gate and not r.rtGateDone and si >= rt.gate then
         local task = GATE_TASKS[rt.task]
         local ok
         if r.isPlayer then ok = task.ok(r, rt) else ok = not r.rtDoomed; if ok and rt.task == "pfand" then r.item = nil end end
+        -- Steht das Tor sichtbar offen, weil gerade ein anderer hindurch ist, kommt man auch ohne eigene Aufgabe durch
+        local after = r.isPlayer and not ok and rt.doorT > 0.45
+        ok = ok or after
         if r.isPlayer and not ok then     -- vor dem Tor warten, bis die Aufgabe erledigt ist
           local now = game.time()
           if not r.rtWaitAt then
@@ -601,7 +784,7 @@ return function(G)
           r.rtGateDone, rt.passUntil = true, game.time() + 0.8
           if r.isPlayer then
             sfx.play("milk")
-            G.showBubble(rt.doneTxt or task.done, 1.4, G.C.green)
+            G.showBubble(after and "Noch schnell mit durchgehuscht!" or rt.doneTxt or task.done, 1.4, G.C.green)
           end
         else
           ROUTES.fail(r)
@@ -808,7 +991,7 @@ return function(G)
   --- Zeile fuer die Anleitungstafel des eigenen Fahrers: Text, Farbe, dringend, Seite (-1/1 = Pfeil) oder nil;
   --- kurz vor der Abzweigung dazu die Pfotenzahl fuer den grossen Pfeil am Bildrand.
   function ROUTES.guide(pl)
-    if pl.finished or G.SPLASH.busy() then return nil end
+    if pl.finished or G.SPLASH.busy() or G.FREE.back(pl) then return nil end      -- falsch herum stimmen die Seiten nicht
     if pl.route and not pl.route.detour then return guideOn(pl.route, pl) end
     if G.CLASSIC.def then return G.CLASSIC.guide(pl) end
     local si = segOf(pl.z)
@@ -955,6 +1138,31 @@ return function(G)
     end
   end
 
+  --- Keil vom Rand der Hauptstrecke bis zur Aussenkante der Route: Sie waechst aus der Strasse heraus und laeuft wieder
+  --- hinein, statt daneben mit einer geraden Kante anzufangen. quad(x, y, z je Ecke, Segment der Route)
+  local LEAD_IN = 7
+  function ROUTES.wedge(rt, first, top, quad)
+    local i0, dir, side = first and rt.from or rt.to, first and -1 or 1, first and rt.side or rt.sideB
+    local base, s = baseSegs(rt), rt.segs[first and rt.from or rt.to]
+    local m = base[i0]
+    if not m or m.gap or abs(s.wy - m.wy) > 1.2 then return end
+    local wide = ((s.wx + s.rx * s.hw * side - m.wx) * m.rx + (s.wz + s.rz * s.hw * side - m.wz) * m.rz) * side - m.hw
+    if wide < 0.4 then return end
+    local px, py, pz, ax, az
+    for k = 0, LEAD_IN do
+      local b = base[i0 + dir * k]
+      if not b or b.gap then return end
+      local u = k / LEAD_IN
+      local o = (b.hw + wide * (1 - u) ^ 1.4) * side
+      local y = b.wy + top + (s.wy - m.wy) * (1 - u) - 0.03 * u
+      local x, z, ix, iz = b.wx + b.rx * o, b.wz + b.rz * o, b.wx + b.rx * (b.hw - 0.3) * side, b.wz + b.rz * (b.hw - 0.3) * side
+      if px then
+        if side * dir > 0 then quad(ix, y, iz, x, y, z, px, py, pz, ax, py, az, i0) else quad(x, y, z, ix, y, iz, ax, py, az, px, py, pz, i0) end
+      end
+      px, py, pz, ax, az = x, y, z, ix, iz
+    end
+  end
+
   --- Zeichnet eine Route in die Strecke. st: col und tex (Wert oder Funktion(Segment)), us (Belag), edge/edge2 (Randfarben),
   --- wall = { h, col, tex, thick } (Hecke, Regal ...; mit thick auch Oberseite und Aussenwand, nicht auf dem Tab5), lift (Hoehe ueber wy), skirt (Farbe der Boeschung bis unter den Boden)
   --- signOnly = true: nur Pfeile, Bogen und Tor (die Bahn zeichnet die Strecke selbst)
@@ -1047,24 +1255,38 @@ return function(G)
         end
       end
     end
+    if not st.signOnly and not rt.detour then
+      for e = 0, 1 do
+        ROUTES.wedge(rt, e == 0, min(lift, (G.roadTop or 0.45) - 0.04), function(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, i)
+          R3H.addQuadTex(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, pick(st.col, i), 190, 1, pick(st.tex, i), st.us or 0.6, 1.0)
+        end)
+      end
+    end
     -- Schmale Rampe fuer den genauen Sprung: Keil mit Streifen, nur so breit, wie sie auch traegt
-    if rt.leap then
-      local a, b, half = rt.segs[rt.leap.kick - 1], rt.segs[rt.leap.kick + 1], rt.kickHalf or 0.38
-      local y0, y1, h = a.wy + lift, b.wy + lift, 1.7
+    if rt.leap and not rt.solidKick then                  -- solidKick: die Strecke hat die Fahrbahn selbst zur Rampe angehoben
+      local half, n = rt.kickHalf or 0.38, RAMP_BACK + 1
+      local step = (G.detail3d or 1) >= 2 and 1 or n       -- sparsam: ein Stueck ueber die ganze Laenge
+      for i = rt.leap.kick - RAMP_BACK, rt.leap.kick, step do
+      local a, b = rt.segs[i], rt.segs[i + step]
+      local u = (i - rt.leap.kick + RAMP_BACK) / n
+      local ha, h = RAMP_H * u, RAMP_H * (u + step / n)
+      local y0, y1 = a.wy + lift, b.wy + lift
       for k = 0, 3 do
         local u0, u1 = (-1 + k * 0.5) * half * rt.hw, (-0.5 + k * 0.5) * half * rt.hw
-        r3d.add_quad(b.wx + b.rx * u0, y1 + h, b.wz + b.rz * u0, b.wx + b.rx * u1, y1 + h, b.wz + b.rz * u1,
-                     a.wx + a.rx * u1, y0 + 0.1, a.wz + a.rz * u1, a.wx + a.rx * u0, y0 + 0.1, a.wz + a.rz * u0, (k % 2 == 0) and G.C.red or G.C.white, 170, 1)
+        r3d.add_quad(b.wx + b.rx * u0, y1 + 0.05 + h, b.wz + b.rz * u0, b.wx + b.rx * u1, y1 + 0.05 + h, b.wz + b.rz * u1,
+                     a.wx + a.rx * u1, y0 + 0.05 + ha, a.wz + a.rz * u1, a.wx + a.rx * u0, y0 + 0.05 + ha, a.wz + a.rz * u0, (k % 2 == 0) and G.C.red or G.C.white, 170, 1)
       end
       for side = -1, 1, 2 do
         local u = side * half * rt.hw
-        r3d.add_tri(a.wx + a.rx * u, y0, a.wz + a.rz * u, b.wx + b.rx * u, y1 + h, b.wz + b.rz * u, b.wx + b.rx * u, y1, b.wz + b.rz * u, G.C.orange, 170, 1)
+        if ha == 0 then r3d.add_tri(a.wx + a.rx * u, y0, a.wz + a.rz * u, b.wx + b.rx * u, y1 + h, b.wz + b.rz * u, b.wx + b.rx * u, y1, b.wz + b.rz * u, G.C.orange, 170, 1)
+        else r3d.add_quad(a.wx + a.rx * u, y0 + ha, a.wz + a.rz * u, b.wx + b.rx * u, y1 + h, b.wz + b.rz * u, b.wx + b.rx * u, y1, b.wz + b.rz * u, a.wx + a.rx * u, y0, a.wz + a.rz * u, G.C.orange, 170, 1) end
+      end
       end
     end
     -- Pfosten und Balken fuer das Tor
     if (rt.gate or rt.shutter) and not rt.door then
       local s, C = rt.segs[rt.gate or rt.shutter], G.C
-      local top = s.wy + ((rt.task == "miau") and 4.9 or 2.3)
+      local top = s.wy + ((rt.task == "miau") and 4.9 + (rt.rise or 0) or 2.3)
       for side = -1, 1, 2 do
         local o = side * (s.hw + 0.6)
         local x, z = s.wx + s.rx * o, s.wz + s.rz * o
@@ -1137,7 +1359,8 @@ return function(G)
         local s = rt.segs[at]
         local h = math.atan(s.tx, s.tz)
         if rt.task == "miau" and M3.id.flap then
-          r3d.mesh(M3.id.flap, s.wx, s.wy + 4.3, s.wz, h, rt.hw, -rt.doorT * 1.35)
+          if rt.rise then r3d.mesh(M3.id.flap, s.wx, s.wy + 4.3 + rt.doorT * rt.rise, s.wz, h, rt.hw, 0)
+          else r3d.mesh(M3.id.flap, s.wx, s.wy + 4.3, s.wz, h, rt.hw, -rt.doorT * 1.35) end
         elseif rt.door == "flap" then
           -- zu: Klappe unten und rot-weisse Schranke davor. Offen: beides hochgeklappt.
           r3d.mesh(M3.id.flap, s.wx, s.wy + rt.doorH, s.wz, h, rt.hw + 0.6, -rt.doorT * 1.55)

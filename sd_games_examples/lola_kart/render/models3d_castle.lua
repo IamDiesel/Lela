@@ -26,10 +26,34 @@ return function(G)
     return m
   end
 
+  -- Schleudern auf dem Wehrgang mit ihren Trittplatten, ein einziges Modell in Welteinheiten: Ursprung auf der Fahrbahnmitte
+  -- des Segments BAT.seg (tracks/track13_leben.lua), z in Fahrtrichtung. SLINGS: wo die Wolle liegt, links, Mitte, rechts
+  M3.SLINGS = { { 5.7, 4.6, 9.2 }, { 6.5, 4.6, 5.6 }, { 7.1, 4.6, 2.0 } }
+  local function schleuder(new)
+    local wood, dark, band = rgb(196, 138, 82), rgb(120, 80, 48), rgb(70, 50, 60)
+    local m, fine = new(), (G.detail3d or 1) >= 2
+    local n = fine and 5 or 3
+    for i, p in ipairs(M3.SLINGS) do
+      local x, z = p[1], p[3] + 1.5
+      m:box(x - .8, -.9, z - 1.9, x + 1.5, .3, z + .9, dark, wood)
+      m:limb(x, .3, z, .30, x, 3.4, z, .28, wood, n)
+      for _, s in ipairs({ -1, 1 }) do
+        m:limb(x, 3.2, z, .28, x + s * 1.15, 5.4, z, .22, wood, n)
+        if fine then m:limb(x + s * 1.15, 5.2, z, .07, x + s * .35, 4.6, z - 1.9, .07, band, 3) end
+      end
+      local px = ({ -3, 0, 3 })[i]
+      -- Zielscheibe; auf dem Tab5 eckiger und ohne den weissen Ring
+      if fine then m:prism(10, px, 0, .30, 1.32, .40, 1.25, C.gold, C.gold):prism(10, px, 0, .40, .88, .43, .86, C.white, C.white):prism(8, px, 0, .43, .46, .46, .44, C.pink, C.pink)
+      else m:prism(6, px, 0, .30, 1.34, .40, 1.26, C.gold, C.gold):prism(6, px, 0, .40, .70, .44, .66, C.pink, C.pink) end
+    end
+    return m
+  end
+
   local baseDefine = M3.defineCritters
   function M3.defineCritters(def, new)
     baseDefine(def, new)
     def("huhn", huhn(new)) def("kraut", kraut(new))
+    def("schleuder", schleuder(new))
     def("staub", new():ball(0, 0, 0, .5, 7, 5, function(k) return k <= 2 and rgb(244, 234, 212) or k == 3 and rgb(228, 214, 188) or rgb(204, 188, 160) end))
   end
 

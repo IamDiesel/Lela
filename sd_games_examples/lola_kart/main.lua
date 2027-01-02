@@ -8,6 +8,8 @@ game.load_module("data/track10_traum_data.lua")(G)
 game.load_module("data/track11_tierarzt_data.lua")(G)
 game.load_module("data/track12_strand_data.lua")(G)
 game.load_module("data/track13_burg_data.lua")(G)
+game.load_module("data/track14_tempel_data.lua")(G)
+game.load_module("data/track15_freibad_data.lua")(G)
 game.load_module("core/progress.lua")(G)
 game.load_module("core/loader.lua")(G)
 game.load_module("core/mods.lua")(G)
@@ -20,6 +22,7 @@ game.load_module("core/names.lua")(G)
 game.load_module("core/seatnet.lua")(G)
 game.load_module("core/routes.lua")(G)
 game.load_module("core/events.lua")(G)
+game.load_module("core/free_drive.lua")(G)
 game.load_module("core/verge.lua")(G)
 game.load_module("core/splash.lua")(G)
 game.load_module("core/obstacles.lua")(G)
@@ -31,12 +34,14 @@ game.load_module("core/physics.lua")(G)
 game.load_module("core/finish.lua")(G)
 game.load_module("core/glide.lua")(G)
 game.load_module("core/mp.lua")(G)
+game.load_module("core/settings.lua")(G)            -- vor allen Modulen, die dort Zeilen eintragen
 game.load_module("core/flow.lua")(G)
 game.load_module("core/tv_sound.lua")(G)
 game.load_module("core/kick.lua")(G)
 game.load_module("core/fun.lua")(G)
 game.load_module("core/couple.lua")(G)
 game.load_module("core/wear.lua")(G)
+game.load_module("core/spin.lua")(G)
 game.load_module("core/weather.lua")(G)
 game.load_module("core/hints.lua")(G)
 game.load_module("core/dev_shot.lua")(G)
@@ -52,12 +57,14 @@ game.load_module("tracks/track11_tierarzt.lua")(G)
 game.load_module("tracks/track12_strand.lua")(G)
 game.load_module("tracks/track13_burg.lua")(G)
 game.load_module("render/liquids.lua")(G)
+game.load_module("render/gpu.lua")(G)
 game.load_module("render/surfaces.lua")(G)
 game.load_module("render/night_lights.lua")(G)
 game.load_module("render/atmosphere.lua")(G)
 game.load_module("render/kit.lua")(G)
 game.load_module("render/kart_anim.lua")(G)
 game.load_module("render/drift_fx.lua")(G)
+game.load_module("render/signs.lua")(G)
 game.load_module("render/kart_show.lua")(G)
 game.load_module("render/name_editor.lua")(G)
 game.load_module("render/pad_page.lua")(G)
@@ -76,15 +83,19 @@ game.load_module("render/models3d.lua")(G)
 game.load_module("render/models3d_critters.lua")(G)
 game.load_module("render/models3d_beach.lua")(G)
 game.load_module("render/models3d_castle.lua")(G)
+game.load_module("render/models3d_tempel.lua")(G)
+game.load_module("render/models3d_freibad.lua")(G)
 game.load_module("render/folk.lua")(G)
 game.load_module("render/shapes3d.lua")(G)
 if G.FOLK.capable then        -- auf dem Tab5 bleiben die Bauplaene weg, sie kosten nur Speicher
-  for _, name in ipairs({ "folk_cats", "folk_beach", "folk_home", "folk_fest", "folk_castle" }) do game.load_module("render/" .. name .. ".lua")(G) end
+  for _, name in ipairs({ "folk_cats", "folk_beach", "folk_home", "folk_fest", "folk_castle", "folk_tempel", "folk_freibad" }) do game.load_module("render/" .. name .. ".lua")(G) end
 end
 game.load_module("render/kart3d.lua")(G)
 game.load_module("render/renderer3d.lua")(G)
 game.load_module("render/repair.lua")(G)
 game.load_module("render/ui.lua")(G)
+game.load_module("core/track_info.lua")(G)
+game.load_module("render/track_info.lua")(G)
 
 local C, MP, PHYS = G.C, G.MP, G.PHYS
 
@@ -106,9 +117,12 @@ function on_init()
   if G.lapMode ~= 0 then G.lapMode = G.clamp(G.lapMode, G.MIN_LAPS, G.MAX_LAPS) end
   G.OBST.load()
   G.WEAR.load()
+  G.SPIN.load()
+  G.SIGNS.load()
   G.WEATHER.load()
   G.gasManual  = (game.load_kv("gasman", 1) ~= 0)
   G.IN.loadTab5()
+  G.FREE.load()
   G.assistOn   = (game.load_kv("assist3", 0) ~= 0)
   G.imuOn      = G.hasImu and (game.load_kv("imu", 0) ~= 0) or false
   G.sharpFilter = (game.load_kv("filter_smooth", 0) == 0)
@@ -129,6 +143,7 @@ function on_init()
   G.pipeAvail  = (r3d and r3d.set_pipeline) ~= nil
   G.M3.init()
   G.K3D.init()
+  G.GPU.init()
   G.SURF.init()
   G.TRAIL.init()
   G.ATMO.init()
@@ -400,7 +415,7 @@ function on_update(dt)
     startEdge = false
   end
 
-  if backEdge and not MP.hasPad then startEdge = true end      -- Zurueck-Geste am Handy
+  if backEdge and not MP.hasPad and not MP.paused then startEdge = true end      -- Zurueck-Geste am Handy; in der Pause geht sie eine Seite zurueck
   if canPause() and startEdge then
     setPaused(not MP.paused)
     sfx.play("click")
@@ -473,15 +488,15 @@ function on_update(dt)
     local pl = MP.localPlayer()
     -- Kopfzeile nur bei Platz- oder Rundenwechsel neu schreiben (die Zeit laeuft im Spielbild mit):
     -- jedes Neuzeichnen kostet auf dem Tab5 spuerbar Zeit
-    local hudKey = pl and (pl.rank * 100 + math.min(pl.lap, G.TOTAL_LAPS))
+    local hudKey = pl and (pl.rank * 100 + G.clamp(pl.lap, 1, G.TOTAL_LAPS))
     if pl and hudKey ~= G.lastHudTick then
       G.lastHudTick = hudKey
       if G.gpActive then
         game.set_hud(string.format("%s %d/%d · %s · %d. Pl · Rd %d/%d",
-          G.gpCupName or "Cup", G.gpRaceIdx, G.getActiveGpCount(), G.TRACKS[G.trackIdx].short, pl.rank, math.min(pl.lap, G.TOTAL_LAPS), G.TOTAL_LAPS))
+          G.gpCupName or "Cup", G.gpRaceIdx, G.getActiveGpCount(), G.TRACKS[G.trackIdx].short, pl.rank, G.clamp(pl.lap, 1, G.TOTAL_LAPS), G.TOTAL_LAPS))
       else
         game.set_hud(string.format("%s · %d. Pl · Rd %d/%d",
-          G.TRACKS[G.trackIdx].short, pl.rank, math.min(pl.lap, G.TOTAL_LAPS), G.TOTAL_LAPS))
+          G.TRACKS[G.trackIdx].short, pl.rank, G.clamp(pl.lap, 1, G.TOTAL_LAPS), G.TOTAL_LAPS))
       end
     end
   end
@@ -503,7 +518,7 @@ end
 --- Plaetze, deren Bild gerade nebeneinander zu sehen sein soll; siehe G.isSplit.
 -- Der Gastgeber zeigt am Fernseher alle Menschen. Jedes andere Geraet zeigt nur, wer an ihm selbst spielt.
 local function splitViews()
-  if not G.tvSplitAvail or MP.paused or not (G.state == "race" or G.state == "countdown" or G.state == "intro") then return {} end
+  if not G.tvSplitAvail or MP.paused or G.INFO.on or not (G.state == "race" or G.state == "countdown" or G.state == "intro") then return {} end
   local views = {}
   local test = G.tvSplitDevIdx or 1                     -- Werkstatt: 2 oder 4 Fenster zum Ausprobieren
   if test >= 2 then
@@ -519,6 +534,11 @@ G.splitViews = splitViews
 
 --- Braucht es dafuer das geteilte Bild? Nicht, wenn nur der erste Spieler dieses Geraets zu sehen ist.
 function G.isSplit(views) return #views >= 2 or #views == 1 and views[1] ~= MP.localSlot() end
+
+--- Laeuft das Bild gerade absichtlich mit 30 Bildern? Schalter "Gleichmäßig 30 Bilder", nur im geteilten Bild.
+function G.isCalm() return G.calm30 and game.frame_cap ~= nil and G.isSplit(splitViews()) end
+--- Ab welcher Bilddauer gilt das Rennen als zu langsam? fps = Grenze ohne diesen Schalter
+function G.slowDt(fps) return 1 / (G.isCalm() and 27 or fps) end
 
 --- Plaetze der Spieler an diesem Geraet; core/duo.lua ergaenzt die weiteren Controller.
 function G.localSlots() return { MP.localSlot() } end
@@ -554,6 +574,7 @@ local function drawSplit(views)
   G.splitCams = G.splitCams or {}
   for cell, slot in ipairs(views) do
     G.splitCams[cell] = G.splitCams[cell] or {}
+    G.splitW, G.splitH = cells[cell][3] * G.H * w / h, cells[cell][4] * G.H      -- Groesse dieses Fensters
     if G.use3d then G.R3D.drawWorld3DForRacer(G.racers[slot], G.splitCams[cell], true, slot)
     else G.R2D.drawWorld2DForRacer(G.racers[slot], true, slot) end
     gfx.split_capture(cell)
@@ -570,6 +591,7 @@ end
 function on_draw()
   G.soloView = nil
   local views = splitViews()
+  if game.frame_cap then game.frame_cap(G.isCalm() and 30 or 0) end
   if gfx.begin_ui and UI_STATES[G.state] then gfx.begin_ui(0) end
   if G.NAMEPAD.on and G.state ~= "party" then
     G.NAMEPAD.draw()
@@ -592,6 +614,8 @@ function on_draw()
     G.UI.drawPodium()
   elseif G.state == "dev_shot" and G.DEVSHOT then
     G.DEVSHOT.draw()
+  elseif G.INFO.drawStill() then
+    -- Tab5: Streckentafel ueber einem Standbild
   elseif G.isSplit(views) and drawSplit(views) then
     -- steht schon alles
   elseif G.FUN.drawWatch(game.time()) then

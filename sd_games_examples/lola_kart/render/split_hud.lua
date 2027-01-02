@@ -2,10 +2,10 @@
 --
 -- Gezeichnet wird erst, wenn alle Teilbilder zusammengesetzt sind: So liegen Schrift und Symbole unverzerrt
 -- ueber dem ganzen Bildschirm, und die gemeinsame Karte darf auf den Trennlinien sitzen.
---   HUD.layout(n, nebeneinander)               Fenster fuer n Spieler als { x, y, w, h } in Anteilen, ohne leere Flaeche
+--   HUD.layout(n, nebeneinander)               gleich grosse Fenster fuer n Spieler als { x, y, w, h } in Anteilen, .free = freies Feld
 --   HUD.outputSize(aufloesung)                 Pixel des ganzen Bilds zur eingestellten Auflösung, passend zum Bildschirm
 --   HUD.view(racer, platz, x, y, w, h, rand)   ein Spielerfenster; rand = Aussparung fuer die Karte je Ecke
---   HUD.frame(views, fenster, breite)          alle Fenster samt Karte; breite = logische Breite des Bilds
+--   HUD.frame(views, fenster, breite)          alle Fenster samt Karte, im freien Feld mit Platzierung; breite = logische Breite des Bilds
 return function(G)
   local KIT = G.KIT
   local HUD = {}
@@ -13,15 +13,18 @@ return function(G)
   local MAP = 78                        -- Kantenlaenge der gemeinsamen Karte
   local clamp = G.clamp
 
-  local LAYOUT = {
-    { { 0, 0, 1, 1 } },
-    { { 0, 0, 1, 1 / 2 }, { 0, 1 / 2, 1, 1 / 2 } },
-    { { 0, 0, 1 / 2, 1 / 2 }, { 1 / 2, 0, 1 / 2, 1 / 2 }, { 0, 1 / 2, 1, 1 / 2 } },
-    { { 0, 0, 1 / 2, 1 / 2 }, { 1 / 2, 0, 1 / 2, 1 / 2 }, { 0, 1 / 2, 1 / 2, 1 / 2 }, { 1 / 2, 1 / 2, 1 / 2, 1 / 2 } },
-    { { 0, 0, 1 / 2, 1 / 2 }, { 1 / 2, 0, 1 / 2, 1 / 2 }, { 0, 1 / 2, 1 / 3, 1 / 2 }, { 1 / 3, 1 / 2, 1 / 3, 1 / 2 }, { 2 / 3, 1 / 2, 1 / 3, 1 / 2 } },
-    { { 0, 0, 1 / 3, 1 / 2 }, { 1 / 3, 0, 1 / 3, 1 / 2 }, { 2 / 3, 0, 1 / 3, 1 / 2 }, { 0, 1 / 2, 1 / 3, 1 / 2 }, { 1 / 3, 1 / 2, 1 / 3, 1 / 2 }, { 2 / 3, 1 / 2, 1 / 3, 1 / 2 } },
-  }
   local SIDE_BY_SIDE = { { 0, 0, 1 / 2, 1 }, { 1 / 2, 0, 1 / 2, 1 } }
+  local STACKED = { { 0, 0, 1, 1 / 2 }, { 0, 1 / 2, 1, 1 / 2 } }
+
+  --- Alle Spieler sehen gleich viel: ab drei liegen gleich grosse Fenster in zwei Reihen. Bei ungerader Zahl bleibt unten
+  --- rechts eines frei (free), dort stehen Karte und Platzierung.
+  local LAYOUT = { { { 0, 0, 1, 1 } }, STACKED }
+  for n = 3, 8 do
+    local cols, cells = (n + 1) // 2, {}
+    for i = 0, cols * 2 - 1 do cells[i + 1] = { i % cols / cols, i // cols / 2, 1 / cols, 1 / 2 } end
+    if n % 2 == 1 then cells.free = table.remove(cells) end
+    LAYOUT[n] = cells
+  end
 
   function HUD.layout(n, side)
     if n == 2 and side then return SIDE_BY_SIDE end
@@ -75,10 +78,12 @@ return function(G)
     KIT.icon(item, x + 4, y + 4, size - 8)
   end
 
-  --- Startzahl oben im Fenster; top = in der Mitte liegt dort die Karte, dann steht sie links daneben
-  function HUD.countdown(x, y, w, h, top)
-    local n = math.ceil(G.cdTimer or 0)
-    KIT.title(top and x + 34 or x + w / 2, y + h * 0.2, n > 0 and tostring(n) or "Los!", h > 200 and 56 or 42, KIT.YELLOW, KIT.INK, 0.5)
+  --- Ampel oben im Fenster, ueber dem Namensschild (render/split_who.lua). In schmalen Fenstern kleiner und unter der Rundenzahl.
+  function HUD.countdown(x, y, w, h)
+    local narrow = w < 200
+    local k, top = narrow and 0.55 or h > 200 and 1 or 0.72, y + (narrow and 24 or 3)
+    G.RACEHUD.lamps(x + w / 2, top, k, game.time())
+    if G.state == "race" then KIT.title(x + w / 2, top + 114 * k, "Los!", 34 * k, KIT.YELLOW, KIT.PINK_DK, 0.5) end
   end
 
   function HUD.view(racer, slot, x, y, w, h, rand)
@@ -121,11 +126,11 @@ return function(G)
     -- Item und Runde
     local size = h > 200 and 38 or 33
     drawItem(racer, x + w - size - 8 - tr, y + 7, size)
-    KIT.title(x + w - size - 14 - tr, y + 11, string.format("Runde %d/%d", math.min(racer.lap or 1, G.TOTAL_LAPS), G.TOTAL_LAPS),
+    KIT.title(x + w - size - 14 - tr, y + 11, string.format("Runde %d/%d", G.clamp(racer.lap or 1, 1, G.TOTAL_LAPS), G.TOTAL_LAPS),
       8, KIT.WHITE, KIT.INK, 1)
 
     -- Tempo
-    local kmh = math.floor((racer.speed or 0) * G.SPEED_TIERS[G.speedTier].kmhScale)
+    local kmh = math.floor(math.max(racer.speed or 0, racer.rev or 0) * G.SPEED_TIERS[G.speedTier].kmhScale)
     KIT.title(x + w - 8 - br, y + h - 15, "km/h", 6, KIT.WHITE, KIT.INK, 1)
     KIT.title(x + w - 11 - br - KIT.titleWidth("km/h", 6), y + h - 20, tostring(kmh), 11, KIT.WHITE, KIT.INK, 1)
 
@@ -134,23 +139,22 @@ return function(G)
     if racer.isPlayer then rpm, gear = G.engRpm, G.engGear end
     if rpm and not racer.finished then
       G.RACEHUD.rpmBar(x + w - 60 - br, y + h - 31, 52, 7, rpm, rpm >= 1.0)
-      KIT.title(x + w - 64 - br, y + h - 31, "G" .. (gear or 1), 7, KIT.WHITE, KIT.INK, 1)
+      KIT.title(x + w - 64 - br, y + h - 31, (racer.rev or 0) > 0 and "R" or "G" .. (gear or 1), 7, KIT.WHITE, KIT.INK, 1)
     end
 
     -- Driftladung, wie sie auch beim Kart steht
     local charge = HUD.driftOf(racer)
     -- Wegweiser, Sprechblase, letzte Runde und Wollwarnung dieses Fahrers
-    local low = false
     if G.state == "race" and not racer.finished then
       local atGate = G.PARTY.on and (G.PARTY.GATE.isBusy(slot) or G.PARTY.GATE.isNear(slot))
-      low = HUD.hints(atGate and {} or G.HINTS.of(slot), G.PARTY.notice(slot) or G.REPAIR.notice(slot), x, y, w, h, rand, now)
+      HUD.hints((atGate or G.RACEHUD.starting()) and {} or G.HINTS.of(slot), G.PARTY.notice(slot) or G.REPAIR.notice(slot), x, y, w, h, rand, now)
       G.REPAIR.hud(slot, x, y, w, h)
     end
-    if charge > 0 and not racer.finished then G.RACEHUD.driftBar(x + w / 2 - 36, y + h - (low and 32 or 17), 72, 9, charge, now) end
+    if charge > 0 and not racer.finished then G.RACEHUD.driftBar(x + w / 2 - 36, y + h - 17, 72, 9, charge, now) end
 
     -- Start und Ziel
     local mx = x + w / 2
-    if G.state == "countdown" then HUD.countdown(x, y, w, h, rand.top)
+    if G.RACEHUD.starting() then HUD.countdown(x, y, w, h)
     elseif racer.finished then
       local pw = math.min(w - 40, 190)
       KIT.panel(mx - pw / 2, y + h * 0.34, pw, 52, 10, c.dark)
@@ -170,8 +174,10 @@ return function(G)
     KIT.title(x + w / 2, y + (ph - size) / 2, txt, size, lit and KIT.INK or KIT.WHITE, nil, 0.5)
   end
 
+  local LOW_Y = 52                                  -- Oberkante der unteren Tafel: ueber Rang, Drehzahl und Tempo, damit nichts verdeckt wird
+
   --- Die Fahrbahn vor dem Kart bleibt frei: hoechstens eine Tafel im Himmel und eine unter dem Kart. Was man jetzt tun
-  --- muss, steht unten. notice = Ansage der Partyregel { txt, col, lit }. Liefert, ob unten etwas steht.
+  --- muss, steht unten. notice = Ansage der Partyregel { txt, col, lit }.
   function HUD.hints(t, notice, x, y, w, h, rand, now)
     local size, blink = w > 400 and 8 or 7, math.floor(now * 8) % 2 == 0
     local guide = t.guide and { txt = t.guide, col = t.guideCol, lit = t.urgent and blink }
@@ -180,15 +186,14 @@ return function(G)
     elseif t.final then high = { txt = "Letzte Runde!", col = KIT.YELLOW, lit = blink }
     elseif notice and guide then high = guide
     elseif t.bubble then high = { txt = t.bubble, col = t.bubbleCol } end
-    if high then HUD.plate(high.txt, x, y + (rand.top and MAP / 2 + 4 or 23), w, w - 120, size, high.col, high.lit) end
-    if low then HUD.plate(low.txt, x, y + h - 19, w, w - 2 * math.max(34 + (rand.bl or 0), 50 + (rand.br or 0)), size, low.col, low.lit) end
-    if not t.guide then return low ~= nil end
+    if high then HUD.plate(high.txt, x, y + 23, w, w - 120, size, high.col, high.lit) end
+    if low then HUD.plate(low.txt, x, y + h - LOW_Y, w, w - 2 * math.max(34 + (rand.bl or 0), 50 + (rand.br or 0)), size, low.col, low.lit) end
+    if not t.guide then return end
     if (t.side or 0) ~= 0 then                          -- laufender Pfeil: hier geht es gleich ab
       local ax = t.side < 0 and x + 16 or x + w - 16
       local step = math.floor(now * 7) % 3
       for k = 0, 2 do KIT.title(ax - t.side * (2 - k) * 9, y + h * 0.42, t.side < 0 and "‹" or "›", 20, k == step and KIT.WHITE or t.guideCol, KIT.INK, 0.5) end
     end
-    return true
   end
 
   --- Driftladung eines Karts an diesem oder einem anderen Geraet; 0 = driftet nicht.
@@ -244,7 +249,7 @@ return function(G)
     end
   end
 
-  --- Bei sechs Bildern ist fuer die Karte kein Platz: Streckenleiste auf der Trennlinie, links Start, rechts Ziel.
+  --- Bei sechs und acht Bildern ist fuer die Karte kein Platz: Streckenleiste auf der Trennlinie, links Start, rechts Ziel.
   local function strip(x, y, w)
     KIT.panel(x, y - 4, w, 8, 4, KIT.INK)
     KIT.panel(x + 2, y - 1, w - 4, 2, 1, KIT.WHITE)
@@ -260,14 +265,40 @@ return function(G)
     end
   end
 
+  --- Freies Feld: links alle Fahrer nach Rang, rechts die Karte: Dort liegen beim Touch-Spieler Drift und Lenkung darueber.
+  --- In schmalen Feldern bleiben von den Namen nur die Koepfe.
+  local order = {}
+  local function board(x, y, w, h)
+    KIT.panel(x, y, w, h, 0, KIT.PANEL)
+    local n = #G.racers
+    for i = #order, n + 1, -1 do order[i] = nil end
+    for i, r in ipairs(G.racers) do order[i] = r end
+    table.sort(order, function(a, b) return a.rank < b.rank end)
+    local names = w > 180
+    local size = math.min(h - 20, w * (w > 250 and 0.52 or names and 0.45 or 0.6))
+    HUD.map(x + w - size - 6, y + (h - size) / 2, size)
+    local lx, lw, step = x + 8, w - size - 20, math.min(24, (h - 16) / n)
+    local top = y + (h - step * n) / 2
+    for i, r in ipairs(order) do
+      local ry, slot = top + (i - 1) * step, nil
+      for s, o in ipairs(G.racers) do if o == r then slot = s end end
+      local human = r.isPlayer or r.isRemote
+      if human then KIT.panel(lx, ry + 1, lw, step - 2, 6, KIT.SLOT[(slot - 1) % #KIT.SLOT + 1].fill) end
+      KIT.title(lx + 6, ry + step / 2 - 5, r.rank .. ".", 9, KIT.WHITE, KIT.INK)
+      KIT.head(r.drv, lx + 21, ry + 2, step - 4)
+      if names then
+        local tx = lx + 21 + step
+        KIT.title(tx, ry + step / 2 - 4, KIT.fit(human and G.MP.nameOf(slot) or G.DRIVERS[r.drv].name, 7, lx + lw - 4 - tx), 7, human and KIT.WHITE or KIT.SOFT)
+      end
+    end
+  end
+
   --- Lage der gemeinsamen Karte und wie viel die Fenster ihr freihalten: Mitte x und y, je Fenster rand
   local function mapSpot(n, side, W)
     local half = MAP / 2 + 3
     if n == 2 and side then return W / 2, G.H - MAP / 2 - 4, { { br = half }, { bl = half } } end
     if n == 2 then return W - MAP / 2 - 6, G.H / 2, { { br = MAP + 6 }, { tr = MAP + 6 } } end
-    if n == 3 then return W / 2, G.H / 2, { { br = half }, { bl = half }, { top = true } } end
     if n == 4 then return W / 2, G.H / 2, { { br = half }, { bl = half }, { tr = half }, { tl = half } } end
-    if n == 5 then return W / 2, G.H / 2, { { br = half }, { bl = half }, {}, { top = true }, {} } end
   end
 
   function HUD.frame(views, cells, W)
@@ -277,7 +308,7 @@ return function(G)
     local round = W > 660 and 7 or 0                    -- Handys haben runde Ecken
     for i, slot in ipairs(views) do
       local c = cells[i]
-      local r = { top = rand and rand[i].top }
+      local r = {}
       for _, k in ipairs({ "tl", "tr", "bl", "br" }) do
         local corner = (k == "tl" or k == "bl") and c[1] == 0 or (k == "tr" or k == "br") and c[1] + c[3] > 0.99
         corner = corner and ((k == "tl" or k == "tr") and c[2] == 0 or (k == "bl" or k == "br") and c[2] + c[4] > 0.99)
@@ -285,7 +316,10 @@ return function(G)
       end
       HUD.view(G.racers[slot], slot, x0 + c[1] * W, c[2] * G.H, c[3] * W, c[4] * G.H, r)
     end
-    if mx then HUD.map(x0 + mx - MAP / 2, my - MAP / 2, MAP) else strip(x0 + 4, G.H / 2, W - 8) end
+    if cells.free then
+      local c = cells.free
+      board(x0 + c[1] * W, c[2] * G.H, c[3] * W, c[4] * G.H)
+    elseif mx then HUD.map(x0 + mx - MAP / 2, my - MAP / 2, MAP) else strip(x0 + 4, G.H / 2, W - 8) end
   end
 
   --- Rechteck eines Fensters auf dem gezeichneten Bild, fuer alles, was danach noch darueber kommt.

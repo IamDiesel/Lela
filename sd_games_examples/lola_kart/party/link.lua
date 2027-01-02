@@ -19,8 +19,10 @@ return function(G)
   local due = {}                                         -- je Paketart: Zeit bis zum naechsten Senden
   local seen = {}                                        -- Gastgeber: zuletzt gemeldete Tastenzahl je Platz
   local remote = {}                                      -- Gastgeber: Tasten der Mitspieler je Platz
+  local pressTouch = false                               -- kam der letzte Druck vom Finger?
   local presses, seq, lastSeq, heardAt = 0, 0, 0, 0
-  local knocks = { 0, 0, 0 }                               -- Druecke auf Sprung, Angriff 1 und Angriff 2
+  local mark = nil                                       -- was beim letzten Druck zu sehen war (PARTY.DUEL.mark, PARTY.MOUSE.mark)
+  local knocks = { 0, 0, 0, 0, 0 }                         -- Druecke auf Sprung, Angriff 1, Angriff 2, Block und "irgendwas" (hooks.lua)
 
   local function send(kind, body) MP.sendToHostOrAll(HEAD .. kind .. "|" .. (body or "")) end
   PARTY.send = send
@@ -54,7 +56,7 @@ return function(G)
   end
 
   -- Einfache Felder des Ablaufs, in dieser Reihenfolge im Paket; leer = nil
-  local KEYS = { "phase", "t", "limit", "race", "game", "gameSeed", "chooser", "cursor", "vetoed", "veto", "track", "pick", "rule", "gateSeed", "readyMask", "hold" }
+  local KEYS = { "phase", "t", "limit", "race", "game", "gameSeed", "chooser", "cursor", "vetoed", "veto", "track", "pick", "rule", "gateSeed", "readyMask", "hold", "vetoPick", "solo" }
 
   local function packState(S)
     seq = seq + 1
@@ -100,7 +102,12 @@ return function(G)
       local hit = 0
       for n, count in ipairs(r.knocks or {}) do if count ~= r.known[n] then hit = hit | 1 << (n - 1) end end
       r.known = r.knocks
-      out[s] = { k = r.k, hit = hit, a = r.a, x = r.x, y = r.y, touch = r.touch, press = seen[s] ~= nil and r.count ~= seen[s], card = r.card }
+      local x, y = r.x, r.y
+      if PARTY.S.phase ~= "game" then                    -- beim Auswaehlen zaehlt auch ein kurzer Druck zwischen zwei Bildern
+        x, y = x ~= 0 and x or r.flickX or 0, y ~= 0 and y or r.flickY or 0
+      end
+      r.flickX, r.flickY = nil, nil
+      out[s] = { k = r.k, hit = hit, a = r.a, x = x, y = y, touch = r.touch, press = seen[s] ~= nil and r.count ~= seen[s], card = r.card, mark = r.mark }
       seen[s], r.card = r.count, nil
     end
     return out
@@ -179,14 +186,15 @@ return function(G)
   end
 
   local function clientSend(S, pad, dt)
-    if pad.press then presses = presses + 1; due.pad = 0 end
+    if pad.press then presses, pressTouch = presses + 1, pad.touch or false; due.pad = 0 end
     for n = 1, #knocks do                                -- je Knopf ein Zaehler, damit kein Druck verloren geht
       if (pad.hit or 0) >> (n - 1) & 1 == 1 then knocks[n] = knocks[n] + 1; due.pad = 0 end
     end
+    if pad.press or (pad.hit or 0) ~= 0 then mark = PARTY.DUEL.mark(game.time()) or PARTY.MOUSE.mark(game.time()) end
     if pad.card then due.pad = 0 end
     local lively = S.phase == "game" or S.phase == "cards" or S.phase == "rules" or S.phase == "veto"
     if every("pad", dt, lively and RATE.pad or RATE.padIdle) then
-      send("I", string.format("%d|%d|%.2f|%.2f|%d|%s|%d|%d|%s", MP.slot, pad.a and 1 or 0, pad.x, pad.y, presses, pad.card or "", pad.touch and 1 or 0, pad.k or 0, table.concat(knocks, ",")))
+      send("I", string.format("%d|%d|%.2f|%.2f|%d|%s|%d|%d|%s|%s", MP.slot, pad.a and 1 or 0, pad.x, pad.y, presses, pad.card or "", (pad.touch or pressTouch) and 1 or 0, pad.k or 0, table.concat(knocks, ","), mark or ""))
     end
   end
 
@@ -231,8 +239,8 @@ return function(G)
     if MP.role ~= "client" or not S or S.phase ~= "game" or tonumber(f[4]) ~= S.gameSeed then return end
     if not S.run then
       local players = {}
-      for s, g in ipairs(S.field) do players[s] = { drv = g.drv } end
-      S.run = PARTY.startGame(S.game, { seed = S.gameSeed, players = players, joint = true, team = S.team, teams = S.teams })
+      for s, g in ipairs(S.field) do players[s] = { drv = g.drv, skin = G.OUTFIT.skin(g.look) } end
+      S.run = PARTY.startGame(S.game, { seed = S.gameSeed, players = players, joint = S.solo ~= 1, team = S.team, teams = S.teams })
       S.run.follow = true
     end
     PARTY.unpackGame(S.run, f[5])
@@ -243,10 +251,13 @@ return function(G)
     MP.peers[s].lastRx = game.time()
     local r = remote[s] or {}
     r.a, r.x, r.y, r.count, r.touch = f[5] == "1", tonumber(f[6]) or 0, tonumber(f[7]) or 0, tonumber(f[8]) or 0, f[10] == "1"
+    if math.abs(r.x) > 0.5 then r.flickX = r.x end
+    if math.abs(r.y) > 0.5 then r.flickY = r.y end
     r.at = game.time()
     r.card = tonumber(f[9]) or r.card
     r.k = tonumber(f[11]) or 0
     r.knocks = nums(f[12])
+    r.mark = tonumber(f[13])
     r.known = r.known or r.knocks
     seen[s] = seen[s] or r.count
     remote[s] = r

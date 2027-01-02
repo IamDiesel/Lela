@@ -7,6 +7,7 @@
 --   move                    true = man bewegt eine Figur (Joystick oder Steuerkreuz)
 --   warm                    Sekunden Probelauf vor einer gemeinsamen Runde (st.warm zaehlt herunter)
 --   shared                  true = alle spielen in EINEM Bild, sonst hat jeder seinen eigenen Kasten
+--   outro                   Sekunden vom Ende bis zur Tabelle, sonst 1,2; das Spiel zeichnet dann weiter (Jubel) und blendet aus
 --   new(ctx)                legt den Zustand an; ctx = { seed, players = { { drv = .. }, .. }, joint }
 --   step(st, inputs, dt)    ein fester Rechenschritt; inputs[i] = { a = gehalten, press = gerade gedrueckt, x, y }
 --                           mit buttons dazu k = gehaltene und hit = gerade gedrueckte Knoepfe als Bits 1, 2, 4, 8
@@ -78,7 +79,7 @@ return function(G)
           run.inputs[i].hit = run.inputs[i].k & ~(brain.wasK or 0)
           brain.was, brain.wasK = want.a or false, want.k or 0
         else
-          run.inputs[i] = { a = run.held[i], press = run.press[i] or false, x = pad and pad.x or 0, y = pad and pad.y or 0, k = pad and pad.k or 0, hit = run.hit[i] or 0 }
+          run.inputs[i] = { a = run.held[i], press = run.press[i] or false, x = pad and pad.x or 0, y = pad and pad.y or 0, k = pad and pad.k or 0, hit = run.hit[i] or 0, mark = pad and pad.mark }
           run.press[i], run.hit[i] = nil, nil
         end
       end

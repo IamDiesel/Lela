@@ -56,7 +56,7 @@ local function newSeat(A, no, real, restore, toHost)
   --- Finger zaehlen fuer ihn beim Spielen und zwischen den Spielen einer Party, nicht in den Menues dieses Geraets
   local function touches()
     local open = A.MP.paused or A.MP.menuQuitConfirm or A.NAMEPAD.on
-    if not S.isTouch() or open or not B or B.FIN.active or not (B.state == "race" or B.state == "countdown" or B.state == "party") then return {} end
+    if not S.isTouch() or open or not B or B.FIN.active or not (B.state == "race" or B.state == "countdown" or B.state == "party" or B.INFO.on) then return {} end
     return real.input.touches()
   end
 
@@ -85,7 +85,7 @@ local function newSeat(A, no, real, restore, toHost)
     -- Tasten nur im Rennen: Die Menues eines Sitzes sieht niemand
     local function on(mask) return function() return B ~= nil and racing(B) and held(mask) end end
     -- Mit core/pads.lua steht jede Aufgabe schon auf ihrem Bit, ohne gelten die Tasten selbst
-    local drift, item, brake = 1 | 32 | 128, 4 | 16, 2 | 64
+    local drift, item, brake = 1 | 32 | 128, 4 | 16, 2
     if A.PADS.on then drift, item, brake = 32, 4, 2 end
     env.input = quiet({
       left = on(LEFT), right = on(RIGHT), up = on(UP), down = on(DOWN),
@@ -187,7 +187,7 @@ local function newSeat(A, no, real, restore, toHost)
     if not (src and dst and dst.isRemote and A.state == "race" and B.state == "race" and A.trackIdx == B.trackIdx) then return end
     if math.abs((src.z - dst.z + A.TRACK_LEN * 0.5) % A.TRACK_LEN - A.TRACK_LEN * 0.5) > 600 then dst.camCut = true end
     dst.z, dst.x, dst.speed, dst.relYaw, dst.steerVis = src.z, src.x, src.speed, src.relYaw or 0, src.steerVis or 0
-    dst.lap, dst.mirrored = src.lap, true
+    dst.lap, dst.mirrored, dst.rev = src.lap, true, src.rev
     dst.route = src.route and A.ROUTES.list[src.route.id] or nil
     dst.netRxAt = real.game.time()
     dst.netHopZ, dst.netDrift = B.hopZ or 0, B.drifting
@@ -202,6 +202,7 @@ local function newSeat(A, no, real, restore, toHost)
   function S.update(dt)
     if not B or B.MP.role == "none" then return end
     B.gasManual = A.gasManual
+    B.freeDrive = A.freeDrive
     B.imuOn, B.hasImu = A.IN.tiltOn(), S.isTouch() and A.hasImu
     B.IN.zeroed = B.IN.zeroed or A.IN.zeroed
     B.MP.paused = false
@@ -367,8 +368,12 @@ function DUO.wrap(A)
       if inRoom and (A.state == "mp_lobby" or A.state == "party") then s.lobby(real.game.time(), isOpen()) elseif not inRoom then s.leave() end
     end
     if not inRoom then restoreProfiles() end
+    -- In der Party rechnet der Gastgeber alle Minispiele. Die Sitze kommen dann zuerst dran, sonst wirkt ihr Knopfdruck ein Bild
+    -- spaeter als der des ersten Spielers. Im Rennen zuletzt: mirror() braucht den fertigen Stand.
+    local first = A.state == "party" and A.MP.role == "host"
+    if first then for _, s in ipairs(seats) do s.update(dt) end end
     updateA(dt)
-    for _, s in ipairs(seats) do s.update(dt) end
+    if not first then for _, s in ipairs(seats) do s.update(dt) end end
   end
 
   function on_draw()

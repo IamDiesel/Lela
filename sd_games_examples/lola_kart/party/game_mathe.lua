@@ -2,7 +2,8 @@
 -- Lola rennt auf Rechentore zu und sammelt Leckerlis: links +5, rechts x2, was ist gerade besser? Hinter dem letzten Tor
 -- futtert ein Kater den Weg frei. Je mehr Leckerlis man mitbringt, desto schneller ist er satt. Mit der Taste rennt man schneller.
 return function(G)
-  local PARTY = G.PARTY
+  local PARTY, MATHE = G.PARTY, {}
+  PARTY.MATHE = MATHE                                -- fuer mathe_view.lua
   local ROUNDS, START = 6, 4                         -- Torpaare und Leckerlis am Anfang
   local GAP, FIRST = 1.75, 2.1                       -- Weg zwischen zwei Paaren und bis zum ersten, in Sekunden normalen Laufens
   local SPRINT = 1.55
@@ -61,7 +62,7 @@ return function(G)
     local st = { t = 0, tasks = makeTasks(PARTY.rng(ctx.seed)), p = {} }
     st.best = best(st.tasks, 1, START)
     for i, pl in ipairs(ctx.players) do
-      st.p[i] = { drv = pl.drv, z = 0, side = -1, lane = -1, n = START, passed = 0, eat = 0, pop = 0 }
+      st.p[i] = { drv = pl.drv, skin = pl.skin, z = 0, side = -1, lane = -1, n = START, passed = 0, eat = 0, pop = 0 }
     end
     return st
   end
@@ -69,6 +70,22 @@ return function(G)
   -- ===== Laufen =====
 
   local function feedTime(st, p) return FEED_MIN + (FEED_MAX - FEED_MIN) * (1 - math.min(1, p.n / st.best)) end
+
+  --- Mahlzeit in zwei Gaengen, nur fuers Bild, die Dauer bleibt feedTime: erst in FEED_MIN Sekunden alle Leckerlis, was dann zum
+  --- Sattsein fehlt, ist Trockenfutter und dauert. Liefert den Fortschritt des ersten Gangs und ob schon der zweite laeuft.
+  function MATHE.meal(st, p)
+    local t = p.eat * feedTime(st, p)
+    return math.min(1, t / FEED_MIN), t > FEED_MIN + 0.01 and p.eat < 1, feedTime(st, p) - t
+  end
+  --- Wie voll ist sein Bauch, 0..1?
+  function MATHE.belly(st, p)
+    local share, first = math.min(1, p.n / st.best), MATHE.meal(st, p)
+    if first < 1 then return share * first end
+    return share + (1 - share) * math.min(1, (p.eat * feedTime(st, p) - FEED_MIN) / math.max(0.01, feedTime(st, p) - FEED_MIN))
+  end
+  --- Steht er beim Kater? Uebers WLAN kommt z gerundet an, deshalb nicht auf den letzten Rest genau.
+  function MATHE.arrived(p) return p.eat > 0 or p.z >= HOME - 0.01 end
+  MATHE.ROUNDS, MATHE.HOME, MATHE.gateAt = ROUNDS, HOME, gateAt
 
   local function pass(st, i, p)
     local task = st.tasks[p.passed + 1]
@@ -170,17 +187,21 @@ return function(G)
       else pen.dot(x + e * hr * 0.4, hy - hr * 0.15, hr * 0.17, c.ink) end
     end
     pen.dot(x, hy + hr * 0.42, hr * (0.16 + chew * 0.26), c.matDk)
-    if p.eat > 0 and p.eat < 1 then                      -- Leckerlis fliegen ins Maul
+    if p.eat > 0 and p.eat < 1 then                      -- Leckerlis fliegen ins Maul, danach Trockenfutter aus dem Napf
+      local _, rest = MATHE.meal(st, p)
+      if rest then pen.round(80 - 41, 70, 14, 6, 2, c.blue); pen.round(80 - 39, 68.5, 10, 3, 1.5, c.woodDk) end
       for k = 1, 5 do
         local f = (st.t * 2.4 + k / 5) % 1
-        pen.dot(80 + p.lane * 30 * (1 - f) + (x - 80) * f, 70 + (hy - 66) * f - math.sin(f * math.pi) * 14, 2.2, c.fish)
+        pen.dot(80 + (rest and -34 or p.lane * 30) * (1 - f) + (x - 80) * f, 70 + (hy - 66) * f - math.sin(f * math.pi) * 14, rest and 1.6 or 2.2, rest and c.woodDk or c.fish)
       end
     end
   end
 
-  local function draw(st, pen, i)
-    local c, p = PARTY.colors(), st.p[i]
-    if not c.grass then c.grass, c.blue = gfx.rgb(126, 196, 96), gfx.rgb(44, 118, 214) end
+  local ORANGE = 1
+  for d, drv in ipairs(G.DRIVERS) do if drv.id == "orange" then ORANGE = d end end
+
+  --- Gemalte Ansicht: Tab5 und wenn die Karts gemalt sind. 3D: mathe_view.lua
+  local function drawFlat(st, pen, i, c, p)
     drawTrack(st, pen, c, p)
     drawGuard(st, pen, c, p)
     for n = ROUNDS, p.passed + 1, -1 do                  -- hinten zuerst; das naechste Paar ist immer gross genug zum Lesen
@@ -197,22 +218,45 @@ return function(G)
     end
     -- Katze mit ihrem Leckerli-Sack
     local x = 80 + p.lane * SIDE_X * 62
-    if p.z >= HOME then x = 80 + p.lane * 30 end
-    local run = p.z < HOME and math.abs(math.sin(st.t * 13)) * 3 or 0
+    if MATHE.arrived(p) then x = 80 + p.lane * 30 end
+    local run = not MATHE.arrived(p) and math.abs(math.sin(st.t * 13)) * 3 or 0
     pen.round(x - 8, 86, 16, 4, 2, c.shadow, 110)
     for e = -1, 1, 2 do pen.dot(x + e * 4, 86 - math.max(0, math.sin(st.t * 13 + e * 1.6)) * 3, 2.4, c.white) end
     pen.head(p.drv, x, 74 - run, 26)
-    -- Zaehler: springt, wenn sich etwas aendert
-    local big = 9 + p.pop * 4
-    local left = p.eat > 0 and math.max(0, math.ceil(p.n * (1 - p.eat))) or p.n
-    pen.round(80 - 25, 2, 50, 14, 7, c.ink)
-    pen.dot(80 - 16, 9, 4, c.fish); pen.dot(80 - 14.6, 7.8, 1.2, c.cream)
-    pen.title(80 + 4, 9 - big / 2, tostring(left), big, c.yellow, nil, 0.5)
     if p.pop > 0 and p.gain and p.gain ~= 0 then
       pen.title(x, 58 - (1 - p.pop) * 14, (p.gain > 0 and "+" or "") .. p.gain, 8, p.gain > 0 and c.yellow or c.white, p.gain > 0 and c.ink or c.red, 0.5)
     end
-    if p.z >= HOME and not p.doneAt then pen.title(80, 18, "Fütter ihn satt!", 6, c.white, c.ink, 0.5)
-    elseif p.doneAt and not p.timedOut then pen.title(80, 18, p.n >= st.best and "Perfekt gerechnet!" or "Satt! Weiter geht's!", 7, c.yellow, c.ink, 0.5) end
+  end
+
+  --- Zaehler und Bauchanzeige: Der Kater ist satt, wenn sie voll ist. Leckerlis fuellen sie sofort, der Rest ist Trockenfutter.
+  local function drawHud(st, pen, c, p)
+    local share, first, rest, left = math.min(1, p.n / st.best), MATHE.meal(st, p)
+    local big = 9 + p.pop * 4
+    local n = p.eat > 0 and math.ceil(p.n * (1 - first)) or p.n
+    local y = 15
+    if not MATHE.arrived(p) then
+      local x = pen.left + 3
+      pen.round(x, 3, 42, 14, 7, c.ink)
+      pen.dot(x + 8, 10, 4, c.fish); pen.dot(x + 9.4, 8.8, 1.2, c.cream)
+      pen.title(x + 26, 10 - big / 2, tostring(n), big, c.yellow, nil, 0.5)
+      return
+    end
+    local txt = p.timedOut and "Zeit um!" or p.doneAt and (p.n >= st.best and "Pappsatt! Perfekt gerechnet!" or "Satt! Weiter geht's!")
+      or rest and string.format("Zu wenig! Trockenfutter: noch %d s", math.ceil(left)) or "Leckerlis! Mjam!"
+    pen.title(80, 4, txt, 7, p.doneAt and c.yellow or c.white, c.ink, 0.5)
+    local w, full = 84, MATHE.belly(st, p)
+    pen.round(80 - w / 2 - 2, y, w + 4, 10, 5, c.ink)
+    pen.round(80 - w / 2, y + 2, w, 6, 3, c.tinDk)
+    if full > share then pen.round(80 - w / 2, y + 2, math.max(6, w * full), 6, 3, c.woodLt) end
+    if full > 0.01 then pen.round(80 - w / 2, y + 2, math.max(6, w * math.min(full, share)), 6, 3, c.fish) end
+    pen.head(ORANGE, 80 - w / 2 - 6, y + 5, 13)
+  end
+
+  local function draw(st, pen, i)
+    local c, p = PARTY.colors(), st.p[i]
+    if not c.grass then c.grass, c.blue = gfx.rgb(126, 196, 96), gfx.rgb(44, 118, 214) end
+    if MATHE.draw3D and G.K3D.on then MATHE.draw3D(st, pen, i, c) else drawFlat(st, pen, i, c, p) end
+    drawHud(st, pen, c, p)
   end
 
   PARTY.addGame({ id = "mathe", name = "Mathrunner", hint = "Lauf durch die Seite, die mehr Leckerlis bringt!", action = "Rennen", move = true, gate = true,

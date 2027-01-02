@@ -5,9 +5,11 @@ return function(G)
   local PROG = {
     m1 = 0,       -- Bits 0..29: Strecken-Missionen T1..T10 (3 je Strecke)
     m2 = 0,       -- Bits 0..2: T11 Missionen | Bits 3..14: Karriere/Geheim-Erfolge | Bits 15..17: T12 Missionen | Bits 18..20: T13 Missionen
-    t1 = 0,       -- Bits 0..26: Gold-Leckerlis T5..T13 (3 je 3D-Strecke)
+    t1 = 0,       -- Bits 0..29: Gold-Leckerlis T5..T14 (3 je 3D-Strecke)
+    t2 = 0,       -- Bits 0..29: Gold-Leckerlis ab T15, Fortsetzung von t1
     skinMask = 0, -- Bit d-1: Fahrer d traegt sein erstes Kostuem
-    skinMask2 = 0, -- ebenso sein zweites; hoechstens eines von beiden
+    skinMask2 = 0, -- ebenso sein zweites
+    skinMask3 = 0, -- und sein drittes; hoechstens eines von allen
     stats = {
       rocket = 0,
       superDrift = 0,
@@ -44,7 +46,7 @@ return function(G)
     return math.floor(mask or 0) & (~(1 << bit))
   end
 
-  -- 39 Strecken-Missionen (3 je Strecke fuer Tracks 1..13)
+  -- 45 Strecken-Missionen (3 je Strecke fuer Tracks 1..15)
   PROG.MISSIONS = {
     -- T1: Pfoten-Ring (0..2)
     { tr = 1, slot = 1, title = "Saubere Pfoten",   desc = "Sieg ohne Pfuetze" },
@@ -98,6 +100,14 @@ return function(G)
     { tr = 13, slot = 1, title = "Burgeroberer",    desc = "Sieg auf der Burg" },
     { tr = 13, slot = 2, title = "Mutprobe",        desc = "Sprung ueber den Bach geschafft" },
     { tr = 13, slot = 3, title = "Geheimer Koenig", desc = "Geheimgang gefunden + Sieg" },
+    -- T14: Schnurrtempel (prg_m2 bits 21..23)
+    { tr = 14, slot = 1, title = "Graetentaenzer",  desc = "Ueber den Pendelsteg geschafft" },
+    { tr = 14, slot = 2, title = "Pfeilschnell",    desc = "Sieg ohne Pustepfeil-Treffer" },
+    { tr = 14, slot = 3, title = "Tempelkoenig",    desc = "Sieg mit Tempo Turbo" },
+    -- T15: Freibad Wasserscheu (prg_m2 bits 24..26)
+    { tr = 15, slot = 1, title = "Kopfsprung",      desc = "Vom Zehner ohne Bauchplatscher" },
+    { tr = 15, slot = 2, title = "Nervenkitzel",    desc = "Kamikatze ueberlebt + Sieg" },
+    { tr = 15, slot = 3, title = "Kralles Liebling", desc = "Sieg ohne Rettungsring-Treffer" },
   }
 
   -- 12 Karriere- & Geheim-Meilensteine (prg_m2 bits 3..14)
@@ -116,7 +126,7 @@ return function(G)
     { id = "dobby",  bit = 14, title = "Dobby ist frei!",      secret = true,       desc = "Sieg mit Dobby, kein Sauger-Treffer", reward = "Kostuem Gold-Socke" },
   }
 
-  -- 27 versteckte Gold-Leckerlis (3 je 3D-Strecke fuer Tracks 5..13)
+  -- 33 versteckte Gold-Leckerlis (3 je 3D-Strecke fuer Tracks 5..15)
   -- segFrac: Anteil (0..1) entlang G.NUM_SEGS, x: Querlage (-0.95..0.95), yOff: Hoehe ueber Fahrbahn
   G.GOLD_TREATS = {
     [5] = {
@@ -163,6 +173,16 @@ return function(G)
       { segFrac = 0.13, x = -0.70, yOff = 1.2 },   -- auf der Grabenbruecke
       { segFrac = 0.36, x =  0.70, yOff = 1.2 },   -- im Schatzturm
       { segFrac = 0.90, x =  0.72, yOff = 1.2 },   -- im Weinberg
+    },
+    [14] = {
+      { segFrac = 0.335, x = -0.70, yOff = 1.2 },  -- in der Funkelhoehle am See
+      { segFrac = 0.545, x =  0.72, yOff = 1.2 },  -- in der Schatzkammer
+      { segFrac = 0.925, x = -0.70, yOff = 1.2 },  -- im Wurzeltunnel
+    },
+    [15] = {
+      { segFrac = 0.109, x = -0.72, yOff = 1.2 },  -- im Babybecken
+      { segFrac = 0.424, x =  0.72, yOff = 1.2 },  -- an der Liegewiese
+      { segFrac = 0.590, x = -0.72, yOff = 1.2 },  -- am Rand vom Wellenbad
     },
   }
 
@@ -241,18 +261,34 @@ return function(G)
   end
 
   function PROG.treatBit(tr, slot)
-    if tr < 5 or tr > 13 or slot < 1 or slot > 3 then return nil end
+    if tr < 5 or tr > 15 or slot < 1 or slot > 3 then return nil end
     return (tr - 5) * 3 + (slot - 1)
+  end
+  local TREATS = 33
+
+  -- Leckerli b = 0..TREATS-1: je 30 Stueck in einer Zahl, erst t1, dann t2
+  local function hasTreat(b)
+    if b < 30 then return hasBit(PROG.t1, b) end
+    return hasBit(PROG.t2, b - 30)
+  end
+  local function setTreat(b)
+    if b < 30 then
+      PROG.t1 = setBit(PROG.t1, b)
+      game.save_kv("prg_t1", PROG.t1)
+    else
+      PROG.t2 = setBit(PROG.t2, b - 30)
+      game.save_kv("prg_t2", PROG.t2)
+    end
   end
 
   function PROG.isTreatCollected(tr, slot)
     local b = PROG.treatBit(tr, slot)
     if b == nil then return false end
-    return hasBit(PROG.t1, b)
+    return hasTreat(b)
   end
 
   function PROG.trackTreatsCount(tr)
-    if tr < 5 or tr > 13 then return 0, 0 end
+    if tr < 5 or tr > 15 then return 0, 0 end
     local n = 0
     for s = 1, 3 do
       if PROG.isTreatCollected(tr, s) then n = n + 1 end
@@ -262,7 +298,7 @@ return function(G)
 
   function PROG.totalTreatsCollected()
     local n = 0
-    for tr = 5, 13 do
+    for tr = 5, 15 do
       n = n + PROG.trackTreatsCount(tr)
     end
     return n
@@ -376,20 +412,31 @@ return function(G)
 
   -- Freischaltung der Kostueme: SKIN_RULES[Fahrer][Kostuem] = { Bedingung, Hinweis }
   local SKIN_RULES = {
-    { { function() return PROG.totalTreatsCollected() >= 3 or PROG.trackMissionCount(10) >= 1 end, "3 Leckerlis oder 1 Aufgabe in Lolas Traum" } },
-    { { function() return PROG.totalMissionsDone() >= 5 end, "5 Aufgaben" } },
+    { { function() return PROG.totalTreatsCollected() >= 3 or PROG.trackMissionCount(10) >= 1 end, "3 Leckerlis oder 1 Aufgabe in Lolas Traum" },
+      { function() return PROG.totalMissionsDone() >= 9 or PROG.totalTreatsCollected() >= 5 end, "9 Aufgaben oder 5 Leckerlis" } },
+    { { function() return PROG.totalMissionsDone() >= 5 end, "5 Aufgaben" },
+      { function() return PROG.totalMissionsDone() >= 9 or PROG.totalTreatsCollected() >= 5 end, "9 Aufgaben oder 5 Leckerlis" } },
     { { function() return PROG.trackMissionCount(9) >= 1 or PROG.stats.yarnHit >= 8 end, "8 Wollknäuel-Treffer oder 1 Aufgabe im Katzen-GP" },
       { function() return PROG.stats.hornHit >= 8 or PROG.totalMissionsDone() >= 7 end, "8 Hupen-Treffer oder 7 Aufgaben" } },
-    { { function() return PROG.isCareerDone(13) or PROG.stats.hornHit >= 5 end, "Cup-Sieg mit der Ente oder 5 Hupen-Treffer" } },
-    { { function() return PROG.trackMissionCount(7) >= 1 or PROG.totalTreatsCollected() >= 6 end, "6 Leckerlis oder 1 Aufgabe im Supermarkt" } },
+    { { function() return PROG.isCareerDone(13) or PROG.stats.hornHit >= 5 end, "Cup-Sieg mit der Ente oder 5 Hupen-Treffer" },
+      { function() return PROG.trackMissionCount(12) >= 1 or PROG.stats.rocket >= 8 end, "8 Raketenstarts oder 1 Aufgabe am Schnurrstrand" },
+      { function() return PROG.stats.yarnHit >= 8 or PROG.totalMissionsDone() >= 7 end, "8 Wollknäuel-Treffer oder 7 Aufgaben" } },
+    { { function() return PROG.trackMissionCount(7) >= 1 or PROG.totalTreatsCollected() >= 6 end, "6 Leckerlis oder 1 Aufgabe im Supermarkt" },
+      { function() return PROG.stats.wins >= 5 or PROG.totalTreatsCollected() >= 10 end, "5 Siege oder 10 Leckerlis" } },
     { { function() return PROG.stats.stunt >= 5 end, "5 Stunt-Tricks" },
       { function() return PROG.stats.stunt >= 10 or PROG.totalTreatsCollected() >= 8 end, "10 Stunt-Tricks oder 8 Leckerlis" } },
-    { { function() return PROG.isCareerDone(14) or PROG.trackMissionCount(5) >= 1 end, "Sieg mit Dobby oder 1 Aufgabe bei den Zoomies" } },
-    { { function() return PROG.stats.superDrift >= 10 or PROG.stats.rocket >= 5 end, "10 Super-Drifts oder 5 Raketenstarts" } },
-    { { function() return PROG.stats.wins >= 10 or PROG.totalMissionsDone() >= 8 end, "10 Siege oder 8 Aufgaben" } },
-    { { function() return PROG.totalMissionsDone() >= 4 or PROG.totalTreatsCollected() >= 3 end, "4 Aufgaben oder 3 Leckerlis" } },
-    { { function() return PROG.stats.stunt >= 5 or PROG.stats.wins >= 5 end, "5 Stunt-Tricks oder 5 Siege" } },
-    {}, {},                                              -- Krachkauz und Frau Einhorn haben noch keins
+    { { function() return PROG.isCareerDone(14) or PROG.trackMissionCount(5) >= 1 end, "Sieg mit Dobby oder 1 Aufgabe bei den Zoomies" },
+      { function() return PROG.stats.superDrift >= 15 or PROG.trackMissionCount(5) >= 2 end, "15 Super-Drifts oder 2 Aufgaben bei den Zoomies" } },
+    { { function() return PROG.stats.superDrift >= 10 or PROG.stats.rocket >= 5 end, "10 Super-Drifts oder 5 Raketenstarts" },
+      { function() return PROG.trackMissionCount(12) >= 2 or PROG.stats.rocket >= 10 end, "10 Raketenstarts oder 2 Aufgaben am Schnurrstrand" } },
+    { { function() return PROG.stats.wins >= 10 or PROG.totalMissionsDone() >= 8 end, "10 Siege oder 8 Aufgaben" },
+      { function() return PROG.stats.hornHit >= 8 or PROG.stats.wins >= 6 end, "6 Siege oder 8 Hupen-Treffer" } },
+    { { function() return PROG.totalMissionsDone() >= 4 or PROG.totalTreatsCollected() >= 3 end, "4 Aufgaben oder 3 Leckerlis" },
+      { function() return PROG.trackMissionCount(10) >= 2 or PROG.totalTreatsCollected() >= 8 end, "8 Leckerlis oder 2 Aufgaben in Lolas Traum" } },
+    { { function() return PROG.stats.stunt >= 5 or PROG.stats.wins >= 5 end, "5 Stunt-Tricks oder 5 Siege" },
+      { function() return PROG.trackMissionCount(13) >= 1 or PROG.stats.wins >= 8 end, "8 Siege oder 1 Aufgabe auf Burg Schnurrstein" } },
+    { { function() return PROG.totalMissionsDone() >= 3 or PROG.stats.superDrift >= 5 end, "3 Aufgaben oder 5 Super-Drifts" } },
+    { { function() return PROG.totalMissionsDone() >= 6 or PROG.totalTreatsCollected() >= 4 end, "6 Aufgaben oder 4 Leckerlis" } },
     { { function() return PROG.stats.wins >= 3 or PROG.trackMissionCount(9) >= 1 end, "3 Siege oder 1 Aufgabe im Katzen-GP" } },
   }
 
@@ -410,7 +457,7 @@ return function(G)
 
   --- Getragenes Kostuem: false = Original, sonst die Nummer in G.DRIVERS[d].skins
   function PROG.driverSkin(d)
-    for n, mask in ipairs({ PROG.skinMask, PROG.skinMask2 }) do
+    for n, mask in ipairs({ PROG.skinMask, PROG.skinMask2, PROG.skinMask3 }) do
       if hasBit(mask, d - 1) and PROG.isDriverSkinUnlocked(d, n) then return n end
     end
     return false
@@ -420,8 +467,10 @@ return function(G)
     local bit = d - 1
     PROG.skinMask  = n == 1 and setBit(PROG.skinMask, bit) or clearBit(PROG.skinMask, bit)
     PROG.skinMask2 = n == 2 and setBit(PROG.skinMask2, bit) or clearBit(PROG.skinMask2, bit)
+    PROG.skinMask3 = n == 3 and setBit(PROG.skinMask3, bit) or clearBit(PROG.skinMask3, bit)
     game.save_kv("prg_sk", PROG.skinMask)
     game.save_kv("prg_sk2", PROG.skinMask2)
+    game.save_kv("prg_sk3", PROG.skinMask3)
   end
 
   --- Schaltet Original und freie Kostueme durch. false, wenn es nichts zu wechseln gibt.
@@ -557,8 +606,10 @@ return function(G)
     end
     PROG.m2         = game.load_kv("prg_m2", 0)
     PROG.t1         = game.load_kv("prg_t1", 0)
+    PROG.t2         = game.load_kv("prg_t2", 0)
     PROG.skinMask   = game.load_kv("prg_sk", 0)
     PROG.skinMask2  = game.load_kv("prg_sk2", 0)
+    PROG.skinMask3  = game.load_kv("prg_sk3", 0)
     PROG.fxSkin     = G.clamp(game.load_kv("prg_fx", 1), 1, (G.EFFECT_SKINS and #G.EFFECT_SKINS) or 5)
     PROG.gliderSkin = G.clamp(game.load_kv("prg_gl", 1), 1, (G.GLIDER_SKINS and #G.GLIDER_SKINS) or 5)
     PROG.stats.rocket     = game.load_kv("prg_s1", 0)
@@ -575,11 +626,12 @@ return function(G)
   end
 
   function PROG.unlockAllPermanent()
-    -- Bits 0..29 fuer T1..T10 (30 Missionen), Bits 0..17 fuer T11 (0..2), Karriere/Geheim (3..14) T12 (15..17) und T13 (18..20),
-    -- Bits 0..26 fuer 27 Gold-Leckerlis
+    -- Bits 0..29 fuer T1..T10 (30 Missionen), Bits 0..17 fuer T11 (0..2), Karriere/Geheim (3..14) T12 (15..17), T13 (18..20), T14 (21..23) und T15 (24..26),
+    -- t1 Bits 0..29 und t2 Bits 0..2 fuer 33 Gold-Leckerlis
     PROG.m1 = 0x3FFFFFFF -- Bits 0..29 (1073741823, exakt in 32-Bit-Integer!)
-    PROG.m2 = 0x1FFFFF   -- Bits 0..20 (2097151)
-    PROG.t1 = 0x7FFFFFF  -- Bits 0..26 (134217727)
+    PROG.m2 = 0x7FFFFFF  -- Bits 0..26 (134217727)
+    PROG.t1 = 0x3FFFFFFF -- Bits 0..29 (1073741823)
+    PROG.t2 = 0x7        -- Bits 0..2
     PROG.stats.rocket     = math.max(PROG.stats.rocket or 0, 15)
     PROG.stats.superDrift = math.max(PROG.stats.superDrift or 0, 25)
     PROG.stats.yarnHit    = math.max(PROG.stats.yarnHit or 0, 8)
@@ -589,13 +641,14 @@ return function(G)
     game.save_kv("prg_m1", PROG.m1)
     game.save_kv("prg_m2", PROG.m2)
     game.save_kv("prg_t1", PROG.t1)
+    game.save_kv("prg_t2", PROG.t2)
     game.save_kv("prg_s1", PROG.stats.rocket)
     game.save_kv("prg_s2", PROG.stats.superDrift)
     game.save_kv("prg_s3", PROG.stats.yarnHit)
     game.save_kv("prg_s4", PROG.stats.hornHit)
     game.save_kv("prg_s5", PROG.stats.stunt)
     game.save_kv("prg_s6", PROG.stats.wins)
-    PROG.pushToast("Alles freigeschaltet!", "39 Aufgaben  ·  27 Leckerlis  ·  12 Erfolge", G.C.gold)
+    PROG.pushToast("Alles freigeschaltet!", "45 Aufgaben  ·  33 Leckerlis  ·  12 Erfolge", G.C.gold)
     if G.prepareMenuSprites then G.prepareMenuSprites() end
   end
 
@@ -610,28 +663,27 @@ return function(G)
       end
     end
     local addedT = 0
-    for b = 0, 26 do
-      if not hasBit(PROG.t1, b) then
-        PROG.t1 = setBit(PROG.t1, b)
+    for b = 0, TREATS - 1 do
+      if not hasTreat(b) then
+        setTreat(b)
         addedT = addedT + 1
         if addedT >= 3 then break end
       end
     end
-    if addedT > 0 then game.save_kv("prg_t1", PROG.t1) end
     PROG.pushToast(string.format("%d Aufgaben und %d Leckerlis geschenkt", addedM, addedT),
-                   string.format("Gesamt: %d/39 Miss. · %d/27 Leckerlis", PROG.totalMissionsDone(), PROG.totalTreatsCollected()),
+                   string.format("Gesamt: %d/45 Miss. · %d/33 Leckerlis", PROG.totalMissionsDone(), PROG.totalTreatsCollected()),
                    G.C.green)
     announceNewUnlocks(before)
   end
 
   function PROG.resetAll()
-    PROG.m1 = 0; PROG.m2 = 0; PROG.t1 = 0; PROG.skinMask = 0; PROG.skinMask2 = 0
+    PROG.m1 = 0; PROG.m2 = 0; PROG.t1 = 0; PROG.t2 = 0; PROG.skinMask = 0; PROG.skinMask2 = 0; PROG.skinMask3 = 0
     PROG.fxSkin = 1; PROG.gliderSkin = 1
     PROG.devUnlockAll = false
     PROG.devForceItem = 0
     PROG.stats = { rocket = 0, superDrift = 0, yarnHit = 0, hornHit = 0, stunt = 0, wins = 0 }
-    game.save_kv("prg_m1", 0); game.save_kv("prg_m2", 0); game.save_kv("prg_t1", 0)
-    game.save_kv("prg_sk", 0); game.save_kv("prg_sk2", 0); game.save_kv("prg_fx", 1); game.save_kv("prg_gl", 1)
+    game.save_kv("prg_m1", 0); game.save_kv("prg_m2", 0); game.save_kv("prg_t1", 0); game.save_kv("prg_t2", 0)
+    game.save_kv("prg_sk", 0); game.save_kv("prg_sk2", 0); game.save_kv("prg_sk3", 0); game.save_kv("prg_fx", 1); game.save_kv("prg_gl", 1)
     game.save_kv("prg_s1", 0); game.save_kv("prg_s2", 0); game.save_kv("prg_s3", 0)
     game.save_kv("prg_s4", 0); game.save_kv("prg_s5", 0); game.save_kv("prg_s6", 0)
     G.MODS.reset()
@@ -718,14 +770,13 @@ return function(G)
 
   function PROG.onCollectTreat(tr, slot)
     local b = PROG.treatBit(tr, slot)
-    if b == nil or hasBit(PROG.t1, b) then return false end
+    if b == nil or hasTreat(b) then return false end
     local before = snapshotUnlocks()
-    PROG.t1 = setBit(PROG.t1, b)
-    game.save_kv("prg_t1", PROG.t1)
+    setTreat(b)
     local c, mx = PROG.trackTreatsCount(tr)
     local tot = PROG.totalTreatsCollected()
     if sfx and sfx.play then sfx.play("victory") end
-    PROG.pushToast(string.format("Leckerli %d von %d!", c, mx), string.format("Insgesamt %d von 24", tot), G.C.gold)
+    PROG.pushToast(string.format("Leckerli %d von %d!", c, mx), string.format("Insgesamt %d von 33", tot), G.C.gold)
     announceNewUnlocks(before)
     return true
   end
@@ -805,6 +856,14 @@ return function(G)
       if won then setMissionDone(37) end
       if r.brook then setMissionDone(38) end
       if won and r.secret then setMissionDone(39) end
+    elseif tr == 14 then
+      if r.steg then setMissionDone(40) end
+      if won and not r.dartHit then setMissionDone(41) end
+      if won and tier == 3 then setMissionDone(42) end
+    elseif tr == 15 then
+      if r.diveClean then setMissionDone(43) end
+      if won and r.kamikatze then setMissionDone(44) end
+      if won and not r.ringHit then setMissionDone(45) end
     end
 
     announceNewUnlocks(before)

@@ -37,10 +37,10 @@ return function(G)
   PADS.JOBS = {
     race = {
       { id = "gas",   name = "Gas",             bit = 1,  keys = { 0, 7 }, must = true },
-      { id = "brake", name = "Bremse",          bit = 2,  keys = { 1, 6 } },
+      { id = "brake", name = "Bremse",          bit = 2,  keys = { 1 } },
       { id = "drift", name = "Drift und Hüpfen", bit = 32, keys = { 5 }, must = true },
       { id = "item",  name = "Item benutzen",   bit = 4,  keys = { 2, 4 } },
-      { id = "miau",  name = "Miau!",           bit = 8,  keys = { 3 } },
+      { id = "miau",  name = "Miau, Tür öffnen", bit = 8, keys = { 6, 3 } },
     },
     mini = {
       { id = "jump",  name = "Springen, Aktion", bit = 1, keys = { 5, 0 }, must = true },
@@ -147,6 +147,7 @@ return function(G)
   local function oldRace(id)
     local race = load("padr_" .. id, PLAIN)
     local plain, map = factoryMap("race"), {}
+    plain[3], plain[6] = 9, 4                     -- damals ab Werk: Miau nur auf Y, L2 bremste
     for i = 0, 7 do map[race:byte(i + 1) - 48] = plain[i] end
     return map
   end
@@ -154,10 +155,27 @@ return function(G)
   --- Beschriftung ab Werk
   function PADS.factory(id) return MAKER[id:sub(1, 4)] or PLAIN end
 
+  --- Bis App 95 bremste L2 ab Werk. Liegt es noch auf seinem alten Platz, oeffnet es jetzt Tueren, die bisherige Miau-Taste
+  --- bleibt als zweite. Nichts aendert sich, wenn die Bremse sonst keine Taste haette oder Miau schon zwei hat.
+  local BRAKE, MIAU = JOB.brake[2], JOB.miau[2]
+  local function moveL2(map)
+    local second = keyAt(map, MIAU, 1)
+    if map[6] ~= BRAKE * 2 or not keyAt(map, BRAKE, 1) or second and keyAt(map, MIAU, 2) then return map end
+    if second then map[second] = MIAU * 2 end
+    map[6] = MIAU * 2 - 1
+    return map
+  end
+
+  --- padh_ = Belegung seit App 96, da ist alles so gewollt. padg_ und padr_ sind aelter.
+  local function savedRace(id)
+    return unpackMap(game.load_kv("padh_" .. id, -1), "race")
+      or moveL2(unpackMap(game.load_kv("padg_" .. id, -1), "race") or oldRace(id))
+  end
+
   local function recall(id)
     if known[id] then return known[id] end
     known[id] = { label = load("padl_" .. id, PADS.factory(id)), own = G.NAMES.fetch("padn_" .. id),
-      race = unpackMap(game.load_kv("padg_" .. id, -1), "race") or oldRace(id),
+      race = savedRace(id),
       mini = unpackMap(game.load_kv("padm_" .. id, -1), "mini") or factoryMap("mini") }
     return known[id]
   end
@@ -252,7 +270,7 @@ return function(G)
   local function save(id)
     local k = known[id]
     game.save_kv("padl_" .. id, tonumber(k.label, 8))
-    game.save_kv("padg_" .. id, packMap(k.race))
+    game.save_kv("padh_" .. id, packMap(k.race))
     game.save_kv("padm_" .. id, packMap(k.mini))
     for _, p in ipairs(pads) do if p.id == id then p.mute = true end end      -- die Taste ist gerade noch unten
   end
@@ -427,20 +445,27 @@ return function(G)
   function PADS.mode(g)
     -- Optionen und Einstellseite bedient nur Fahrer 1, in einem WLAN-Rennen fahren die anderen derweil weiter
     if g == G and (G.MP.paused or G.MP.menuQuitConfirm or G.NAMEPAD and G.NAMEPAD.on) then return "menu" end
-    if g.PARTY and g.PARTY.playing and g.PARTY.playing() then return "mini" end
+    local def = g.PARTY and g.PARTY.playing and g.PARTY.playing()
+    if def then return def.letters and "menu" or "mini" end      -- letters: Es zaehlt, was auf der Taste steht
     local s = g.state
     return (s == "race" or s == "countdown" or s == "intro") and "race" or "menu"
   end
 
+  --- Spiel, in dem dieser Fahrer faehrt, nil = noch keines
+  local function gameOf(driver)
+    if driver == 1 then return G end
+    for _, s in ipairs(G.extraSeats and G.extraSeats() or {}) do if s.no + 1 == driver then return s.game end end
+  end
+
   local function modeOf(driver)
-    if driver == 1 then return PADS.mode(G) end
-    for _, s in ipairs(G.extraSeats and G.extraSeats() or {}) do if s.no + 1 == driver then return PADS.mode(s.game) end end
-    return "menu"
+    local g = gameOf(driver)
+    return g and PADS.mode(g) or "menu"
   end
 
   -- ===== Einmal je Bild =====
 
   local function axisOf(bits) return bits & PRESENT ~= 0 and ((bits >> 15) & 0xFF) / 127.0 - 1.0 or 0 end
+  local TRACE = game.load_module("core/pad_trace.lua")(G)
   local function busy(bits) return bits & KEYS ~= 0 or math.abs(axisOf(bits)) > 0.1 end
 
   function PADS.poll()
@@ -491,6 +516,7 @@ return function(G)
           p.out = solve(p.menu, mode, p.keys[mode])
           if p.skip ~= 0 then p.out = p.out & ~(solve(p.skip, mode, p.keys[mode]) & (4 | 8 | 32)) end
         end
+        if p.driver then TRACE.watch(p, gameOf(p.driver), solve(remap(raw, p.keys.label), "race", p.keys.race) & 32 ~= 0, axisOf(raw)) end
       end
     end
     legacy = not active

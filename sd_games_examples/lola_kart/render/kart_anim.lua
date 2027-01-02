@@ -176,7 +176,7 @@ return function(G)
     end
   end
 
-  function ANIM.free() drop(spin) drop(paws) drop(blink) end
+  function ANIM.free() drop(spin) drop(paws) drop(blink) ANIM.ready = false end
 
   local function driverFile(d, skin, kind)
     return "sprites/drv_" .. G.DRIVERS[d].id .. G.skinSuffix(skin) .. "_" .. kind .. ".png"
@@ -185,7 +185,10 @@ return function(G)
   -- Ente und Baby lachen ohnehin mit geschlossenen Augen
   local function blinks(d) return G.DRIVERS[d].id ~= "duck" and G.DRIVERS[d].id ~= "baby" end
 
-  function ANIM.blinkSprite(d, skin) return blinks(d) and gfx.load_sprite(driverFile(d, skin, "blink")) or nil end
+  function ANIM.blinkSprite(d, skin, big)
+    local file = driverFile(d, skin, "blink")
+    return blinks(d) and gfx.load_sprite(big and file:gsub("^sprites/", "sprites/big/") or file) or nil
+  end
 
   -- Raeder eines Startplatzes: Kart und Radsatz (Fahrzeugmods, 1 = Serie), so wie sie dort im Bild sind
   local function wheelsOf(slot)
@@ -193,21 +196,32 @@ return function(G)
     return slot.kartIdx * 10 + set, set
   end
 
+  --- Nach K3D.prepareRace: Was als Modell faehrt, dreht seine Raeder und jubelt selbst und braucht diese Bilder nicht.
   function ANIM.prepare(racers)
     ANIM.free()
+    ANIM.ready = true
+    local function painted(r) return not (G.use3d and G.K3D.fits(r)) end
+    -- Die Boegen der Fahrzeugmods zuerst: Jeder braucht kurz 385 KB am Stueck, am Tab5 ist dafuer danach kein Platz mehr
     for _, r in ipairs(racers) do
       local slot = G.racerKartSpr[r.kartSlot or 1]
-      if slot and slot.kartIdx then
+      if slot and slot.kartIdx and painted(r) then
         local k, set = wheelsOf(slot)
         slot.spinKey = k
+        if set > 1 and not spin[k] then spin[k] = G.KMODS.wheelSpin(slot.kartIdx, set, SPIN_VIEWS) end
+      end
+    end
+    for _, r in ipairs(racers) do
+      local slot = G.racerKartSpr[r.kartSlot or 1]
+      local model = not painted(r)
+      if slot and slot.kartIdx and not model then
+        local k = slot.spinKey
         if spin[k] then                                          -- gleiches Kart mit gleichen Raedern, schon da
-        elseif set > 1 then spin[k] = G.KMODS.wheelSpin(slot.kartIdx, set, SPIN_VIEWS)
         elseif not NO_WHEELS[G.KARTS[slot.kartIdx].id] then
           spin[k] = {}
           for view, suf in pairs(SPIN) do spin[k][view] = gfx.load_sprite("sprites/body_" .. G.KARTS[slot.kartIdx].id .. suf .. "_spin.png") end
         end
       end
-      if not paws[r.drv] then
+      if not paws[r.drv] and not model then
         paws[r.drv] = gfx.load_sprite(driverFile(r.drv, G.drvSkinLoaded[r.drv], "paws"))
         blink[r.drv] = ANIM.blinkSprite(r.drv, G.drvSkinLoaded[r.drv])
       end
@@ -238,10 +252,11 @@ return function(G)
   function ANIM.seated(t, cx, by, scale, now, seed)
     if not t.drv then return end                    -- laedt noch
     local x, y = cx - 56 * scale, by - 96 * scale
-    if t.body then gfx.sprite_smooth(t.body, x, y, false, scale) end
+    local k = t.big and scale / 4 or scale         -- die grossen Bilder haben vier Punkte, wo die kleinen einen haben
+    if t.body then gfx.sprite_smooth(t.body, x, y, false, k) end
     local breath = floor((sin(now * 2.6 + seed) * 0.5 + 0.5) * scale * 2 + 0.5) / 2
-    gfx.sprite_smooth(t.drv, x, y - breath, false, scale)
-    if t.blink and closed(now, seed) then gfx.sprite_smooth(t.blink, x, y - breath, false, scale) end
-    if t.lip then gfx.sprite_smooth(t.lip, x, y, false, scale) end
+    gfx.sprite_smooth(t.drv, x, y - breath, false, k)
+    if t.blink and closed(now, seed) then gfx.sprite_smooth(t.blink, x, y - breath, false, k) end
+    if t.lip then gfx.sprite_smooth(t.lip, x, y, false, k) end
   end
 end

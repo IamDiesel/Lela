@@ -113,7 +113,7 @@ return function(G, S13, KIT)
     return z < -165 and x > -138 and x < 192 or z > 96 and z > B.bach(x) - 34 - 12 * sin(x * .05) and z < B.bach(x) + 96 + 10 * sin(x * .06)
   end
 
-  local function buildGround()
+  local function buildGround(lines)
     KIT.solid = true
     ST = full() and 9 or 18
     -- Tab5: Der Talboden verschwindet von der Ebene aus hinter dem Burgberg, ab 300 Einheiten faellt er weg
@@ -125,6 +125,25 @@ return function(G, S13, KIT)
     nx, nz = floor((X1 - X0) / ST), floor((Z1 - Z0) / ST)
     H = {}
     for i = 0, nx do H[i] = {} for k = 0, nz do H[i][k] = height(X0 + i * ST, Z0 + k * ST) end end
+    -- Wo die Bahn steil faellt (Landung unter dem Wehrgang), staende das grobe Raster sonst durch sie hindurch
+    for i, p in ipairs(lines) do
+      local q = lines[i + 1]
+      local dx, dz = q and q[1] - p[1] or 0, q and q[2] - p[2] or 0
+      local l = sqrt(dx * dx + dz * dz)
+      if q and q[6] == p[6] and not p[5] and l > .1 and l < 12 then
+        for u = 0, .75, .25 do
+          for w = -.9, .9, .3 do
+            local o = w * p[4] / l
+            local x, z, y = p[1] + dx * u - dz * o, p[2] + dz * u + dx * o, p[3] + (q[3] - p[3]) * u
+            local d = B.lie(x, z) - (y - .35)
+            if d > 0 then
+              local a, b = floor((x - X0) / ST), floor((z - Z0) / ST)
+              for m = 0, 1 do for n = 0, 1 do if H[a + m] and H[a + m][b + n] then H[a + m][b + n] = H[a + m][b + n] - d end end end
+            end
+          end
+        end
+      end
+    end
     -- Fast ebene Stuecke aus 2 mal 2 Feldern werden zu einem. Die Zwischenpunkte ruecken genau auf die Kante, so bleibt der
     -- Boden auch neben feinen Feldern dicht.
     local CX0, CX1, CZ0, CZ1 = 5, 32, -23, 4                                 -- dort liegt der Keller des Wohnhauses frei, seinen Rand malt buildRuin
@@ -614,7 +633,7 @@ return function(G, S13, KIT)
   --- Alles bauen. lines = Fahrbahnen, unter denen der Boden angepasst wird
   function B.build(lines)
     setLines(lines)
-    buildGround()
+    buildGround(lines)
     buildForest()
     buildRuin()
     buildStairs()

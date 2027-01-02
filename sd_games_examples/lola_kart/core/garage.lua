@@ -10,7 +10,8 @@
 --   GARAGE.setKart(k) / GARAGE.setCol(c)   Fahrzeug / Farbe des gewaehlten Fahrers aendern und speichern
 --   GARAGE.sync()       G.selKart, G.selKartCol wieder aus der Garage lesen (z. B. nach einem Zuruecksetzen)
 --   GARAGE.thumb(d)     Sprites { body, lip, drv } fuer die Fahrerwahl; GARAGE.freeThumbs() gibt sie frei
---   GARAGE.look(key, d, kart, col, skin, code, round)   dasselbe fuer eine fremde Zusammenstellung (Raum); round = rundherum
+--   GARAGE.look(key, d, kart, col, skin, code, round, big)   dasselbe fuer eine fremde Zusammenstellung (Raum); round = rundherum,
+--                       big = scharfe Bilder in vierfacher Groesse aus sprites/big (Startbild, nur von vorn)
 return function(G)
   local GARAGE = {}
   G.GARAGE = GARAGE
@@ -145,13 +146,14 @@ return function(G)
   -- Eine Ansicht nach `into`: Karosserie und Vorderkante mit Fahrzeugmods, lackiert, und der Fahrer
   local function loadView(t, view, into)
     local suf = view == "rear" and "" or "_" .. view
-    local file, drv = "sprites/body_" .. G.KARTS[t.kart].id .. suf, "sprites/drv_" .. G.DRIVERS[t.d].id
+    local dir = t.big and "sprites/big/" or "sprites/"
+    local file, drv = dir .. "body_" .. G.KARTS[t.kart].id .. suf, dir .. "drv_" .. G.DRIVERS[t.d].id
     into.body = gfx.load_sprite(file .. ".png")
     G.LOADER.pause()
     into.lip = gfx.load_sprite(file .. "_lip.png")
     G.LOADER.pause()
     if t.mods > 0 then
-      local body, lip = G.KMODS.dressed(t.parts, view, into.body, into.lip)
+      local body, lip = G.KMODS.dressed(t.parts, view, into.body, into.lip, t.big)
       if body then
         gfx.free_sprite(into.body)
         if into.lip then gfx.free_sprite(into.lip) end
@@ -169,7 +171,7 @@ return function(G)
   --- Lobby: Startplatz). Laedt nach und nach (core/loader.lua); bis dahin fehlen Teile.
   --- round: dazu alle Ansichten fuer den Drehteller in t.views, angefangen bei t.at, vollstaendig bei t.done. Bis dahin
   --- haelt t.old das vorige fertige Kart, damit beim Durchschalten keine Luecke entsteht.
-  function GARAGE.look(key, d, kart, col, skin, code, round)
+  function GARAGE.look(key, d, kart, col, skin, code, round, big)
     local t, mods = thumbs[key], G.KMODS.look(code)
     if t and t.d == d and t.kart == kart and t.col == col and t.skin == skin and t.mods == mods then return t end
     local job, old = "thumb" .. key, nil
@@ -180,12 +182,12 @@ return function(G)
       end
       if t ~= old then free(t) end
     end
-    t = { d = d, kart = kart, col = col, skin = skin, mods = mods, parts = {}, views = {}, old = old, at = game.time() }
+    t = { d = d, kart = kart, col = col, skin = skin, mods = mods, big = big, parts = {}, views = {}, old = old, at = game.time() }
     thumbs[key] = t
     G.LOADER.run(job, function()
-      if t.mods > 0 then G.KMODS.open(t.kart, t.mods, t.parts) end
+      if t.mods > 0 then G.KMODS.open(t.kart, t.mods, t.parts, t.big) end
       loadView(t, "front", t)
-      t.blink = G.ANIM.blinkSprite(d, skin)
+      t.blink = G.ANIM.blinkSprite(d, skin, t.big)
       if round then
         for _, view in ipairs(ROUND) do
           t.views[view] = {}

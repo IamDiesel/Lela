@@ -12,8 +12,10 @@ return function(G)
     dose    = { "Öffne die Dose mit vier Treffern.", "Drück, wenn der Zeiger im grünen Stück ist.", "Daneben klemmt der Öffner kurz." },
     kater   = { "Schleich am Türsteher vorbei bis zur Tür.", "Halten oder schnell tippen zum Schleichen, loslassen zum Stehen.", "Zuckt sein Schwanz, dreht er sich gleich um!" },
     wettflug = { "Flieg länger als alle anderen. Drei Leben hat jeder.", "Jeder Druck flattert ein Stück nach oben. Katze und Ballon dürfen nicht anstoßen.", "Es wird immer schneller. Wer raus ist, pustet Federn." },
-    mathe   = { "Sammle möglichst viele Leckerlis und füttere den Kater am Ende satt.", "Links oder rechts zum Wechseln der Seite. Knopf halten: rennen.", "Erst rechnen, dann rennen: Bei 4 ist +6 besser als ×2, bei 10 ist es umgekehrt." },
+    mathe   = { "Sammle viele Leckerlis: Je mehr du hast, desto schneller ist der Kater satt und lässt dich durch.", "Links oder rechts zum Wechseln der Seite. Knopf halten: rennen.", "Erst rechnen, dann rennen: Bei 4 ist +6 besser als ×2, bei 10 ist es umgekehrt." },
     lava    = { "Bleib als Letzter auf den Möbeln. Drei Leben hat jeder.", "Joystick zum Laufen und Zielen, Knopf zum Springen.", "Was wackelt, geht gleich unter. Die vier Möbel in der Mitte bleiben am längsten." },
+    strand  = { "Finde als Erster den Weg über das größte Katzenklo der Welt.", "Stick zum Laufen und Drehen. Auf ein neues Feld nur mit Hüpfen. Fähnchen merken eine Mine.", "Die Zahl sagt, wie viele Minen rundherum liegen. Zittert deine Katze, ist das Feld nicht sicher." },
+    huetchen = { "Unter welchem Karton sitzt die Maus? Fünf Runden, wer schneller richtig tippt, bekommt mehr Punkte.", "Nach dem Mischen X, Y, A oder B drücken oder den Karton antippen. Wechseln darfst du, bis die Zeit um ist.", "Die Maus auf Rädern ist nur Spielzeug. Zieht die echte um, siehst du sie flitzen." },
     tisch   = { "Schubs die anderen vom Tisch. Drei Leben hat jeder.", "Joystick zum Laufen, Knopf zum Schubsen. Du triffst, wohin du schaust.", "Der Tisch wird mit der Zeit kleiner." },
     kampf   = { "Bleib als Letzter oben. Keine Energie oder runtergefallen: ein Leben weg.", "Springen (auch zweimal), zwei eigene Angriffe und Block. Nach unten drücken: durch die Plattform.", "Block hilft nur von vorn. Je weniger Energie, desto weiter fliegst du." },
   }
@@ -31,11 +33,11 @@ return function(G)
     if not d or d.joint ~= joint or d.run.st.done and now > d.endAt or now - d.at > 1 then
       local players = {}
       local field = PARTY.S and PARTY.S.field               -- in der Party spielen die Gaeste selbst vor
-      for s = 1, (PARTY.GAME[id].shared or joint) and 4 or 1 do players[s] = { drv = field and field[s] and field[s].drv or (G.selDriver + s * 2 - 3) % #G.DRIVERS + 1, bot = 0.7 } end
+      for s = 1, (PARTY.GAME[id].shared or joint) and 4 or 1 do players[s] = { drv = field and field[s] and field[s].drv or (G.selDriver + s * 2 - 3) % #G.DRIVERS + 1, skin = field and field[s] and G.OUTFIT.skin(field[s].look), bot = 0.7 } end
       d = { at = now, joint = joint, run = PARTY.startGame(id, { seed = math.random(1, 100000), players = players, joint = joint, demo = true }) }
       demos[id] = d
     end
-    if not d.run.st.done then PARTY.updateGame(d.run, {}, math.min(0.1, now - d.at)); d.endAt = now + 1 end
+    if not d.run.st.done then PARTY.updateGame(d.run, {}, math.min(0.1, now - d.at)); d.endAt = now + (d.run.def.outro or 1) end
     d.at, d.run.st.events = now, {}
     KIT.panel(x - 3, y - 3, w + 6, h + 6, 8, KIT.WHITE)
     d.run.def.draw(d.run.st, PARTY.pen({ x = x, y = y, w = w, h = h }), 1)
@@ -51,6 +53,12 @@ return function(G)
     end
     if id == "lava" then
       return G.IN.hint("Stick zum Zielen, " .. go .. " zum Springen", "Pfeile zum Zielen, Leertaste zum Springen", "Links der Joystick zum Zielen, rechts der Knopf zum Springen")
+    end
+    if id == "strand" then
+      return G.IN.hint("Stick zum Laufen, " .. go .. " Hüpfen, " .. key("hit1") .. " Fähnchen", "Pfeile zum Laufen, Leertaste Hüpfen, X Fähnchen", "Links laufen, rechts Hüpfen und Fähnchen")
+    end
+    if id == "huetchen" then
+      return G.IN.hint("X, Y, A oder B wählt den Karton", "X, Y, A oder B wählt den Karton", "Tipp direkt auf den Karton")
     end
     if id == "mathe" then
       return G.IN.hint("Links oder rechts, " .. go .. " zum Rennen", "Pfeile links und rechts, Leertaste zum Rennen", "Links der Joystick zum Wechseln, rechts der Knopf zum Rennen")
@@ -107,12 +115,12 @@ return function(G)
   -- Seiten: Ablauf, jedes Spiel (den Kater gibt es am Tor und als Pausenspiel), Regeln
   local PAGES = { { tab = "Ablauf", name = "Die Party" }, { tab = "Flatter", id = "flatter" }, { tab = "Dose", id = "dose" },
     { tab = "Kater", id = "kater" }, { tab = "Mathe", id = "mathe" }, { tab = "Matte", id = "kater", joint = true, name = "Kater-Matte" }, { tab = "Wettflug", id = "wettflug", joint = true }, { tab = "Tisch", id = "tisch", joint = true },
-    { tab = "Lava", id = "lava", joint = true }, { tab = "Kampf", id = "kampf", joint = true },
+    { tab = "Lava", id = "lava", joint = true }, { tab = "Strand", id = "strand", joint = true }, { tab = "Maus", id = "huetchen", joint = true }, { tab = "Kampf", id = "kampf", joint = true },
     { tab = "Regeln", name = "Verrückte Regeln" } }
   local page, try, down = 1, nil, true
   local TAB_W = 616 / #PAGES
   local function tabRect(i) return { x = 12 + (i - 1) * TAB_W, y = 34, w = TAB_W - 4, h = 24 } end
-  local R_BACK, R_TRY, R_NEXT = { x = 24, y = 268, w = 120, h = 38 }, { x = 200, y = 268, w = 240, h = 38 }, { x = 496, y = 268, w = 120, h = 38 }
+  local R_BACK, R_TRY, R_CREW, R_NEXT = { x = 24, y = 268, w = 100, h = 38 }, { x = 134, y = 268, w = 181, h = 38 }, { x = 325, y = 268, w = 181, h = 38 }, { x = 516, y = 268, w = 100, h = 38 }
 
   function PARTY.openGuide(at)
     PARTY.guideOpen, page, try, down = true, at or 1, nil, true
@@ -124,11 +132,19 @@ return function(G)
 
   local function practise()
     if not def() then return end
-    local players = { { drv = G.selDriver } }
+    local players = { { drv = G.selDriver, skin = G.getDriverSkinActive(G.selDriver) } }
     local joint = PAGES[page].joint
     if joint then for s = 2, 4 do players[s] = { drv = (G.selDriver + s * 2) % #G.DRIVERS + 1, bot = 0.3 } end end
-    try = PARTY.startGame(def().id, { seed = math.random(1, 100000), players = players, joint = joint, limit = 60, warm = true })
+    try = PARTY.startGame(def().id, { seed = math.random(1, 100000), players = players, joint = joint, limit = def().practice or 60, warm = true })
     sfx.play("click")
+  end
+
+  --- Mit anderen ueben: in den Raum, dort steigen Controller und weitere Geraete ein. Dieses Spiel ist schon gewaehlt.
+  local function canCrew() return def() ~= nil and PARTY.canHost end
+  local function crew()
+    PARTY.guideOpen = false
+    PARTY.freeDemos()
+    PARTY.openTryRoom(PAGES[page].joint and def().id == "kater" and "matte" or def().id)
   end
 
   --- Kennung des Spiels, das gerade geuebt wird, sonst nil.
@@ -148,7 +164,7 @@ return function(G)
       local t = touches[1]
       if back and try.def.buttons and (pad.k or 0) ~= 0 then back = false end      -- B ist hier meist der Block
       if back or (t and not down and KIT.inside(R_STOP, t.x, t.y)) then try, down = nil, true; sfx.play("click") return end
-      if PARTY.updateGame(try, { pad }, dt) then try.endT = (try.endT or 0) + dt; if try.endT > 1.2 then try = nil end end
+      if PARTY.updateGame(try, { pad }, dt) then try.endT = (try.endT or 0) + dt; if try.endT > (try.def.outro or 1.2) then try = nil end end
       if try then PARTY.playEvents(try) end
       down = #touches > 0 or not try
       return
@@ -158,12 +174,14 @@ return function(G)
       local x, y = touches[1].x, touches[1].y
       for i in ipairs(PAGES) do if KIT.inside(tabRect(i), x, y) then turn(i - page) return end end
       if KIT.inside(R_NEXT, x, y) then turn(1)
-      elseif KIT.inside(R_BACK, x, y) then closeGuide() elseif KIT.inside(R_TRY, x, y) then practise() end
+      elseif KIT.inside(R_BACK, x, y) then closeGuide() elseif KIT.inside(R_TRY, x, y) then practise()
+      elseif canCrew() and KIT.inside(R_CREW, x, y) then crew() end
       return
     elseif #touches == 0 then down = false end
     local l, r = MP.pollMenuNav(dt)
     if l then turn(-1) elseif r then turn(1) end
-    if back then closeGuide() elseif conf then if def() then practise() else turn(1) end end
+    local more = MP.pollMore()
+    if more and canCrew() then crew() elseif back then closeGuide() elseif conf then if def() then practise() else turn(1) end end
   end
 
   local function lines(list, x, y, step)
@@ -213,10 +231,11 @@ return function(G)
       end
     end
     KIT.button(R_BACK, "‹ Zurück", 11, KIT.CARD, KIT.INK, KIT.WHITE)
-    if d then KIT.button(R_TRY, "Ausprobieren", 14, KIT.YELLOW, KIT.AMBER_DK, KIT.INK, MP.hasPad) end
+    if d then KIT.button(R_TRY, "Ausprobieren", 13, KIT.YELLOW, KIT.AMBER_DK, KIT.INK, MP.hasPad) end
+    if canCrew() then KIT.button(R_CREW, G.IN.hint("Y  ", "", "") .. "Zusammen üben", 13, KIT.YELLOW, KIT.AMBER_DK, KIT.INK) end
     if page < #PAGES then KIT.button(R_NEXT, "Weiter ›", 11, KIT.CARD, KIT.INK, KIT.WHITE) end
     if not d then KIT.text(320, 315, G.IN.hint("Links und rechts blättern   ·   B  Schließen", "Pfeile blättern   ·   Rücktaste  Schließen", ""), 7.5, KIT.WHITE, 0.5) return end
-    KIT.text(320, 315, G.IN.hint("Links und rechts blättern   ·   A  Ausprobieren   ·   B  Schließen", "Pfeile blättern   ·   Enter  Ausprobieren   ·   Rücktaste  Schließen", "Zum Üben auf „Ausprobieren“ tippen"), 7.5, KIT.WHITE, 0.5)
+    KIT.text(320, 315, G.IN.hint("Links und rechts blättern   ·   A  Ausprobieren   ·   Y  Zusammen üben   ·   B  Schließen", "Pfeile blättern   ·   Enter  Ausprobieren   ·   Rücktaste  Schließen", "„Ausprobieren“: sofort allein   ·   „Zusammen üben“: mit Controllern und anderen Geräten"), 7.5, KIT.WHITE, 0.5)
   end
 
   --- Text in Zeilen der Breite w; liefert die Unterkante.

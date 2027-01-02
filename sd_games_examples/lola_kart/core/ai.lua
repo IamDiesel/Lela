@@ -30,6 +30,63 @@ return function(G)
     end
   end
 
+  -- ===== Start: klug aggressiv =====
+  -- Die Gegner zocken an der Ampel wie der Spieler (PHYS.startGrade) und suchen danach Luecken, statt alle auf dieselbe Spur
+  -- zu ziehen. Wie dicht sie sich vorbeidraengeln, haengt vom Fahrer ab.
+  local START_T = 8.0               -- so lange nach Gruen gilt das
+  local LAUNCH = {                  -- je Gegnerstaerke: Anteil Raketenstart, Anteil Motorplatzer, Reaktion auf Gelb von/bis
+    easy   = { rocket = 0.10, blow = 0.06, from = 0.35, to = 0.75 },
+    normal = { rocket = 0.30, blow = 0.06, from = 0.25, to = 0.60 },
+    pro    = { rocket = 0.55, blow = 0.05, from = 0.12, to = 0.45 },
+  }
+
+  local function blocked(r)
+    for _, o in ipairs(G.racers) do
+      if o ~= r and o.z > r.z and o.z - r.z < 900 and math.abs(o.x - r.x) < 0.36 then return true end
+    end
+    return false
+  end
+
+  --- Bei Gruen: Wer von den Computergegnern hat gut gepokert, wem platzt der Motor?
+  function AI.launch()
+    local diff = G.AI_DIFFS[G.aiDiff or 2] or G.AI_DIFFS[2]
+    local L = LAUNCH[diff.id] or LAUNCH.normal
+    for _, r in ipairs(G.racers) do
+      if not r.isPlayer and not r.isRemote and G.PHYS.ownsRacer(r) then
+        local dice = math.random()
+        if dice < L.blow then G.PHYS.blowStart(r)
+        elseif dice < L.blow + L.rocket then
+          G.PHYS.rocketStart(r, L.from + math.random() * (L.to - L.from))
+          -- Steht jemand direkt davor, wird erst ausgeschert und dann beschleunigt, statt ihm ins Heck zu schiessen
+          if blocked(r) then r.speed = r.speed * 0.25 end
+        end
+      end
+    end
+  end
+
+  --- Freie Spur nahe der gewuenschten: Neben und vor Kart `r` bleibt so viel Platz, dass niemand gerammt wird.
+  local function findGap(r, prof, lane)
+    local room = 0.50 - 0.12 * prof.boostHunt       -- Draengler (hoher Wert) lassen weniger Luft; Rempler gibt es unter 0,32
+    local rate, half = G.PHYS.roadRate(r), G.TRACK_LEN * 0.5
+    local lo, hi = -0.80, 0.80
+    for _, o in ipairs(G.racers) do
+      if o ~= r and G.ROUTES.sameRoad(r, o) then
+        local ahead = ((o.z - r.z + half) % G.TRACK_LEN - half) / rate
+        local closing = r.speed - o.speed           -- positiv: r holt auf
+        if ahead > -130 + math.min(0, closing) * 0.35 and ahead < 150 + math.max(0, closing) * 0.9 then
+          local side = r.x - o.x
+          local right = side >= 0
+          if math.abs(side) < 0.36 and ahead > 95 then      -- direkt davor: auf der breiteren Seite vorbei
+            if o.x < -0.10 then right = true elseif o.x > 0.10 then right = false end
+          end
+          if right then lo = math.max(lo, o.x + room) else hi = math.min(hi, o.x - room) end
+        end
+      end
+    end
+    if lo > hi then return (lo + hi) * 0.5 end      -- links und rechts besetzt: dazwischen bleiben
+    return G.clamp(lane, lo, hi)
+  end
+
   --- `think` = false in den Zwischenschritten eines Bildes: dann nur fahren, das Ziel bleibt.
   function AI.updateKart(r, idx, dt, now, maxSpd, rAccel, cap, sg, segIdx, baseCap, think)
     local drvDef = G.DRIVERS[r.drv] or G.DRIVERS[1]
@@ -100,9 +157,10 @@ return function(G)
 
       -- Auf einer Abkuerzung mittig bleiben; davor rechtzeitig einordnen, wenn er sie nehmen will
       if r.route then
-        avoidLane = G.ROUTES.planAI(r, segIdx) or (r.route.detour and ((idx % 3) - 1) * 0.5) or 0
+        avoidLane = G.ROUTES.planAI(r, segIdx) or r.route.aiLane and r.route.aiLane(r) or (r.route.detour and ((idx % 3) - 1) * 0.5) or 0
       else
-        avoidLane = G.ROUTES.planAI(r, segIdx)
+        local track = G.TRACKS[G.trackIdx]
+        avoidLane = G.ROUTES.planAI(r, segIdx) or track.aiLane and track.aiLane(r, segIdx)
       end
 
       if not avoidLane and #G.vacuums > 0 then
@@ -180,6 +238,8 @@ return function(G)
         r.targetLane = G.clamp(jitterLane, -0.78, 0.78)
       end
     end
+
+    if think and G.raceTime < START_T then r.targetLane = findGap(r, prof, r.targetLane) end
 
     -- Mauergrenzen auch fuer KI beachten
     local wL = (sg and sg.wallL) or 0.94

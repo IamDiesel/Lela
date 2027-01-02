@@ -6,7 +6,8 @@
 -- als Knopf, der gezeichnete zeigt dann nur, was der Druck bewirkt.
 --
 -- Spiele mit mehreren Knoepfen (def.buttons) bekommen rechts eine Raute wie auf einem Controller. Jeder Finger rechts
--- drueckt den naechsten Knopf, genau treffen muss man nicht.
+-- drueckt den naechsten Knopf, genau treffen muss man nicht. Mit def.tap(beruehrung) tippt man stattdessen direkt ins Bild,
+-- die Funktion liefert die Bits (huetchen_view.lua).
 --
 --   TOUCH.read(def, beruehrungen)   liefert a, x, y und die gedrueckten Knoepfe als Bits
 --   TOUCH.draw(def, st, i)          zeichnet Knopf und Joystick, wenn gerade per Touch gespielt wird
@@ -39,9 +40,10 @@ return function(G)
   end
 
   --- Bit des Knopfs, der dem Finger am naechsten liegt
-  local function nearest(t)
+  local function nearest(t, n)
     local best, bd = 1, math.huge
-    for i, b in ipairs(RAUTE) do
+    for i = 1, n do
+      local b = RAUTE[i]
       local d = (t.x - b.x) ^ 2 + (t.y - b.y) ^ 2
       if d < bd then best, bd = i, d end
     end
@@ -55,7 +57,8 @@ return function(G)
       if def.move and t.x < G.W * SPLIT then thumb = thumb or t
       else
         a = true
-        if def.buttons then bits = bits | nearest(t) end
+        if def.tap then bits = bits | def.tap(t)
+        elseif def.buttons then bits = bits | nearest(t, def.keys or 4) end
       end
     end
     if thumb then x, y = steer(thumb) else base, knob.x, knob.y = nil, 0, 0 end
@@ -80,13 +83,14 @@ return function(G)
 
   --- alone: st gehoert nur einem Spieler (Tor), sonst gilt dort der Platz des Touch-Spielers
   function TOUCH.draw(def, st, slot, alone)
-    if not TOUCH.shown() then return end
+    local quiet = def.quiet and def.quiet(st)               -- "end": nichts zu tun, "duel": nur der Knopf
+    if not TOUCH.shown() or quiet == "end" then return end
     local p = G.fingerSeat()                              -- ein weiterer Spieler: Finger und Joystick kennt sein Spiel
     if p then p.game.PARTY.TOUCH.draw(def, st, alone and slot or p.game.MP.slot) return end
     if def.buttons then
       for i, label in ipairs(def.buttons(st, slot)) do button(RAUTE[i], RAUTE.r, label, 10, bits >> (i - 1) & 1 == 1, 130) end
     else button(BTN, BTN.r, def.action, 12, pressed) end
-    if not def.move then return end
+    if not def.move or quiet == "duel" then return end
     local b = base or REST
     disc(b.x, b.y, REACH + 12, KIT.WHITE, base and 130 or 90)
     disc(b.x, b.y, REACH + 9, KIT.INK, base and 175 or 130)
@@ -151,7 +155,7 @@ return function(G)
   function TOUCH.keys(def, st)
     local slots = padSlots()
     local n = #slots
-    if n == 0 then return end
+    if n == 0 or def.keysFor and st.t > def.keysFor then return end      -- am Anfang reicht, danach stoert es im Bild
     if not def.buttons then pill(def, slots, G.W / 2, G.H - 23, 8) return end
     local room = TOUCH.shown() and 366 or 624                -- zwischen Joystick und Raute oder ganze Breite
     local w = math.min(150, room / n - 4)

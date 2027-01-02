@@ -117,7 +117,7 @@ return function(G)
 
   function S13.unloadAssets()
     -- Gelaende, Wege und Belagerung freigeben, das Tab5 hat nur 5 MB fuer Lua
-    for _, k in ipairs({ "ruin", "secret", "dare", "coop", "hops", "nextOf", "mapXf", "torches", "catapults", "shots", "doors" }) do S13[k] = nil end
+    for _, k in ipairs({ "ruin", "secret", "dare", "coop", "hops", "nextOf", "mapXf", "torches", "catapults", "shots", "balls", "shotAt", "doors" }) do S13[k] = nil end
     CASTLE.release()
     local spr = R3H.spr
     if not spr.s13Ready then return end
@@ -393,6 +393,7 @@ return function(G)
 
   local function pts(list, dy) local o = {} for i, p in ipairs(list) do o[i] = { p[1] + OX, p[2] + OZ, p[3] + (dy or 0), cut = p.cut } end return o end
 
+  local KITCHEN_X = 24                       -- rechte Wand der Kueche, dahinter liegt der Geheimgang
   local function addRoutes(segs)
     local a, b = S13.cutIn, S13.cutOut
     local function at(x, z, lo, hi) return near(segs, lo or 1, hi or NUM_SEGS, x, z) end
@@ -439,9 +440,13 @@ return function(G)
     for i = d0, d1 do ds[i].zMul, ds[i].coaster, ds[i].camMaxY, ds[i].tunnel, ds[i].solidGround, ds[i].shadowY = base / ds[i].ds, true, nil, 0, true, nil ds[i].wallL, ds[i].wallR = 1.05, 1.05 end
     local lip, land = near(ds, d0, d1, DARE_LIP[1], DARE_LIP[2]), near(ds, d0, d1, DARE_LAND[1], DARE_LAND[2])
     S13.dareLip, S13.dareLand = lip, land
+    for i = land, d1 do                    -- nach der Landung zuegig hinauf: Die Strasse, in die sie muendet, liegt hoeher
+      local s = ds[i]
+      s.wy = max(s.wy, min(-73.45, -78.4 + (i - land) * s.ds * .21))
+    end
     kicker(ds, lip, 5, 4)
     flight(ds, lip, land, .30, 36, .5, JUMP_DARE, -83)
-    slopes(ds, lip - 6, land + 1)
+    slopes(ds, lip - 6, d1)
     ds[lip].launchTxt = "MIAU! DIE JURY SCHAUT ZU!"
     ds[lip - 7].boost = true
     dare.lastEntry = lip - 6
@@ -466,16 +471,22 @@ return function(G)
     R3H.jumps[JUMP_DARE] = { respawnSeg = lip - 11, minSpd = .72, landHalfX = 1.5, thud = true, missTxt = "PLATSCH! DER BACH WAR BREITER!" }
 
     -- Geheimgang: vom Hof durch die Nordmauer, dahinter ein Gang neben dem Saal bis in die Kueche
-    local g0, g1 = at(65, -42, 1, a), at(5, 154 + IN_Z, a + 1, b)
-    local secret = G.ROUTES.add({ name = "Geheimgang", paws = 2, open = false, from = g0, to = g1, side = -1, sideB = 1, hw = 3.6, walls = true, task = "pfand", zone = HALL, gate = g0 + 25,
+    local g0, g1 = at(65, -42, 1, a), at(20, 172 + IN_Z, a + 1, b)
+    local secret = G.ROUTES.add({ name = "Geheimgang", paws = 2, open = false, from = g0, to = g1, side = -1, sideB = -1, endLane = -.35, hw = 3.6, walls = true, task = "pfand", zone = HALL, gate = g0 + 25,
       endBoost = 1.2, winTxt = "DA WAR WAS IM KAMIN!", doneTxt = "WEGEZOLL BEZAHLT!",
-      pts = pts({ { 61, -24, .2 }, { 54, -8, .2 }, { 47, 1.5, .2 }, { 39, 6, .2 }, { 34.8, 7, .2, cut = true }, { 38, 22 + IN_Z, IN_Y }, { 38, 40 + IN_Z, IN_Y }, { 38, 90 + IN_Z, IN_Y }, { 38, 118 + IN_Z, IN_Y }, { 33, 134 + IN_Z, IN_Y }, { 20, 146 + IN_Z, IN_Y } }) })
+      pts = pts({ { 61, -24, .2 }, { 54, -8, .2 }, { 47, 1.5, .2 }, { 39, 6, .2 }, { 34.8, 7, .2, cut = true }, { 38, 22 + IN_Z, IN_Y }, { 38, 40 + IN_Z, IN_Y }, { 38, 90 + IN_Z, IN_Y }, { 38, 118 + IN_Z, IN_Y }, { 33, 134 + IN_Z, IN_Y }, { 22, 143 + IN_Z, IN_Y },
+                  { 8, 146.5 + IN_Z, IN_Y }, { -3, 152 + IN_Z, IN_Y }, { -6.5, 162 + IN_Z, IN_Y }, { -.5, 171 + IN_Z, IN_Y }, { 9, 174.5 + IN_Z, IN_Y } }) })
     S13.secret = secret
     for i = g0, g1 do
       local s = secret.segs[i]
       s.zMul, s.inside, s.tunnel = base / s.ds, s.part == 2 or nil, s.part == 2 and 3 or 0
       s.camMaxY = s.inside and IN_Y + 7.4 or nil
       s.solidGround = true
+      if s.inside and s.wx - OX < KITCHEN_X then                  -- Kueche: weiter Bogen nach rechts, Platz bis zu Herd und Regalen
+        s.open, s.softL, s.softR = true, nil, nil
+        s.hw = 3.6 + 3.4 * min(1, (KITCHEN_X - s.wx + OX) / 10, (g1 - i) / 3)
+        s.apart = 99                                              -- quer ueber die Strasse, ohne sie zu nehmen
+      end
       if s.cut then
         s.stop = { wx = 34.8 + OX, wy = .2, wz = 7 + OZ, hw = 3.6, rx = s.rx, rz = s.rz, tx = s.tx, ty = s.ty, tz = s.tz }
         S13.secretCut = i
@@ -489,7 +500,7 @@ return function(G)
     local coop = G.ROUTES.add({ name = "Huehnerhof", paws = 1, open = false, from = h0, to = h1, side = -1, sideB = -1, hw = 4, walls = true, task = "miau", gate = h0 + floor((h1 - h0) * .42), zone = HILL,
       endBoost = 1.0, winTxt = "GACK! ABGEKUERZT!", pts = pts(COOP_PTS) })
     S13.coop = coop
-    coop.archUp = 4.2
+    coop.archUp, coop.rise = 4.2, 5
     for i = h0, h1 do local s = coop.segs[i] s.zMul, s.solidGround = base / s.ds, true end
     for _, k in ipairs({ .25, .7 }) do coop.segs[h0 + floor((h1 - h0) * k)].boost = true end
   end
@@ -503,11 +514,37 @@ return function(G)
   }
   local RAIL, POST = { 172, 124, 78 }, { 118, 82, 52 }
 
+  --- Steilkurven: Aussen in den Kehren des Trails steigt der Belag zu einem Erdwall an, auf den man hinauffaehrt.
+  --- s.berm = wie hoch (0 bis 1), Vorzeichen = Seite (1 rechts). An beiden Enden laeuft er ueber RAMP Segmente aus.
+  local BERM_H, BERM_IN, BERM_OUT, RAMP = 3.2, 2.2, 2.6, 4      -- Hoehe, Anfang innerhalb und Krone ausserhalb des Fahrbahnrands
+  local BERM_U = { 0, .35, .68, 1 }                             -- Knicke im Querschnitt, dazwischen gerade
+  local function bermH(u) return u ^ 1.7 end
+  function S13.bermAt(b, over)                                  -- over = Abstand vom Fahrbahnrand nach aussen
+    local u = max(0, min(1, (over + BERM_IN) / (BERM_IN + BERM_OUT)))
+    for k = 1, 3 do
+      local p, q = BERM_U[k], BERM_U[k + 1]
+      if u <= q then return BERM_H * b * (bermH(p) + (bermH(q) - bermH(p)) * (u - p) / (q - p)) end
+    end
+    return BERM_H * b
+  end
+
   --- Malt segs[from..to-1]. o: surf(s) -> Textur, Farbe; hw (Rand), rail, skirt (Boeschungsfarbe), use(i), maxD
   local function paintRoad(segs, from, to, nextOf, o)
     local most, tight = full() and 2 or 5, full() and .05 or .3   -- wo es gerade ist, fasst ein Stueck mehrere Segmente zusammen (Tab5 bis zu fuenf)
     local lift, sincePost, reach = o.lift or .30, 99, full() and 1e9 or 165      -- Tab5: hoechstens 4200 Dreiecke im Bild
     local function plain(s) return not (s.cut or s.gap or s.boost or s.puddle or s.kicker) end
+    local function p(e, off, y) return { e.wx - OX + e.rx * off, e.wy + y, e.wz - OZ + e.rz * off } end
+    local tail = {}                                               -- je Seite: bis wohin das Gelaender reicht
+    local function postAt(e, side)
+      local w, d = side * (e.hw + 1.2), K.maxD
+      K.maxD = full() and 170 or 80
+      if full() then
+        local x = p(e, w, 0)
+        K.box(x[1] - .28, x[2] - 1, x[3] - .28, x[1] + .28, x[2] + 2.3, x[3] + .28, POST, nil, nil, true)
+      else K.quad(p(e, w - .3, 2.2), p(e, w + .3, 2.2), p(e, w + .3, -1), p(e, w - .3, -1), POST) end
+      K.maxD = d
+    end
+    local function stop(side) if tail[side] then postAt(tail[side], side) tail[side] = nil end end      -- kein Gelaender endet ohne Pfosten
     local i = from
     while i < to do
       local s, n, bend = segs[i], 1, abs(segs[i].dYaw or 0)
@@ -518,12 +555,13 @@ return function(G)
         n = n + 1
       end
       local q = nextOf(i + n - 1)
-      if not s.gap and q and (not o.use or o.use(i, s)) then
-        local function p(e, off, y) return { e.wx - OX + e.rx * off, e.wy + y, e.wz - OZ + e.rz * off } end
+      local shown = not s.gap and q and (not o.use or o.use(i, s))
+      if not shown or not o.rail or o.noRail and o.noRail(i, s) then stop(-1) stop(1) end
+      if shown then
         K.maxD = min(o.maxD or 300, reach)
         local tex, col, us = o.surf(s, i)
         K.solid = true
-        K.quad(p(q, -q.hw, lift), p(q, q.hw, lift), p(s, s.hw, lift), p(s, -s.hw, lift), col or K.WHITE, tex, us or 2, .5 * n, { 0, 1, 0 })
+        if not o.bare then K.quad(p(q, -q.hw, lift), p(q, q.hw, lift), p(s, s.hw, lift), p(s, -s.hw, lift), col or K.WHITE, tex, us or 2, .5 * n, { 0, 1, 0 }) end
         local kerb = o.kerb ~= false and KERB[s.zone]
         if kerb and full() then
           local c = kerb[i // 2 % 2 + 1]
@@ -546,27 +584,31 @@ return function(G)
         if o.rail and not (o.noRail and o.noRail(i, s)) then
           K.maxD = full() and 170 or 80
           sincePost = sincePost + n
-          local post = sincePost >= (full() and 3 or 7)
+          local post = sincePost >= (full() and 3 or 12)
           if post then sincePost = 0 end
           -- Anlieger: aussen in den Kehren des Trails steht statt des Gelaenders ein Erdwall
-          local bend = o.berm and s.zone == TRAIL and (s.dYaw or 0) or 0
-          local wall = bend > .05 and -1 or bend < -.05 and 1 or 0
+          local b0, b1 = o.berm and s.berm or 0, o.berm and q.berm or 0
+          local wall = b0 + b1 > 0 and 1 or b0 + b1 < 0 and -1 or 0
+          b0, b1 = max(0, b0 * wall), max(0, b1 * wall)
           for side = -1, 1, 2 do
             local w = side * (s.hw + 1.2)
             if side == wall and not (s.mouth and s.mouth.side == side or side < 0 and s.noRailL or side > 0 and s.noRailR) then
               local post0 = K.maxD
               K.maxD = o.maxD or 260
-              K.quad(p(q, side * (q.hw + 2.6), 3), p(s, side * (s.hw + 2.6), 3), p(s, side * (s.hw - .2), lift), p(q, side * (q.hw - .2), lift), { 214, 176, 130 }, T.DIRT, 1, .6, { -side * s.rx, 1, -side * s.rz })
-              if full() then K.quad(p(q, side * (q.hw + 5.4), -2.4), p(s, side * (s.hw + 5.4), -2.4), p(s, side * (s.hw + 2.6), 3), p(q, side * (q.hw + 2.6), 3), { 150, 116, 82 }, T.LEAF, 1, .8, { side * s.rx, .6, side * s.rz }) end
+              local span = BERM_IN + BERM_OUT
+              for k = full() and 1 or 2, 3 do                    -- Tab5: zwei Flaechen genuegen
+                local u, v = k == 2 and not full() and 0 or BERM_U[k], BERM_U[k + 1]
+                local function e(g, b, w) local off = w * span - BERM_IN return p(g, side * (g.hw + off), lift + .03 + S13.bermAt(b, off)) end
+                K.quad(e(q, b1, v), e(s, b0, v), e(s, b0, u), e(q, b1, u), k == 3 and { 226, 188, 142 } or { 244, 222, 190 }, T.DIRT, 1, .5, { -side * s.rx, 1, -side * s.rz })
+              end
+              if full() then K.quad(p(q, side * (q.hw + 5.4), -2.4), p(s, side * (s.hw + 5.4), -2.4), p(s, side * (s.hw + BERM_OUT), lift + BERM_H * b0), p(q, side * (q.hw + BERM_OUT), lift + BERM_H * b1), { 150, 116, 82 }, T.LEAF, 1, .8, { side * s.rx, .6, side * s.rz }) end
               K.maxD = post0
+              stop(side)
             elseif not (s.mouth and s.mouth.side == side or side < 0 and s.noRailL or side > 0 and s.noRailR) then
               K.quad(p(q, side * (q.hw + 1.2), 1.9), p(s, w, 1.9), p(s, w, 1.45), p(q, side * (q.hw + 1.2), 1.45), RAIL, nil, 1, 1, { -side * s.rx, .5, -side * s.rz })
-              if post then
-                local x = p(s, w, 0)
-                if full() then K.box(x[1] - .28, x[2] - 1, x[3] - .28, x[1] + .28, x[2] + 2.3, x[3] + .28, POST, nil, nil, true)
-                else K.quad(p(s, w - .3, 2.2), p(s, w + .3, 2.2), p(s, w + .3, -1), p(s, w - .3, -1), POST) end
-              end
-            end
+              if post or not tail[side] then postAt(s, side) end
+              tail[side] = q
+            else stop(side) end
           end
         end
         if s.boost or s.puddle then
@@ -584,26 +626,79 @@ return function(G)
       end
       i = i + n
     end
+    stop(-1) stop(1)
     K.maxD = 0
   end
 
   --- s.free = wie weit die Bahn seitlich neben der Hauptstrecke liegt (kleiner 0: sie ueberdecken sich noch)
   local function measureFree(rt, segs)
     for i = rt.from, rt.to do
-      local s, best, at = rt.segs[i], 1e9, nil
+      local s, best = rt.segs[i], 1e9
       for k = max(1, i - 45), min(NUM_SEGS, i + 45) do
         local m = segs[k]
-        if not m.gap and not m.inside then
+        if not m.gap and not m.inside and abs(m.wy - s.wy) < 12 then      -- der Wehrgang hoch ueber der Ruine zaehlt nicht
           local d = sqrt((s.wx - m.wx) ^ 2 + (s.wz - m.wz) ^ 2) - m.hw - s.hw
-          if d < best then best, at = d, k end
+          if d < best then best = d end
         end
       end
       s.free = best
-      if best > -9 and best < 2.5 then                            -- hier muendet sie ein, auf dieser Seite kein Gelaender
-        local m = segs[at]
-        local side = (s.wx - m.wx) * m.rx + (s.wz - m.wz) * m.rz < 0 and "noRailL" or "noRailR"
-        for k = -1, 1 do segs[(at + k - 1) % NUM_SEGS + 1][side] = true end
+    end
+  end
+
+  --- Gelaender fehlt nur dort, wo wirklich eine andere Bahn daneben liegt (noRailL, noRailR), je Seite fuer sich.
+  --- Alles andere ist eingezaeunt: Wo keine Grenze zu sehen ist, darf auch keine sein.
+  local function borders(segs)
+    local lists = { { segs, 1, NUM_SEGS } }
+    for _, rt in ipairs({ S13.ruin, S13.dare, S13.coop }) do lists[#lists + 1] = { rt.segs, rt.from, rt.to } end
+    local function beside(own, i, x, z, y, reach)
+      for _, l in ipairs(lists) do
+        if l ~= own then
+          for k = max(l[2], i - 45), min(l[3] - 1, i + 45) do
+            local m = l[1][k]
+            if not m.gap and not m.inside and not (l[1] == segs and k > 30 and k < S13.land) and abs(m.wy - y) < 5 then
+              local dx, dz = x - m.wx, z - m.wz
+              local along = dx * m.tx + dz * m.tz
+              if along > -1.5 and along < m.ds + 1.5 and abs(dx * m.rx + dz * m.rz) < m.hw + reach then return true end
+            end
+          end
+        end
       end
+    end
+    for _, l in ipairs(lists) do
+      for i = l[2], l[3] do
+        local s = l[1][i]
+        if not s.gap and not s.inside then
+          local q = l[1][min(i + 1, l[3])]                        -- das Stueck reicht bis zum naechsten Segment und darf dort nicht quer stehen
+          local function open(side)
+            local o, u = side * (s.hw + 1.2), side * (q.hw + 1.2)
+            return beside(l, i, s.wx + s.rx * o, s.wz + s.rz * o, s.wy, 1.15) or beside(l, i, q.wx + q.rx * u, q.wz + q.rz * u, q.wy, -.3) or nil
+          end
+          s.noRailL, s.noRailR = open(-1), open(1)
+        end
+      end
+    end
+  end
+
+  --- s.deck = wie weit die Hauptstrecke ueber der Bahn liegt, an fuenf Stellen quer (-1 bis 1). Darauf stehen dann die Karts,
+  --- sonst versinken sie beim Ein- und Ausfahren (ROUTES.eval).
+  local function deck(rt, segs)
+    for i = rt.from, rt.to do
+      local s, d = rt.segs[i], nil
+      for k = 0, not s.gap and 4 or -1 do
+        local off = (k / 2 - 1) * s.hw
+        local x, z, top = s.wx + s.rx * off, s.wz + s.rz * off, 0
+        for j = max(1, i - 14), min(NUM_SEGS, i + 14) do
+          local m = segs[j]
+          local dx, dz = x - m.wx, z - m.wz
+          local along = dx * m.tx + dz * m.tz
+          if not m.gap and not m.inside and along > -.1 and along < m.ds + .1 and abs(dx * m.rx + dz * m.rz) < m.hw then
+            local h = m.wy + (segs[j % NUM_SEGS + 1].wy - m.wy) * along / m.ds - s.wy
+            if h > top and h < 3 then top = h end
+          end
+        end
+        if top > .05 then d = d or { 0, 0, 0, 0, 0 } d[k + 1] = top end
+      end
+      s.deck = d
     end
   end
 
@@ -643,13 +738,37 @@ return function(G)
     slopes(rs, i - HUMP_UP - 1, i + HUMP_DOWN + 1)
   end
 
+  local function berms(segs)
+    local free, h = {}, S13.hops[1][2]
+    for i = S13.land + 2, S13.brookLip - 2 do
+      local s = segs[i]
+      local side = (s.dYaw or 0) > .05 and -1 or (s.dYaw or 0) < -.05 and 1 or nil
+      if side and s.zone == TRAIL and not s.gap and not s.kicker and not (h - HUMP_UP - 2 <= i and i <= h + HUMP_DOWN + 2)
+         and not (s.mouth and s.mouth.side == side) and not (side < 0 and s.noRailL) and not (side > 0 and s.noRailR) then free[i] = side end
+    end
+    -- Kurze Boegen (unter sechs Segmenten) bekommen einen Zaun: Ein Wall waere dort nur ein eckiger Stummel
+    local run = nil
+    for i = S13.land + 2, S13.brookLip - 1 do
+      if run and free[i] ~= free[run] then
+        if i - run < 6 then for k = run, i - 1 do free[k] = nil end end
+        run = nil
+      end
+      if not run and free[i] then run = i end
+    end
+    for i, side in pairs(free) do
+      local n = RAMP
+      for k = 1, RAMP - 1 do if free[i - k] ~= side or free[i + k] ~= side then n = k break end end
+      segs[i].berm = side * n / RAMP
+      -- Am Wall prallt man nicht ab, man rutscht an ihm entlang, auch wo er auslaeuft
+      for k = 0, 2 do segs[i + k][side < 0 and "softL" or "softR"] = true end
+    end
+  end
+
   --- Wo Mauern stehen: Das Kart haelt mit seiner halben Breite Abstand, und auch ein Huepfer fuehrt nicht hindurch (s.closed).
   local KART_HALF = 1.35
   -- Strecken ohne Gelaender, je Bahn: Hier fehlt es beiderseits (paintRoad laesst es weg, enclose setzt keine Grenze)
   local NO_RAIL = {
     main = function(i) return i > S13.cutIn - 14 and i < S13.land end,
-    ruin = function(i, s) return s.free < 2.6 or i > S13.join - 12 end,
-    side = function(_, s) return s.apart < 2 or s.free < 2.6 end,
   }
   local function enclose(segs)
     local function free(s, left, right)
@@ -680,21 +799,36 @@ return function(G)
     local function fence(list, from, to, noRail)
       for i = from, to do
         local s = list[i]
-        if not s.gap and not s.closed and not noRail(i, s) then
+        if not s.gap and not s.closed and not (noRail and noRail(i, s)) then
           local lim = 1 + (1.2 - .4 - KART_HALF) / s.hw
           s.closed = true
           if not s.noRailL and not (s.mouth and s.mouth.side < 0) then s.wallL = lim end
           if not s.noRailR and not (s.mouth and s.mouth.side > 0) then s.wallR = lim end
+          -- Steilkurve: bis kurz unter die Krone des Walls
+          local b = s.berm or 0
+          if b < 0 and s.wallL then s.wallL = lim + (1.2 + .55) * -b / s.hw elseif b > 0 and s.wallR then s.wallR = lim + (1.2 + .55) * b / s.hw end
         end
       end
     end
     fence(segs, 1, NUM_SEGS, NO_RAIL.main)
-    fence(S13.ruin.segs, S13.ruin.from + 3, S13.join - 3, NO_RAIL.ruin)
-    fence(S13.dare.segs, S13.dare.from + 3, S13.dare.to - 2, NO_RAIL.side)
-    fence(S13.coop.segs, S13.coop.from + 3, S13.coop.to - 2, NO_RAIL.side)
+    fence(S13.ruin.segs, S13.ruin.from, S13.join)
+    fence(S13.dare.segs, S13.dare.from, S13.dare.to)
+    fence(S13.coop.segs, S13.coop.from, S13.coop.to)
+    -- Wo eine andere Bahn einmuendet und deshalb das Gelaender fehlt, prallt man auch nicht ab
+    for _, l in ipairs({ { segs, 1, NUM_SEGS }, { S13.ruin.segs, S13.ruin.from, S13.join }, { S13.dare.segs, S13.dare.from, S13.dare.to }, { S13.coop.segs, S13.coop.from, S13.coop.to } }) do
+      for i = l[2], l[3] do
+        local s = l[1][i]
+        if not s.inside then
+          if l[1] ~= segs then s.softL, s.softR = nil, nil end
+          if s.noRailL then s.softL = true end
+          if s.noRailR then s.softR = true end
+        end
+      end
+    end
     local rs = S13.secret.segs
     for i = S13.secret.from + 5, S13.secretCut - 5 do rs[i].closed = true end
     for i = S13.secretCut - 4, S13.secret.to do local z = rs[i].wz - OZ - IN_Z free(rs[i], z > 134 and z < 143 and rs[i].inside and 3 or rs[i].hw + .05, rs[i].hw + .05) end
+    for i = S13.secretCut + 1, S13.secret.to do if rs[i].open then rs[i].wallL, rs[i].wallR = 1.05, 1.05 end end      -- in der Kueche steht rechts und links nichts im Weg
   end
 
   --- Steg ueber den Bach hinter dem Hasenbruennele: Hier bleibt der Boden, wie er ist
@@ -716,10 +850,21 @@ return function(G)
         K.quad(p(q, u), p(q, v), p(s, v), p(s, u), (k + i) % 2 == 0 and { 250, 250, 248 } or { 44, 40, 54 }, nil, 1, 1, { 0, 1, 0 })
       end
     end
+    paintRoad(segs, 1, 4, nextOf, { surf = function() return nil end, bare = true, kerb = false, rail = true, skirt = EARTH })      -- Startfeld: nur Zaun und Boeschung
     paintRoad(segs, 4, split, nextOf, { surf = function() return T.DIRT end, rail = true, skirt = EARTH })
     local bridge = split
     while segs[bridge].zone == MEADOW do bridge = bridge + 1 end
+    S13.stub = bridge                                             -- bis hierher gibt es die Strasse auch in Runde 1
+    segs.hide = function(i) return i >= bridge and i < S13.land and not S13.stands() end
     paintRoad(segs, split, bridge, nextOf, { surf = function() return T.DIRT end, rail = true, skirt = EARTH })
+    -- Ohne Bruecke (Runde 1) endet die Strasse hier: Stirnseite zu, sonst sieht man bei der Kamerafahrt am Start darunter durch
+    do
+      local e = segs[bridge]
+      local function p(off, y) return { e.wx - OX + e.rx * off, e.wy + y, e.wz - OZ + e.rz * off } end
+      K.maxD = full() and 260 or 120
+      K.quad(p(-e.hw - .5, .30), p(e.hw + .5, .30), p(e.hw + 3.4, -4.6), p(-e.hw - 3.4, -4.6), EARTH, nil, 1, 1, { e.tx, 0, e.tz })
+      K.maxD = 0
+    end
     r3d.interior(true)
     paintRoad(segs, bridge, a + 1, nextOf, {
       surf = function(s) if s.zone == BRIDGE then return T.WOOD, nil, 2 end return T.COB end,
@@ -735,16 +880,47 @@ return function(G)
     local rs, ds, cs = S13.ruin.segs, S13.dare.segs, S13.coop.segs
     paintRoad(rs, S13.ruin.from + 3, S13.join - 2, function(i) return rs[i + 1] end, { use = function(_, s) return s.free > -11 end, lift = .24,
       surf = function(s) return T.DIRT, s.zone == RUIN and { 236, 226, 206 } or { 250, 240, 222 } end, rail = true, skirt = { 146, 116, 82 }, skirtTex = T.LEAF,
-      noSkirt = function(i) return rs[i].free < 6 end,
-      noRail = NO_RAIL.ruin })
-    paintRoad(ds, S13.dare.from + 3, S13.dare.to - 1, function(i) return ds[i + 1] end, { surf = function() return T.DIRT, { 250, 236, 210 } end, rail = true, skirt = { 146, 116, 82 }, skirtTex = T.LEAF, noRail = NO_RAIL.side })
-    paintRoad(cs, S13.coop.from + 3, S13.coop.to - 1, function(i) return cs[i + 1] end, { surf = function() return T.DIRT, { 244, 226, 180 } end, rail = true, skirt = EARTH, noSkirt = function(i) return cs[i].free < 1 end, noRail = NO_RAIL.side })
+      noSkirt = function(i) return rs[i].free < 6 end })
+    paintRoad(ds, S13.dare.from, S13.dare.to, function(i) return ds[i + 1] end, { surf = function() return T.DIRT, { 250, 236, 210 } end, rail = true, skirt = { 146, 116, 82 }, skirtTex = T.LEAF })
+    paintRoad(cs, S13.coop.from, S13.coop.to, function(i) return cs[i + 1] end, { surf = function() return T.DIRT, { 244, 226, 180 } end, rail = true, skirt = EARTH, noSkirt = function(i) return cs[i].free < 1 end })
+    -- Keile an Ein- und Ausfahrt: Die Abkuerzung waechst aus der Strasse heraus, statt mit einer Luecke daneben anzufangen
+    for _, w in ipairs({ { S13.dare, { 250, 236, 210 } }, { S13.coop, { 244, 226, 180 } } }) do
+      for e = 0, 1 do
+        G.ROUTES.wedge(w[1], e == 0, .28, function(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3)
+          K.maxD, K.solid = 260, true
+          K.quad({ x0 - OX, y0, z0 - OZ }, { x1 - OX, y1, z1 - OZ }, { x2 - OX, y2, z2 - OZ }, { x3 - OX, y3, z3 - OZ }, w[2], T.DIRT, 1, .5, { 0, 1, 0 })
+          K.maxD, K.solid = 0, false
+        end)
+      end
+    end
+    -- ... und der Zwickel zwischen beiden Bahnen ist befestigt, bis das Gelaender beginnt
+    for _, w in ipairs({ { S13.dare, { 250, 236, 210 } }, { S13.coop, { 244, 226, 180 } } }) do
+      local rt = w[1]
+      local prev
+      for i = rt.from, rt.to do
+        local s, q = rt.segs[i], nil
+        if s.free > -.6 and s.free < 3.4 then
+          local m = segs[near(segs, max(1, i - 30), min(NUM_SEGS, i + 30), s.wx - OX, s.wz - OZ)]
+          local x, z = s.wx - OX + s.rx * (s.hw - .4), s.wz - OZ + s.rz * (s.hw - .4)
+          local along = (x + OX - m.wx) * m.tx + (z + OZ - m.wz) * m.tz
+          local o = -(m.hw - .4)
+          q = { { x, s.wy + .27, z }, { m.wx - OX + m.rx * o + m.tx * along, m.wy + m.ty * along + .27, m.wz - OZ + m.rz * o + m.tz * along } }
+          if abs(q[1][2] - q[2][2]) > 1.8 then q = nil end
+        end
+        if prev and q then
+          K.maxD, K.solid = 260, true
+          K.quad(q[1], q[2], prev[2], prev[1], w[2], T.DIRT, 1, .5, { 0, 1, 0 })
+          K.maxD, K.solid = 0, false
+        end
+        prev = q
+      end
+    end
     r3d.interior(true)
     HALLE.paintRoads(paintRoad, segs, nextOf)
     local st = { signOnly = true, turbo = T.TURBO }
     G.ROUTES.paint(S13.secret, st)
-    G.ROUTES.paint(S13.coop, st)
     r3d.interior(false)
+    G.ROUTES.paint(S13.coop, st)                -- draussen: Bogen und Tor stehen auch, solange die Burg noch Ruine ist
     G.ROUTES.paint(S13.dare, st)
   end
 
@@ -790,6 +966,7 @@ return function(G)
 
   --- Tor, durch das dieser Fahrer gerade sieht oder faehrt
   function S13.viewDoor(pl)
+    S13.eye = pl
     if not (S13.stands() and S13.doors and pl) then return nil end
     local s = G.ROUTES.segFor(pl)
     if not s then return nil end
@@ -861,12 +1038,22 @@ return function(G)
     settle(S13.ruin, segs, S13.join - 60, S13.join)
     for i = 1, NUM_SEGS do segs[i].y = 0 end                      -- Hoehe fuer die gemalte Ansicht, die es hier nicht gibt
     for _, h in ipairs(S13.hops) do hump(h[1], h[2]) end    -- erst jetzt: settle verschiebt den Weg noch
+    for _, rt in ipairs({ S13.ruin, S13.dare, S13.coop }) do deck(rt, segs) end
+    borders(segs)
+    berms(segs)
+    G.bermAt = S13.bermAt
     if r3d.set_track_spline then r3d.set_track_spline(segs, G.SEG_LEN) end
-    for i = S13.ruin.from - 1, S13.ruin.from + 17 do segs[i].noRailL = true end          -- hier biegt die Umleitung ab
     for i = 1, S13.cutIn do if segs[i].zone == COURT and abs(segs[i].wz - OZ + 4) < 7 then segs[i].noRailL, segs[i].wallL = true, .92 end end      -- und hier der Geheimgang
     enclose(segs)
     for _, rt in ipairs({ S13.ruin, S13.dare, S13.secret, S13.coop }) do G.ROUTES.compact(rt.segs, rt.from, rt.to) end
     G.ROUTES.compact(segs, 1, NUM_SEGS)
+    do                                                              -- Kueche und Vorraum zum Turm: frei fahren bis an die Waende
+      local first, last = S13.cutIn + 1, S13.cutOut
+      while segs[first].wz - OZ - IN_Z < 131 do first = first + 1 end
+      last = first
+      while segs[last + 1].wx - OX < 34 do last = last + 1 end
+      HALLE.room(segs, first, last, S13.secret)
+    end
     G.trackCuts = { [S13.cutIn] = segs[S13.cutIn], [S13.cutOut] = segs[S13.cutOut] }
     CASTLE.build(groundLines(segs))
     buildRoads(segs)
@@ -916,14 +1103,15 @@ return function(G)
   end
 
   --- Zu sehen ist es erst, wenn der Spieler auf die Burg zufaehrt: Staubwolke, darin tauscht die Ruine mit der Burg.
-  local function raise(now)
-    S13.raisedAt = now
+  local function raise(r, now, pl)
+    S13.raised[r] = now
+    if r ~= pl then return end
     sfx.play("cheer")
     G.showBubble("DIE BURG STEHT WIEDER! HEREINSPAZIERT!", 2.6, C.gold)
   end
 
   function S13.resetRuntime()
-    S13.built, S13.raisedAt, S13.siege = false, nil, false
+    S13.built, S13.raised, S13.eye, S13.siege = false, {}, nil, false
     S13.ruin.open, S13.dare.open, S13.secret.open, S13.coop.open = true, true, false, true
     S13.setSky()
     G.EVENTS.plan({
@@ -945,7 +1133,14 @@ return function(G)
       if pl.route == S13.dare and at > S13.dareLand + 3 and (G.fallTimer or 0) <= 0 then G.PROG.run.brook = true end
       if pl.route == S13.secret and at > S13.secretCut + 4 then G.PROG.run.secret = true end
     end
-    if S13.built and not S13.raisedAt and pl and not pl.route and ((pl.lap or 1) > 1 or (pl.lap or 1) == 1 and pl.z > S13.viewAt * G.SEG_LEN) then raise(now) end
+    for _, r in ipairs(S13.built and G.racers or {}) do
+      if not S13.raised[r] and not r.route then
+        local at, lap = r.z // G.SEG_LEN + 1, r.lap or 1
+        -- dazu wer in Runde 1 so spaet kommt, dass der Weg zur Ruine schon zu ist und er durch die Burg muss
+        if lap > 1 or lap == 1 and (at > S13.viewAt or at > S13.ruin.from + 2 and at <= S13.cutOut) then raise(r, now, pl) end
+      end
+    end
+    LIFE.step()
     for _, r in ipairs(G.racers or {}) do
       local s = G.ROUTES.segFor(r)
       local part = s and s.inside and 2 or 1

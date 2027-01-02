@@ -1,7 +1,6 @@
 -- Lola-Kart 3D · Tafeln ueber dem Bild: Optionen und Pause, Aufgaben, eigener Cup, Streckenvorstellung, Meldungen
 --
--- Bedient werden sie in core/mp.lua (updatePauseMenu, updateMenuSystemOverlay, updateProgressModal,
--- updateCustomCupEditor). Die Lage der Knoepfe steht dort und hier und muss zusammenpassen.
+-- Bedient werden sie in core/settings.lua (Optionen und Pause) und core/mp.lua (updateProgressModal, updateCustomCupEditor). Die Lage der Knoepfe steht dort und hier und muss zusammenpassen.
 return function(G)
   local KIT, MP, PICK = G.KIT, G.MP, G.PICK
   local OV = {}
@@ -19,29 +18,34 @@ return function(G)
   -- ===== Optionen und Pause =====
 
   function OV.options(paused)
-    local title, sub = MP.getOverlayHeader(paused)
     local items = paused and MP.getPauseItems() or MP.getMenuOptionsItems()
-    board(140, 18, 360, 296, title)
-    if sub then KIT.text(320, 51, de(sub), 7.5, KIT.SOFT, 0.5) end
-
     MP.pauseFocus = G.clamp(MP.pauseFocus, 1, #items)
-    local bx, bw, bh, by0, step = MP.overlayLayout(#items)
+    local title, sub = MP.getOverlayHeader(paused, items)
+    board(140, 18, 360, 296, title)
+    if sub then KIT.text(320, 51, KIT.fit(de(sub), 7.5, 340), 7.5, KIT.SOFT, 0.5) end
+
+    local rects, bar = G.SET.layout(#items)
     for i, it in ipairs(items) do
-      local r, foc = { x = bx, y = by0 + (i - 1) * step, w = bw, h = bh, labelW = 150 }, i == MP.pauseFocus
-      if it.kind == "cycle" then
+      local r, foc = rects[i], i == MP.pauseFocus
+      if r and it.kind == "cycle" and not it.off then
+        r.labelW = 150
         KIT.choice(r, it.label, it.value, foc)
-      elseif it.kind == "info" then
+      elseif r and (it.kind == "info" or it.off) then        -- nur zum Lesen, oder geht gerade nicht
         if foc then KIT.panel(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 8, KIT.WHITE) end
         KIT.panel(r.x, r.y, r.w, r.h, 7, KIT.CARD)
         KIT.text(r.x + (it.value and 12 or r.w / 2), r.y + r.h / 2 - 4, it.label, 8, it.value and KIT.SOFT or KIT.WHITE, it.value and 0 or 0.5)
-        if it.value then KIT.text(r.x + r.w - 12, r.y + r.h / 2 - 4, it.value, 8, KIT.WHITE, 1) end
-      else
+        if it.value then KIT.text(r.x + r.w - 12, r.y + r.h / 2 - 4, it.value, 8, it.off and KIT.SOFT or KIT.WHITE, 1) end
+      elseif r then
         local col, edge, txt = KIT.CARD, KIT.INK, KIT.WHITE
         if it.kind == "primary" then col, edge, txt = KIT.YELLOW, KIT.AMBER_DK, KIT.INK
         elseif it.kind == "sub" then col = KIT.BLUE
         elseif it.kind == "danger" then col, edge = KIT.RED, KIT.RED_DK end
-        KIT.button(r, it.label, min(12, bh * 0.36), col, edge, txt, foc)
+        KIT.button(r, it.label, min(12, r.h * 0.36), col, edge, txt, foc)
       end
+    end
+    if bar then                                              -- lange Seite: wo man gerade ist
+      KIT.panel(487, bar[3], 5, bar[4], 2, KIT.INK)
+      KIT.panel(487, bar[3] + bar[1] * bar[4], 5, bar[2] * bar[4], 2, KIT.YELLOW)
     end
     KIT.text(320, 300, G.IN.hint("A  Auswählen   ·   ‹ ›  Ändern   ·   B  Zurück", "Enter  Auswählen   ·   ‹ ›  Ändern   ·   Rücktaste  Zurück",
       "Neben die Tafel tippen schließt sie"), 7, KIT.SOFT, 0.5)
@@ -67,9 +71,9 @@ return function(G)
     local sel = G.clamp(MP.progTrack or 1, 1, #G.TRACKS)
     for i, tr in ipairs(G.TRACKS) do
       local y, on, n = 80 + floor((i - 1) * MP.PROG_ROW), i == sel, P.trackMissionCount(i)
-      KIT.panel(32, y, 210, 13.4, 5, on and KIT.YELLOW or KIT.CARD)
-      KIT.text(40, y + 3.4, de(tr.name), 7, on and KIT.INK or KIT.WHITE)
-      for k = 1, 3 do KIT.panel(200 + (k - 1) * 12, y + 2.7, 8, 8, 4, k <= n and (on and KIT.GREEN or KIT.YELLOW) or KIT.INK) end
+      KIT.panel(32, y, 210, 11.8, 5, on and KIT.YELLOW or KIT.CARD)
+      KIT.text(40, y + 2.6, de(tr.name), 7, on and KIT.INK or KIT.WHITE)
+      for k = 1, 3 do KIT.panel(200 + (k - 1) * 12, y + 1.9, 8, 8, 4, k <= n and (on and KIT.GREEN or KIT.YELLOW) or KIT.INK) end
     end
     KIT.panel(252, 80, 356, 187, 10, KIT.CARD)
     KIT.panel(260, 88, 144, 68, 6, KIT.WHITE)
@@ -107,15 +111,22 @@ return function(G)
     end
   end
 
-  -- Spalte mit { Name, frei, Hinweis }
+  -- Spalte mit { Name, frei, Hinweis } oder { Name, alle frei, nil, { frei, frei, ... } }
   local function rewardColumn(x, w, title, list)
     KIT.panel(x, 80, w, 187, 10, KIT.CARD)
     KIT.title(x + 9, 88, title, 8.5, KIT.YELLOW)
     local step = min(31, 160 / #list)
     for i, e in ipairs(list) do
       local y = 106 + (i - 1) * step
-      KIT.panel(x + 9, y, 7, 7, 3.5, e[2] and KIT.GREEN or KIT.INK)
-      KIT.text(x + 21, y, KIT.fit(de(e[1]), 6.8, w - 28), 6.8, e[2] and KIT.WHITE or KIT.SOFT)
+      if e[4] then
+        for n, own in ipairs(e[4]) do KIT.panel(x + 1 + n * 8, y, 7, 7, 3.5, own and KIT.GREEN or KIT.INK) end
+        local size = 6.8
+        while size > 5.6 and KIT.textWidth(de(e[1]), size) > w - 40 do size = size - 0.2 end
+        KIT.text(x + 35, y, KIT.fit(de(e[1]), size, w - 40), size, e[2] and KIT.WHITE or KIT.SOFT)
+      else
+        KIT.panel(x + 9, y, 7, 7, 3.5, e[2] and KIT.GREEN or KIT.INK)
+        KIT.text(x + 21, y, KIT.fit(de(e[1]), 6.8, w - 28), 6.8, e[2] and KIT.WHITE or KIT.SOFT)
+      end
       if step >= 24 then      -- Bedingung, bei zwei Wegen auf zwei Zeilen
         local a, b = e[3]:match("^(.-) (oder .+)$")
         KIT.text(x + 21, y + 10, KIT.fit(e[2] and "gehört dir" or a or e[3], 5.8, w - 26), 5.8, e[2] and KIT.GREEN or KIT.SOFT)
@@ -134,8 +145,10 @@ return function(G)
     for i = 9, #G.KART_COLORS do colors[#colors + 1] = { G.KART_COLORS[i].name, P.isColorUnlocked(i), P.getColorUnlockHint(i) } end
     for i = 2, #G.EFFECT_SKINS do extras[#extras + 1] = { "Turbo " .. G.EFFECT_SKINS[i].name, P.isEffectUnlocked(i) } end
     for i = 2, #G.GLIDER_SKINS do extras[#extras + 1] = { "Schirm " .. G.GLIDER_SKINS[i].name, P.isGliderUnlocked(i) } end
-    for i, d in ipairs(G.DRIVERS) do
-      for n, name in ipairs(d.skins) do skins[#skins + 1] = { d.name .. ": " .. name, P.isDriverSkinUnlocked(i, n) } end
+    for i, d in ipairs(G.DRIVERS) do      -- je Fahrer das naechste, das fehlt, und rechts ein Punkt je Kostuem
+      local missing, dots = P.nextDriverSkin(i), {}
+      for n = 1, #d.skins do dots[n] = P.isDriverSkinUnlocked(i, n) end
+      skins[i] = { d.name .. ": " .. (missing or "alle da"), not missing, nil, dots }
     end
     rewardColumn(32, 150, "Karts", karts)
     rewardColumn(188, 142, "Farben", colors)

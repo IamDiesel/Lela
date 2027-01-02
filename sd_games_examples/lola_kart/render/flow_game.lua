@@ -3,6 +3,7 @@
 -- Beim Gastgeber steht oben je Einstellung eine Zeile: links/rechts aendert, A geht zur naechsten, am Ende "Los geht's!".
 -- Die Erklaerung zeigt, wovon die angewaehlte Zeile handelt, und blaettert sonst von selbst. Alle anderen blaettern mit
 -- links/rechts selbst. Auf ihren eigenen Geraeten steht nur die Erklaerung, gross.
+-- Im Raum zum Ueben (PARTY.tryRoom) gibt es nur die Spielwahl: Das Thema der Erklaerung ist dann das gewaehlte Minispiel.
 -- Unterbildschirme (Streckenbilder, weitere Einstellungen) liegen darueber, bis sie zugehen: sub = { update, draw }.
 return function(G)
   local KIT, MP, FLOW, PICK = G.KIT, G.MP, G.FLOW, G.PICK
@@ -13,6 +14,7 @@ return function(G)
 
   local function host() return { changed = MP.sendLobbyState } end
   local function party() return MP.partyRoom end
+  local function trying() return MP.partyRoom and G.PARTY.tryRoom end
   local function isGp() return not party() and G.gameMode == "gp" end
 
   -- ===== Computergegner =====
@@ -64,6 +66,8 @@ return function(G)
       turn = function(d) setMini(((miniNow() or 2) - 1 + d) % #MINI + 1) end },
     tracks = { label = "Strecken", topic = "strecken", hint = "A zeigt alle Bilder. Vor jedem Rennen wählt der letzte Sieger",
       value = trackSets, turn = function(d) G.PARTY.set("tracks", (G.PARTY.cfg.tracks - 1 + d) % 3 + 1) end, open = function() PAGE.openTracks() end },
+    try = { label = "Minispiel", hint = "Links oder rechts sucht ein anderes Spiel aus", value = function() return PAGE.tryName() end,
+      turn = function(d) PAGE.turnTry(d) end },
     bots = { label = "Freie Plätze", topic = "rennen", hint = "Leer lassen oder mit Computergegnern auffüllen", value = botsLabel, turn = cycleBots },
     mode = { label = "Modus", hint = "Ein Rennen oder ein ganzer Cup", value = function() return isGp() and "Grand Prix" or "Einzelrennen" end,
       turn = function() G.gameMode = isGp() and "single" or "gp"; game.save_kv("mode", isGp() and 1 or 2) end },
@@ -80,6 +84,7 @@ return function(G)
 
   --- Zeilen dieses Raums, erst die linke Spalte von oben nach unten, dann die rechte
   local function rows()
+    if trying() then return { "try", "bots" } end
     local out = party() and { "races", "mini", "tracks", "bots" } or { "mode", isGp() and "cup" or "track", "tier", "laps", "bots", "ai" }
     if G.ATMO.available() then out[#out + 1] = "time"; out[#out + 1] = "sky" end
     return out
@@ -98,13 +103,19 @@ return function(G)
     strecken = { "Diese Strecken sind dabei", "Vor jedem Rennen wählt der letzte Sieger eine davon aus." },
   }
   -- Minispiele am Tor spielt jeder fuer sich, die uebrigen alle gemeinsam in der Pause
-  local GATE, BREAK = { "flatter", "dose", "kater", "mathe" }, { "kampf", "lava", "tisch", "wettflug", "matte" }
+  local GATE, BREAK = { "flatter", "dose", "kater", "mathe" }, { "huetchen", "kampf", "strand", "lava", "tisch", "wettflug", "matte" }
   local JOINT = {}
   for _, id in ipairs(BREAK) do JOINT[id] = true end
 
   local function topics()
+    local out = {}
+    if trying() then
+      for _, list in ipairs({ BREAK, GATE }) do for _, id in ipairs(list) do out[#out + 1] = id end end
+      return out
+    end
     if not party() then return { isGp() and "cup" or "strecke", "rennen" } end
-    local out, cfg, isHost = { "ablauf", "rennen" }, G.PARTY.cfg, MP.role == "host"
+    local cfg, isHost = G.PARTY.cfg, MP.role == "host"
+    out = { "ablauf", "rennen" }
     -- Mitspieler kennen die Einstellungen nicht und sehen deshalb alle Spiele
     if not isHost or cfg.breaks == 1 or cfg.opening == 1 then for _, id in ipairs(BREAK) do out[#out + 1] = id end end
     if not isHost or cfg.gates > 0 then for _, id in ipairs(GATE) do out[#out + 1] = id end end
@@ -123,6 +134,12 @@ return function(G)
     for i, t in ipairs(list) do if t == topic then at = i end end
     setTopic(list[(at - 1 + dir) % #list + 1], sec)
   end
+
+  local function gameId() return topic == "matte" and "kater" or topic end
+  local function gameName() return topic == "matte" and "Kater-Matte" or G.PARTY.GAME[gameId()].name end
+
+  PAGE.tryName = gameName
+  function PAGE.turnTry(dir) turnTopic(dir, HOLD) end
 
   local function drawPodium(x, y, w, h, now)
     local list = G.SEATS.people()
@@ -169,10 +186,9 @@ return function(G)
       else drawPodium(x, y, w, h, now) end
       drawText(text, tx, y + 4, tw, size)
     else
-      local id, joint = topic == "matte" and "kater" or topic, JOINT[topic]
+      local id, joint = gameId(), JOINT[topic]
       G.PARTY.demo(id, x, y, w, h, joint)
-      local name = topic == "matte" and "Kater-Matte" or G.PARTY.GAME[id].name
-      KIT.title(tx, y + 2, KIT.fit(name, size + 4, tw), size + 4, KIT.YELLOW)
+      KIT.title(tx, y + 2, KIT.fit(gameName(), size + 4, tw), size + 4, KIT.YELLOW)
       KIT.text(tx, y + size + 11, joint and "Alle gemeinsam, in der Pause" or "Jeder für sich, am Tor auf der Strecke", 7, KIT.SOFT)
       local ty = y + size + 26
       for _, line in ipairs(G.PARTY.howto(id, joint)) do ty = G.PARTY.wrap(line, tx, ty, tw, size - 0.5, size + 2.5) + 5 end
@@ -186,7 +202,7 @@ return function(G)
   local function setFocus(i)
     focus = i
     local row = ROWS[rows()[i]]
-    if row and row.topic then setTopic(row.topic, HOLD) end
+    if row and row.topic and not trying() then setTopic(row.topic, HOLD) end
   end
 
   -- ===== Unterbildschirme =====
@@ -240,7 +256,10 @@ return function(G)
   -- ===== Bedienung =====
 
   local function start()
-    if party() then G.PARTY.TRACKPICKER.free(); G.PARTY.start()
+    if trying() then
+      G.PARTY.tryTopic = topic
+      G.PARTY.startTry(gameId(), not JOINT[topic])
+    elseif party() then G.PARTY.TRACKPICKER.free(); G.PARTY.start()
     else MP.hostStartRace(true) end
     G.PARTY.freeDemos()
   end
@@ -254,7 +273,8 @@ return function(G)
 
   function PAGE.enter()
     focus, sub = 1, nil
-    setTopic(nil, TURN)
+    if trying() and MP.role == "client" then setTopic(MP.hostTopic, 0)      -- gleich zeigen, was der Gastgeber gewaehlt hat
+    else setTopic(trying() and G.PARTY.tryTopic or nil, TURN) end
   end
 
   function PAGE.update(dt, touches, conf, back)
@@ -263,7 +283,7 @@ return function(G)
     if MP.role == "client" then
       -- dem Gastgeber folgen, solange man nicht selbst geblaettert hat
       if now >= turnAt and MP.hostTopic and MP.hostTopic ~= topic then setTopic(MP.hostTopic, 0) end
-    elseif now >= turnAt then turnTopic(1, TURN) end
+    elseif now >= turnAt and not trying() then turnTopic(1, TURN) end
     FLOW.topic = topic
     if not sub then return end
     sub.update(dt, touches, conf, back)
@@ -278,7 +298,7 @@ return function(G)
     end
     local n = #rows()
     focus = math.min(focus, n + 1)
-    if y then more() return true end
+    if y and not trying() then more() return true end
     if u or d then
       setFocus(G.clamp(focus + (d and 1 or -1), 1, n + 1))
       sfx.play("click")
@@ -303,7 +323,7 @@ return function(G)
           return
         end
       end
-      if KIT.inside(FLOW.SIDE, x, y) then more() return end
+      if not trying() and KIT.inside(FLOW.SIDE, x, y) then more() return end
       if KIT.inside(FLOW.barRect(), x, y) then start() return end
     end
     if y > 60 then turnTopic(x < 320 and -1 or 1, HOLD); sfx.play("click") end
@@ -317,7 +337,7 @@ return function(G)
     if MP.role ~= "host" then
       local a = G.SEATS.people()[1]
       local who = a and (a.name ~= "" and a.name or KIT.name(G.DRIVERS[a.drv].name)) or "Der Gastgeber"
-      KIT.title(320, 40, who .. " stellt gerade das Spiel ein", 13, KIT.WHITE, KIT.INK, 0.5)
+      KIT.title(320, 40, who .. (trying() and " sucht das Minispiel aus" or " stellt gerade das Spiel ein"), 13, KIT.WHITE, KIT.INK, 0.5)
       drawTopic({ x = 12, y = 64, w = 616, h = 238 }, now)
       return
     end
@@ -329,7 +349,7 @@ return function(G)
     end
     local top = rowRect(math.ceil(#list / 2), #list).y + 30
     drawTopic({ x = 12, y = top, w = 616, h = 271 - top }, now)
-    KIT.button(FLOW.SIDE, G.IN.hint("Y  ", "", "") .. (party() and "Weitere Einstellungen" or isGp() and "Cups ansehen" or "Strecken ansehen"), 8.5, KIT.CARD, KIT.INK, KIT.WHITE)
+    if not trying() then KIT.button(FLOW.SIDE, G.IN.hint("Y  ", "", "") .. (party() and "Weitere Einstellungen" or isGp() and "Cups ansehen" or "Strecken ansehen"), 8.5, KIT.CARD, KIT.INK, KIT.WHITE) end
     KIT.button(FLOW.barRect(), "Los geht's!", 14, KIT.YELLOW, KIT.AMBER_DK, KIT.INK, focus > #list and mine)
   end
 

@@ -25,6 +25,23 @@ return function(G)
     for _, s in ipairs(G.extraSeats()) do if s.game.MP.slot == slot then return s.bits & 255 ~= 0 end end
   end
 
+  --- Spiel des Fahrers auf Platz slot, wenn er an diesem Geraet sitzt
+  local function gameOf(slot)
+    if slot == MP.localSlot() then return G end
+    for _, s in ipairs(G.extraSeats()) do if s.game.MP.slot == slot then return s.game end end
+  end
+
+  local GRADE = { early = "Zu früh, heiß gelaufen!", rocket = "Volle Kraft!", mini = "Gas!" }
+
+  --- Zeile auf dem Schild: Erst sucht man sein Bild, ab Rot geht es um den Start (PHYS.startGrade)
+  local function signText(slot, seat, hop)
+    local own = gameOf(slot)
+    if own and (G.state == "countdown" or G.state == "race") and (G.cdTimer or 0) >= 0.8 then
+      return GRADE[own.PHYS.startGrade()] or G.cdTimer < 1.8 and own.RACEHUD.redHint() or own.IN.manualGas and "Jetzt Gas!" or "Jetzt Item!"
+    end
+    return hop > 0 and "Das bist du!" or seat == "Touch" and "Tipp aufs Bild!" or "Drück eine Taste!"
+  end
+
   local function sign(slot, x, y, w, h, scale, now)
     local r = G.racers[slot]
     if not r then return end
@@ -45,7 +62,7 @@ return function(G)
     KIT.title(tx, py + 13 * scale, name, size, KIT.WHITE, c.dark)
     KIT.text(tx, py + 36 * scale, seat or "am eigenen Gerät", 8 * scale, KIT.WHITE)
     if seat then
-      local txt = hop > 0 and "Das bist du!" or seat == "Touch" and "Tipp aufs Bild!" or "Drück eine Taste!"
+      local txt = signText(slot, seat, hop)
       KIT.panel(tx - 2, py + 49 * scale, KIT.textWidth(txt, 8 * scale) + 12 * scale, 15 * scale, 6 * scale, KIT.INK, 190)
       KIT.text(tx + 4 * scale, py + 53 * scale, txt, 8 * scale, KIT.YELLOW)
     end
@@ -58,7 +75,7 @@ return function(G)
     for i, slot in ipairs(views) do
       local x, y, w, h = HUD.cellRect(cells, i, W)
       sign(slot, x, y, w, h, 1 - since / GONE_T * 0.8, now)
-      if G.state == "countdown" then HUD.countdown(x, y, w, h, #views == 3 and i == 3 or #views == 5 and i == 4) end      -- ueber dem Schild
+      if G.state == "countdown" then HUD.countdown(x, y, w, h) end      -- ueber dem Schild
     end
   end
 

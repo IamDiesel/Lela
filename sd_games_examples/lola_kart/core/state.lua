@@ -71,6 +71,7 @@ local G = {
     shop   = "audio/bgm_shop.wav",   -- Strecken 7, 11
     xmas   = "audio/bgm_xmas.wav",   -- Strecke 8
     gp     = "audio/bgm_gp.wav",     -- Strecken 9..10
+    freibad = "audio/bgm_freibad.wav", -- Strecke 15, gebaut mit tools/build_freibad_bgm.py
   },
   engGear = 1,
   engMaxGear = 5,
@@ -174,13 +175,14 @@ local G = {
   tvSplitAvail = (gfx and gfx.split_begin ~= nil) and true or false,
   tvSplitOn = (gfx and gfx.split_begin ~= nil and game.load_kv("tvsplit", 0) == 1) and true or false,
   tvSplitSide = game.load_kv("tvside", 1) == 1,      -- zwei Spieler: nebeneinander (Vorgabe) oder untereinander
+  calm30 = game.load_kv("calm30", 0) == 1,           -- geteiltes Bild gleichmaessig mit 30 Bildern, siehe G.isCalm (main.lua)
   tvSplitDevIdx = 1, -- 1=AUS, 2=2P, 3=4P
   splitCams = {},
 
   -- Drift / Hop / Input
   hopZ = 0, hopVz = 0,
   drifting = false, driftDir = 0, driftCharge = 0, driftSource = "none",
-  driftHopArmed = 0, driftHopAge = 0,
+  driftHopArmed = 0, driftHopAge = 0, driftWaits = false,
   driftNeutralTimer = 0, driftCounterTimer = 0,
   driftAnim = 0, driftPopTimer = 0, driftPopCol = 0,
   prevBothSteer = false,
@@ -221,7 +223,8 @@ function G.getTrackBgmTheme(tr)
   if tr == 8 then return "xmas"
   elseif tr == 9 or tr == 10 then return "gp"
   elseif tr == 7 or tr == 11 then return "shop"
-  elseif tr == 5 or tr == 6 or tr == 12 or tr == 13 then return "home"
+  elseif tr == 5 or tr == 6 or tr == 12 or tr == 13 or tr == 14 then return "home"
+  elseif tr == 15 then return "freibad"
   else return "retro" end
 end
 
@@ -407,6 +410,12 @@ end
 function G.skinSuffix(skin)
   if not skin then return "" end
   return skin > 1 and "_skin" .. skin or "_skin"
+end
+
+--- Vorsilbe der Bilder fuer Podium und Katzbalgerei: im Kostuem nur, wenn es dafuer eigene gibt, sonst das Original
+function G.stageId(drvIdx, skin)
+  local def = G.DRIVERS[drvIdx]
+  return def.id .. (skin and def.stage and def.stage[skin] and G.skinSuffix(skin) or "")
 end
 
 function G.getDriverSkinActive(drvIdx) return G.PROG and G.PROG.driverSkin(drvIdx) or false end
@@ -620,7 +629,6 @@ function G.prepareRaceSprites(racers)
   G.pruneUnusedKartBases()
   G.ANIM.free()
   for _, r in ipairs(racers) do if r.drv then G.ensureDriverSprites(r.drv, r.skin or false) end end
-  G.ANIM.prepare(racers)
 end
 
 function G.getModularAngleSprites(kartSlot, drvIdx, angleKey)
@@ -892,7 +900,12 @@ function G.freeCeremonyAnim()
   G.sprCeremonyAnim = {}
 end
 
-function G.loadCeremonySpritesForOrder(orderList, isGp)
+--- skins: getragene Kostueme { [Fahrer] = Nummer }, ohne Angabe die aus dem letzten Rennen
+function G.loadCeremonySpritesForOrder(orderList, isGp, skins)
+  if not skins then
+    skins = {}
+    for _, r in ipairs(G.racers or {}) do if r.drv then skins[r.drv] = r.skin end end
+  end
   G.ANIM.free()
   if isGp then G.freeRaceSprites() else G.unloadUnusedTrackAssets(0) end      -- nach einem Einzelrennen bleibt das Feld fuer "Nochmal"
   local anim = { drivers = {} }
@@ -935,8 +948,8 @@ function G.loadCeremonySpritesForOrder(orderList, isGp)
     else
       pose = isDuck and "angry" or "clap"
     end
-    local pa = "sprites/podium_" .. def.id .. "_" .. pose .. "_a.png"
-    local pb = "sprites/podium_" .. def.id .. "_" .. pose .. "_b.png"
+    local pa = "sprites/podium_" .. G.stageId(d, skins[d]) .. "_" .. pose .. "_a.png"
+    local pb = "sprites/podium_" .. G.stageId(d, skins[d]) .. "_" .. pose .. "_b.png"
     local sa = gfx.load_sprite(pa)
     local sb = sa and gfx.load_sprite(pb) or nil
     if not sa then

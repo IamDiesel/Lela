@@ -21,7 +21,9 @@ return function(G)
   local JUMP_Z     = 1800   -- weiter weg wird nicht geglitten, sondern gesprungen (Ruecksetzer)
   local CUT_Z      = 600
   local FALL_RUN   = 0.15   -- so lange steigt oder sinkt ein fliegendes Kart ohne Nachricht weiter
-  local JUMP_SPEED = 9000   -- schneller faehrt niemand: dazwischen wurde das Kart versetzt
+  local JUMP_SPEED = 9000   -- schneller faehrt niemand: dazwischen wurde das Kart versetzt (auf Abkuerzungen mal pace)
+
+  local BACK_SPEED = 5500   -- so schnell faehrt hoechstens jemand gegen die Richtung
 
   function GLIDE.tick(dt) GLIDE.clock = GLIDE.clock + dt end
 
@@ -29,6 +31,20 @@ return function(G)
   local function along(a, b)
     local L = G.TRACK_LEN
     return (b - a + L * 0.5) % L - L * 0.5
+  end
+
+  --- Auf einer Abkuerzung zaehlt jeder Meter mehr (zMul), auf der Mutprobe der Burg gut das Doppelte. Um so viel weiter
+  --- springt z dort bei voller Fahrt auch, ohne dass das Kart versetzt wurde.
+  local function pace(rt, z)
+    local s = rt and rt.segs[floor(z / G.SEG_LEN) + 1]
+    return max(1, s and s.zMul or 1)
+  end
+
+  --- Kuerzeste Drehung von a nach b
+  local function turn(a, b)
+    local d = b - a
+    if abs(d) <= math.pi then return d end
+    return (d + math.pi) % (2 * math.pi) - math.pi
   end
 
   --- i-letzter Stand: 0 = neuester
@@ -52,7 +68,9 @@ return function(G)
     end
     if not a then a = b end
     local gap, dz = b.t - a.t, along(a.z, b.z)
-    local moved = gap > 0 and (dz < -150 or dz / gap > JUMP_SPEED)            -- zwischen a und b versetzt
+    -- Falsch herum (core/free_drive.lua) faehrt ein Kart wirklich zurueck, sonst wurde es dabei versetzt
+    local against = abs(b.yaw) > 1.5 or b.speed < 1 and a.speed < 1
+    local moved = gap > 0 and (dz < -150 and not (against and -dz / gap < BACK_SPEED * max(pace(a.route, a.z), pace(b.route, b.z))) or dz / gap > JUMP_SPEED * max(pace(a.route, a.z), pace(b.route, b.z)))            -- zwischen a und b versetzt
     local from, u, ahead = a, 0, 0
     if gap <= 0 or t <= a.t then from, u = a, 0
     elseif t < b.t then u = (t - a.t) / gap; if moved then u = 0 end
@@ -69,7 +87,7 @@ return function(G)
         out.alt = max(0, b.alt + (b.alt - a.alt) / gap * min(ahead, FALL_RUN))
       end
       if gap > 0 and not moved then
-        z = z + max(0, dz / gap) * run
+        z = z + (against and dz / gap or max(0, dz / gap)) * run
         if a.route == b.route then
           local side = 0.12 * (1 - exp(-ahead / 0.12))                         -- seitlich nur kurz: gelenkt wird staendig
           out.x = G.clamp(b.x + (b.x - a.x) / gap * side, min(b.x, -1.2), max(b.x, 1.2))
@@ -78,7 +96,7 @@ return function(G)
     elseif u > 0 then
       z = a.z + dz * u
       out.speed = a.speed + (b.speed - a.speed) * u
-      out.yaw   = a.yaw + (b.yaw - a.yaw) * u
+      out.yaw   = a.yaw + turn(a.yaw, b.yaw) * u
       out.steer = a.steer + (b.steer - a.steer) * u
       out.hop   = a.hop + (b.hop - a.hop) * u
       if a.alt and b.alt then out.alt = a.alt + (b.alt - a.alt) * u end
@@ -125,7 +143,7 @@ return function(G)
       g.ez = g.ez + along(now.z, oz)
       g.ex = (oroute == now.route) and g.ex + ox - now.x or 0
       g.ey = (oy and now.alt) and g.ey + oy - now.alt or 0
-      if abs(g.ez) > JUMP_Z then g.ez, g.ex, g.ey = 0, 0, 0 end
+      if abs(g.ez) > JUMP_Z * pace(route, z) then g.ez, g.ex, g.ey = 0, 0, 0 end
     end
   end
 
@@ -180,7 +198,7 @@ return function(G)
       g.ex = G.clamp(acrossRoads(r, road, z) - x, -1.5, 1.5)                  -- abgebogen: von hier aus hinuebergleiten
     end
     g.told = s.route
-    if abs(along(r.z, z)) > CUT_Z then r.camCut = true end                    -- zurueckgesetzt: auch die Kamera springt
+    if abs(along(r.z, z)) > CUT_Z * max(pace(r.route, r.z), pace(road, z)) then r.camCut = true end                    -- zurueckgesetzt: auch die Kamera springt
     r.z, r.lap, r.x, r.route = z, lap, x + g.ex, road
     r.speed, r.relYaw, r.steerVis, r.netHopZ = s.speed, s.yaw, s.steer, s.hop
     local alt = s.alt and s.alt + g.ey

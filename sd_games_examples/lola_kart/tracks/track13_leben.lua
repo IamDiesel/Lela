@@ -10,6 +10,9 @@ return function(G, S13, KIT)
   local B = S13.castle
   local SWITCH, DUST = 1.3, 4.2          -- Sekunden nach dem Start des Wiederaufbaus: Burg steht, Staub ist weg
   local PERIOD, FLY = 5.2, 1.7           -- Takt eines Katapults, Flugzeit
+  -- Schleudern auf dem Wehrgang: Segment der Trittplatten, ihre Querlagen, halbe Breite, Flugzeit der Wolle, Nachladen,
+  -- so lange schweigt ein getroffenes Katapult (Sekunden, reicht bis zu seiner letzten Einschlagstelle der Runde)
+  local BAT = { seg = 174, lanes = { -.6, 0, .6 }, half = .25, fly = 1.3, load = 1.5, quiet = 10 * PERIOD, at = { 2, 1, 3 } }
 
   local function full() return G.detail3d >= 2 end
   local function ruine() return not S13.stands() end
@@ -17,7 +20,14 @@ return function(G, S13, KIT)
   local function sturm() return S13.siege end
 
   --- Steht die Burg schon zu sehen? Sie erscheint erst mitten in der Staubwolke.
-  function S13.stands() return S13.raisedAt and game.time() - S13.raisedAt > SWITCH end
+  -- Jeder Fahrer sieht die Ruine, bis er selbst auf die Burg zufaehrt: Im geteilten Bild kann einer schon in der Burg sein,
+  -- waehrend der andere noch durch die Ruine faehrt. S13.eye = Fahrer des Bildes, das gerade entsteht (S13.viewDoor).
+  S13.raised = {}                        -- [Fahrer] = Zeit, zu der die Burg fuer ihn aufgebaut wurde
+  function S13.raisedAt() return S13.raised[S13.eye or G.MP.localPlayer() or 0] end
+  function S13.stands()
+    local at = S13.raisedAt()
+    return at ~= nil and game.time() - at > SWITCH
+  end
 
   --- Segment der Hauptstrecke bei (x, z), in Innenraeumen mit inside = true
   local function at(x, z, inside)
@@ -26,6 +36,13 @@ return function(G, S13, KIT)
     local i, k = S13.near(G.segs, 1, a, x, z), S13.near(G.segs, b + 1, G.NUM_SEGS, x, z)
     local function d(j) return (G.segs[j].wx - OX - x) ^ 2 + (G.segs[j].wz - OZ - z) ^ 2 end
     return d(i) < d(k) and i or k
+  end
+
+  --- Sekunden im laufenden Takt des Katapults k, Nummer des Wurfs und ob er ausfaellt, weil Wolle im Getriebe steckt
+  local function turn(k)
+    local t = max(0, (G.raceTime or 0) - (S13.siegeAt or 0)) + k.phase
+    local n = floor(t / PERIOD)
+    return t - n * PERIOD, n, k.off(n)
   end
 
   ---------------------------------------------------------------------------
@@ -192,13 +209,13 @@ return function(G, S13, KIT)
     for i = 0, 4 do for side = -1, 1, 2 do innen(gast[(i * 2 + (side + 1) // 2) % 4 + 1], side * 13, 2.9, 38.5 + i * 9.2, 4.4, { side * 6, 38 + i * 9.2 }) end end
     for _, z in ipairs({ 14, 48, 96 }) do for side = -1, 1, 2 do if not (z == 96 and side > 0) then innen("ruestung", side * 26.5, 0, z, 5.4, { 0, z }) end end end
     innen("koenig", 0, 14.2, 124, 5, { 0, 60 }) innen("fanB", -8, 12.6, 121, 3.6, { 0, 60 }) innen("fanD", 8, 12.6, 121, 3.6, { 0, 60 })
-    innen("koch", -12.5, 0, 160, 4.4, { 2, 150 }) innen("staunt", -8, 0, 186, 3.8, { -10, 192 }) innen("huhnA", 14, 0, 148, 2.4, { 6, 154 })
+    innen("koch", -14.2, 0, 160, 4.4, { 2, 150 }) innen("staunt", -8, 0, 187.6, 3.8, { -10, 192 }) innen("huhnA", -21.8, 0, 130.2, 2.4, { 6, 154 })
     innen("schatzkatze", S13.towerX, 31, S13.towerZ - IZ, 6.5, { S13.towerX + 10, 170 })
     innen("fanC", S13.towerX - 9, 21, S13.towerZ - IZ - 6, 3.4, { S13.towerX - 30, 190 })
     -- Belagerung
     for i, k in ipairs(S13.catapults) do
       local f = put("katapult", k.x, k.z, 9, { 20, 0 }, sturm)
-      f.wurf = function() return ((G.raceTime or 0) - (S13.siegeAt or 0) + k.phase) % PERIOD end
+      f.wurf = function() local t, _, off = turn(k) return off and 9 or t end
       put(({ "fanA", "gastB", "fanB" })[i], k.x + 7, k.z + 3, 3.8, { 20, 0 }, sturm)
     end
     -- Angreifer rennen auf die Mauer zu, ueberlegen es sich am Graben anders und rennen zurueck
@@ -212,6 +229,10 @@ return function(G, S13, KIT)
         f.yaw = atan(-24, 50) + (t < .5 and 0 or pi)
       end
     end
+    -- Die Geschuetzmeisterin an den Schleudern
+    local s = G.segs[BAT.seg]
+    local x, z = s.wx - OX + s.rx * 9 + s.tx * 2.6, s.wz - OZ + s.rz * 9 + s.tz * 2.6
+    put("wache", x, z, 3.4, { 62, -110 }, sturm, s.wy + .4)
     F.stage("burg_sturmleiter", 36 + OX, B.lie(36, -14), -14 + OZ, 4.4, { yaw = pi / 2, lean = 0, when = sturm, near = 220 })
     F.stage("burg_sturmleiter", 37 + OX, B.lie(37, 23), 23 + OZ, 4.4, { yaw = pi / 2, lean = 0, when = sturm })
   end
@@ -235,7 +256,14 @@ return function(G, S13, KIT)
 
   function L.reset()
     S13.catapults = { { x = 62, z = -110, phase = 0 }, { x = 128, z = -130, phase = PERIOD / 3 }, { x = 30, z = -112, phase = PERIOD * 2 / 3 } }
-    S13.shots = {}
+    for _, k in ipairs(S13.catapults) do
+      -- Wuerfe, die beim Treffer schon in der Luft sind, kommen noch an
+      k.off = function(n)
+        local start = (S13.siegeAt or 0) + n * PERIOD - k.phase
+        return k.from ~= nil and start >= k.from and start < k.to
+      end
+    end
+    S13.shots, S13.balls, S13.shotAt = {}, {}, {}
     local D = G.dynObs
     local hit, ok = "GACK! VORFAHRT FUER HUEHNER!", "HUHN MIT HELM. VORBILDLICH!"
     D[#D + 1] = pendler("huhn", at(-172, -112), .74, 1.0, .4, true, 2.3, "huhn", hit, ok)
@@ -249,9 +277,89 @@ return function(G, S13, KIT)
     for i, t in ipairs(TARGETS) do
       local k = S13.catapults[(i - 1) % 3 + 1]
       local wool = t[3] == "yarn"
-      local ob = G.EVENTS.drop({ kind = t[3], seg = at(t[1], t[2]), lanes = t[4], period = PERIOD, phase = k.phase, warn = FLY, lie = 2.0, h = wool and 2.6 or 2.3, low = true, half = .36,
+      local ob = G.EVENTS.drop({ kind = t[3], seg = at(t[1], t[2]), lanes = t[4], period = PERIOD, phase = k.phase, quiet = k.off, warn = FLY, lie = 2.0, h = wool and 2.6 or 2.3, low = true, half = .36,
         hitKey = not wool and "krautHit" or nil, okKey = not wool and "krautOk" or nil, hitTxt = wool and "EINGEWICKELT! RIESENWOLLE!" or hit, okTxt = wool and "WOLLE VERFEHLT!" or ok })
       S13.shots[i] = { from = k, ob = ob, mesh = wool and "yarn" or "kraut" }
+    end
+  end
+
+  ---------------------------------------------------------------------------
+  -- Zurueckschiessen: Wer auf dem Wehrgang ueber eine Platte faehrt, loest die Schleuder daneben aus
+  ---------------------------------------------------------------------------
+  -- Jede Platte gehoert zu einem Katapult, von links nach rechts so, wie sie draussen stehen (BAT.at). Jeder Schuss sitzt, wer
+  -- zwischen den Platten faehrt, schiesst nicht. Im WLAN meldet der Schuetze den Schuss (LKM|ITEM, Art "schleuder") mit der
+  -- Rennzeit des Einschlags, damit ueberall dieselben Wuerfe ausfallen. Computergegner schiessen nicht, sonst schwiege die
+  -- Belagerung die ganze Schlussrunde.
+  function S13.shoot(r, i, hitAt)
+    local k = S13.siege and S13.catapults and S13.catapults[BAT.at[i] or 0]
+    if not k then return end
+    for _, b in ipairs(S13.balls) do if b.i == i and abs(b.hit - hitAt) < .05 then return end end      -- doppelt gemeldet
+    S13.balls[#S13.balls + 1] = { i = i, k = k, hit = hitAt, r = r }
+    S13.shotAt[i] = hitAt - BAT.fly
+    if not (k.to and hitAt < k.to) then k.from = hitAt end
+    k.to = hitAt + BAT.quiet
+    if r then G.PHYS.playAt("trick", r) end
+  end
+
+  function L.step()
+    if not S13.siege then return end
+    local now, zp = G.raceTime or 0, (BAT.seg - .5) * G.SEG_LEN
+    for _, r in ipairs(G.racers or {}) do
+      if r.isPlayer and not r.route and not r.finished then
+        local zone = G.segs[floor(r.z / G.SEG_LEN) % G.NUM_SEGS + 1].zone
+        if zone == S13.Z.WALK and r.s13Zone ~= zone then G.showBubble("WEHRGANG! UEBER DIE PLATTEN, ZURUECKSCHIESSEN!", 1.8, G.C.amber) end
+        if r.s13Z and r.s13Z < zp and r.z >= zp and r.z - r.s13Z < 4 * G.SEG_LEN and (G.hopZ or 0) < 16 then
+          for i, lane in ipairs(BAT.lanes) do
+            if abs(r.x - lane) < BAT.half and now - (S13.shotAt[i] or -9) > BAT.load then
+              local hit = floor((now + BAT.fly) * 10 + .5) / 10
+              S13.shoot(r, i, hit)
+              if G.MP.active then for _ = 1, 2 do G.MP.sendItem("schleuder", hit, lane, i) end end
+            end
+          end
+        end
+        r.s13Z, r.s13Zone = r.z, zone
+      end
+    end
+    for j = #S13.balls, 1, -1 do
+      local b = S13.balls[j]
+      if not b.done and now >= b.hit then
+        b.done = true
+        if b.r and b.r.isPlayer then
+          sfx.play("cheer")
+          G.showBubble(G.trackQuip(b.r.drv, "treff", "VOLLTREFFER! EIN KATAPULT WENIGER!"), 1.6, G.C.gold)
+        end
+      elseif now > b.hit + 1 then table.remove(S13.balls, j) end
+    end
+  end
+
+  --- Schleudern, fliegende Wolle und eingewickelte Katapulte
+  local function battery(near)
+    local M3, s, now = G.M3, G.segs[BAT.seg], G.raceTime or 0
+    local yarn, dust = M3.id.yarn, M3.id.staub
+    local yaw = atan(s.tx, s.tz)
+    local function place(p) return s.wx + s.rx * p[1] + s.tx * p[3], s.wy + p[2], s.wz + s.rz * p[1] + s.tz * p[3] end
+    if M3.id.schleuder and near(s.wx, s.wy, s.wz, full() and 130 or 75) then
+      r3d.mesh(M3.id.schleuder, s.wx, s.wy, s.wz, yaw, 1, 0, 0)
+      for i, p in ipairs(M3.SLINGS) do
+        local x, y, z = place(p)
+        if now - (S13.shotAt[i] or -9) > BAT.load then r3d.mesh(yarn, x, y, z, yaw, .95, 0, 0) end
+      end
+    end
+    for _, b in ipairs(S13.balls) do
+      local u = 1 - (b.hit - now) / BAT.fly
+      local x1, y1, z1 = b.k.x + OX, B.lie(b.k.x, b.k.z) + 6, b.k.z + OZ
+      if u >= 0 and u < 1 then
+        local x, y, z = place(M3.SLINGS[b.i])
+        r3d.mesh(yarn, x + (x1 - x) * u, y + (y1 - y) * u + 60 * u * (1 - u), z + (z1 - z) * u, u * 5, 1 + 3.2 * u, u * 12, 0)
+      elseif u >= 1 and near(x1, y1, z1, 260) then
+        local v = min(1, now - b.hit)
+        for q = 0, full() and 5 or 1 do r3d.mesh(dust, x1 + cos(q * 1.1) * 9 * v, y1 + sin(q * 1.1) * 6 * v, z1 + 3, q, 8 * sin(pi * min(1, .25 + v * .75)), q, 0) end
+      end
+    end
+    for _, k in ipairs(S13.catapults) do
+      if k.from and now >= k.from and now < k.to and near(k.x + OX, 0, k.z + OZ, 260) then       -- die Wolle rollt sich am Ende ab
+        r3d.mesh(yarn, k.x + OX, B.lie(k.x, k.z) + 6.2, k.z + OZ, 1, 5.4 * min(1, (k.to - now) / 2), sin(now * 3) * .1, 0)
+      end
     end
   end
 
@@ -284,7 +392,7 @@ return function(G, S13, KIT)
     local M3 = G.M3
     if not M3.id then return end
     -- Absperrung: in Runde 1 vor der Bruecke, danach vor dem Weg zur Ruine
-    local segs, i = G.segs, S13.built and S13.ruinGate or S13.ruin.from + 11
+    local segs, i = G.segs, S13.built and S13.ruinGate or S13.stub - 1
     if S13.built then segs = S13.ruin.segs end
     local s = segs[i]
     if M3.id.boom and near(s.wx, s.wy, s.wz, 170) then
@@ -292,13 +400,16 @@ return function(G, S13, KIT)
       r3d.mesh(M3.id.boom, s.wx + s.rx * o, s.wy + 1.9, s.wz + s.rz * o, atan(s.tx, s.tz), s.hw * 1.05, 0, 0)
       r3d.mesh(M3.id.signNo, s.wx - s.tx * .5, s.wy + 3.6, s.wz - s.tz * .5, atan(s.tx, s.tz), 1.5, 0, 0)
     end
-    if S13.raisedAt and now - S13.raisedAt < DUST then dust(now - S13.raisedAt, near) end
+    local at = S13.raisedAt()
+    if at and now - at < DUST then dust(now - at, near) end
+    if S13.siege then battery(near) end
     if S13.siege then                                      -- was gerade durch die Luft fliegt
       -- Jeder Wurf trifft auch die Mauer. Das ist nur zum Ansehen, vor allem von der Geraden auf der Turnierwiese aus.
       for i, k in ipairs(S13.catapults) do
-        local t, w = ((G.raceTime or 0) - S13.siegeAt + k.phase) % PERIOD, WALL[i]
+        local t, _, off = turn(k)
+        local w = WALL[i]
         local x, y, z = w[1] + OX, w[2], w[3] + OZ
-        if i > 1 and not full() then                       -- Tab5: nur ein Katapult trifft die Mauer
+        if off or i > 1 and not full() then                      -- Tab5: nur ein Katapult trifft die Mauer
         elseif t > .12 and t < FLY and M3.id.kraut and near(x, y, z, 260) then
           local u = (t - .12) / (FLY - .12)
           local x0, y0, z0 = k.x + OX, B.lie(k.x, k.z) + 14, k.z + OZ
@@ -309,10 +420,9 @@ return function(G, S13, KIT)
         end
       end
       for _, q in ipairs(S13.shots) do
-        local t = ((G.raceTime or 0) - S13.siegeAt + q.from.phase) % PERIOD
-        if t > .12 and t < FLY - .45 and M3.id[q.mesh] then
+        local t, n, off = turn(q.from)
+        if not off and t > .12 and t < FLY - .45 and M3.id[q.mesh] then
           local ob, u = q.ob, (t - .12) / (FLY - .57)
-          local n = floor(((G.raceTime or 0) - S13.siegeAt + q.from.phase) / PERIOD)
           local x, y, z = G.evalTrack3D(ob.z, ob.lanes[n % #ob.lanes + 1])
           local x0, y0, z0 = q.from.x + OX, B.lie(q.from.x, q.from.z) + 11, q.from.z + OZ
           r3d.mesh(M3.id[q.mesh], x0 + (x - x0) * u, y0 + (y + 15.5 - y0) * u + 120 * u * (1 - u), z0 + (z - z0) * u, u * 5, ob.h * 1.5, u * 9)

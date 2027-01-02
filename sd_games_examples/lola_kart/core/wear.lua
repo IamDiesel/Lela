@@ -255,7 +255,7 @@ return function(G)
   --- Eigenes Kart mit Panne: Physik und Lenkung haben Pause, es geht nur noch an den Rand und dort bleibt es stehen.
   local function hold(slot, r, st, dt)
     r.boostTimer, r.spinTimer, r.postBoostTarget = 0, 0, nil
-    r.relYaw = (r.relYaw or 0) * math.exp(-6 * dt)
+    G.FREE.straighten(r, math.exp(-6 * dt))
     if st.phase == ROLL then
       local f = math.min(1, st.t / ROLL_TIME)
       r.speed = st.v * (1 - f) * 0.8

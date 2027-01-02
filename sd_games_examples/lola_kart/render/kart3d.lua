@@ -9,6 +9,7 @@
 --   kart3d_mods.lua     Raeder, Lenkrad, Heck und Motor
 --   kart3d_drivers.lua  Fahrer und ihre Bewegungen
 --   kart3d_skins.lua    Zweitoutfits
+--   kart3d_costumes.lua  die zwoelf Kostueme vom Dezember 2026
 --   kart3d_repair.lua   Fahrer neben dem Kart bei einer Panne
 --   kart3d_ground.lua   Hoehe und Neigung des Belags unter dem Kart
 --
@@ -25,12 +26,12 @@ return function(G)
     G.K3D = { on = false, mode = 0, available = no, init = no, prepareRace = no, pushAll = no, fits = no, shown = no, show = no, prepareFigure = no }
     return
   end
-  for _, name in ipairs({ "kit", "karts", "painted", "mods", "drivers", "skins", "figures", "repair", "ground" }) do game.load_module("render/kart3d_" .. name .. ".lua")(G) end
+  for _, name in ipairs({ "kit", "karts", "painted", "mods", "drivers", "skins", "figures", "costumes", "repair", "ground" }) do game.load_module("render/kart3d_" .. name .. ".lua")(G) end
 
   local sin, cos, pi, sqrt, floor, min, max, abs, exp = math.sin, math.cos, math.pi, math.sqrt, math.floor, math.min, math.max, math.abs, math.exp
   local atan = math.atan
   local K, KART, MOD, DRV, M3 = G.K3KIT, G.K3KART, G.K3MOD, G.K3DRV, G.M3
-  local K3D = { on = false, pass = 0, faces = 0 }     -- pass zaehlt die Kamerabilder
+  local K3D = { on = false, pass = 0, faces = 0, gen = 0 }     -- pass zaehlt die Kamerabilder
   G.K3D = K3D
 
   local FAR, FAR_FULLHD = 9, 13        -- Gegner ab dieser Entfernung in der einfachen Fassung (ab Full HD sieht man den Unterschied laenger)
@@ -303,6 +304,7 @@ return function(G)
     setMode((K3D.mode + (dir or 1)) % 3)
     game.save_kv("kart3d", K3D.mode)
     K3D.prepareRace()
+    if G.ANIM.ready then G.ANIM.prepare(G.racers) end      -- mitten im Rennen: gemalte Karts brauchen Radbilder, Modelle nicht
   end
 
   local function colorOf(r)
@@ -320,8 +322,12 @@ return function(G)
       r3d.mesh_clear(true)
       ids, count, used = {}, {}, { 0, 0, 0 }
       ready, task = {}, nil
+      K3D.gen = K3D.gen + 1
     end
   end
+
+  -- Fuer andere 3D-Szenen mit den Fahrern (party/strand_view.lua): gemeinsames Mesh-Fach, K3D.gen zaehlt, wie oft es geleert wurde
+  K3D.store, K3D.driverPart, K3D.paintOf, K3D.tidy = store, driverPart, paintOf, tidy
 
   --- Modelle aller Karts des Rennens bauen. Passt eines nicht mehr in den Speicher, bleibt dieses Kart gemalt.
   function K3D.prepareRace()
@@ -352,8 +358,11 @@ return function(G)
   local BUMPS = {}
 
   local eye, queue = { 0, 0, 0 }, {}
+  local FLIP_MID = 1.1                                     -- so hoch ueber den Raedern liegt die Mitte von Kart und Fahrer
   local function push(r, x, y, z, view, now, rel, d2, fly, along, across, heading)
     local o = r.mesh3d or { bumps = { 0, 0, 0, 0 } }
+    local flip = G.PHYS.flipAngle(r, now)
+    fly = fly or flip ~= nil
     local steer, drift = G.clamp(r.anTurn or r.steerVis or 0, -1, 1), r.anDrift or 0
     local top = G.SPEED_TIERS[G.speedTier].maxSpd
     local sp = min(1.2, (r.speed or 0) / top)
@@ -366,6 +375,10 @@ return function(G)
     o.fly, o.air, o.eye = fly, fly, eye
     o.pitch, o.tilt = G.K3GROUND.tilt(along, across, o.yaw - heading)
     o.roll = fly and -(r.isPlayer and G.airRoll or steer) * 0.35 or (steer * 0.05 + drift * 0.07)     -- Karosserie neigt sich nach aussen
+    if flip then                                                          -- Salto vorwaerts um die Mitte des Karts
+      o.pitch, o.roll = o.pitch + flip, 0
+      o.x, o.y, o.z = x - FLIP_MID * sin(flip) * sin(o.yaw), y + FLIP_MID * (1 - math.cos(flip)), z - FLIP_MID * sin(flip) * math.cos(o.yaw)
+    end
     o.dive = -(r.anNod or 0) * 0.35                                       -- taucht beim Bremsen ein, hebt beim Gasgeben die Nase
     o.bounce = (r.speed > 40 and not fly) and sin(now * 26 + r.drv * 1.7) * 0.012 or 0
     for i = 1, 4 do o.bumps[i] = (r.speed > 40 and not fly) and max(0, sin(now * (19 + i * 3.1) + r.drv * i)) * 0.014 or 0 end
@@ -407,7 +420,7 @@ return function(G)
     end
     -- Auspuffmuendungen fuer Flammen und Rauch (render/renderer2d.lua)
     o.pipes = o.pipes or {}
-    local f = K.frame(x, y, z, o.yaw, o.pitch, fly and o.roll or o.tilt)
+    local f = K.frame(o.x, o.y, o.z, o.yaw, o.pitch, fly and o.roll or o.tilt)
     local list = KART.spec(o.kart).pipes
     for i = 1, max(#list, #o.pipes) do
       local p = list[i]

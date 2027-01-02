@@ -55,7 +55,8 @@ return function(G)
   end
 
   --- def: kind, seg, lanes = { Querlagen der Reihe nach }, period, phase, warn, lie (Liegezeit), h,
-  --- hitTxt + okTxt, oder prize = Text (dann ist es ein Geschenk mit Item statt eines Hindernisses)
+  --- hitTxt + okTxt, oder prize = Text (dann ist es ein Geschenk mit Item statt eines Hindernisses),
+  --- quiet(n) = true: der n-te Wurf faellt aus
   function EV.drop(def)
     local t0 = clock()
     return add(def, function(ob)
@@ -64,7 +65,7 @@ return function(G)
       t = t - n * ob.period
       ob.turn = n
       local lane = ob.lanes[n % #ob.lanes + 1]
-      if ob.takenTurn == n then return lane, "gone", 0, 0, 0 end
+      if ob.takenTurn == n or ob.quiet and ob.quiet(n) then return lane, "gone", 0, 0, 0 end
       if t < ob.warn then
         local fall = ob.warn - t
         if fall > FALL_TIME then return lane, "warn", 0, 0, t / ob.warn end

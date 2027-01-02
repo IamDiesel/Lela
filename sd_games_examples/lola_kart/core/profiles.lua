@@ -11,7 +11,7 @@
 --   PROFILES.reload(G, figur)   Spiel G liest seine Angaben neu ein; figur = diese statt der gespeicherten
 local PROFILES = {}
 
-local OWN = { drv = true, prg_sk = true, prg_sk2 = true, prg_fx = true, prg_gl = true }
+local OWN = { drv = true, prg_sk = true, prg_sk2 = true, prg_sk3 = true, prg_fx = true, prg_gl = true }
 local PATTERN = { "^name%d$", "^gar%d+$", "^mod%d+$" }
 local at = {}                      -- [Spieler] = wessen Angaben er benutzt, fehlt = seine eigenen
 

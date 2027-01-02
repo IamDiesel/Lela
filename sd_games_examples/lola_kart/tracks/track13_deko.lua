@@ -44,7 +44,7 @@ return function(G, S13, KIT)
   --- Torbogen ueber der Bahn, Tafel mit Pfoten oder Wellen
   local function arch(s, col, art)
     local P, n = frame(s)
-    local w, h = s.hw + 3.4, 12.5
+    local w, h = s.hw + (s.berm and 4.2 or 3.4), 12.5
     KIT.maxD = 330
     post(P, -w, h + 4.4, .75) post(P, w, h + 4.4, .75)
     plate(P, n, -w, h, w, h + 4.2, col, nil, 0)
@@ -67,7 +67,7 @@ return function(G, S13, KIT)
 
   --- Kurventafel aussen in der Kehre, dieselbe wie auf den anderen Strecken. side = Aussenseite (-1 oder 1)
   local function curve(s, side, k)
-    local off = side * (s.hw + 4.2)
+    local off = side * (s.hw + (s.berm and 5.6 or 4.2))         -- hinter der Krone einer Steilkurve
     G.SHAPES.curveSign(s.wx + s.rx * off, s.wz + s.rz * off, s, s.wy + 3.2, s.wy + 6.6, 2.3, -side, k % 2 == 0 and G.C.amber or G.C.orange, 200, 7)
   end
 

@@ -14,6 +14,7 @@ return function(G)
   local SAFE_T, OUT_T = 1.6, 0.9                                   -- Schonzeit, Zeit bis zum Wiederkommen
   local CRUMBLE_AT, CRUMBLE_T, TIRED_AT = 22, 28, 55               -- Boden broeckelt, danach werden alle muede
   local SHOTS_MAX = 6
+  local AIR_PUSH = 75                                               -- so weit traegt der Rueckstoss in der Luft ungefaehr (Computergegner)
   local FLOOR, GLIDE = 90, 31                                       -- Hoehe des Bodens, Weg der fahrenden Plattform
 
   -- ===== Arena =====
@@ -31,7 +32,7 @@ return function(G)
     for i, pl in ipairs(ctx.players) do
       local x = 80 + ((i + first) % n - (n - 1) / 2) * math.min(27, 116 / n)
       st.team[i] = ctx.team and ctx.team[i] or i
-      st.p[i] = { drv = pl.drv, x = x, y = FLOOR, homeX = x, vx = 0, vy = 0, dir = x < 80 and 1 or -1, ground = true, jumps = 0, hp = HP, lives = LIVES,
+      st.p[i] = { drv = pl.drv, skin = pl.skin, x = x, y = FLOOR, homeX = x, vx = 0, vy = 0, dir = x < 80 and 1 or -1, ground = true, jumps = 0, hp = HP, lives = LIVES,
                   act = 0, at = 0, count = 0, sweep = 0, cd1 = 0, cd2 = 0, meter = GUARD_MAX, guard = false, stun = 0, hurt = 0, word = 0, safe = 0, out = 0, walk = 0 }
     end
     return st
@@ -76,7 +77,8 @@ return function(G)
     if #st.shots >= SHOTS_MAX then table.remove(st.shots, 1) end
     local s = a.shot
     st.shots[#st.shots + 1] = { own = i, a = a, x = p.x + p.dir * (s.x or 9), y = p.y - (s.y or 12), vx = p.dir * s.v, vy = s.vy, left = s.life, dir = p.dir, hit = {} }
-    if a.recoil then p.vx = p.vx - p.dir * a.recoil; if not p.ground then p.vy = p.vy - 20 end end
+    if a.air and not p.ground then p.vx, p.vy = p.vx - p.dir * a.air[1], math.min(p.vy, 0) - a.air[2]
+    elseif a.recoil then p.vx = p.vx - p.dir * a.recoil end
   end
 
   local function flyShots(st, dt, floor)
@@ -287,11 +289,13 @@ return function(G)
       local range = a.shot and 80 or a.reach + 5 + (a.dash and 14 or 0)
       local ready = (n == 1 and p.cd1 or p.cd2) <= 0
       local out = a.dash and (p.x + side * 30 - f[1]) * side > f[3]        -- der Satz ginge ueber die Kante
+      if a.air and not p.ground then out = (f[1] - p.x + side * AIR_PUSH) * side > f[3] end      -- der Rueckstoss auch
       if ready and not out and k == 0 and dist < range and math.abs(dy) < 13 and p.dir == side and brain.rng() < 0.12 + brain.skill * 0.18 then k = n == 1 and HIT1 or HIT2 end
     end
     if dist < 9 then x = 0 elseif dist > 40 then x = side elseif brain.rng() < 0.25 then x = 0 end
     if dist < 9 and p.dir ~= side then x = side * 0.4 end
-    if dy < -12 and p.jumps < 2 and p.vy > -20 and dist < 40 and brain.rng() < 0.6 then k = k | JUMP end
+    local kicks = k == HIT1 and m[1].air or k == HIT2 and m[2].air      -- erst schiessen, dann springen
+    if dy < -12 and not kicks and p.jumps < 2 and p.vy > -20 and dist < 40 and brain.rng() < 0.6 then k = k | JUMP end
     return { x = x, y = dy > 14 and dist < 16 and 1 or 0, k = k }
   end
 
@@ -360,6 +364,7 @@ return function(G)
   local function draw(st, pen) PARTY.FIGHTART.draw(st, pen, plats(st), MOVES, WORDS, { HP = HP, LIVES = LIVES, GUARD_MAX = GUARD_MAX, CRUMBLE_AT = CRUMBLE_AT }) end
 
   PARTY.addGame({ id = "kampf", name = "Katzbalgerei", hint = "Zwei Angriffe, ein Block. Bleib oben!", shared = true, move = true, buttons = labels, warm = 8,
+                  outro = PARTY.FINALE.LEN, quiet = function(st) return st.done and "end" end,
                   sync = { pack = wire, unpack = unwire, follow = follow, st = { { "warm", 1 }, { "wire" } },
                            p = { { "x", 1 }, { "y", 1 }, { "dir" }, { "act" }, { "at", 2 }, { "hp" }, { "lives" }, { "guard" }, { "ground" }, { "stun", 1 }, { "hurt", 1 }, { "word" }, { "safe", 1 }, { "out", 1 }, { "vx" } } },
                   new = new, step = step, bot = bot, draw = draw })

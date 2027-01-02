@@ -341,7 +341,7 @@ return function(G)
   end
   function PART.gear(r)
     local make = r.gear or HEAD[r.id]
-    if r.id == "dobby" or not make then return nil end
+    if not make or r.id == "dobby" and not r.gear then return nil end
     local m = NEW()
     make(r, m)
     K.outline(m, 0.014)
@@ -529,6 +529,7 @@ return function(G)
     if r.hand == "brush" then return K.tube(m, { { 0, 0, 0, 0.034 }, { 0, 0, L, 0.034 } }, 6, r.upper, r.upper, r.upper) end
     if r.hand == "wing" or r.gloves then
       K.ellipsoid(m, { 0, 0, L * 0.48, 0.075, 0.135, L * 0.72 }, seg(10), seg(8), r.upper)
+      if r.armlet then r.armlet(m, L) end                             -- was ein Kostuem um den Oberarm traegt
       return K.outline(m, 0.018)
     end
     local fur = r.sleeve or r.upper
@@ -624,7 +625,7 @@ return function(G)
 
   --- Kleiner Buerzel von Ente und Pinguinen
   function PART.stub(r)
-    if r.hand ~= "wing" and not r.gloves then return nil end
+    if r.hand ~= "wing" and not r.gloves or r.noStub then return nil end
     local m = NEW()
     for i = -1, 1 do K.tube(m, { { i * 0.03, 0, 0.04, 0.06 }, { i * 0.06, 0.03, -0.07, 0.05 }, { i * 0.10, 0.11 - abs(i) * 0.04, -0.18, 0.012 } }, 6, i == 0 and r.upper or r.tip) end
     return K.outline(m, 0.014)
@@ -632,8 +633,27 @@ return function(G)
 
   --- Umhang aus drei Bahnen, die aneinander haengen, laengs auf -z und zu den Schultern hin gewoelbt
   DRV.CAPE = 0.23
+  --- Umhang mit eigener Zeichnung (r.capeArt): Sie liegt im Bild dort, wo andere Figuren ihre Ohren haben (352,208 bis 512,384).
+  local function paintedCape(r, i)
+    local m, L, n = NEW(), DRV.CAPE, seg(8)
+    local w0, w1 = 0.30 + (i - 1) * 0.075, 0.30 + i * 0.075
+    for side = -1, 1, 2 do
+      local id = {}
+      for k = 0, 1 do
+        id[k] = {}
+        for c = 0, n do
+          local u = c / n * 2 - 1
+          local x, y, z = u * (k == 0 and w0 or w1), -u * u * 0.10 + side * 0.006, -k * L
+          id[k][c] = side > 0 and K.uvert(m, x, y, z, (354 + c / n * 156) / 512, (210 + (i - 1 + k) / 3 * 172) / 384) or m:vert(x, y, z)
+        end
+      end
+      for c = 0, n - 1 do m:face(0, -side * 9, 0, r.cape[2], id[0][c], id[0][c + 1], id[1][c + 1], id[1][c]) end
+    end
+    return m
+  end
   local function cape(r, i)
     if not r.cape then return nil end
+    if r.capeArt then return paintedCape(r, i) end
     local m, L, n = NEW(), DRV.CAPE, seg(6)
     local w0, w1 = 0.26 + (i - 1) * 0.085, 0.26 + i * 0.085
     local rows = (i == 3 and r.cape[3]) and { { 0, w0 }, { -L * 0.72, w0 + (w1 - w0) * 0.72 }, { -L, w1 } } or { { 0, w0 }, { -L, w1 } }
@@ -734,7 +754,7 @@ return function(G)
 
   --- Traegt dieses Teil die Zeichnung?
   local PAINTED = { head = true, torso = true, earL = true, earR = true, gear = true }
-  function DRV.painted(id, name) local base = RIG[id].id return base ~= "dobby" and PAINTED[name] and (name ~= "gear" or base == "duck") or false end
+  function DRV.painted(id, name) local base = RIG[id].id return base ~= "dobby" and (PAINTED[name] and (name ~= "gear" or base == "duck") or RIG[id].capeArt and name:sub(1, 4) == "cape" or RIG[id].skirt and name == "extra") or false end
 
   -- In der einfachen Fassung stecken Teile, die sich nicht gegeneinander bewegen, in einem Mesh. Das spart Rechenzeit je Bild.
   local INTO = { collar = "torso", gear = "head", tail2 = "tail1", tail4 = "tail3", thumb = "lower" }
@@ -870,7 +890,7 @@ return function(G)
     -- Schwanz: schwingt nach, wedelt vor Freude, straeubt sich in der Luft
     local wag = 0.16 + cheer * 0.40 + sp * 0.05
     if r.tail then
-      local f = on(torso, 0.10, 0.06, -(r.half or 0.4) * 0.74, 0.35, 0, 0)
+      local f = on(torso, r.swish and 0.20 or 0.10, 0.06, -(r.half or 0.4) * 0.74, r.swish or 0.35, 0, 0)      -- swish: zur Seite, damit man den Ruecken lesen kann
       for i = 1, DRV.TAIL do
         local curl = (i == 1 and 0.55 or 0.36) - sp * 0.10 + air * 0.10
         local a = sin(quick * (2.6 + cheer * 9) - i * 0.75) * wag - steer * 0.10 + 0.10

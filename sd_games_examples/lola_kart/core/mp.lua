@@ -8,14 +8,14 @@ return function(G)
   MP.customFocus = 1
   MP.customWarnUntil = 0
   MP.progOpen = false
-  MP.PROG_ROW = 14.4   -- Zeilenhoehe der Streckenliste im Aufgabenfenster
+  MP.PROG_ROW = 12.5   -- Zeilenhoehe der Streckenliste im Aufgabenfenster
   MP.progTab = 1       -- 1=STRECKEN, 2=KARRIERE, 3=BELOHNUNGEN
   MP.progScroll = 0
   MP.progTrack = 5
   MP.customLastTrack = 1
 
   MP.PORT = 42110
-  MP.PROTO = 30        -- Paketformat und Streckenverlauf; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
+  MP.PROTO = 43        -- Paketformat und Streckenverlauf; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
   MP.active = false
   MP.role = "none"
   MP.lobbyView = "search"
@@ -58,7 +58,7 @@ return function(G)
   local RES_PLAIN = { "Sehr klein", "Klein", "Normal", "Mittel", "Fein", "HD", "HD", "HD", "Full HD" }
   MP.VOL_NAMES = { "Aus", "Leise", "Normal", "Laut" }
   MP.VOL_GAINS = { 0.0, 0.35, 0.70, 1.0 }
-  MP.overlayPage = "root" -- "root" | "settings" | "audio" | "gfx" | "ctrl"
+  MP.overlayPage = "root" -- Seite der Tafel "Optionen" oder "Pause", siehe core/settings.lua
 
   function MP.applyAudioLevels()
     local bg = MP.VOL_GAINS[G.clamp(G.bgmVolIdx or 3, 1, 4)] or 0.70
@@ -99,7 +99,7 @@ return function(G)
   if game.audio_out then game.audio_out(G.clamp(game.load_kv("audio_out", 0), 0, 3)) end
 
   --- Beschriftung: bei "Automatisch" steht dabei, wo der Ton gerade landet. Fehlt das gewaehlte Ziel, steht das da.
-  local function audioOutLabel()
+  function MP.audioOutLabel()
     local wish, now, have = game.audio_out()
     if wish == 0 then return now > 0 and ("Auto: " .. OUT_NAMES[now]) or OUT_NAMES[0] end
     return have & (1 << wish) ~= 0 and OUT_NAMES[wish] or (OUT_NAMES[wish] .. " fehlt")
@@ -613,8 +613,8 @@ return function(G)
       slotParts[s] = string.format("%d:%d:%d:%d:%s", g.drv, g.kart, G.OUTFIT.pack(g.kcol, g.look), g.isHuman and 1 or 0, g.name)
     end
     local gpListStr = (G.gpActive and G.gpTrackList and #G.gpTrackList > 0) and table.concat(G.gpTrackList, ",") or ""
-    local pkt = string.format("LKM|START|%d|%s|%d|%d|%d|%s|%d|%d|%s|%d|%s|%d|%d|%d",
-      MP.raceSeq, G.gameMode, G.trackIdx, G.speedTier, G.gpActive and G.gpRaceIdx or 0, table.concat(slotParts, ";"), G.aiDiff or 2, G.gpCupIdx or G.selGpCup or 1, gpListStr, G.lapsFor(G.trackIdx, G.speedTier), table.concat(MP.hostGrid, ","), G.OBST.mode, G.WEAR.mode, G.WEATHER.roll())
+    local pkt = string.format("LKM|START|%d|%s|%d|%d|%d|%s|%d|%d|%s|%d|%s|%d|%d|%d|%d",
+      MP.raceSeq, G.gameMode, G.trackIdx, G.speedTier, G.gpActive and G.gpRaceIdx or 0, table.concat(slotParts, ";"), G.aiDiff or 2, G.gpCupIdx or G.selGpCup or 1, gpListStr, G.lapsFor(G.trackIdx, G.speedTier), table.concat(MP.hostGrid, ","), G.OBST.mode, G.WEAR.mode, G.WEATHER.roll(), G.SPIN.mode)
     for _ = 1, 4 do MP.sendToHostOrAll(pkt) end
     G.PHYS.startRace()
   end
@@ -636,7 +636,7 @@ return function(G)
       if p then parts[#parts + 1] = string.format("%d:%s:%d:%d:%d:1:%d:%d", s, p.name, p.drv, p.kart, G.OUTFIT.pack(p.kcol, p.look), p.ready and 1 or 0, p.team or 0) end
     end
     local pkt = string.format("LKM|LOBBY|%s|%d|%d|%d|%s|%d|%d", G.gameMode, G.trackIdx, G.speedTier, G.gpRaceIdx, table.concat(parts, ";"), G.aiDiff or 2, G.selGpCup or 1)
-    local tail = string.format("|%d|%d|%d|%s", G.PARTY.teamChoices(), G.PARTY.teamCap(), MP.lobbyStep, G.FLOW.topic or "")
+    local tail = string.format("|%d|%d|%d|%s|%d", G.PARTY.teamChoices(), G.PARTY.teamCap(), MP.lobbyStep, G.FLOW.topic or "", G.PARTY.tryRoom and 1 or 0)
     for s = 2, 6 do                                      -- dazu fuer jeden sein eigener Platz, die Teams der Party und der Schritt
       local p = MP.peers[s]
       if p then net.send(p.ip, p.port, pkt .. "|" .. s .. tail) end
@@ -791,6 +791,7 @@ return function(G)
           local teams = tonumber(f[11]) or 0
           if teams ~= MP.teamChoices and G.FLOW.at(G.FLOW.TEAMS) then MP.ready = false end      -- andere Teams: noch einmal waehlen
           MP.teamChoices, MP.teamCap, MP.hostTopic = teams, tonumber(f[12]) or 0, f[14]
+          G.PARTY.tryRoom = f[15] == "1"
           MP.lobbyRows = {}
           for _, ent in ipairs(MP.split(f[7] or "", ";")) do
             local p = MP.split(ent, ":")
@@ -811,7 +812,7 @@ return function(G)
             G.speedTier = G.clamp(tonumber(f[6]) or 1, 1, #G.SPEED_TIERS)
             if f[9] then G.aiDiff = G.clamp(tonumber(f[9]) or G.aiDiff, 1, #G.AI_DIFFS) end
             MP.hostLaps = tonumber(f[12])
-            MP.hostObst, MP.hostWear, MP.hostSky = tonumber(f[14]), tonumber(f[15]), tonumber(f[16])
+            MP.hostObst, MP.hostWear, MP.hostSky, MP.hostSpin = tonumber(f[14]), tonumber(f[15]), tonumber(f[16]), tonumber(f[17])
             local grid = {}
             for i, p in ipairs(MP.split(f[13] or "", ",")) do grid[i] = tonumber(p) end
             MP.hostGrid = #grid > 1 and grid or nil
@@ -890,6 +891,8 @@ return function(G)
             elseif kind == "bricks" then G.traps[#G.traps + 1] = { z = iz, x = ix, owner = srcSlot, life = 22.0, kind = "bricks", route = G.ROUTES.at(road, iz) }
             elseif kind == "fake_box" then G.traps[#G.traps + 1] = { z = iz, x = ix, owner = srcSlot, life = 26.0, kind = "fake_box", route = G.ROUTES.at(road, iz) }
             elseif kind == "ice_patch" then G.traps[#G.traps + 1] = { z = iz, x = ix, owner = srcSlot, life = 20.0, kind = "ice_patch", route = G.ROUTES.at(road, iz) }
+            elseif kind == "schleuder" then                             -- Wehrgang der Burg (tracks/track13_leben.lua)
+              if G.S13 and G.S13.shoot then G.S13.shoot(G.racers[srcSlot], math.floor(itgt), iz) end
             elseif G.LASSO.receive(kind, iz, srcSlot, itgt) then
             elseif G.BEACH.place(kind, iz, ix, ivx, srcSlot, road) then      -- Strand-Items
             elseif kind == "soccer" then G.yarns[#G.yarns + 1] = { z = iz, x = ix, vx = ivx, kind = "soccer", owner = srcSlot, life = 5.2, route = G.ROUTES.at(road, iz) }
@@ -929,6 +932,7 @@ return function(G)
             G.mpReadyPeers = G.mpReadyPeers or {}
             G.mpReadyPeers[sl] = true
           end
+        elseif cmd == "TINFO" then G.INFO.receive(f)      -- Streckentafel, core/track_info.lua
         elseif cmd == "GO_SYNC" and MP.role == "client" then
           if (G.state == "countdown" or G.state == "intro") and not G.cdSyncReady then
             if G.state == "intro" then
@@ -1341,490 +1345,6 @@ return function(G)
       G.gpLastRank = { [winCat]=1, [rest[1]]=2, [rest[2]]=3, [rest[3]]=4, [rest[4]]=5, [rest[5]]=6 }
     end
     G.UI.enterPodium(true)
-  end
-
-  function MP.getSubmenuItems(page)
-    if page == "audio" then
-      local items = {
-        { id = "engvol", kind = "cycle", label = "Motoren", value = (MP.VOL_NAMES[G.engVolIdx or 3] or "Normal") },
-        { id = "bgmvol", kind = "cycle", label = "Musik", value = (MP.VOL_NAMES[G.bgmVolIdx or 3] or "Normal") },
-        { id = "sfxvol", kind = "cycle", label = "Geräusche", value = (MP.VOL_NAMES[G.sfxVolIdx or 3] or "Normal") },
-        { id = "back",   kind = "back",  label = "Zurück" },
-      }
-      if game.audio_out then table.insert(items, 1, { id = "audioout", kind = "cycle", label = "Ausgabe", value = audioOutLabel() }) end
-      if G.TVSOUND.canChoose() then table.insert(items, 1, { id = "ear", kind = "cycle", label = "Ton hier", value = G.TVSOUND.earOn() and "An" or "Am Fernseher" }) end
-      return items
-    elseif page == "gfx" then
-      local items = {
-        { id = "res", kind = "cycle", label = "Auflösung", value = MP.resName() },
-        { id = "drs", kind = "cycle", label = "Bei Ruckeln verkleinern", value = (G.drsOn and "An" or "Aus") },
-      }
-      if not G.pipeAvail then
-        items[#items + 1] = { id = "filter", kind = "cycle", label = "Bild glätten", value = (G.sharpFilter and "Aus" or "An") }
-      end
-      if G.tvSplitAvail then
-        items[#items + 1] = { id = "tvsplit", kind = "cycle", label = "Geteilter Bildschirm", value = (G.tvSplitOn and "An" or "Aus") }
-        items[#items + 1] = { id = "tvside", kind = "cycle", label = "Bei 2 Spielern", value = (G.tvSplitSide and "Nebeneinander" or "Untereinander") }
-      end
-      items[#items + 1] = { id = "view", kind = "cycle", label = "Sichtweite", value = G.M3.VIEW_NAMES[G.viewMode] }
-      if G.M3.on then
-        items[#items + 1] = { id = "det3d", kind = "cycle", label = "3D-Details", value = G.M3.DETAIL_NAMES[G.detailMode or 0] }
-        items[#items + 1] = { id = "obs2d", kind = "cycle", label = "Tiere und Hindernisse", value = (G.flatObstacles and "2D" or "3D") }
-      end
-      if G.SURF.offered() then
-        items[#items + 1] = { id = "fx", kind = "cycle", label = "Effekte", value = G.SURF.NAMES[G.SURF.mode] }
-      end
-      if G.ATMO.offered() then
-        items[#items + 1] = { id = "wfx", kind = "cycle", label = "Himmel und Wetter", value = G.ATMO.NAMES[G.ATMO.mode] }
-      end
-      if G.K3D.available() then
-        items[#items + 1] = { id = "kart3d", kind = "cycle", label = "Karts", value = G.K3D.NAMES[G.K3D.mode] }
-      end
-      if G.TRAIL.available() then
-        items[#items + 1] = { id = "driftfx", kind = "cycle", label = "Drift und Spuren", value = G.TRAIL.NAMES[G.TRAIL.mode] }
-      end
-      items[#items + 1] = { id = "back", kind = "back", label = "Zurück" }
-      return items
-    elseif page == "sky" then
-      local W = G.WEATHER
-      return {
-        { id = "wtime", kind = "cycle", label = "Tageszeit", value = W.timeLabel() },
-        { id = "wsky",  kind = "cycle", label = "Wetter", value = W.SKIES[W.sky] },
-        { id = "back",  kind = "back",  label = "Zurück" },
-      }
-    elseif page == "ctrl" then
-      local items = {}
-      if G.hasImu then
-        items[#items + 1] = { id = "imu", kind = "cycle", label = "Lenken durch Neigen", value = (G.IN.tiltOn() and "An" or "Aus") }
-        if G.IN.tiltOn() then
-          items[#items + 1] = { id = "imuzero", kind = "sub", label = G.IN.justZeroed() and "Genullt! So geht es geradeaus" or "Neigung nullen" }
-        end
-      end
-      if G.IN.padApi then
-        items[#items + 1] = { id = "gasman", kind = "cycle", label = "Gas am Controller", value = (G.gasManual and "Selbst geben" or "Von allein") }
-      end
-      if G.PADPAGE.allowed() then items[#items + 1] = { id = "pads", kind = "sub", label = "Controller: Namen und Tasten" } end
-      local T = G.IN.TAB5
-      if T.kbd.set then items[#items + 1] = { id = "kbd", kind = "cycle", label = "Tastatur", value = T.kbd.names[T.kbd.sel] } end
-      if T.turn.set then items[#items + 1] = { id = "turn", kind = "cycle", label = "Bildschirm drehen", value = T.turn.names[T.turn.sel] } end
-      items[#items + 1] = { id = "assist", kind = "cycle", label = "Lenkhilfe", value = (G.assistOn and "An" or "Aus") }
-      items[#items + 1] = { id = "back",   kind = "back",  label = "Zurück" }
-      return items
-    elseif page == "kick" then
-      return G.KICK.items()
-    elseif page == "info" then
-      local ip = (net and net.local_ip) and net.local_ip() or ""
-      local sysNm = G.pipeAvail and "M5Stack Tab5" or "Android"
-      return {
-        { id = "info_ver",   kind = "info", label = "Version", value = (G.APP_VERSION or "3.0") },
-        { id = "info_sys",   kind = "info", label = "Gerät", value = sysNm .. ((ip ~= "") and (" · " .. ip) or "") },
-        { id = "info_stats", kind = "info", label = string.format("%d Strecken  ·  %d Fahrer  ·  %d Cups", #G.TRACKS, #G.DRIVERS, #G.GP_CUPS) },
-        { id = "back",       kind = "back", label = "Zurück" },
-      }
-    elseif page == "dev" then
-      local items = {
-        { id = "dev_cheer",    kind = "primary", label = "Siegerehrung mit Jubel" },
-        { id = "dev_boo",      kind = "warn",    label = "Siegerehrung mit Buhrufen" },
-        { id = "sub_dev_prog", kind = "sub",     label = "Fortschritt und Items" },
-        { id = "dev_shot",     kind = "sub",     label = "Kamera-Modus" },
-      }
-      if G.tvSplitAvail then
-        local spNames = { "Aus", "2 Fenster", "4 Fenster" }
-        local si = G.clamp(G.tvSplitDevIdx or 1, 1, 3)
-        items[#items + 1] = { id = "dev_split", kind = "cycle", label = "Test geteilter Bildschirm", value = spNames[si] }
-      end
-      items[#items + 1] = { id = "back", kind = "back", label = "Zurück" }
-      return items
-    elseif page == "dev_prog" then
-      local ulOn = G.PROG and G.PROG.devUnlockAll
-      local fIdx = (G.PROG and G.PROG.devForceItem) or 0
-      local fNm  = (G.PROG and G.PROG.DEV_ITEM_NAMES and G.PROG.DEV_ITEM_NAMES[fIdx + 1]) or "Zufall"
-      return {
-        { id = "dev_unlock",      kind = "cycle",   label = "Alles offen (Test)", value = (ulOn and "An" or "Aus") },
-        { id = "dev_grant_step",  kind = "primary", label = "5 Aufgaben und 3 Leckerlis schenken" },
-        { id = "dev_unlock_perm", kind = "primary", label = "Alles dauerhaft freischalten" },
-        { id = "dev_item",        kind = "cycle",   label = "Item erzwingen", value = fNm },
-        { id = "dev_reset_prog",  kind = "danger",  label = "Fortschritt löschen" },
-        { id = "back",            kind = "back",    label = "Zurück" },
-      }
-    end
-    return {}
-  end
-
-  function MP.getOverlayHeader(isPause)
-    local p = MP.overlayPage or "root"
-    if isPause then
-      if p == "settings" then return "Einstellungen"
-      elseif p == "audio" then return "Ton"
-      elseif p == "gfx" then return "Bild"
-      elseif p == "ctrl" then return "Steuerung"
-      elseif p == "sky" then return "Tageszeit und Wetter", "Nur für " .. G.WEATHER.WHERE
-      end
-      local sub = (G.TRACKS[G.trackIdx] and G.TRACKS[G.trackIdx].name or "") .. " · " .. G.PICK.valueOf(G.PICK.TIER)
-      return "Pause", sub
-    else
-      if p == "audio" then return "Ton"
-      elseif p == "gfx" then return "Bild"
-      elseif p == "ctrl" then return "Steuerung"
-      elseif p == "sky" then return "Tageszeit und Wetter", "Nur für " .. G.WEATHER.WHERE
-      elseif p == "info" then return "Info"
-      elseif p == "kick" then return "Spieler entfernen", "Der Computer übernimmt mit Figur und Punkten"
-      elseif p == "dev" then return "Werkstatt", "Zum Ausprobieren"
-      elseif p == "dev_prog" then return "Fortschritt und Items"
-      end
-      return "Optionen"
-    end
-  end
-
-  -- Tageszeit und Wetter gibt es nur, wo die App sie malen kann (nicht auf dem Tab5)
-  local function withSky(items, at)
-    if G.ATMO.available() then table.insert(items, at, { id = "sub_sky", kind = "sub", label = "Tageszeit und Wetter" }) end
-    return items
-  end
-
-  function MP.getPauseItems()
-    local p = MP.overlayPage or "root"
-    if p == "settings" then
-      return withSky({
-        { id = "sub_audio", kind = "sub",  label = "Ton" },
-        { id = "sub_gfx",   kind = "sub",  label = "Bild" },
-        { id = "sub_ctrl",  kind = "sub",  label = "Steuerung" },
-        { id = "obst",      kind = "cycle", label = "Hindernisse", value = G.OBST.label() },
-        { id = "wear",      kind = "cycle", label = "Verschleiß", value = G.WEAR.label() },
-        game.app_menu and { id = "app", kind = "sub", label = "Anderes Spiel, neu laden" } or { id = "back", kind = "back", label = "Zurück" },
-        game.app_menu and { id = "back", kind = "back", label = "Zurück" } or nil,
-      }, 6)
-    elseif p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" then
-      return MP.getSubmenuItems(p)
-    end
-    if MP.active then
-      if MP.canEndRace() then
-        return {
-          { id = "resume",       kind = "primary", label = "Weiter zuschauen" },
-          { id = "endrace",      kind = "warn",    label = "Rennen jetzt beenden" },
-          { id = "sub_settings", kind = "sub",     label = "Einstellungen" },
-          { id = "menu",         kind = "warn",    label = "Zum Hauptmenü" },
-        }
-      end
-      return {
-        { id = "resume",       kind = "primary", label = "Weiterfahren" },
-        { id = "sub_settings", kind = "sub",     label = "Einstellungen" },
-        { id = "menu",         kind = "warn",    label = "Zum Hauptmenü" },
-        { id = "exit",         kind = "danger",  label = "Spiel beenden" },
-      }
-    end
-    return {
-      { id = "resume",       kind = "primary", label = "Weiterfahren" },
-      { id = "restart",      kind = "sub",     label = "Rennen neu starten" },
-      { id = "sub_settings", kind = "sub",     label = "Einstellungen" },
-      { id = "menu",         kind = "warn",    label = "Zum Hauptmenü" },
-      { id = "exit",         kind = "danger",  label = "Spiel beenden" },
-    }
-  end
-
-  function MP.getMenuOptionsItems()
-    local p = MP.overlayPage or "root"
-    if p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" or p == "info" or p == "kick" or p == "dev" or p == "dev_prog" then
-      return MP.getSubmenuItems(p)
-    end
-    local items = {
-      { id = "sub_audio", kind = "sub",    label = "Ton" },
-      { id = "sub_gfx",   kind = "sub",    label = "Bild" },
-      { id = "sub_ctrl",  kind = "sub",    label = "Steuerung" },
-      { id = "obst",      kind = "cycle",  label = "Hindernisse", value = G.OBST.label() },
-      { id = "wear",      kind = "cycle",  label = "Verschleiß", value = G.WEAR.label() },
-      { id = "name",      kind = "cycle",  label = "Dein Name", value = G.NAMES.mine ~= "" and G.NAMES.mine or "Keiner" },
-      { id = "sub_info",  kind = "sub",    label = "Info" },
-      { id = "exit",      kind = "danger", label = "Spiel beenden" },
-      { id = "close",     kind = "back",   label = "Zurück" },
-    }
-    withSky(items, 6)
-    if G.PARTY and G.PARTY.on then table.remove(items, G.ATMO.available() and 7 or 6) end      -- der Name steht waehrend einer Party fest
-    if G.KICK.offered() then table.insert(items, 1, { id = "sub_kick", kind = "sub", label = "Spieler entfernen" }) end
-    -- Handy-App: Spiel wechseln und neu laden liegen in ihrem eigenen Menue
-    if game.app_menu then table.insert(items, #items - 1, { id = "app", kind = "sub", label = "Anderes Spiel, neu laden" }) end
-    return items
-  end
-
-  -- Grosszuegige, touch- und D-Pad-freundliche Geometrie (ab 8 Buttons enger, darunter steht der Hinweis).
-  function MP.overlayLayout(count)
-    if count <= 4 then return 160, 320, 42, 74, 52 end
-    if count == 5 then return 160, 320, 36, 68, 44 end
-    if count == 6 then return 160, 320, 32, 64, 38 end
-    if count == 7 then return 160, 320, 28, 64, 32 end
-    local step = 226 // count
-    return 160, 320, step - 3, 64, step
-  end
-  MP.pauseLayout = MP.overlayLayout
-  MP.optionsLayout = MP.overlayLayout
-
-  local function execSharedSetting(id, dir)
-    if id == "app" then game.app_menu(); sfx.play("click"); return true
-    elseif id == "name" then
-      MP.editName(function() if G.state == "mp_lobby" then MP.sendClientCfg() end end)
-      return true
-    end
-    if id == "engvol" then
-      MP.cycleEngVol(dir or 1); return true
-    elseif id == "bgmvol" then
-      MP.cycleBgmVol(dir or 1); return true
-    elseif id == "sfxvol" then
-      MP.cycleSfxVol(dir or 1); return true
-    elseif id == "ear" then
-      G.TVSOUND.toggleEar(); G.TVSOUND.update(); sfx.play("click"); return true
-    elseif id == "audioout" then
-      MP.cycleAudioOut(dir or 1); return true
-    elseif id == "res" then
-      MP.cycleResMode(dir or 1); return true
-    elseif id == "drs" then
-      G.drsOn = not G.drsOn; game.save_kv("drs", G.drsOn and 1 or 0)
-      G.drsEffMode = G.res3dMode; G.drsTimer = 0; G.drsHighTime = 0
-      if r3d and r3d.set_res then r3d.set_res(G.res3dMode) end
-      sfx.play("click"); return true
-    elseif id == "filter" then
-      MP.toggleSharpFilter(); return true
-    elseif id == "tvsplit" then
-      if G.tvSplitAvail then
-        G.tvSplitOn = not G.tvSplitOn
-        game.save_kv("tvsplit", G.tvSplitOn and 1 or 0)
-      end
-      sfx.play("click"); return true
-    elseif id == "tvside" then
-      G.tvSplitSide = not G.tvSplitSide
-      game.save_kv("tvside", G.tvSplitSide and 1 or 0)
-      sfx.play("click"); return true
-    elseif id == "imu" then
-      if G.hasImu then G.IN.toggleTilt() end
-      sfx.play("click"); return true
-    elseif id == "pads" then
-      G.PADPAGE.open(); return true
-    elseif id == "imuzero" then
-      G.IN.zeroTilt(); return true
-    elseif id == "kbd" or id == "turn" then
-      G.IN.cycleTab5(G.IN.TAB5[id], dir); sfx.play("click"); return true
-    elseif id == "obs2d" then
-      G.M3.toggleObstacles(); sfx.play("click"); return true
-    elseif id == "fx" then
-      G.SURF.cycle(dir); sfx.play("click"); return true
-    elseif id == "wfx" then
-      G.ATMO.cycle(dir); sfx.play("click"); return true
-    elseif id == "wtime" then
-      G.WEATHER.cycleTime(dir); sfx.play("click"); return true
-    elseif id == "wsky" then
-      G.WEATHER.cycleSky(dir); sfx.play("click"); return true
-    elseif id == "kart3d" then
-      G.K3D.cycle(dir); sfx.play("click"); return true
-    elseif id == "driftfx" then
-      G.TRAIL.cycle(dir); sfx.play("click"); return true
-    elseif id == "det3d" then
-      G.M3.cycleDetail(dir); sfx.play("click"); return true   -- Kulisse aendert sich ab dem naechsten Streckenstart
-    elseif id == "view" then
-      G.M3.cycleView(dir); sfx.play("click"); return true
-    elseif id == "obst" then
-      G.OBST.cycle(dir); sfx.play("click"); return true   -- gilt ab dem naechsten Rennstart
-    elseif id == "wear" then
-      G.WEAR.cycle(); sfx.play("click"); return true      -- ebenso
-    elseif id == "gasman" then
-      G.gasManual = not G.gasManual; game.save_kv("gasman", G.gasManual and 1 or 0)
-      sfx.play("click"); return true
-    elseif id == "assist" then
-      G.assistOn = not G.assistOn; game.save_kv("assist3", G.assistOn and 1 or 0)
-      sfx.play("click"); return true
-    end
-    return false
-  end
-
-  local function stepPauseBack()
-    local p = MP.overlayPage or "root"
-    if p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" then
-      MP.overlayPage = "settings"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return "settings"
-    elseif p == "settings" then
-      MP.overlayPage = "root"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return "root"
-    end
-    MP.paused = false; MP.overlayPage = "root"; sfx.play("click"); return "resume"
-  end
-
-  function MP.execPauseAction(act, dir)
-    if act == "back" then return stepPauseBack()
-    elseif act == "sub_settings" then MP.overlayPage = "settings"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return act
-    elseif act == "sub_audio" then MP.overlayPage = "audio"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return act
-    elseif act == "sub_gfx" then MP.overlayPage = "gfx"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return act
-    elseif act == "sub_ctrl" then MP.overlayPage = "ctrl"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return act
-    elseif act == "sub_sky" then MP.overlayPage = "sky"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click"); return act
-    elseif execSharedSetting(act, dir) then return act
-    elseif act == "resume" then sfx.play("click"); MP.paused = false; MP.overlayPage = "root"; G.menuTouchDown = true; G.touchCooldown = 0.2; return "resume"
-    elseif act == "endrace" then sfx.play("click"); MP.paused = false; MP.overlayPage = "root"; MP.endNow = MP.canEndRace(); return "endrace"
-    elseif act == "restart" then sfx.play("click"); MP.paused = false; MP.overlayPage = "root"; G.PHYS.startRace(); return "restart"
-    elseif act == "menu" then sfx.play("click"); MP.returnToMainMenu(); return "menu"
-    elseif act == "exit" then sfx.play("click"); MP.paused = false; MP.overlayPage = "root"; sfx.bgm(false); sfx.stop(); game.exit(); return "exit" end
-    return nil
-  end
-
-  function MP.updatePauseMenu(dt, touches, confEdge, backEdge)
-    local items = MP.getPauseItems()
-    local count = #items
-    MP.pauseFocus = G.clamp(MP.pauseFocus, 1, count)
-    MP.pauseNavCd = math.max(0, MP.pauseNavCd - dt)
-    if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
-      G.menuTouchDown = true; G.touchCooldown = 0.05
-      local tx, ty = touches[1].x, touches[1].y
-      local bx, bw, bh, by0, step = MP.overlayLayout(count)
-      local hit = false
-      for i = 1, count do
-        local by = by0 + (i - 1) * step
-        if tx >= bx and tx <= bx + bw and ty >= by and ty <= by + bh then
-          -- Umschalter "< WERT >": links antippen = zurueck, rechts = weiter
-          local dir = (items[i].kind == "cycle" and tx < bx + 235) and -1 or 1
-          MP.pauseFocus = i; hit = true; return MP.execPauseAction(items[i].id, dir)
-        end
-      end
-      if not hit and (tx < 136 or tx > 504 or ty < 20 or ty > 312) then
-        return stepPauseBack()
-      end
-      return nil
-    elseif #touches == 0 then G.menuTouchDown = false end
-
-    local mvL, mvR, mvU, mvD = MP.pollMenuNav(dt)
-    local cur = items[MP.pauseFocus]
-    if mvU then MP.pauseFocus = (MP.pauseFocus > 1) and (MP.pauseFocus - 1) or count; sfx.play("click")
-    elseif mvD then MP.pauseFocus = (MP.pauseFocus < count) and (MP.pauseFocus + 1) or 1; sfx.play("click")
-    elseif cur and cur.kind == "cycle" and (mvL or mvR) then
-      return MP.execPauseAction(cur.id, mvL and -1 or 1)
-    elseif cur and cur.kind == "sub" and mvR then
-      return MP.execPauseAction(cur.id, 1)
-    elseif cur and cur.kind == "back" and mvL then
-      return stepPauseBack()
-    end
-    if confEdge and cur then return MP.execPauseAction(cur.id, 1)
-    elseif backEdge then return stepPauseBack() end
-    return nil
-  end
-
-  local function stepOptionsBack()
-    local p = MP.overlayPage or "root"
-    MP.verTapCount = 0
-    if p == "dev_prog" then
-      MP.overlayPage = "dev"; MP.pauseFocus = 3; MP.resetMenuNav(0.10); sfx.play("click")
-    elseif p == "dev" then
-      MP.overlayPage = "info"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click")
-    elseif p == "audio" or p == "gfx" or p == "ctrl" or p == "sky" or p == "info" or p == "kick" then
-      MP.overlayPage = "root"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click")
-    else
-      MP.menuQuitConfirm = false; MP.overlayPage = "root"; sfx.play("click")
-    end
-  end
-
-  local function execMenuOption(id, dir)
-    if id == "close" or id == "back" then
-      stepOptionsBack()
-    elseif id == "sub_audio" then MP.overlayPage = "audio"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
-    elseif id == "sub_gfx" then MP.overlayPage = "gfx"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
-    elseif id == "sub_ctrl" then MP.overlayPage = "ctrl"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
-    elseif id == "sub_sky" then MP.overlayPage = "sky"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
-    elseif id == "sub_kick" then MP.overlayPage = "kick"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
-    elseif G.KICK.press(id) then return
-    elseif id == "sub_info" then MP.overlayPage = "info"; MP.pauseFocus = 1; MP.verTapCount = 0; MP.resetMenuNav(0.10); sfx.play("click")
-    elseif id == "info_ver" then
-      local now = game.time()
-      if (now - (MP.verTapAt or 0)) > 2.5 then MP.verTapCount = 0 end
-      MP.verTapCount = (MP.verTapCount or 0) + 1
-      MP.verTapAt = now
-      if MP.verTapCount >= 3 then
-        MP.verTapCount = 0
-        MP.overlayPage = "dev"
-        MP.pauseFocus = 1
-        MP.resetMenuNav(0.12)
-        sfx.play("victory")
-      else
-        sfx.play("click")
-      end
-    elseif id == "info_sys" or id == "info_stats" then
-      MP.verTapCount = 0; sfx.play("click")
-    elseif id == "sub_dev_prog" then
-      MP.overlayPage = "dev_prog"; MP.pauseFocus = 1; MP.resetMenuNav(0.10); sfx.play("click")
-    elseif id == "dev_cheer" then
-      MP.launchDevCelebration("cheer")
-    elseif id == "dev_boo" then
-      MP.launchDevCelebration("boo")
-    elseif id == "dev_unlock" then
-      if G.PROG then
-        G.PROG.devUnlockAll = not G.PROG.devUnlockAll
-        if (not G.PROG.devUnlockAll) then
-          G.GARAGE.sync()
-          if not G.PROG.isEffectUnlocked(G.PROG.fxSkin) then G.PROG.fxSkin = 1 end
-          if not G.PROG.isGliderUnlocked(G.PROG.gliderSkin) then G.PROG.gliderSkin = 1 end
-        end
-        if G.prepareMenuSprites then G.prepareMenuSprites() end
-        sfx.play("click")
-      end
-    elseif id == "dev_grant_step" then
-      if G.PROG then G.PROG.grantStepProgress() end
-      sfx.play("victory")
-    elseif id == "dev_unlock_perm" then
-      if G.PROG then G.PROG.unlockAllPermanent() end
-      sfx.play("victory")
-    elseif id == "dev_reset_prog" then
-      if G.PROG then G.PROG.resetAll() end
-      sfx.play("spin")
-    elseif id == "dev_item" then
-      if G.PROG then
-        local n = #(G.PROG.DEV_ITEM_IDS or {}) + 1
-        G.PROG.devForceItem = (((G.PROG.devForceItem or 0) + (dir or 1)) % n)
-        sfx.play("click")
-      end
-    elseif id == "dev_split" then
-      if G.tvSplitAvail then
-        G.tvSplitDevIdx = (((G.tvSplitDevIdx or 1) - 1 + (dir or 1)) % 3) + 1
-        sfx.play("click")
-      end
-    elseif id == "dev_shot" then
-      MP.menuQuitConfirm = false
-      MP.overlayPage = "root"
-      sfx.play("click")
-      if G.DEVSHOT then G.DEVSHOT.start(G.DEVSHOT.customCfg) end
-    elseif execSharedSetting(id, dir) then
-      return
-    elseif id == "exit" then
-      sfx.play("click"); sfx.stop(); game.exit()
-    end
-  end
-
-  function MP.updateMenuSystemOverlay(dt, touches, confEdge, backEdge)
-    local items = MP.getMenuOptionsItems()
-    local count = #items
-    MP.pauseFocus = G.clamp(MP.pauseFocus, 1, count)
-    MP.pauseNavCd = math.max(0, MP.pauseNavCd - dt)
-    if #touches > 0 and not G.menuTouchDown and G.touchCooldown <= 0 then
-      G.menuTouchDown = true; G.touchCooldown = 0.05
-      local tx, ty = touches[1].x, touches[1].y
-      local bx, bw, bh, by0, step = MP.overlayLayout(count)
-      local hit = false
-      for i = 1, count do
-        local by = by0 + (i - 1) * step
-        if tx >= bx and tx <= bx + bw and ty >= by and ty <= by + bh then
-          local dir = (items[i].kind == "cycle" and tx < bx + 235) and -1 or 1
-          MP.pauseFocus = i; execMenuOption(items[i].id, dir); hit = true; break
-        end
-      end
-      if not hit and (tx < 136 or tx > 504 or ty < 20 or ty > 312) then
-        stepOptionsBack()
-      end
-      return
-    elseif #touches == 0 then G.menuTouchDown = false end
-
-    local mvL, mvR, mvU, mvD = MP.pollMenuNav(dt)
-    local cur = items[MP.pauseFocus]
-    if mvU then MP.pauseFocus = (MP.pauseFocus > 1) and (MP.pauseFocus - 1) or count; sfx.play("click")
-    elseif mvD then MP.pauseFocus = (MP.pauseFocus < count) and (MP.pauseFocus + 1) or 1; sfx.play("click")
-    elseif cur and cur.kind == "cycle" and (mvL or mvR) then
-      execMenuOption(cur.id, mvL and -1 or 1)
-    elseif cur and cur.kind == "sub" and mvR then
-      execMenuOption(cur.id, 1)
-    elseif cur and cur.kind == "back" and mvL then
-      stepOptionsBack()
-    end
-    if confEdge and cur then execMenuOption(cur.id, 1)
-    elseif backEdge then stepOptionsBack() end
   end
 
   --- Eigenen Namen eintippen; done laeuft danach (z. B. um die anderen zu informieren).

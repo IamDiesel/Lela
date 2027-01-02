@@ -142,6 +142,37 @@ return function(G, S13, KIT)
   -- Kueche: niedriger Raum, links der Herd mit den Kesseln, rechts Regale. Ausgang rechts hinten in den Turm.
   local KX0, KX1, KZ1, KH = -24, 24, 192, 17
   local OPEN = 158                                              -- ab hier ist die rechte Wand zum Turm hin offen
+  local NOOK = 38                                               -- so weit reicht der Vorraum neben der Rampe
+  -- Dieselben Waende zum Fahren: Bis hierher kommt man in der ganzen Kueche (ROUTES.roomStep). true = offener Durchgang, nur in Fahrtrichtung. Wer etwas umstellt, muss beides aendern.
+  local SOLID = {
+    { KX0, L, KX0, KZ1 }, { KX0, KZ1, KX1, KZ1 }, { KX0, L, -7.4, L }, { 7.4, L, KX1, L }, { -7.4, L, 7.4, L, true }, { KX1, L, KX1, 134.5 }, { KX1, 150, KX1, OPEN }, { KX1, 182, KX1, KZ1 },
+    { KX0, 150, KX0 + 8, 150 }, { KX0 + 8, 150, KX0 + 8, 180 }, { KX0, 180, KX0 + 8, 180 },                               -- Herd
+    { -14, KZ1 - 3, 20, KZ1 - 3 }, { -14, KZ1 - 3, -14, KZ1 }, { 20, KZ1 - 3, 20, KZ1 },                                 -- Regale
+    { KX1, 134.5, KX1 + 5, 134.5 }, { KX1, 150, KX1 + 5, 150 }, { KX1 + 1.5, 134.5, KX1 + 1.5, 150, true },              -- Geheimgang: hinaus, aber nicht zurueck
+    { 28.5, 132.6, 24.6, 136.2 }, { 24.6, 136.2, 22.3, 137.8 }, { 29.9, 143.5, 26.8, 145.5 },                             -- seine Mauern, so weit sie in die Oeffnung ragen
+    { KX0, 132.4, KX0 + 4.4, 132.4 }, { KX0 + 4.4, 132.4, KX0 + 4.4, L }, { KX0 + 8, 158.4, KX0 + 11.6, 158.4 }, { KX0 + 11.6, 158.4, KX0 + 11.6, 161.8 }, { KX0 + 11.6, 161.8, KX0 + 8, 161.8 },   -- Huhn, Koch
+    { KX1 - 3, 182, NOOK + 16, 182 }, { KX1, OPEN, NOOK, OPEN }, { NOOK, OPEN, NOOK, 170.4 }, { NOOK, 170.4, NOOK + 16, 170.4 },   -- Vorraum zum Turm
+    { KX1 - 3, 182, 21.9, 183.5 }, { 21.9, 183.5, 17.6, 190.4 },                          -- die runde Turmmauer schneidet die Ecke ab
+  }
+  --- Freier Raum fuer die Hauptstrecke segs[first..last] und das Ende des Geheimgangs
+  function B.room(segs, first, last, route)
+    local ox, oz, walls, sight = KIT.OX, KIT.OZ + IZ, {}, {}
+    for i, w in ipairs(SOLID) do walls[i] = { w[1] + ox, w[2] + oz, w[3] + ox, w[4] + oz } if not w[5] then sight[#sight + 1] = walls[i] end end
+    local room = { first = first, last = last, walls = walls, sight = sight,
+      enter = function(x, z) return x - ox < KX1 - 1.4 and z - oz > L end,
+      goal = function(x, z)                                       -- der Reihe nach: aus den Ecken heraus, dann zur Rampe
+        x, z = x - ox, z - oz
+        local gx, gz = 30, 173
+        if z > KZ1 - 4.4 and abs(x - 3) > 14 then gx, gz = x, 180                -- neben den Regalen
+        elseif z > 180.6 and x > 15 and x < KX1 then gx, gz = 14, 178            -- hinter dem Mauerstueck am Vorraum
+        elseif x > KX1 - 2 and z < 150 then gx, gz = 16, 146                     -- im Geheimgang
+        elseif x < KX0 + 9.5 and z < 150 then gx, gz = 0, 148                    -- vor dem Herd
+        elseif x > KX1 + 6 then gx, gz = 60, 176 if z < 168 then gx = 35 end end -- Vorraum
+        return gx + ox, gz + oz
+      end }
+    for i = first, last do segs[i].room = room end
+    route.room = room
+  end
   local function kitchen()
     for i = 0, 3 do for k = 0, 3 do
       local x, z = KX0 + k * 12, L + i * 16
@@ -155,6 +186,8 @@ return function(G, S13, KIT)
     wall(KX1, L, KX1, 134.5, 0, KH, { -1, 0 }, c, nil, 1, 1.8) wall(KX1, 150, KX1, OPEN, 0, KH, { -1, 0 }, c, nil, 1.4, 1.8) wall(KX1, 134.5, KX1, 150, 8, KH, { -1, 0 }, c, nil, 1.4, .9) wall(KX1, 182, KX1, KZ1, 0, KH, { -1, 0 }, c, nil, 1, 1.8) wall(KX1, OPEN, KX1, 182, 11, KH, { -1, 0 }, c, nil, 1.6, .7)
     -- Muendung des Geheimgangs: links und rechts bis an seine Waende verkleidet
     for _, zz in ipairs({ 134.5, 150 }) do wall(KX1, zz, KX1 + 5, zz, 0, 8, { 0, zz < 140 and 1 or -1 }, { 120, 110, 100 }, T.RUIN, .5, 1) end
+    floor2(KX1, 134.5, KX1 + 7, 150, { 150, 140, 128 }, -.03)
+    wall(KX1 + 5, 150, KX1 + 5.5, 143.6, 0, 8.4, { -1, 0 }, { 120, 110, 100 }, T.RUIN, .7, 1)     -- zwischen Verkleidung und Gang
     -- Herd mit drei Kesseln
     b(KX0, 0, 150, KX0 + 8, 4.4, 180, { 226, 206, 180 }, T.RUIN)
     b(KX0, 11.4, 148, KX0 + 9, KH, 182, { 236, 220, 194 }, T.PLASTER)
@@ -213,7 +246,8 @@ return function(G, S13, KIT)
       end
     end
     -- Vorraum zwischen Kueche und Turm
-    wall(KX1, OPEN, KX1 + 30, OPEN, 0, 12, { 0, 1 }, nil, nil, 3, 1.4) wall(KX1 + 30, OPEN, KX1 + 30, 170.4, 0, 12, { -1, 0 }, nil, nil, 1, 1.4)
+    wall(KX1, OPEN, NOOK, OPEN, 0, 12, { 0, 1 }, nil, nil, 1.4, 1.4) wall(NOOK, OPEN, NOOK, 170.4, 0, 12, { -1, 0 }, nil, nil, 1, 1.4)
+    wall(NOOK, 170.4, KX1 + 30, 170.4, 0, 12, { 0, 1 }, nil, nil, 1.6, 1.4)
     wall(KX1 - 3, 182, KX1 + 2, 182, 0, 12, { 0, -1 }, nil, nil, .6, 1.4)
     floor2(KX1, OPEN, KX1 + 30, 182, { 214, 200, 178 }, .02) q({ KX1, 12, 182 }, { KX1 + 30, 12, 182 }, { KX1 + 30, 12, OPEN }, { KX1, 12, OPEN }, { 120, 84, 56 }, T.WOOD, 2, 1, UP)
     -- Schatz: Haufen aus Gold, darin Pokale, Kronen, Fischbuechsen
@@ -316,7 +350,7 @@ return function(G, S13, KIT)
     KIT.quad(v(-6.4, 3.2, .2), v(6.4, 3.2, .2), v(6.4, 0, .2), v(-6.4, 0, .2), { 110, 100, 90 }, T.WOOD, 2, 2, UP)
     KIT.quad(v(-6.4, 3.3, 10), v(6.4, 3.3, 10), v(6.4, 3.3, -1), v(-6.4, 3.3, -1), BLACK)      -- von weitem dunkel, siehe S13.viewDoor
     local rs = S13.secret.segs
-    paint(rs, S13.secret.from + 3, S13.secret.to - 1, function(i) return rs[i].stop or rs[i + 1] end, { surf = function() return T.COB, { 206, 194, 176 } end, kerb = false, maxD = 300 })
+    paint(rs, S13.secret.from + 3, S13.secret.to - 1, function(i) return rs[i].stop or rs[i + 1] end, { use = function(_, s) return not s.open end, surf = function() return T.COB, { 206, 194, 176 } end, kerb = false, maxD = 300 })
   end
 
   --- Wegweiser in der Kueche: Wer aus dem Geheimgang oder dem Saal kommt, muss nach rechts zum Schatz.

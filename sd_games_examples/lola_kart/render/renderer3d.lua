@@ -13,7 +13,7 @@ return function(G)
     local px, py, pz, tx, ty, tz, rx, rz, pSeg = G.evalTrack3D(pl.z, pl.x, pl.route)
     local seg = G.ROUTES.segFor(pl, pSeg)
     if pl.low then py = py + G.VERGE.lift(seg, pl.x, py, px, pz, pl.low) end      -- unten neben einer Rampe
-    local targetYaw = atan(tx, tz) + (pl.relYaw or 0) * 0.55
+    local targetYaw = atan(tx, tz) + (pl.relYaw or 0) * G.FREE.follow(pl)      -- im freien Raum und beim freien Fahren steht das Kart auch quer zur Strecke
     local airAlt, airHop, airSail = G.PHYS.airOf(pl)                 -- Flug dessen, dem die Kamera folgt
     local flying = airSail and (not isLocalFocus or airAlt > 0.10 or (G.gliderOpen or 0) > 0.10)
     local ownFall = (G.fallTimer or 0) > 0                            -- der eigene Fahrer stuerzt gerade
@@ -30,7 +30,7 @@ return function(G)
       local d = G.viewDoor
       if d and c.cam3dReady and not pl.camCut then                      -- offenes Tor: Kamera umrechnen, im Bild aendert sich nichts
         c.cam3dX, c.cam3dY, c.cam3dZ = d.cross(c.cam3dX, c.cam3dY, c.cam3dZ)
-        c.cam3dYaw = c.cam3dYaw - d.dyaw
+        c.cam3dYaw = c.cam3dYaw - d.dyaw c.rawX = nil
       else pl.camCut = true end
     end
     if pl.camCut then (camState or G).cam3dReady, pl.camCut = false, nil end
@@ -116,7 +116,7 @@ return function(G)
       cs.camFov3d = 268.0
       cs.camBack3d = 9.8
       cs.camH3d = 6.2
-      cs.cam3dYaw = targetYaw
+      cs.cam3dYaw = targetYaw cs.rawX = nil
       cs.cam3dX = clamp(px - sin(cs.cam3dYaw) * 9.8, 4.0, limXMax)
       cs.cam3dY = clamp(py + 6.2, limYMin, limYMax)
       cs.cam3dZ = clamp(pz - cos(cs.cam3dYaw) * 9.8, 4.0, limZMax)
@@ -138,6 +138,8 @@ return function(G)
       cs.cam3dYaw = cs.cam3dYaw + dy * aYaw
       local camBack = cs.camBack3d
       local camHeight = cs.camH3d
+      local turned = abs(pl.relYaw or 0) > math.pi / 2 and G.FREE.back(pl)       -- faehrt gegen die Richtung: Blick und Steigung umkehren
+      if turned then tx, ty, tz = -tx, -ty, -tz end
       if seg and seg.coaster and ty < 0 then camHeight = camHeight - ty * camBack end   -- steil bergab: ueber der Bahn dahinter bleiben
       cs.camSide = (cs.camSide or 0) + (aside - (cs.camSide or 0)) * aCam
       local txCam = clamp(px - sin(cs.cam3dYaw) * camBack + rx * cs.camSide, 4.0, limXMax)
@@ -156,10 +158,25 @@ return function(G)
       end
       if seg and seg.camMaxY and seg.camMaxY < maxCamY then maxCamY = seg.camMaxY end
       if tyCam > maxCamY then tyCam = maxCamY end
+      if cs.rawX then cs.cam3dX, cs.cam3dZ = cs.rawX, cs.rawZ end
       cs.cam3dX = cs.cam3dX + (txCam - cs.cam3dX) * aPos
       cs.cam3dY = cs.cam3dY + (tyCam - cs.cam3dY) * aY
       cs.cam3dZ = cs.cam3dZ + (tzCam - cs.cam3dZ) * aPos
       if cs.cam3dY > maxCamY then cs.cam3dY = maxCamY end
+      local inside = pl.free and 1 or G.FREE.sight(pl, seg, px, pz, cs.cam3dX, cs.cam3dZ, rx, rz)
+      if pl.free or cs.rawX or inside < 1 then                         -- freier Raum: die Kamera rueckt heran, statt durch die Wand zu sehen
+        local k, room = cs.roomK or 1, pl.free
+        local see = room and G.ROUTES.roomSight(room, px, pz, cs.cam3dX, cs.cam3dZ) or inside
+        k = see < k and see or k + (see - k) * (1 - math.exp(-kdt * 5))
+        if k > .995 and see == 1 then k = 1 end
+        if not room and k == 1 and inside == 1 then cs.rawX, cs.roomK = nil, nil
+        else
+          cs.rawX, cs.rawZ, cs.roomK = cs.cam3dX, cs.cam3dZ, k
+          local x, z = px + (cs.cam3dX - px) * k, pz + (cs.cam3dZ - pz) * k
+          if room and k <= see + .03 then x, z = G.ROUTES.roomPush(room, x, z) end
+          cs.cam3dX, cs.cam3dZ = x, z
+        end
+      end
       cs.lookTy = (cs.lookTy or 0.0) + ((ty or 0.0) - (cs.lookTy or 0.0)) * aLk
       local lookX = px + tx * lookAhead
       local lookZ = pz + tz * lookAhead
@@ -167,6 +184,11 @@ return function(G)
       local distL = sqrt((lookX - cs.cam3dX) * (lookX - cs.cam3dX) + (lookZ - cs.cam3dZ) * (lookZ - cs.cam3dZ))
       local tgtPitch = clamp(atan(lookY - cs.cam3dY, max(1.0, distL)), falling and -1.05 or -0.62, 0.34)
       cs.cam3dPitch = cs.cam3dPitch + (tgtPitch - cs.cam3dPitch) * aPit
+      if cs.rawX then                                    -- dicht vor einer Wand: so steil hinunter, dass das Kart im Bild bleibt
+        local ahead = (px - cs.cam3dX) * sin(cs.cam3dYaw) + (pz - cs.cam3dZ) * cos(cs.cam3dYaw)
+        local need = clamp(0.36 - atan(cs.cam3dY - py - 0.6, max(ahead, 0.05)), -1.3, 0)
+        if need < cs.cam3dPitch then cs.cam3dPitch = need end
+      end
     end
 
     local shakeX, shakeY = 0, 0
@@ -191,6 +213,7 @@ return function(G)
     G.ATMO.before(now, cs, pl, isSplit)
     r3d.render(cs.cam3dX + shakeX, cs.cam3dY + shakeY, cs.cam3dZ, cs.cam3dYaw, cs.cam3dPitch, cs.camFov3d or 268, skyClear)
     G.TRAIL.draw(pl, now)
+    G.SIGNS.draw(pl, now)
     if tMeta.drawDecorWorld then tMeta.drawDecorWorld(now) end
 
     -- Landezonen-Zielmarker voraus waehrend Gleiterflug
@@ -397,6 +420,8 @@ return function(G)
           if isGliding then
             rollDeg = r.isPlayer and ((G.airRoll or 0) * 22.0) or (clamp(r.steerVis or 0, -1, 1) * 14.0)
           end
+          local salto = G.PHYS.flipAngle(r, now)
+          if salto then rollDeg = math.deg(salto) end                -- Salto: das Bild dreht sich einmal herum
           local wyMod = it.wy + 0.42 + bounce - sq * 0.35
           local kH = 2.95 * (1.0 - sq * 0.22)
           local mesh = r.mesh3d and G.K3D.shown(r)          -- Kart steht schon als 3D-Modell im Bild

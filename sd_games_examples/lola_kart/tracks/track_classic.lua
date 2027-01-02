@@ -1,6 +1,6 @@
 return function(G)
   --- Weltposition zu Streckenposition und Querlage; `route` = Abkuerzung, auf der sich das Ding befindet.
-  local function evalTrack(zPos, laneX, route)
+  local function evalRoad(zPos, laneX, route)
     if route then
       local x, y, z, tx, ty, tz, rx, rz, i0 = G.ROUTES.eval(route, zPos, laneX)
       if x then return x, y, z, tx, ty, tz, rx, rz, i0 end
@@ -33,6 +33,22 @@ return function(G)
     return wx + rx * (laneX * hw), wy, wz + rz * (laneX * hw), tx, ty, tz, rx, rz, i0
   end
 
+  --- ... und auf dem Erdwall einer Steilkurve (s.berm, G.bermAt setzt die Strecke) entsprechend hoeher
+  local function evalTrack(zPos, laneX, route)
+    local x, y, z, tx, ty, tz, rx, rz, i0 = evalRoad(zPos, laneX, route)
+    if G.bermAt and not route then
+      local a, b = G.segs[i0], G.segs[i0 % G.NUM_SEGS + 1]
+      local p, q = a.berm or 0, b.berm or 0
+      if p * laneX > 0 or q * laneX > 0 then
+        local t = zPos / G.SEG_LEN % 1
+        local hw = a.hw + (b.hw - a.hw) * t
+        y = y + G.bermAt(math.abs(p + (q - p) * t), (math.abs(laneX) - 1) * hw)
+      end
+    end
+    if route and route.leap then y = y + G.ROUTES.rampLift(route, zPos, laneX) end        -- auf der Sprungrampe einer Abkuerzung
+    return x, y, z, tx, ty, tz, rx, rz, i0
+  end
+
   --- Waehrend ein Bild mit offenem Tor entsteht (G.viewDoor, render/renderer3d.lua), stehen Karts und Dinge aus dem anderen
   --- Raum dort, wo man sie durch das Tor sieht.
   function G.evalTrack3D(zPos, laneX, route)
@@ -63,6 +79,7 @@ return function(G)
 
   function G.buildTrack()
     G.segs = {}
+    G.bermAt = nil
     G.roadTop, G.padTop = nil, nil       -- Hoehe von Belag und Turbofeldern ueber seg.wy, setzt die Strecke (render/kart3d_ground.lua)
     G.ROUTES.clear()
     if G.J8 then G.J8.releaseGround() end

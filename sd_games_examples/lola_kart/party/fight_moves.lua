@@ -8,6 +8,7 @@
 --   shot                Geschoss statt Schlag: art, x, y (Startpunkt vor und ueber den Fuessen), v, vy, g (Schwerkraft), life, r, bounce, back (kommt zurueck)
 --   loop                Bilder 2 und 3 wechseln so oft je Sekunde (Wirbel, Saugen)
 --   recoil, cd          Rueckstoss auf den Schuetzen, Pause bis zum naechsten Mal
+--   air = { x, y }      Rueckstoss in der Luft: nach hinten und nach oben, statt recoil
 return function(G)
   local M = {}
   G.PARTY.MOVES = M
@@ -24,7 +25,7 @@ return function(G)
     { name = "Kick-Kombo", short = "Kicks", wind = 0.07, act = 0.24, rec = 0.13, reach = 16, dy = 11, tall = 9, dmg = 6, hits = 2, kx = 52, ky = -22, stun = 0.2, word = "ZACK!" },
     { name = "Drehkick", loop = 14, short = "Drehkick", wind = 0.1, act = 0.3, rec = 0.22, cd = 1.1, reach = 15, dy = 11, tall = 10, dmg = 12, both = true, dash = 105, hop = -55, kx = 95, ky = -60, stun = 0.3, word = "WUSCH!" } }
   M.duck = { speed = 47, weight = 1.05,
-    { name = "Riesenknarre", short = "Knarre", wind = 0.24, act = 0.06, rec = 0.26, cd = 1.5, dmg = 11, kx = 84, ky = -45, stun = 0.3, recoil = 85, word = "QUIETSCH!",
+    { name = "Riesenknarre", short = "Knarre", wind = 0.24, act = 0.06, rec = 0.26, cd = 1.5, dmg = 11, kx = 84, ky = -45, stun = 0.3, recoil = 85, air = { 135, 45 }, word = "QUIETSCH!",
       shot = { art = "ducky", x = 19, y = 11, v = 150, vy = -12, g = 45, life = 1.2, r = 5.5, bounce = 0.5 } },
     { name = "Königliches Zepter", short = "Zepter", wind = 0.2, act = 0.12, rec = 0.22, reach = 18, dy = 13, tall = 12, dmg = 14, kx = 72, ky = -75, stun = 0.3, word = "MAJESTÄT!" } }
   M.orange = { speed = 49, weight = 1.15,

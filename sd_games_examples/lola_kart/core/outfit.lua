@@ -32,9 +32,12 @@ return function(G)
   function OUTFIT.modCode(look) return (look or 0) // MOD_AT end
   function OUTFIT.mods(look) return G.MODS.decode(OUTFIT.modCode(look)) end
 
+  --- Kostuem aus look: false = Original
+  function OUTFIT.skin(look) return (look or 0) % 4 > 0 and look % 4 or false end
+
   function OUTFIT.wear(r, look)
     look = look or 0
-    r.skin = look % 4 > 0 and look % 4 or false
+    r.skin = OUTFIT.skin(look)
     r.glider = G.clamp(look // 4 % 8 + 1, 1, #G.GLIDER_SKINS)
     r.fx = G.clamp(look // 32 % 8 + 1, 1, #G.EFFECT_SKINS)
     r.mods = OUTFIT.mods(look)

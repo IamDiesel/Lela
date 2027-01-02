@@ -47,13 +47,15 @@ return function(G)
   local TRACK_IDX = #G.TRACKS
 
   -- Sprueche je Fahrer. Schluessel: start, pass{}, boost, jump (Schanzen, Sprung vom Wehrgang), stall, wall, puddle,
-  --   huhn (Hit/Ok), kraut (Kohlkopf aus dem Katapult, Hit/Ok), win, lose
+  --   huhn (Hit/Ok), kraut (Kohlkopf aus dem Katapult, Hit/Ok),
+  --   treff (Katapult mit der Schleuder getroffen), win, lose
   local QUIPS = {
     lola = {
       start = "Prinzessin Lola reitet aus!", pass = { "Platz da, hier kommt der Adel!", "Ich nehm schon mal den Thron!", "Tschuess, Knappe!" },
       boost = "LOLA LOEWENHERZ!", jump = "OHNE NETZ, MIT KROENCHEN!", stall = "Mein Umhang haengt fest...",
       wall = "Aua! Steinalt und steinhart!", puddle = "Matsch im Burggraben. Typisch!",
       huhnHit = "Gack! Entschuldigung!", huhnOk = "Huhn mit Helm. Vorbildlich!", krautHit = "Bonk! Ich mag kein Kraut!", krautOk = "Daneben! Kraut und Rueben!",
+      treff = "Mit Liebe eingewickelt!",
       win = "Ab heute heisst sie Burg Lola!", lose = "Ich hab im Schatz ein Nickerchen gemacht.",
     },
     snuggles = {
@@ -61,6 +63,7 @@ return function(G)
       boost = "LANGBEIN IM GALOPP!", jump = "SPAGAT UEBER DEM BURGGRABEN!", stall = "Die Beine passen nicht in die Ruestung!",
       wall = "Autsch, mein Beinschutz!", puddle = "Vier matschige Stiefel!",
       huhnHit = "Verzeihung, gnaedige Henne!", huhnOk = "Drueber gestiegen!", krautHit = "Kohl in der Frisur!", krautOk = "Elegant weggeduckt!",
+      treff = "Eingewickelt! Mit Schleifchen!",
       win = "Zum Ritter geschlagen!", lose = "Die Treppen, all die Treppen...",
     },
     fox = {
@@ -68,6 +71,7 @@ return function(G)
       boost = "FUCHS IM FLUCHTTUNNEL!", jump = "FLUCHT UEBER DIE MAUER!", stall = "Kurz den Schatz gezaehlt!",
       wall = "Die Mauer war gestern noch nicht da!", puddle = "Matsch, gute Tarnung!",
       huhnHit = "Ich schwoere, ich wollte bloss vorbei!", huhnOk = "Hallo Huhn. Nur gucken!", krautHit = "Kohl? Ich hatte Huhn bestellt!", krautOk = "Knapp daneben, Katapult!",
+      treff = "Schlau gezielt ist halb gewonnen!",
       win = "Der Schatz ist... in Sicherheit!", lose = "Ich war im Huehnerhof aufgehalten.",
     },
     duck = {
@@ -75,6 +79,7 @@ return function(G)
       boost = "QUAK! KOENIGLICHER EILBOTE!", jump = "QUAK! DIE KRONE FLIEGT MIT!", stall = "Quak... wo ist mein Hofstaat?",
       wall = "Quak! Wer hat hier gebaut?!", puddle = "Quak! Ein Burggraben nach Mass!",
       huhnHit = "Quak! Cousine, bitte!", huhnOk = "Quak! Schicker Helm, Cousine!", krautHit = "Quak! Majestaetsbeleidigung mit Kohl!", krautOk = "Quak! Schlecht gezielt!",
+      treff = "Quak! Die Artillerie der Krone!",
       win = "Quak! Die Burg ist jetzt Entenschloss!", lose = "Quak... ich habe Hof gehalten.",
     },
     orange = {
@@ -82,6 +87,7 @@ return function(G)
       boost = "ORANGE KAVALLERIE!!", jump = "ICH BIN DIE KANONENKUGEL!", stall = "WER HAT DAS TOR ZUGEMACHT?!",
       wall = "HEY! MEINE EIGENE MAUER!", puddle = "MATSCH! WACHEN!!",
       huhnHit = "FEDERN! UEBERALL FEDERN!", huhnOk = "Lauf, Suppenhuhn!", krautHit = "WER WIRFT DA MIT GEMUESE?!", krautOk = "Daneben! Fahrt zum Kuckuck!",
+      treff = "HA! JETZT WIRD ZURUECKGEKRATZT!",
       win = "ICH BIN DER KOENIG! KNIET!", lose = "Gehirnzelle... im Verlies vergessen...",
     },
     baby = {
@@ -89,6 +95,7 @@ return function(G)
       boost = "SCHNULLER-LANZE!", jump = "HUIII! TIEF RUNTER!", stall = "Topf auf dem Kopf!",
       wall = "Bumm! Bauklotz!", puddle = "Matschi! Nochmal!",
       huhnHit = "Gack-Gack! Lieb haben!", huhnOk = "Winke, Gack-Gack!", krautHit = "Baeh! Gemuese!", krautOk = "Hihi! Ball!",
+      treff = "Balla! Bumm! Nochmal!",
       win = "Gugu! Goldene Krone!", lose = "Muede... Ritter heia...",
     },
     dobby = {
@@ -96,6 +103,7 @@ return function(G)
       boost = "SAUGKRAFT DER KREUZRITTER!", jump = "KEINE TREPPE GEFUNDEN! HILFE!", stall = "Filter voll mit Mittelalter!",
       wall = "BUMP! Mauer nicht im Plan!", puddle = "Warnung: Schlamm in der Buerste!",
       huhnHit = "Federn eingesaugt! Verzeihung!", huhnOk = "Huhn erkannt und umfahren.", krautHit = "Biomuell von oben!", krautOk = "Flugbahn berechnet, Meister!",
+      treff = "Wolle ausgeliefert, Meister!",
       win = "Die Burg glaenzt! Dobby ist frei!", lose = "Dobby musste noch den Schatz polieren.",
     },
     peng_m = {
@@ -103,6 +111,7 @@ return function(G)
       boost = "DER GRAF HAT ES EILIG!", jump = "HALTUNG BEWAHREN! AUCH IM FLUG!", stall = "Einen Moment, die Etikette!",
       wall = "Pardon, ehrwuerdiges Gemaeuer!", puddle = "Moorpackung, wie aufmerksam!",
       huhnHit = "Verzeihung, Verehrteste!", huhnOk = "Habe die Ehre, Frau Huhn!", krautHit = "Der Salat kam unaufgefordert!", krautOk = "Nein danke, ich bin satt!",
+      treff = "Mit Verlaub: Treffer!",
       win = "Von nun an: Burggraf!", lose = "Das Bankett ging leider vor.",
     },
     peng_f = {
@@ -110,13 +119,31 @@ return function(G)
       boost = "SCHLEIFE IM WIND!", jump = "EIN SPRUNG WIE IM MAERCHEN!", stall = "Der Spiegel im Saal war schuld!",
       wall = "Huch, so viel Mauer!", puddle = "Meine guten Schuhe!",
       huhnHit = "Oh je, dein Helm sitzt schief!", huhnOk = "Was fuer ein schicker Helm!", krautHit = "Ein Straeusschen haette gereicht!", krautOk = "Daneben, mein Herr!",
+      treff = "Den Schal hab ich selbst gestrickt!",
       win = "Krone passt perfekt zur Schleife!", lose = "Ich habe noch mit dem Koenig getanzt.",
+    },
+    girl = {
+      start = "Kapitel eins: Die Burg!", pass = { "Hiia! Ritterschlag mit links!", "Umgeblaettert und vorbei!", "Ich weiss schon, wie es ausgeht!" },
+      boost = "SCHNELLER ALS JEDES BURGFRAEULEIN!", jump = "FLIEGENDER RITTER-KICK!", stall = "Moment, spannende Stelle!",
+      wall = "Au! Die Mauer hat Schwarzgurt!", puddle = "Matsch auf Seite zwoelf!",
+      huhnHit = "Entschuldige, Meister Huhn!", huhnOk = "Kranich-Technik! Oder Huhn?", krautHit = "Kohl stand nicht im Buch!", krautOk = "Hiia! Ausgewichen!",
+      treff = "Konzentration. Atmen. Treffer!",
+      win = "Ende gut, Burg gut!", lose = "Die Burgbibliothek war schuld!",
+    },
+    boy = {
+      start = "Anpfiff im Burghof!", pass = { "Ritter ausgedribbelt!", "Burg-Level geschafft!", "Tunnel! Durch die Zugbruecke!" },
+      boost = "RITTER-RUSH! COMBO!", jump = "KOPFBALL UEBER DEN BURGGRABEN!", stall = "Die Ruestung laedt noch!",
+      wall = "Abgeprallt! Die Mauer steht gut!", puddle = "Rasen unbespielbar!",
+      huhnHit = "Foul! Gelbe Karte fuer mich!", huhnOk = "Huhn umspielt!", krautHit = "Kopfball! War aber Kohl!", krautOk = "Latte! Kein Tor fuer euch!",
+      treff = "TOOOR! Genau in den Winkel!",
+      win = "BURGMEISTER DER HERZEN!", lose = "Endgegner war ein Huhn. Revanche!",
     },
     owl = {
       start = "Erbaut um 1290. Fragt ruhig!", pass = { "Geschichte wiederholt sich: Ich gewinne!", "Statisch bedenklich, eure Fahrweise!", "Im Burgturm hab ich Hausrecht!" },
       boost = "MITTELALTER-METAL! WUMMS!", jump = "WURFPARABEL! EXAKT BERECHNET!", stall = "Verliesmodus. Bitte neu starten!",
       wall = "Drei Meter Schildmauer. Gemessen!", puddle = "Lehm. Bodenklasse vier!",
       huhnHit = "Kollegin! Vorsicht im Luftraum!", huhnOk = "Laufvogel korrekt umfahren!", krautHit = "Kohl war im Mittelalter korrekt!", krautOk = "Windabdrift vergessen, Leute!",
+      treff = "45 Grad! Immer 45 Grad!",
       win = "Das kommt in die Chronik!", lose = "Ich habe noch die Infotafel gelesen.",
     },
     unicorn = {
@@ -124,6 +151,7 @@ return function(G)
       boost = "RITTERSCHLAG-TURBO!", jump = "UEBER DEN BURGGRABEN! HUI!", stall = "Bin ueber einen Drachen gestolpert!",
       wall = "Klopf, klopf! Jemand zu Hause?", puddle = "Matsch! Die Wechselhose liegt zu Hause!",
       huhnHit = "Zurueck ins Nest, Schaetzchen!", huhnOk = "Huehner haben Vorfahrt!", krautHit = "Gemuese wird gegessen, nicht geworfen!", krautOk = "Daneben! Gibt trotzdem Krautsuppe!",
+      treff = "Handarbeit, mein Spezialgebiet!",
       win = "Es war einmal ein Einhorn, das gewann!", lose = "Und wenn sie nicht gestorben sind...",
     },
     ferret = {
@@ -131,6 +159,7 @@ return function(G)
       boost = "RUECKENWIND, EDLE RITTER!", jump = "DAS KATAPULT WAR GUT BERECHNET!", stall = "Muehlrad klemmt! Moment!",
       wall = "Ups! Entschuldige, Burg!", puddle = "Matsch! Sehr zaehe Stroemung!",
       huhnHit = "Oh nein, alles gut bei dir?", huhnOk = "Huhu, Huhn! Toller Helm!", krautHit = "Treffer! Schoene Flugbahn!", krautOk = "Fast! Etwas weniger Gegenwind!",
+      treff = "Oh! Das tut mir fast leid!",
       win = "Sieg! Kuchen fuer alle Ritter!", lose = "Dafuer hab ich den Koenig kennengelernt!",
     },
   }

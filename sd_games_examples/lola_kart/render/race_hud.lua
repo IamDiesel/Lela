@@ -141,14 +141,14 @@ return function(G)
     local x = 17 + KIT.titleWidth(n, 30 + pop)
     KIT.title(x, 31, ".", 12, col, KIT.PINK_DK)
     x = max(56, x + 12)
-    KIT.title(x, 13, string.format("Runde %d/%d", min(pl.lap, G.TOTAL_LAPS), G.TOTAL_LAPS), 10, KIT.WHITE, KIT.INK)
-    local kmh = floor(pl.speed * G.SPEED_TIERS[G.speedTier].kmhScale)
+    KIT.title(x, 13, string.format("Runde %d/%d", clamp(pl.lap, 1, G.TOTAL_LAPS), G.TOTAL_LAPS), 10, KIT.WHITE, KIT.INK)
+    local kmh = floor(max(pl.speed, pl.rev or 0) * G.SPEED_TIERS[G.speedTier].kmhScale)
     KIT.title(x, 30, tostring(kmh), 10, pl.boostTimer > 0 and KIT.YELLOW or KIT.WHITE, KIT.INK)
     KIT.title(x + KIT.titleWidth(tostring(kmh), 10) + 4, 34, "km/h", 6, KIT.WHITE, KIT.INK)
 
     -- Drehzahl mit Gang: gruen, gelb, rot, am Begrenzer blitzt sie weiss
     HUD.rpmBar(12, 50, 124, 9, G.engRpm or 0.14, (G.engLimiter or 0) > 0.2)
-    KIT.title(142, 51, "G" .. (G.engGear or 1), 7, KIT.WHITE, KIT.INK)
+    KIT.title(142, 51, (pl.rev or 0) > 0 and "R" or "G" .. (G.engGear or 1), 7, KIT.WHITE, KIT.INK)
 
     local txt, tcol = statusLine(pl)
     if not txt then txt, tcol = KIT.cap(zoneName(pl)), KIT.WHITE end
@@ -225,20 +225,36 @@ return function(G)
 
   -- ===== Ampelstart =====
 
-  function HUD.trafficLight(now)
+  --- Laeuft gerade der Start? Gruen leuchtet noch kurz nach dem Losfahren.
+  function HUD.starting()
+    return G.state == "countdown" or (G.state == "race" and (G.cdGreenFade or 0) > 0)
+  end
+
+  --- Die Ampel selbst, fuer jedes Bild dieselbe: Mitte cx, Oberkante y, Groesse k (1 = ganzes Bild, dann 48 x 108).
+  --- hang = so weit ragt das Gehaeuse oben aus dem Bild.
+  function HUD.lamps(cx, y, k, now, hang)
     local go, t = G.state == "race", G.cdTimer or 0
-    KIT.panel(296, -10, 48, 118, 12, KIT.INK, 235)
-    KIT.panel(298, -10, 44, 116, 10, KIT.PANEL)
+    hang = hang or 0
+    KIT.panel(cx - 24 * k, y - hang, 48 * k, 108 * k + hang, 12 * k, KIT.INK, 235)
+    KIT.panel(cx - 22 * k, y - hang + (hang > 0 and 0 or 2 * k), 44 * k, 106 * k + hang - (hang > 0 and 0 or 2 * k), 10 * k, KIT.PANEL)
     local lamps = {
       { on = not go and t >= 0.80 and t < 1.80, col = C.red,   dim = gfx.rgb(72, 22, 24) },
       { on = not go and t >= 1.80 and t < 2.80, col = C.gold,  dim = gfx.rgb(78, 62, 18) },
       { on = go or t >= 2.80,                   col = C.green, dim = gfx.rgb(20, 66, 36) },
     }
     for i, l in ipairs(lamps) do
-      local cy, r = 22 + (i - 1) * 33, l.on and 15 + floor(sin(now * 16) * 2) / 2 or 13
-      KIT.panel(320 - r, cy - r, r * 2, r * 2, r, l.on and l.col or l.dim)
-      if l.on then KIT.panel(312, cy - 9, 8, 6, 3, C.white, 200) end
+      local cy, r = y + (22 + (i - 1) * 33) * k, (l.on and 15 + floor(sin(now * 16) * 2) / 2 or 13) * k
+      KIT.panel(cx - r, cy - r, r * 2, r * 2, r, l.on and l.col or l.dim)
+      if l.on then KIT.panel(cx - 8 * k, cy - 9 * k, 8 * k, 6 * k, 3 * k, C.white, 200) end
     end
+  end
+
+  --- Warnung bei Rot, auch fuer die Schilder im geteilten Bild
+  function HUD.redHint() return (G.IN.manualGas and "Gas" or "Item") .. " erst bei Gelb!" end
+
+  function HUD.trafficLight(now)
+    local go, t = G.state == "race", G.cdTimer or 0
+    HUD.lamps(320, 0, 1, now, 10)
     if go then
       KIT.title(320, 122, "Los!", 38, KIT.YELLOW, KIT.PINK_DK, 0.5)
       return
@@ -247,8 +263,8 @@ return function(G)
     local txt, col = nil, KIT.WHITE
     if MP.active and not G.cdSyncReady then txt = "Warte auf Mitspieler" .. string.rep(".", 1 + floor(now * 2) % 3)
     elseif G.startRevActive then
-      local early = G.startRevAt and G.startRevAt < 1.55
-      local sweet = G.startRevAt and G.startRevAt >= 1.55 and G.startRevAt <= 2.35
+      local grade = G.PHYS.startGrade()
+      local early, sweet = grade == "early", grade == "rocket"
       KIT.panel(222, 116, 196, 14, 7, KIT.INK, 220)
       KIT.panel(225, 119, max(8, 190 * clamp((G.startRpm or 0) / 1.10, 0.04, 1.0)), 8, 4, early and C.red or (sweet and C.gold or C.padCyan))
       txt = early and "Zu früh, heiß gelaufen!" or (sweet and "Volle Kraft!" or "Gas!")
@@ -262,9 +278,11 @@ return function(G)
       end
       txt = t < 1.4 and table.concat(list, "   ") or "Gas bei Gelb: Raketenstart!"
     elseif t < 1.4 then txt = "Tipp auf dein Kart: Miau!"
+    elseif t >= 1.8 then txt = "Item-Taste: Raketenstart!"
     else txt = G.use3d and G.trackIdx % 2 == 1 and "Drift beim Absprung: Turbo!" or "Item-Taste: Motor hochdrehen!" end
     if floor(now * 5) % 2 == 0 then col = KIT.YELLOW end
     KIT.title(320, 120, txt, 10, col, KIT.INK, 0.5)
+    if t >= 0.8 and t < 1.8 then KIT.title(320, 136, HUD.redHint(), 8, KIT.WHITE, KIT.INK, 0.5) end
   end
 
   -- ===== Tasten =====
@@ -323,8 +341,8 @@ return function(G)
 
   local R_ITEM_PAD, R_DRIFT_PAD = { x = 578, y = 284, w = 50, h = 34 }, { x = 266, y = 302, w = 108, h = 12 }
 
-  --- split = ueber dem geteilten Bild: Im Rennen bleibt das leere Item-Feld weg, darunter stehen Hinweise. Am Start dreht es den
-  --- Motor hoch und ist deshalb immer da.
+  --- split = ueber dem geteilten Bild: Im Rennen bleibt das Item-Feld weg, es laege auf dem Kart. Das Item steht oben rechts im
+  --- Fenster des Spielers, getippt wird weiter unten in der Mitte (G.PAD_ITEM). Am Start dreht das Feld den Motor hoch, da ist es zu sehen.
   local function drawButtons(pl, split)
     if G.PARTY and G.PARTY.on and G.PARTY.GATE.busy[MP.localSlot()] then return end       -- am Tor gilt der Knopf des Minispiels
     if MP.hideTouchButtons() then
@@ -351,7 +369,7 @@ return function(G)
       local r = G.PAD_DRIFT
       KIT.panel(r.x + 6, r.y + r.h - 10, max(6, (r.w - 12) * clamp(G.driftCharge / G.DRIFT_ULTRA, 0.05, 1)), 6, 3, C.white)
     end
-    if not split or G.state ~= "race" or pl.item or pl.rouletteTimer > 0 then itemField(pl, G.PAD_ITEM, true) end
+    if not split or G.state ~= "race" then itemField(pl, G.PAD_ITEM, true) end
     if G.IN.canZero() then      -- Neigung: jetzige Haltung wird geradeaus
       local done = G.IN.justZeroed()
       button(G.IN.ZERO_BTN, done and "Genullt!" or "Nullen", done and C.green or C.padCyan, done, 125)
@@ -382,11 +400,10 @@ return function(G)
     drawMap()
     drawGaps(pl, now)
     drawStanding(pl, now)
-    local starting = G.state == "countdown" or (G.state == "race" and (G.cdGreenFade or 0) > 0)
-    if starting then HUD.trafficLight(now)
+    if HUD.starting() then HUD.trafficLight(now)
     elseif now < G.bubbleUntil and G.bubbleTxt ~= "" then drawBubble(pl) end
     if G.state == "race" then
-      if (G.finalLapBannerTimer or 0) > 0 then drawFinalLap(now) else HUD.guide(pl, now) end
+      if (G.finalLapBannerTimer or 0) > 0 then drawFinalLap(now) elseif not HUD.starting() then HUD.guide(pl, now) end
       if G.homingWarnActive then drawHoming(now) end
       if (pl.draftTimer or 0) > 0.10 then
         KIT.title(320, 256, "Windschatten", 7, KIT.WHITE, KIT.INK, 0.5)

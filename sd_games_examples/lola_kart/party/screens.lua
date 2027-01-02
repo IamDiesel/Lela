@@ -70,31 +70,50 @@ return function(G)
 
   --- Vor dem gemeinsamen Spiel: worum es geht, wer welche Farbe hat, und alle melden sich bereit.
   function DRAW.howto(S)
-    local def = PARTY.GAME[S.game]
+    local def, joint = PARTY.GAME[S.game], S.solo ~= 1
     if S.game == "kampf" then PARTY.FIGHTART.preload(S.field) end
     KIT.backdrop("ui_lobby", 150)
-    outlined(10, S.race <= 1 and "Eröffnungsspiel" or "Pausenspiel", 9, KIT.WHITE)
+    outlined(10, PARTY.trying() and "Minispiel üben" or S.race <= 1 and "Eröffnungsspiel" or "Pausenspiel", 9, KIT.WHITE)
     outlined(24, def.name, 22, KIT.YELLOW)
     if S.explain then
-      PARTY.demo(S.game, 27, 62, 280, 168, true)
+      PARTY.demo(S.game, 27, 62, 280, 168, joint)
       KIT.panel(322, 58, 304, 176, 10, KIT.PANEL, 230)
       local y = 68
       for i, cap in ipairs({ "Ziel", "Steuerung", "Tipp" }) do
         KIT.title(334, y, cap, 9, KIT.YELLOW)
-        y = PARTY.wrap(PARTY.howto(S.game, true)[i], 334, y + 15, 282, 8.5, 13) + 8
+        y = PARTY.wrap(PARTY.howto(S.game, joint)[i], 334, y + 15, 282, 8.5, 13) + 8
       end
       KIT.text(334, 216, PARTY.touchHint(S.game), 7.5, KIT.SOFT)
     else
-      PARTY.demo(S.game, 170, 62, 300, 168, true)
+      PARTY.demo(S.game, 170, 62, 300, 168, joint)
     end
     PARTY.drawReady(S, 262)
   end
 
+  --- Torspiel zu mehreren: je Spieler ein Kasten in seiner Farbe. Wer allein an seinem Geraet tippt, sieht nur seinen, aber gross.
+  local function soloBoxes(S)
+    KIT.backdrop("ui_lobby", 150)
+    local run, here = S.run, G.localSlots()
+    local slots = {}
+    if #here == 1 and PARTY.TOUCH.shown() then slots[1] = here[1] else for s in ipairs(S.field) do slots[s] = s end end
+    local place, w = {}, #slots == 1 and 500 or 616
+    for rk, s in ipairs(PARTY.ranking(run)) do place[s] = rk end
+    for i, b in ipairs(PARTY.boxes(#slots, 320 - w / 2, 8, w, 296, 8)) do
+      local s = slots[i]
+      local c, p = slotColor(s), run.st.p[s]
+      KIT.panel(b.x, b.y, b.w, b.h, 8, c.fill)
+      KIT.title(b.x + 8, b.y + 4, KIT.fit(PARTY.nameOf(s), 8.5, b.w - 70), 8.5, KIT.WHITE, c.dark)
+      if p.doneAt then KIT.title(b.x + b.w - 8, b.y + 4, p.timedOut and "Zeit um" or "Platz " .. place[s], 8.5, KIT.YELLOW, c.dark, 1) end
+      run.def.draw(run.st, PARTY.pen({ x = b.x + 3, y = b.y + 17, w = b.w - 6, h = b.h - 20 }), s)
+    end
+  end
+
   function DRAW.game(S)
     if not S.run then DRAW.howto(S) return end
-    S.run.def.draw(S.run.st, PARTY.pen({ x = 0, y = 0, w = G.W, h = G.H }), G.MP.localSlot())
+    if S.solo == 1 then soloBoxes(S)
+    else S.run.def.draw(S.run.st, PARTY.pen({ x = 0, y = 0, w = G.W, h = G.H }), G.MP.localSlot()) end
     PARTY.TOUCH.draw(S.run.def, S.run.st, G.MP.localSlot())
-    PARTY.TOUCH.keys(S.run.def, S.run.st)
+    if not (S.run.def.outro and S.run.st.done) then PARTY.TOUCH.keys(S.run.def, S.run.st) end
     if S.t < 1.2 and (S.run.st.warm or 0) <= 0 then outlined(140, "Los!", 44, KIT.YELLOW) end
     if S.hold then
       KIT.panel(130, 104, 380, 108, 16, KIT.INK, 225)
@@ -120,14 +139,17 @@ return function(G)
         KIT.title(x + 84, y + rowH / 2 - 8, PARTY.nameOf(slot), 11, KIT.WHITE)
         if S.gain[slot] > 0 and S.t > 0.9 then KIT.title(x + 372, y + rowH / 2 - 8, "+" .. S.gain[slot], 11, KIT.YELLOW, c.dark, 1) end
         local shown = S.pts[slot] - S.gain[slot] * math.max(0, math.min(1, 1.9 - S.t))      -- zaehlt hoch
-        KIT.title(x + 444, y + rowH / 2 - 9, ptsText(math.floor(shown + 0.5)), 13, KIT.WHITE, c.dark, 1)
+        if not PARTY.trying() then KIT.title(x + 444, y + rowH / 2 - 9, ptsText(math.floor(shown + 0.5)), 13, KIT.WHITE, c.dark, 1) end
       end
     end
   end
 
   function DRAW.gameover(S)
-    table_(S, PARTY.nameOf(S.order[1]) .. " gewinnt!", "und sucht das nächste Rennen aus")
+    table_(S, PARTY.nameOf(S.order[1]) .. " gewinnt!", PARTY.trying() and "Danach sucht der Gastgeber das nächste Spiel aus" or "und sucht das nächste Rennen aus")
     hint("Weiter mit A oder antippen")
+    if S.t < 0.4 and PARTY.GAME[S.game] and PARTY.GAME[S.game].outro then      -- das Spiel hat ausgeblendet: wieder hell werden
+      KIT.panel(0, 0, G.W, G.H, 0, KIT.INK, math.floor((1 - S.t / 0.4) * 255))
+    end
   end
 
   function DRAW.scores(S)
@@ -160,13 +182,15 @@ return function(G)
     local x0, y0 = 320 - (cols * (h * 2 + gap) - gap) / 2, AREA.y + (AREA.h - rows * (h + gap) + gap) / 2
     return { x = x0 + (i - 1) % cols * (h * 2 + gap), y = y0 + (i - 1) // cols * (h + gap), w = h * 2, h = h }
   end
+  local VETO = { { x = 236, y = 176, w = 186, h = 62 }, { x = 434, y = 176, w = 186, h = 62 } }      -- Ja, Nein
   local function ruleRect(i) return { x = 14 + (i - 1) % 3 * 206, y = 72 + (i - 1) // 3 * 116, w = 200, h = 106 } end
 
   --- Welches Feld der Strecken- oder Regelwahl liegt unter dem Finger?
   function PARTY.choiceAt(S, x, y)
     local list, rect = {}, nil
     if S.phase == "cards" then list, rect = S.cards, function(i) return cardRect(S, i) end
-    elseif S.phase == "rules" then list, rect = S.rules, ruleRect end
+    elseif S.phase == "rules" then list, rect = S.rules, ruleRect
+    elseif S.phase == "veto" then list, rect = VETO, function(i) return VETO[i] end end
     for i in ipairs(list) do if KIT.inside(rect(i), x, y) then return i end end
   end
 
@@ -185,7 +209,7 @@ return function(G)
     KIT.panel(x + 5, y + 5, CARD.w - 10, CARD.h - 10, 9, KIT.PANEL)
     if thumbs[track] then gfx.sprite_smooth(thumbs[track], x + 13, y + 13, false, (CARD.w - 26) / 184) end
     KIT.title(x + CARD.w / 2, y + 106, KIT.fit(KIT.de(G.TRACKS[track].name), 9, CARD.w - 20), 9, KIT.WHITE, nil, 0.5)
-    ruleBox(rule, x + 12, y + 122, CARD.w - 24, 62, 10)
+    ruleBox(rule, x + 12, y + 117, CARD.w - 24, 72, 10)
   end
 
   --- Alle Strecken zur Wahl; gefahrene und die mit dem Veto sind dunkel und tragen einen Stempel
@@ -224,13 +248,26 @@ return function(G)
     hint("Mit dem Steuerkreuz aussuchen, A zum Nehmen, oder Regel antippen")
   end
 
+  --- Der Letzte entscheidet mit Ja oder Nein, ob die gewaehlte Strecke bleibt.
   function DRAW.veto(S)
     KIT.backdrop("ui_lobby", 140)
-    KIT.head(S.field[S.veto].drv, 24, 14, 44)
-    KIT.title(78, 18, PARTY.nameOf(S.veto) .. ", Veto?", 15, KIT.YELLOW, KIT.INK)
-    KIT.text(78, 42, "Der Letzte darf einmal je Party die Strecke ablehnen: jetzt drücken! Die Regel bleibt.", 8.5, KIT.WHITE)
-    cardGrid(S)
-    KIT.panel(120, 312, 400 * math.max(0, 1 - S.t / (S.limit or 4)), 8, 4, KIT.PINK)
+    loadThumbs(S)
+    card(S.track, 24, 66, S.rule)
+    local c, f = slotColor(S.veto), S.field[S.veto]
+    KIT.head(f.drv, 236, 50, 52)
+    KIT.title(298, 54, KIT.fit(PARTY.nameOf(S.veto), 11, 320), 11, KIT.WHITE, c.dark)
+    KIT.title(298, 74, "Veto einlegen?", 20, KIT.YELLOW, KIT.INK)
+    PARTY.wrap("Bei Ja sucht " .. PARTY.nameOf(S.chooser) .. " eine andere Strecke aus. Die Regel bleibt. Ein Veto gibt es nur einmal je Party.", 236, 118, 384, 9, 13.5)
+    for i, txt in ipairs({ "Ja", "Nein" }) do
+      local r, on = VETO[i], S.vetoPick == i
+      if on then KIT.ring(r, { c.fill }) end
+      KIT.button(r, "", 12, on and KIT.YELLOW or KIT.CARD, on and KIT.AMBER_DK or KIT.INK, KIT.INK)
+      KIT.title(r.x + r.w / 2, r.y + 11, txt, 20, on and KIT.INK or KIT.WHITE, nil, 0.5)
+      KIT.text(r.x + r.w / 2, r.y + 40, i == 1 and "andere Strecke" or "wir fahren diese", 8.5, on and KIT.INK or KIT.SOFT, 0.5)
+    end
+    local left = PARTY.ASK_MAX - S.t
+    if left < 10 then KIT.text(428, 254, "Ohne Antwort gilt Nein: " .. math.max(0, math.ceil(left)), 9, KIT.YELLOW, 0.5) end
+    hint("Nur " .. PARTY.nameOf(S.veto) .. " entscheidet: links oder rechts, dann A, oder antippen")
   end
 
   --- Vor dem Rennen: gewaehlte Karte, die Tore dieses Rennens, und alle melden sich bereit.
@@ -240,6 +277,7 @@ return function(G)
     card(S.track, 24, 42, S.rule)
     KIT.title(224, 10, S.race == S.races and "Finale!" or "Rennen " .. S.race .. " von " .. S.races, 18, KIT.YELLOW, KIT.INK)
     local games = PARTY.GATE.gamesFor(S)
+    if S.explain and G.INFO.mode ~= 3 and G.INFO.TRACKS[S.track] then G.INFO.party(S, games); PARTY.drawReady(S, 266) return end
     KIT.panel(224, 36, 402, 206, 12, KIT.PANEL, 230)
     if #games == 0 then
       KIT.title(425, 116, "Kein Tor in diesem Rennen", 13, KIT.WHITE, nil, 0.5)
@@ -308,11 +346,12 @@ return function(G)
     if not pl then return end
     KIT.head(pl.drv, 24, 18, 60)
     KIT.title(94, 26, MP.nameOf(slot), 15, KIT.WHITE, c.dark)
-    KIT.title(94, 50, string.format("Runde %d/%d", math.min(pl.lap or 1, G.TOTAL_LAPS), G.TOTAL_LAPS), 10, KIT.WHITE)
+    KIT.title(94, 50, string.format("Runde %d/%d", G.clamp(pl.lap or 1, 1, G.TOTAL_LAPS), G.TOTAL_LAPS), 10, KIT.WHITE)
     KIT.title(612, 24, (pl.rank or 1) .. ".", 44, KIT.YELLOW, c.dark, 1)
-    if G.state ~= "race" then
-      local n = G.state == "countdown" and math.ceil(G.cdTimer or 0) or 0
-      outlined(116, n > 0 and tostring(n) or "Schau auf den Fernseher!", n > 0 and 60 or 24, KIT.YELLOW)
+    if G.RACEHUD.starting() and (G.cdTimer or 0) > 0 then
+      G.RACEHUD.lamps(320, 78, 1, game.time())
+      if G.state == "race" then outlined(192, "Los!", 30, KIT.YELLOW) end
+    elseif G.state ~= "race" then outlined(116, "Schau auf den Fernseher!", 24, KIT.YELLOW)
     elseif pl.finished then
       outlined(130, "Im Ziel!", 40, KIT.YELLOW)
       outlined(184, "Die anderen fahren noch", 12)

@@ -7,7 +7,8 @@ return function(G)
   local held, heldK = false, 0
 
   --- Klaenge zu den Meldungen eines Minispiels; nur was hier jemanden betrifft.
-  local SOUND = { flap = "hop", oops = "spin", ok = "click", win = "cheer", fall = "boo", hiss = "hiss", bump = "bump" }
+  local SOUND = { flap = "hop", oops = "spin", ok = "click", win = "cheer", fall = "boo", hiss = "hiss", bump = "bump",
+                  spin = "glider", tick = "click", go = "lap", purr = "trick" }
   function PARTY.playEvents(run)
     local ev = run.st.events
     for i = 1, #ev do
@@ -29,8 +30,16 @@ return function(G)
   --- Spiele mit vier Knoepfen. Bits wie in games.lua: 1 Sprung, 2 und 4 Angriffe, 8 Block. Controller: Sprung A oder R1, Angriffe
   --- X und Y, Block B oder L2; mit core/pads.lua steht die eigene Belegung schon auf A, X, Y und B.
   --- Ohne Controller: Leertaste, Item-Taste (oder X), C und V.
-  local function keyBits()
+  --- letters (def.letters): Es zaehlt der Buchstabe auf der Taste, auf der Tastatur X, Y, A, B oder 1 bis 4 von links. Bit 16 =
+  --- irgendeine andere Taste.
+  local LETTER = { x = 2, y = 4, a = 1, b = 8, ["1"] = 2, ["2"] = 4, ["3"] = 1, ["4"] = 8 }
+  local function keyBits(letters)
     local p = input.pad and input.pad() or 0
+    if letters then
+      if p & 255 ~= 0 then return p & 1 | (p & 4) >> 1 | (p & 8) >> 1 | (p & 2) << 2 | (p & 240 ~= 0 and 16 or 0) end
+      if MP.hasPad and input.pad then return 0 end
+      return LETTER[input.key and input.key() or ""] or input.jump() and 16 or 0
+    end
     if p & 255 ~= 0 then return (p & 33 ~= 0 and 1 or 0) | (p & 4) >> 1 | (p & 8) >> 1 | (p & 66 ~= 0 and 8 or 0) end
     if MP.hasPad and input.pad then return 0 end
     local key = input.key and input.key() or ""
@@ -50,7 +59,7 @@ return function(G)
     if x == 0 and input.steer_axis then x = input.steer_axis() or 0 end
     local pad = { a = a, x = x, y = y }
     local S = PARTY.S
-    if def and def.buttons and #touches == 0 then pad.k = keyBits() end
+    if def and def.buttons and #touches == 0 then pad.k = keyBits(def.letters) end
     if #touches == 0 then PARTY.TOUCH.release()
     elseif def then
       local ta, tx, ty, bits = PARTY.TOUCH.read(def, touches)
@@ -101,7 +110,11 @@ return function(G)
     if PARTY.quitAsk and game.time() > PARTY.quitAsk then PARTY.quitAsk = nil end
     if not hit or S.phase == "game" then return false end
     sfx.play("click")
-    if PARTY.quitAsk then PARTY.quitAsk = nil; MP.returnToMainMenu() return true end
+    if PARTY.quitAsk then
+      PARTY.quitAsk = nil
+      if PARTY.trying() and MP.role == "host" then PARTY.endTry() else MP.returnToMainMenu() end
+      return true
+    end
     PARTY.quitAsk = game.time() + 2.5
     return false
   end
@@ -195,6 +208,10 @@ return function(G)
   local viewSlot = nil
   function G.R3D.drawWorld3DForRacer(racer, cam, split, slot)
     viewSlot = slot
+    -- Beim Zuschauen (geteilt gezeichnet, aber ohne Fenster) und in der Pause fehlt das Torspiel im Bild
+    if PARTY.on and G.state == "race" and not MP.paused and (G.inSplit or not split) then
+      PARTY.GATE.cover(slot, G.inSplit and G.splitW or G.W, G.inSplit and G.splitH or G.H)
+    end
     viewBase(racer, cam, split, slot)
     viewSlot = nil
   end

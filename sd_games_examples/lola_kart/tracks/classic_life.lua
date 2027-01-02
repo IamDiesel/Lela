@@ -491,6 +491,20 @@ return function(G)
     return c and side == c[3] and i >= c[1] and i <= c[2] + 2
   end
 
+  -- Hoehe des Warnzeichens und halbe Breite des Flecks je Ding (render/signs.lua), in Bildpunkten bei Massstab 1
+  local SIGN = { mound = { 128, 118 }, hose = { 60, 64 }, bee = { 74, 126 } }
+
+  --- Zeichen unter den Hindernissen auf Segment i, vor CL.drawAt aufzurufen
+  function CL.signsAt(i, p, now)
+    for _, t in ipairs(CL.at[i] or {}) do
+      local q = SIGN[t.kind]
+      G.SIGNS.ground2D("bad", p, t.kind == "hose" and hoseTip(t) or t.kind == "bee" and beeLane(t) or t.lane, q[1], q[2])
+    end
+    for _, v in ipairs(G.vacuums) do
+      if v.seg == i then G.SIGNS.ground2D("bad", p, sin(G.EVENTS.now(now) * 1.45 + v.phase) * 0.72, 54, 78) end
+    end
+  end
+
   --- Alles, was auf Segment i steht (von hinten nach vorn aufgerufen). p = projizierte Kante aus renderer2d.lua
   function CL.drawAt(i, p, n, now)
     local d = CL.def

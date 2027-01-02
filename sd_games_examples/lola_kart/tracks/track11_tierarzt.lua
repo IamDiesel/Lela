@@ -1746,7 +1746,7 @@ return function(G)
             local hitSide = (sn.side < 0) and (r.x < sn.xSnap + 0.14) or (r.x > sn.xSnap - 0.14)
             local hopped = (G.hopZ or 0) >= 24 and r.isPlayer
             if hitSide and not hopped and G.PHYS.ownsRacer(r) then
-              r.spinTimer = 0.95; r.blinkTimer, r.safeTimer = 1.25, 1.25; r.speed = (r.speed or 0) * 0.50
+              r.spinTimer = G.SPIN.time(0.95); r.blinkTimer, r.safeTimer = 1.25, 1.25; r.speed = (r.speed or 0) * 0.50
               if r.isPlayer then
                 sfx.play("hiss")
                 G.showBubble(sn.hitTxt, 1.3, G.C.red)

@@ -70,7 +70,7 @@ return function(G)
       G.showBubble(txt, 1.6, col)
     end
     if it == "crab_trap" then
-      local z = (r.z - 150 + G.TRACK_LEN) % G.TRACK_LEN
+      local z = (r.z - (G.FREE.back(r) and -150 or 150) * G.PHYS.roadRate(r) + G.TRACK_LEN) % G.TRACK_LEN
       local x = G.clamp(r.x, -CRAB_REACH, CRAB_REACH)
       B.place("crab", z, x, 0, rIdx, r.route)
       sync("crab", z, x)
@@ -128,7 +128,7 @@ return function(G)
       else
         for k, o in ipairs(G.racers) do
           local dz = (o.z - me.z + G.TRACK_LEN) % G.TRACK_LEN
-          if k ~= w.owner and not w.hit[k] and dz < WAVE_AHEAD + 90 and G.ROUTES.sameRoad(me, o)
+          if k ~= w.owner and not w.hit[k] and dz < (WAVE_AHEAD + 90) * G.PHYS.roadRate(me) and G.ROUTES.sameRoad(me, o)
              and math.abs(o.x) < WAVE_HALF and not G.PHYS.isAloft(o) then
             w.hit[k] = true
             if strike(o, 1.1, 0.55, "UEBERSPUELT! GLUCK GLUCK!", G.C.padCyan, w.owner, "wave") then
@@ -147,7 +147,7 @@ return function(G)
     for _, w in ipairs(waves) do
       local r = G.racers[w.owner]
       if r then
-        local z = (r.z + WAVE_AHEAD) % G.TRACK_LEN
+        local z = (r.z + WAVE_AHEAD * G.PHYS.roadRate(r)) % G.TRACK_LEN
         local x, y, wz, tx, _, tz = G.evalTrack3D(z, 0, G.ROUTES.at(r.route, z))
         if near(x, y, wz, 110) then
           local up = math.min(1, (WAVE_TIME - w.timer) * 4, w.timer * 3)      -- waechst und bricht am Ende

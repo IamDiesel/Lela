@@ -1,6 +1,7 @@
 -- Lola-Kart 3D · Pfotenparty: Ablauf und Punkte
 --
 --   title -> [howto -> game -> gameover] -> cards -> rules -> veto -> reveal -> Rennen -> scores -> ... -> honors -> podium
+-- Minispiele zusammen ueben (PARTY.startTry): nur howto -> game -> gameover, danach zurueck in den Raum zur Spielwahl.
 -- In howto und reveal geht es erst weiter, wenn jeder Mensch "bereit" gedrueckt hat (S.readyMask, ein Bit je Platz).
 --
 -- Den Ablauf fuehrt der Gastgeber; wer allein spielt, ist Gastgeber ohne Mitspieler. Alles, was die Bildschirme
@@ -12,7 +13,8 @@ return function(G)
   local RACE_PTS = { 10, 8, 6, 5, 4, 3, 2, 1 }
   local GAME_PTS = { 5, 3, 1 }
   local TITLE_PTS = 2                                    -- je Ehrentitel aus dem Rennen
-  local TIMES = { title = 4, gameover = 4.5, veto = 4, scores = 7 }
+  local TIMES = { title = 4, gameover = 4.5, scores = 7 }
+  local TRY_LIMIT = 45                                   -- Sekunden fuer ein Torspiel beim gemeinsamen Ueben
   local ASK_READY = { howto = true, reveal = true }
   local CHOOSE_MAX = 40                                  -- so viele Sekunden darf der Sieger ueberlegen
   local RULE_CHOICES = 5                                 -- so viele Regeln passen neben "Ohne Sonderregel" aufs Bild
@@ -48,6 +50,8 @@ return function(G)
   end
 
   function PARTY.isHost() return MP.role ~= "client" end
+  --- Wird gerade nur ein Minispiel geuebt, ohne Rennen und Punkte?
+  function PARTY.trying() return PARTY.S ~= nil and PARTY.S.races == 0 end
   function PARTY.nameOf(slot)
     local f = PARTY.S.field[slot]
     return f.human and (f.name or "") ~= "" and f.name or G.KIT.name(G.DRIVERS[f.drv].name)
@@ -94,17 +98,17 @@ return function(G)
     if PARTY.onPhase then PARTY.onPhase(phase) end
   end
 
-  --- Gemeinsames Spiel vorbereiten (Eroeffnung oder Pause).
-  local function prepareGame(id)
+  --- Spiel fuer alle vorbereiten (Eroeffnung, Pause, Ueben). solo = Torspiel: jeder spielt in seinem eigenen Kasten.
+  local function prepareGame(id, solo)
     local S = PARTY.S
-    S.game, S.gameSeed = id, S.rng(1, 1000000)
+    S.game, S.gameSeed, S.solo = id, S.rng(1, 1000000), solo and 1 or nil
     go("howto")
   end
 
   local function startGame()
     local S, players = PARTY.S, {}
-    for s, f in ipairs(S.field) do players[s] = { drv = f.drv, bot = not f.human and f.skill or nil } end
-    S.run = PARTY.startGame(S.game, { seed = S.gameSeed, players = players, joint = true, warm = PARTY.cfg.explain == 1, team = S.team, teams = S.teams })
+    for s, f in ipairs(S.field) do players[s] = { drv = f.drv, skin = G.OUTFIT.skin(f.look), bot = not f.human and f.skill or nil } end
+    S.run = PARTY.startGame(S.game, { seed = S.gameSeed, players = players, joint = not S.solo, limit = S.solo and TRY_LIMIT, warm = PARTY.cfg.explain == 1, team = S.team, teams = S.teams })
     S.seen = 0
     go("game")
   end
@@ -113,6 +117,7 @@ return function(G)
     local S = PARTY.S
     S.order = PARTY.ranking(S.run)
     clearGain()
+    if PARTY.trying() then go("gameover") return end
     for rk, slot in ipairs(S.order) do if GAME_PTS[rk] then award(slot, GAME_PTS[rk]) end end
     PARTY.count(S.order[1], "gameWins", 1)
     S.chooser = S.order[1]
@@ -198,7 +203,7 @@ return function(G)
   local function takeRule()
     local S = PARTY.S
     S.rule = S.rules[S.pick]
-    S.veto = vetoSlot()
+    S.veto, S.vetoPick = vetoSlot(), 2
     go(S.veto and "veto" or "reveal")
   end
 
@@ -240,6 +245,18 @@ return function(G)
     if tap and tap <= n and free(tap) then return tap, true end
     return at, S.t > CHOOSE_MAX or (pad ~= nil and pad.press and not pad.touch)
   end
+
+  --- Ja oder Nein? S.vetoPick: 1 = Ja, 2 = Nein. Liefert die Antwort, nil = noch keine. Nur der Gefragte antwortet; ist er
+  --- weg oder ruehrt sich lange nicht, heisst das Nein.
+  local function askVeto(S, pad)
+    if not S.field[S.veto].human or S.t > CHOOSE_MAX then return 2 end
+    if not pad or S.t < 0.5 then return nil end
+    if pad.card then return pad.card end
+    local to = pad.x < -0.5 and 1 or pad.x > 0.5 and 2 or S.vetoPick
+    if to ~= S.vetoPick then S.vetoPick = to; sfx.play("click") end
+    return pad.press and not pad.touch and S.vetoPick or nil
+  end
+  PARTY.ASK_MAX = CHOOSE_MAX
 
   local function startRace()
     local S = PARTY.S
@@ -296,11 +313,12 @@ return function(G)
     return field
   end
 
-  function PARTY.start()
+  --- races = 0: nur ein Minispiel ueben, jeder fuer sich
+  local function begin(races)
     local seed = math.random(1, 1000000)
     G.gameMode, G.gpActive = "single", false
     MP.active = true
-    local S = { rng = PARTY.rng(seed), field = buildField(), race = 0, races = PARTY.cfg.races, gates = PARTY.cfg.gates, explain = PARTY.cfg.explain == 1,
+    local S = { rng = PARTY.rng(seed), field = buildField(), race = 0, races = races, gates = PARTY.cfg.gates, explain = PARTY.cfg.explain == 1,
                 pts = {}, gain = {}, tally = {}, usedTracks = {}, usedRules = {}, vetoUsed = {}, rule = 0, track = 1 }
     PARTY.S, PARTY.on = S, true
     G.tvParty = { on = PARTY.cfg.tv == 1, max = 6 }
@@ -308,10 +326,19 @@ return function(G)
     local picks = { PARTY.teamPick }
     for s, p in pairs(MP.peers) do picks[s] = p.team or 0 end
     S.team, S.teams = PARTY.drawTeams(#S.field, S.rng, picks)
+    if races == 0 then S.teams = #S.field; for s = 1, S.teams do S.team[s] = s end end
     S.chooser = S.rng(1, #S.field)
     G.state = "party"
     if G.playBgmTheme then G.playBgmTheme("menu", true) end
-    go("title")
+  end
+
+  function PARTY.start() begin(PARTY.cfg.races); go("title") end
+  --- Minispiel id mit allen im Raum ueben; solo = Torspiel, jeder fuer sich
+  function PARTY.startTry(id, solo) begin(0); prepareGame(id, solo) end
+  --- Genug geuebt: alle zurueck in den Raum, der Gastgeber waehlt gleich das naechste Spiel
+  function PARTY.endTry()
+    PARTY.backToRoom()
+    G.FLOW.enter(G.FLOW.GAME)
   end
 
   function PARTY.stop()
@@ -360,7 +387,7 @@ return function(G)
     for s, f in ipairs(S.field) do if f.human and pads[s] and pads[s].press and S.t > 0.5 then anyPress = true end end
     local p = S.phase
     if ASK_READY[S.phase] and not everyoneReady(S, pads) then return end
-    local over = S.limit and (S.t >= S.limit or (anyPress and p ~= "veto"))
+    local over = S.limit and (S.t >= S.limit or anyPress)
 
     if p == "title" and over then
       if PARTY.cfg.opening == 1 then S.race = 1; prepareGame("kater") else nextRace() end
@@ -369,9 +396,9 @@ return function(G)
     elseif p == "game" then
       if PARTY.updateGame(S.run, pads, dt) then
         S.endT = (S.endT or 0) + dt
-        if S.endT > 1.2 then S.endT = nil; gameOver() end
+        if S.endT > (S.run.def.outro or 1.2) then S.endT = nil; gameOver() end
       end
-    elseif p == "gameover" and over then dealCards()
+    elseif p == "gameover" and over then if PARTY.trying() then PARTY.endTry() else dealCards() end
     elseif p == "cards" then
       local taken
       S.cursor, taken = choose(S, pads[S.chooser], S.cursor, #S.cards, PARTY.cardCols(#S.cards), isFree)
@@ -381,15 +408,13 @@ return function(G)
       S.pick, taken = choose(S, pads[S.chooser], S.pick, #S.rules, 3, function() return true end)
       if taken then takeRule() end
     elseif p == "veto" then
-      local v = S.veto
-      local wants = S.field[v].human and pads[v] and pads[v].press and S.t > 0.5
-      if not S.field[v].human then S.t = S.limit end     -- Spieler hat das Spiel gerade verlassen
-      if wants then
-        S.vetoUsed[v], S.vetoed = true, S.cursor
+      local answer = askVeto(S, pads[S.veto])
+      if answer == 1 then
+        S.vetoUsed[S.veto], S.vetoed = true, S.cursor
         S.cursor, S.veto = freeCards()[1], nil
         sfx.play("boo")
         go("cards")
-      elseif S.t >= S.limit then go("reveal") end
+      elseif answer then go("reveal") end
     elseif p == "reveal" then startRace()
     elseif p == "scores" and over then afterScores()
     elseif p == "honors" then if PARTY.advanceHonors(anyPress) then go("podium") end
@@ -398,7 +423,12 @@ return function(G)
     end
   end
 
-  --- Pausenspiel fuers naechste Rennen, reihum; neue kommen einfach in die Liste.
-  local BREAKS = { "kampf", "lava", "wettflug", "tisch" }
-  function PARTY.breakGame(S) return BREAKS[(S.race - 2) % #BREAKS + 1] end
+  --- Pausenspiel fuers naechste Rennen, reihum und ueber die Party hinaus: Die naechste macht dort weiter, sonst kaemen bei drei
+  --- Rennen immer nur die ersten beiden dran. Neue Spiele kommen einfach in die Liste.
+  local BREAKS = { "huetchen", "kampf", "strand", "lava", "wettflug", "tisch" }
+  function PARTY.breakGame()
+    local n = game.load_kv("party_break", 0) % #BREAKS
+    game.save_kv("party_break", n + 1)
+    return BREAKS[n + 1]
+  end
 end

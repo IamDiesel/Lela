@@ -39,7 +39,7 @@ return function(G)
   local function enter(slot, r, g)
     local f = PARTY.S.field[slot]
     GATE.busy[slot] = { gate = g, x = -0.75 + (slot - 1) % 6 * 0.3, item = r.item, wait = 0.5,
-      run = PARTY.startGame(g.game, { seed = g.seed, limit = PARTY.GATE_LIMIT, players = { { drv = r.drv, bot = not f.human and f.skill or nil } } }) }
+      run = PARTY.startGame(g.game, { seed = g.seed, limit = PARTY.GATE_LIMIT, players = { { drv = r.drv, skin = r.skin, bot = not f.human and f.skill or nil } } }) }
     r.item = nil
     if r.isPlayer then sfx.play("hiss") end
   end
@@ -66,7 +66,7 @@ return function(G)
     if not g or not r or not r.isRemote then return end
     local b = GATE.remote[slot]
     if not b or b.gate ~= g then
-      b = { gate = g, run = PARTY.startGame(g.game, { seed = g.seed, limit = PARTY.GATE_LIMIT, players = { { drv = r.drv } } }) }
+      b = { gate = g, run = PARTY.startGame(g.game, { seed = g.seed, limit = PARTY.GATE_LIMIT, players = { { drv = r.drv, skin = r.skin } } }) }
       b.run.follow = true
       GATE.remote[slot] = b
     end
@@ -168,26 +168,49 @@ return function(G)
     return { txt = "Minispiel-Tor!  " .. math.max(1, math.floor(d * 2)) .. " m", col = close and G.KIT.YELLOW or G.KIT.PINK, lit = close }
   end
 
+  --- Torspiel von Platz slot, wie es gezeichnet wird. Sitzt er an diesem Geraet (core/duo.lua), zaehlt sein eigenes Spiel direkt:
+  --- Die Meldungen in GATE.remote kommen nur 15-mal je Sekunde, da hinkt das Bild seinem Druck hinterher.
+  local function shownAt(slot)
+    local seat = G.seatGame and G.seatGame(slot)
+    if seat then return seat.PARTY.GATE.busy[slot] end
+    return GATE.busy[slot] or GATE.remote[slot]
+  end
+
   --- Minispiel ueber das Fenster (x, y, w, h) des Fahrers legen.
-  function GATE.draw(slot, x, y, w, h)
-    local b = GATE.busy[slot] or GATE.remote[slot]
-    if not b then return end
-    local KIT, c = G.KIT, G.KIT.SLOT[(slot - 1) % #G.KIT.SLOT + 1]
+  --- Fenster des Torspiels im Bild x, y, w, h eines Spielers: Platz, Groesse und ob es ein kleines Bild ist
+  local function window(x, y, w, h)
     local small = w < 400 or h < 280                     -- bei drei Spielern ist das untere Bild breit, aber niedrig
     local bw = small and w * 0.86 or 460
     local bh = small and h * 0.66 or 250
-    local bx, by = x + (w - bw) / 2, y + (h - bh) / 2 + (small and 6 or 10)
+    return x + (w - bw) / 2, y + (h - bh) / 2 + (small and 6 or 10), bw, bh, small
+  end
+
+  --- Vor dem Rennbild dieses Spielers: Was gleich hinter dem Fenster liegt, muss die Engine nicht zeichnen.
+  --- Ein schmaler Rand bleibt, damit Schatten und Spiegelungen bis an das Fenster stimmen.
+  function GATE.cover(slot, w, h)
+    if not r3d.cover or not shownAt(slot) then return end
+    local bx, by, bw, bh = window(0, 0, w, h)
+    local m = bh * 0.04
+    r3d.cover((bx + m) / w, (by + m) / h, (bx + bw - m) / w, (by + bh - m) / h)
+  end
+
+  function GATE.draw(slot, x, y, w, h)
+    local b = shownAt(slot)
+    if not b then return end
+    local def = PARTY.GAME[b.run.def.id]                 -- nicht b.run.def: Das eines Sitzes zeichnet ins Leere
+    local KIT, c = G.KIT, G.KIT.SLOT[(slot - 1) % #G.KIT.SLOT + 1]
+    local bx, by, bw, bh, small = window(x, y, w, h)
     KIT.panel(bx - 4, by - (small and 15 or 26), bw + 8, bh + (small and 19 or 30), 8, c.fill)
-    KIT.title(x + w / 2, by - (small and 11 or 19), b.run.def.name, small and 7 or 12, KIT.WHITE, c.dark, 0.5)
-    b.run.def.draw(b.run.st, PARTY.pen({ x = bx, y = by, w = bw, h = bh }), 1)
+    KIT.title(x + w / 2, by - (small and 11 or 19), def.name, small and 7 or 12, KIT.WHITE, c.dark, 0.5)
+    def.draw(b.run.st, PARTY.pen({ x = bx, y = by, w = bw, h = bh }), 1)
     KIT.title(bx + bw - (small and 5 or 8), by - (small and 11 or 18), tostring(math.max(0, math.ceil(PARTY.GATE_LIMIT - b.run.t))), small and 7 or 11, KIT.WHITE, c.dark, 1)
     if b.run.t < (small and 5 or 4) and not b.run.st.done then      -- was ist zu tun?
       local size = small and 6.5 or 10
-      while size > 4 and KIT.titleWidth(b.run.def.hint, size) > bw - 14 do size = size - 0.5 end
+      while size > 4 and KIT.titleWidth(def.hint, size) > bw - 14 do size = size - 0.5 end
       KIT.panel(bx + 3, by + bh - size * 2.1, bw - 6, size * 2, size, KIT.INK, 190)
-      KIT.title(x + w / 2, by + bh - size * 1.6, b.run.def.hint, size, KIT.YELLOW, nil, 0.5)
+      KIT.title(x + w / 2, by + bh - size * 1.6, def.hint, size, KIT.YELLOW, nil, 0.5)
     end
-    if not small and (G.soloView == slot or GATE.busy[slot]) then PARTY.TOUCH.draw(b.run.def, b.run.st, 1, true) end
-    if not PARTY.notice(slot) then PARTY.TOUCH.gateKeys(b.run.def, slot, x + w / 2, by + bh + (small and 5 or 6), small and 6 or 8) end
+    if not small and (G.soloView == slot or GATE.busy[slot]) then PARTY.TOUCH.draw(def, b.run.st, 1, true) end
+    if not PARTY.notice(slot) then PARTY.TOUCH.gateKeys(def, slot, x + w / 2, by + bh + (small and 5 or 6), small and 6 or 8) end
   end
 end

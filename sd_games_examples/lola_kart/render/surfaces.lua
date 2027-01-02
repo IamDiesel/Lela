@@ -70,8 +70,8 @@ return function(G)
   local KEY = { "fxau", "fxas" }                     -- KV je Eintrag von FX.auto
   local view = 1                                     -- 1 ein Bild, 2 geteiltes Bild
 
-  -- Bei "3D-Details: Sparsam" bleibt alles aus und der Schalter fehlt im Menue
-  function FX.offered() return (G.detail3d or 2) >= 2 end
+  -- Bei "3D-Details: Sparsam" und beim Zeichnen mit der Grafikeinheit (render/gpu.lua) bleibt alles aus und der Schalter fehlt im Menue
+  function FX.offered() return (G.detail3d or 2) >= 2 and not G.GPU.on end
   local function refresh() r3d.set_effects(FX.offered() and MASK[(FX.mode > 0) and FX.mode or FX.auto[view]] or 0) end
 
   function FX.init()
@@ -91,7 +91,7 @@ return function(G)
     refresh()
   end
 
-  local SLOW_DT, SLOW_TIME = 1 / 52, 2.0             -- so lange unter 52 Bildern je Sekunde, dann eine Stufe weniger
+  local SLOW_FPS, SLOW_TIME = 52, 2.0             -- so lange unter 52 Bildern je Sekunde, dann eine Stufe weniger
   local slowT, avgDt = 0, 1 / 60
 
   --- Je Bild im Rennen. true, solange das Bild stockt und hier noch etwas zu sparen ist (dann bleibt die Sichtweite).
@@ -101,7 +101,7 @@ return function(G)
     if now ~= view then view, slowT, avgDt = now, 0, 1 / 60; refresh() end
     if FX.auto[view] <= 1 then return false end
     avgDt = avgDt + (math.min(dt, 0.1) - avgDt) * 0.05
-    slowT = (avgDt > SLOW_DT) and slowT + dt or 0
+    slowT = (avgDt > G.slowDt(SLOW_FPS)) and slowT + dt or 0
     if slowT > SLOW_TIME then
       slowT, avgDt = 0, 1 / 60
       FX.auto[view] = FX.auto[view] - 1

@@ -32,12 +32,19 @@ return function(G)
     if MP.netOpen then net.send("broadcast", MP.PORT, "LKM|PING"); net.send("255.255.255.255", MP.PORT, "LKM|PING") end
   end
 
+  --- Raum zum gemeinsamen Ueben oeffnen: nur Figur und Spielwahl, siehe core/flow.lua. topic = Spiel, wie in render/flow_game.lua
+  function PARTY.openTryRoom(topic)
+    MP.partyRoom, PARTY.tryRoom, PARTY.tryTopic = true, true, topic
+    MP.enterLobby()
+    MP.startHosting()
+  end
+
   local HOME = {
     { name = "Party starten", sub = "Allein oder mit Freunden", host = true,
       go = function() MP.partyRoom = true; MP.enterLobby(); MP.startHosting() end },
     { name = "Party beitreten", sub = "Bei Freunden im gleichen WLAN mitspielen",
       go = function() MP.openNet(); MP.role, MP.slot, MP.found, MP.lobbyRows = "search", 1, {}, {}; ping(); show("join") end },
-    { name = "Minispiele üben", sub = "Alle Spiele mit Anleitung ausprobieren", go = function() PARTY.openGuide(2) end },
+    { name = "Minispiele üben", sub = "Alle Spiele mit Anleitung, allein oder mit anderen", go = function() PARTY.openGuide(2) end },
   }
   local function homeItems()
     local out = {}
@@ -229,5 +236,5 @@ return function(G)
   function PARTY.drawSetup() DRAW[page]() end
 
   local resetBase = MP.resetToSingle
-  function MP.resetToSingle() resetBase(); MP.partyRoom = false; PARTY.TRACKPICKER.free() end
+  function MP.resetToSingle() resetBase(); MP.partyRoom, PARTY.tryRoom = false, false; PARTY.TRACKPICKER.free() end
 end

@@ -36,17 +36,18 @@ return function(G)
 
   function KMODS.look(code) return able and (code or 0) % BODY or 0 end
 
-  local function sheet(kart, key, i)
+  local function sheet(kart, key, i, big)
     local name = NAME[key][i]
-    return name and gfx.load_sprite("sprites/mod_" .. G.KARTS[kart].id .. "_" .. TAG[key] .. "_" .. name .. ".png") or nil
+    return name and gfx.load_sprite((big and "sprites/big/mod_" or "sprites/mod_") .. G.KARTS[kart].id .. "_" .. TAG[key] .. "_" .. name .. ".png") or nil
   end
 
   --- set: Tabelle zum Fuellen. Wer unterbrochen werden kann, haelt sie selbst und schliesst sie beim Abbruch.
-  function KMODS.open(kart, look, set)
+  --- big: statt des Bogens nur die Ansicht von vorn in vierfacher Groesse (GARAGE.look mit big)
+  function KMODS.open(kart, look, set, big)
     set = set or {}
     local m = G.MODS.decode(look)
     for key in pairs(TAG) do
-      set[key] = sheet(kart, key, m[key])
+      set[key] = sheet(kart, key, m[key], big)
       G.LOADER.pause()
     end
     return set
@@ -58,13 +59,15 @@ return function(G)
 
   --- Raeder liegen auf der Karosserie und, wo die Vorderkante sie verdeckt, auch dort. Motor und Heck sitzen von hinten
   --- gesehen vor dem Fahrer (Vorderkante, wird nach ihm gezeichnet), von vorn gesehen hinter ihm (Karosserie).
-  function KMODS.dressed(set, view, body, lip)
-    body, lip = body and gfx.cut(body, 0, 0, W, H), lip and gfx.cut(lip, 0, 0, W, H)
+  function KMODS.dressed(set, view, body, lip, big)
+    local w, h = big and W * 4 or W, big and H * 4 or H
+    body, lip = body and gfx.cut(body, 0, 0, w, h), lip and gfx.cut(lip, 0, 0, w, h)
     if not body then
       if lip then gfx.free_sprite(lip) end
       return nil
     end
     local x, y = cell(view, H)
+    if big then x, y = 0, 0 end
     local function put(on, key, covered) if set[key] then gfx.stamp(on, set[key], x, y, covered) end end
     put(body, "wheels")
     if lip then put(lip, "wheels", true) end
