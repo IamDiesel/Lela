@@ -396,6 +396,32 @@ R3D_HOT static void writeSpanHd(uint16_t* crow, uint16_t* zrow, uint32_t* grow, 
     int32_t mac = h.mac, wet = h.wet;
     uint32_t u = (uint32_t)u16, v = (uint32_t)v16;
     const bool isWet = h.wet > 65535 || h.wet + h.dwet * len > 65535;
+    if (!isWet && len <= 32) {
+        // Trocken, der Normalfall: erst alle Texel holen, dann ohne Spruenge rechnen (Vektorbefehle). Ergebnis wie hdPixel<false>.
+        uint32_t tb[32];
+        for (int i = 0; i < len; i++, u += (uint32_t)du16, v += (uint32_t)dv16) {
+            const int j = (sx0 + i) & 1;
+            tb[i] = h.tex[((((v + dv[j]) >> sh) & m) << bits) | (((u + du[j]) >> sh) & m)];
+        }
+        const int lx = h.lx, ly = h.ly, fog = h.fog, dmac = h.dmac;
+#pragma GCC ivdep
+        for (int i = 0; i < len; i++) {
+            const int32_t t = (int32_t)tb[i], z = zd[i];
+            int32_t k = (iz + i * step12) >> 12;
+            k = k > 65535 ? 65535 : k;
+            int32_t a = ((((int32_t)((uint32_t)t << 8) >> 24) * lx + (t >> 24) * ly) >> 9) + ((mac + i * dmac) >> 16) - 32;
+            a = (((a + 32) * fog) >> 5) - 32;
+            a = a < -28 ? -28 : (a > 20 ? 20 : a);
+            const int32_t s = a >> 31;
+            const uint32_t w = (uint32_t)((a ^ s) - s), b = ((uint32_t)(t & 0xFFFF) | ((uint32_t)t << 16)) & 0x07E0F81Fu, f = ~(uint32_t)s & 0x07E0F81Fu;
+            const uint32_t r = (b + (((f - b) * w) >> 5)) & 0x07E0F81Fu;       // wie blend565
+            const uint16_t c = (uint16_t)(r | (r >> 16));
+            const bool vis = k > z;
+            cd[i] = vis ? c : cd[i];
+            zd[i] = (uint16_t)(vis ? k : z);
+        }
+        return;
+    }
     for (int i = 0; i < len; i++, iz += step12, u += (uint32_t)du16, v += (uint32_t)dv16, mac += h.dmac, wet += h.dwet) {
         int32_t k = iz >> 12;
         if (k <= (int32_t)zd[i]) continue;
@@ -700,6 +726,8 @@ static void fxReflectRows(int y0, int y1) {
     const uint16_t* Z = s_fxZ.data();
     static constexpr int STEPS = 14;
     static constexpr float T[STEPS + 1] = { 0.0f, 0.012f, 0.03f, 0.055f, 0.085f, 0.12f, 0.165f, 0.22f, 0.285f, 0.36f, 0.445f, 0.54f, 0.65f, 0.78f, 0.92f };
+    float TJ[2][STEPS];                                                              // jeder zweite Strahl geht halbe Schritte versetzt
+    for (int s = 0; s < STEPS; s++) { TJ[0][s] = T[s + 1]; TJ[1][s] = T[s + 1] - (T[s + 1] - T[s]) * 0.5f; }
     // Sonne im Bild, fuer den Glanz auf nassem Asphalt
     const float sf = s_sunX * s_fx + s_sunY * s_fy + s_sunZ * s_fz;
     const bool sun = s_skyUsePano && s_sunStrength > 0.0f && sf > 0.05f && s_sunGlint > 0.02f;
@@ -754,16 +782,21 @@ static void fxReflectRows(int y0, int y1) {
                 const int x0 = xb + (first & 1);
                 vanish(f, x0, vx, vy);
                 const float iz = (float)f.z[x0], fx = (float)x0, fy = (float)(yb + (first >> 1)), dx = vx - fx, dyS = vy - fy;
-                const float jit = (((xb ^ yb) & 2) && s_wetness <= 0.0f) ? 0.5f : 0.0f;      // bei Regen spiegelt fast alles: dort lieber glatte Kanten
+                const int jit = (((xb ^ yb) & 2) && s_wetness <= 0.0f) ? 1 : 0;              // bei Regen spiegelt fast alles: dort lieber glatte Kanten
+                int32_t PX[STEPS], PY[STEPS];                                            // alle Schritte auf einmal (Vektorbefehle)
+                float RAY[STEPS];
+                for (int s = 0; s < STEPS; s++) {
+                    const float t = TJ[jit][s];
+                    PX[s] = (int32_t)(fx + dx * t); PY[s] = (int32_t)(fy + dyS * t); RAY[s] = iz * (1.0f - t);
+                }
                 tHit = -1.0f; tPrev = 0.0f;
                 bool left = false;                                                       // Strahl hat das Bild verlassen
-                for (int s = 1; s <= STEPS; s++) {
-                    const float t = T[s] - (T[s] - T[s - 1]) * jit;
-                    const int px = (int)(fx + dx * t), py = (int)(fy + dyS * t);
-                    if (py < 0 || px < 0 || px >= J.w || py >= J.h) { left = true; break; }
-                    const float ray = iz * (1.0f - t), z = (float)Z[(size_t)py * J.w + px];
-                    if (z > ray * 1.004f + 2.0f && z < ray * 1.45f + 6.0f) { tHit = t; break; }
-                    tPrev = t;
+                for (int s = 0; s < STEPS; s++) {
+                    const int px = PX[s], py = PY[s];
+                    if ((unsigned)px >= (unsigned)J.w || (unsigned)py >= (unsigned)J.h) { left = true; break; }
+                    const float ray = RAY[s], z = (float)Z[(size_t)py * J.w + px];
+                    if (z > ray * 1.004f + 2.0f && z < ray * 1.45f + 6.0f) { tHit = TJ[jit][s]; break; }
+                    tPrev = TJ[jit][s];
                 }
                 if (tHit > 0.0f)
                     for (int r = 0; r < 3; r++) {                                        // Trefferpunkt einkreisen

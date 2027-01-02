@@ -45,6 +45,10 @@ bool GameStorage_ValidId(const char* id);
 bool GameStorage_SafeRelPath(const char* relPath, char* outClean, size_t outSize);
 
 // Liest eine Datei eines Spiels in einen PSRAM-Puffer (Aufrufer gibt mit free() frei).
+//! Liest eine Datei in Bloecken gerader Laenge, ohne sie ganz in den Speicher zu holen. onBlock: false bricht ab.
+typedef bool (*GameStorageBlockFn)(void* ctx, const uint8_t* data, size_t len);
+bool GameStorage_StreamFile(const GameEntry& entry, const char* relPath, GameStorageBlockFn onBlock, void* ctx);
+
 bool GameStorage_ReadFile(const GameEntry& entry, const char* relPath,
                           uint8_t** outBuf, size_t* outSize,
                           size_t maxBytes = 2u * 1024u * 1024u);

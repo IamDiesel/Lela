@@ -76,7 +76,8 @@ struct Clip {
 };
 
 static Clip     s_bgm;
-static const int16_t* s_bgmCustPcm  = nullptr;
+static const int16_t* s_bgmCustPcm  = nullptr;   // eigene Musik des Spiels: entweder mit 16 Bit ...
+static const int8_t*  s_bgmCustPcm8 = nullptr;   // ... oder mit 8 Bit (GameBgm8.h)
 static size_t         s_bgmCustLen  = 0;
 static uint32_t       s_bgmCustRate = kRate;
 static float          s_bgmTempo    = 1.0f;
@@ -1166,7 +1167,6 @@ static void init() {
     if (s_inited) return;
     s_inited = true;
 
-    buildBgm();
     buildWarmClick();
     buildSweep(SfxId::Jump,         330.0f,  790.0f, 0.115f, 0.0f, 0.65f);
     buildMeow();
@@ -1218,7 +1218,7 @@ static void init() {
     buildHomingWarn();
     buildHomingTrack();
 
-    Serial.printf("[LolaAudio] Synthese fertig (BGM=%u Samples)\n", (unsigned)s_bgm.len);
+    Serial.println("[LolaAudio] Synthese fertig");
 }
 
 static int calcSfxVol() {
@@ -1449,14 +1449,43 @@ static void release() {
     s_inited = false;
 }
 
-static void setCustomBgm(const int16_t* pcm, size_t samples, uint32_t rate) {
+//! Gibt die Ersatzmelodie (564 KB) zurueck, sobald ein Spiel eigene Musik hat. startBgm() baut sie bei Bedarf neu.
+static void dropFallbackBgm() {
+    if (!s_bgm.data) return;
+    if (s_bgmPlaying) {
+        if (!AudioHw_Lock(30)) return;
+        M5.Speaker.stop(kBgmCh);
+        AudioHw_Unlock();
+        delay(20);   // der Lautsprecher-Task kann noch den letzten Block mischen
+    }
+    heap_caps_free(s_bgm.data);
+    s_bgm = Clip();
+}
+
+static void setCustomBgm(const int16_t* pcm, const int8_t* pcm8, size_t samples, uint32_t rate) {
+    dropFallbackBgm();
     s_bgmCustPcm  = pcm;
+    s_bgmCustPcm8 = pcm8;
     s_bgmCustLen  = samples;
     s_bgmCustRate = (rate >= 4000) ? rate : kRate;
 }
 
+static bool hasCustomBgm() { return (s_bgmCustPcm || s_bgmCustPcm8) && s_bgmCustLen > 1; }
+
+static bool hasBgm() { return hasCustomBgm() || (s_bgm.data && s_bgm.len > 0); }
+
+//! Startet die Schleife im aktuellen Tempo. Nur mit AudioHw_Lock.
+static void playBgmLocked() {
+    const bool     cust = hasCustomBgm();
+    const uint32_t rate = (uint32_t)lrintf((float)(cust ? s_bgmCustRate : kRate) * s_bgmTempo);
+    if (cust && s_bgmCustPcm8) M5.Speaker.playRaw(s_bgmCustPcm8, s_bgmCustLen, rate, false, UINT32_MAX, kBgmCh, true);
+    else if (cust)             M5.Speaker.playRaw(s_bgmCustPcm, s_bgmCustLen, rate, false, UINT32_MAX, kBgmCh, true);
+    else                       M5.Speaker.playRaw(s_bgm.data, s_bgm.len, rate, false, UINT32_MAX, kBgmCh, true);
+}
+
 static void clearCustomBgm() {
     s_bgmCustPcm  = nullptr;
+    s_bgmCustPcm8 = nullptr;
     s_bgmCustLen  = 0;
     s_bgmCustRate = kRate;
 }
@@ -1467,12 +1496,8 @@ static void setBgmTempo(float tempoMul) {
     const bool changed = fabsf(tempoMul - s_bgmTempo) > 0.015f;
     s_bgmTempo = tempoMul;
     if (changed && s_bgmPlaying) {
-        const bool useCust = (s_bgmCustPcm && s_bgmCustLen > 1);
-        const int16_t* bPcm = useCust ? s_bgmCustPcm : s_bgm.data;
-        const size_t   bLen = useCust ? s_bgmCustLen : s_bgm.len;
-        const uint32_t bRate = (uint32_t)lrintf((float)(useCust ? s_bgmCustRate : kRate) * s_bgmTempo);
-        if (bPcm && bLen > 0 && AudioHw_SpeakerUsable() && AudioHw_Lock(20)) {
-            M5.Speaker.playRaw(bPcm, bLen, bRate, false, UINT32_MAX, kBgmCh, true);
+        if (hasBgm() && AudioHw_SpeakerUsable() && AudioHw_Lock(20)) {
+            playBgmLocked();
             AudioHw_Unlock();
         }
     }
@@ -1484,17 +1509,14 @@ static void startBgm(bool enabled) {
         stopAll();
         return;
     }
-    const bool useCust = (s_bgmCustPcm && s_bgmCustLen > 1);
-    const int16_t* bPcm = useCust ? s_bgmCustPcm : s_bgm.data;
-    const size_t   bLen = useCust ? s_bgmCustLen : s_bgm.len;
-    const uint32_t bRate = (uint32_t)lrintf((float)(useCust ? s_bgmCustRate : kRate) * s_bgmTempo);
+    if (!hasBgm()) buildBgm();
     const int sfxVol = calcSfxVol();
-    if (sfxVol <= 0 || s_bgmLevel <= 0.01f || !bPcm || bLen == 0) return;
+    if (sfxVol <= 0 || s_bgmLevel <= 0.01f || !hasBgm()) return;
     if (!AudioHw_SpeakerUsable()) return;
     if (!AudioHw_Lock(30)) return;
 
     syncMixerVolumesLocked(sfxVol);
-    M5.Speaker.playRaw(bPcm, bLen, bRate, false, UINT32_MAX, kBgmCh, true);
+    playBgmLocked();
     AudioHw_Unlock();
 
     s_bgmPlaying  = true;

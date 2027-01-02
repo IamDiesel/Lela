@@ -71,7 +71,13 @@ struct Font {
 static constexpr int      FONT_MAX     = 4;
 static constexpr int      GLYPH_BYTES  = 16;
 static constexpr uint32_t OUTLINE_FLAG = 0x8000u;     // Codepunkt der Konturfassung
+#ifdef ESP_PLATFORM
 static constexpr size_t   CACHE_LIMIT  = 600u * 1024u;
+#else
+// Bei 2048 Bildpunkten Breite braucht ein einziges Bild mit Touch-Knoepfen schon mehr als 600 KB. Zu klein bemessen wird
+// der Speicher in jedem Bild geleert und alle Schrift neu gerechnet.
+static constexpr size_t   CACHE_LIMIT  = 12u * 1024u * 1024u;
+#endif
 
 static Font                    s_fonts[FONT_MAX];
 static std::map<uint64_t, Mask, std::less<uint64_t>, MapAllocator<std::pair<const uint64_t, Mask>>> s_masks;
@@ -318,6 +324,12 @@ static inline void blendMask(uint16_t* fb, int fbW, int clipY0, int clipY1, int 
         uint16_t*      d = fb + (size_t)(y + dy - clipY0) * fbW + x;
         const uint8_t* s = a + (size_t)dy * w;
         for (int i = x0; i < x1; i++) {
+            if (i + 8 <= x1) {                                       // meist ist ein Stueck ganz leer oder ganz voll
+                uint64_t eight;
+                memcpy(&eight, s + i, 8);
+                if (eight == 0) { i += 7; continue; }
+                if (eight == ~0ull && alpha == 255) { for (int k = 0; k < 8; k++) d[i + k] = col; i += 7; continue; }
+            }
             const int v = (alpha == 255) ? s[i] : (s[i] * alpha) / 255;
             if (v >= 250)    d[i] = col;
             else if (v > 6)  d[i] = GameGfx::blend565(d[i], col, (uint8_t)v);
@@ -331,6 +343,7 @@ struct ScaledSprite {
     std::vector<uint16_t> rgb;
     std::vector<uint8_t>  a;
     uint32_t              lastUse = 0;
+    uint32_t              id = 0;              // eindeutig, auch wenn der Speicher spaeter neu vergeben wird
 };
 static std::map<uint64_t, ScaledSprite> s_scaled;
 static uint32_t                         s_useTick = 0;
@@ -339,7 +352,8 @@ static uint32_t                         s_useTick = 0;
 static inline uint64_t contentHash(const DecodedPng& p) {
     uint64_t h = 1469598103934665603ull ^ ((uint64_t)p.w << 16 | p.h);
     const size_t n = (size_t)p.w * p.h;
-    for (size_t i = 0; i + 4 <= n; i += 4) {
+    const size_t step = n > 40000 ? 20 : 4;            // grosse Figuren des Startbilds: Stichprobe, sonst kostet das jedes Bild spuerbar
+    for (size_t i = 0; i + 4 <= n; i += step) {
         uint64_t v; memcpy(&v, p.rgb + i, 8);
         h = (h ^ v) * 1099511628211ull;
         h ^= h >> 29;
@@ -352,6 +366,8 @@ static inline const ScaledSprite& scaledSprite(const DecodedPng& p, int dw, int 
     ScaledSprite& s = s_scaled[key];
     s.lastUse = s_useTick;
     if (!s.rgb.empty()) return s;
+    static uint32_t lastId = 0;
+    s.id = ++lastId;
     std::vector<float> src((size_t)p.w * p.h * 4), dst((size_t)dw * dh * 4);
     for (int y = 0; y < p.h; y++) {
         for (int x = 0; x < p.w; x++) {

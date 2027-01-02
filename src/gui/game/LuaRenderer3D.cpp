@@ -3,15 +3,18 @@
 #pragma GCC optimize ("O3", "fast-math", "jump-tables", "tree-switch-conversion", "no-stack-protector")
 #endif
 #include <vector>
+#include <type_traits>
 #include "LuaRenderer3D.h"
 #include "GamePixelFont.h"
 #include "GameUiKit.h"
+#include "LuaRenderer3DGpu.h"
 
 #include <atomic>
 #include <math.h>
 #ifndef ESP_PLATFORM
 #include <algorithm>
 #endif
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -42,8 +45,8 @@ static constexpr int   MAX_QUADS     = 6800;  // Strecke plus bewegliche Meshes
 static constexpr int   MAX_TRIS      = 4200;
 #else
 // Android/Linux: Platz fuer Baeume & Co. als 3D-Modelle. Volle Listen lassen Teile verschwinden, zuerst an nahen Karts.
-// Beide Zahlen muessen unter 65536 bleiben (s_visQuads, s_sortOrder).
-static constexpr int   MAX_QUADS     = 60000;
+// MAX_TRIS muss unter 65536 bleiben (s_sortOrder), ebenso die feste Strecke (MAX_QUADS - MAX_DYN_QUADS, Raster). s_visQuads zaehlt mit QuadRef.
+static constexpr int   MAX_QUADS     = 94000;
 static constexpr int   MAX_TRIS      = 64000;
 #endif
 // Rechenschleifen fest ins interne SRAM legen (1) oder aus dem Flash ausfuehren (0). Code im SRAM liegt dort
@@ -141,15 +144,16 @@ struct alignas(64) Quad3D {
     int8_t   nrmX[4], nrmY[4];   // Klarlack: Neigung der runden Oberflaeche je Ecke nach rechts und oben, aus Sicht der Kamera
     uint8_t  coat;               // 1 = lackiert
     bool     glass;              // Edelstein: durchsichtig, solange FX_GLASS an ist
+    uint8_t  lum;                // Helligkeit einer gemalten Flaeche, 255 = Bild unveraendert (PAINT_SHADE)
 #endif
 };
 
 // Bewegliche Meshes: Definitionen liegen in zwei gemeinsamen Pools (Punkte, Flaechen)
 // MAX_DYN_QUADS: Mesh-Flaechen je Bild, liegen in s_quads hinter der Strecke
 #ifdef ESP_PLATFORM
-static constexpr int MAX_MESHES     = 96;
-static constexpr int MAX_MESH_VERTS = 8400;
-static constexpr int MAX_MESH_FACES = 7600;
+static constexpr int MAX_MESHES     = 120;
+static constexpr int MAX_MESH_VERTS = 9600;
+static constexpr int MAX_MESH_FACES = 8600;
 static constexpr int KART_MESHES = 0, KART_VERTS = 0, KART_FACES = 0;   // hier faehrt man in gemalten Karts
 static constexpr int MAX_DYN_QUADS  = 900;
 #else
@@ -204,6 +208,7 @@ struct Tri2D {
     bool     glass;            // Edelstein: kommt nach allem anderen, faerbt den Hintergrund (writeSpanGlass)
     int8_t   bend;             // um so viele Bildpunkte versetzt erscheint der Hintergrund darin
     uint16_t glassMul, glassAdd;
+    uint8_t  lum;              // gemalte Flaeche: Helligkeit, 255 = unveraendert
 #endif
 };
 
@@ -228,6 +233,13 @@ struct KartInst {
     uint8_t       paintTex;
 };
 static std::vector<KartInst> s_kartInst;
+#ifndef ESP_PLATFORM
+struct KartRange { int start, count; };                    // Flaechen eines Teils in s_quads
+static std::vector<KartRange> s_kartRange;
+static std::atomic<int> s_nextKart{0};
+static float s_kartCam[3] = {};
+static void kartWork();
+#endif
 static std::vector<float>    s_kartNormal;    // je Punkt im Kart-Fach: gemittelte Normale fuer den Klarlack
 static std::vector<float>    s_kartPlane;     // je Flaeche im Kart-Fach: Normale (Laenge 1) und Abstand vom Nullpunkt
 
@@ -259,7 +271,8 @@ static int32_t*  s_bandHead  = nullptr;   // zeigt auf den Aufnahme-Puffersatz (
 static TriRef*   s_binTri    = nullptr;
 static int32_t*  s_binNext   = nullptr;
 static int       s_binCnt    = 0;
-static uint16_t* s_visQuads  = nullptr;
+using QuadRef = std::conditional<(MAX_QUADS > 65535), uint32_t, uint16_t>::type;
+static QuadRef* s_visQuads  = nullptr;
 static int       s_visQuadCnt = 0;
 
 // Band-Puffer pro Worker (auf ESP32-P4 im schnellen internen L2-SRAM)
@@ -629,6 +642,9 @@ static constexpr int     MAX_SPR_TEX      = 24;
 #else
 static constexpr int     MAX_SPR_TEX      = 96;        // dazu die Zeichnung der 3D-Karts und Fahrer
 #endif
+// Ab dieser Schattenstaerke (r3d.mesh) bekommt auch das gemalte Bild Licht und Schatten. Die Karts im Rennen liegen darunter:
+// Dort bringt die Zeichnung ihre Schatten selbst mit.
+static constexpr float   PAINT_SHADE      = 0.5f;
 static constexpr uint8_t FLAG_PAINTED     = 32;        // Mesh-Flaeche mit gemaltem Bild (pushMesh, paint)
 static constexpr float   PAINT_DENSITY    = 210.0f;    // Bildpunkte der vollen Fassung je Meter, etwa
 static const DecodedPng* s_sprTex[MAX_SPR_TEX] = {};
@@ -1076,7 +1092,7 @@ static void ensureQuads() {
     }
     if (!s_gridRefs)  s_gridRefs  = (uint16_t*)r3dAllocPsram((size_t)MAX_GRID_REFS * sizeof(uint16_t));
     if (!s_globalIdx) s_globalIdx = (uint16_t*)r3dAllocPsram((size_t)MAX_GLOBAL * sizeof(uint16_t));
-    if (!s_visQuads)  s_visQuads  = (uint16_t*)r3dAllocPsram((size_t)MAX_QUADS * sizeof(uint16_t));
+    if (!s_visQuads)  s_visQuads  = (QuadRef*)r3dAllocPsram((size_t)MAX_QUADS * sizeof(QuadRef));
     if (!s_props)     s_props     = (StaticProp*)r3dAllocPsram((size_t)MAX_PROPS * sizeof(StaticProp));
     ensurePieVerified();
 }
@@ -1533,11 +1549,21 @@ R3D_HOT static inline void writeSpanSpr(uint16_t* crow, uint16_t* zrow, int sx0,
                                         const uint16_t* rgb, int pw, int ph,
                                         int32_t iz, int32_t step12,
                                         int32_t u16, int32_t v16, int32_t du16, int32_t dv16,
-                                        bool fullPass, bool noClamp) {
+                                        bool fullPass, bool noClamp, int lum = 255) {
     uint16_t* zd = zrow + sx0;
     uint16_t* cd = crow + sx0;
     const int mx = pw - 1, my = ph - 1;
-    if (fullPass) {
+    if (lum < 254) {
+        for (int i = 0; i < len; i++, iz += step12, u16 += du16, v16 += dv16) {
+            int32_t k = iz >> 12;
+            if (k < 0) k = 0; else if (k > 65535) k = 65535;
+            if (!fullPass && k <= (int32_t)zd[i]) continue;
+            int sx = u16 >> 16; if (sx < 0) sx = 0; else if (sx > mx) sx = mx;
+            int sy = v16 >> 16; if (sy < 0) sy = 0; else if (sy > my) sy = my;
+            zd[i] = (uint16_t)k;
+            cd[i] = shadeRgb565(rgb[sy * pw + sx], lum);
+        }
+    } else if (fullPass) {
         for (int i = 0; i < len; i++, iz += step12, u16 += du16, v16 += dv16) {
             int32_t k = iz >> 12;
             if (!noClamp) { if (k < 0) k = 0; else if (k > 65535) k = 65535; }
@@ -1672,6 +1698,45 @@ R3D_HOT static inline void writeSpanLiquid(uint16_t* crow, uint16_t* zrow, int s
     static constexpr uint32_t DV[2][2] = {{0x0000, 0xC000}, {0x8000, 0x4000}};
     const uint32_t* du = DU[row & 1];
     const uint32_t* dv = DV[row & 1];
+    if (mix.maxDiff > 0 && len <= 32) {
+        // Klares Wasser, der Normalfall: erst Muster und Grund holen, dann ohne Spruenge mischen (Vektorbefehle). Wie mixWater.
+        int32_t idx[32], bg[32], al[32], fg[32];
+        for (int i = 0; i < len; i++, a += da, b += db, c += dc, d += dd, sw += dsw) {
+            const uint32_t ju = du[(sx0 + i) & 1], jv = dv[(sx0 + i) & 1];
+            idx[i] = map[(((b + jv) >> 8) & 0xFF00u) | (((a + ju) >> 16) & 0xFFu)] +
+                     map[(((d + ju) >> 8) & 0xFF00u) | (((c + jv) >> 16) & 0xFFu)] + (sw >> 12);
+        }
+        for (int i = 0; i < len; i++) {
+            const int32_t k = std::min((iz + i * step12) >> 12, 65535), diff = k - (int32_t)zd[i], crest = idx[i] >> 1;
+            fg[i] = pal[idx[i]]; bg[i] = cd[i]; al[i] = 32;
+            if (diff <= 0 || diff >= mix.maxDiff) continue;
+            const int deep = (int)(((uint32_t)diff * mix.sc) >> 16);
+            if (deep * 24 < crest - mix.foam) { fg[i] = 0xFFFF; al[i] = 22; continue; }
+            int32_t m = mix.base;
+            m += ((32 - m) * (int32_t)s_waterAlpha[deep & 63]) >> 5;
+            if (crest > 92) m += (crest - 92) >> 1;
+            al[i] = m > 32 ? 32 : m;
+            const int o = (idx[i] - 128) >> 4;
+            if (o > 0 && deep > 3 && o < len - i && (int32_t)zd[i + o] < k) bg[i] = cd[i + o];
+        }
+        uint32_t* gd = gloss ? gloss + sx0 : nullptr;
+        uint32_t tag[32];
+#pragma GCC ivdep
+        for (int i = 0; i < len; i++) {
+            const int32_t z = zd[i], al0 = al[i], ar = al0 + (((32 - al0) * al0) >> 6);
+            int32_t k = (iz + i * step12) >> 12;
+            k = k > 65535 ? 65535 : k;
+            const int32_t B = bg[i], F = fg[i];
+            const int32_t r = (B >> 11) + ((((F >> 11) - (B >> 11)) * ar) >> 5), g = ((B >> 5) & 63) + (((((F >> 5) & 63) - ((B >> 5) & 63)) * al0) >> 5),
+                          bl = (B & 31) + ((((F & 31) - (B & 31)) * al0) >> 5);
+            const bool vis = k > z;
+            cd[i] = (uint16_t)(vis ? ((r << 11) | (g << 5) | bl) : cd[i]);
+            zd[i] = (uint16_t)(vis ? k : z);
+            tag[i] = vis ? (((uint32_t)k << 16) | 0x8000u | (24u << 10) | (((uint32_t)((idx[i] - 128) >> 3) & 31u) << 5) | ((uint32_t)((idx[i] - 128) >> 2) & 31u)) : 0u;
+        }
+        if (gd) for (int i = 0; i < len; i++) gd[i] = tag[i] ? tag[i] : gd[i];
+        return;
+    }
     for (int i = 0; i < len; i++, iz += step12, a += da, b += db, c += dc, d += dd, sw += dsw) {
         int32_t k = iz >> 12;
         if (k > (int32_t)zd[i]) {
@@ -1691,7 +1756,18 @@ R3D_HOT static inline void writeSpanLiquid(uint16_t* crow, uint16_t* zrow, int s
 
 #ifndef ESP_PLATFORM
 #include "LuaRenderer3DFx.h"
+// Liegt gleich ein deckendes Fenster ueber dem Bild (Spieltor), gilt die Flaeche dahinter als schon ganz vorn belegt:
+// Dreiecke, Himmel und Bilder dort fallen durch die Tiefenpruefung. Gilt fuer ein Bild, Anteile 0..1.
+static float s_cover[4] = {};
+static bool  s_coverOn  = false;
 #include "LuaRenderer3DAtmo.h"
+#ifdef R3D_GPU
+//! Flach und ohne Wellen: Das malt die Grafikeinheit einfach halb durchsichtig
+static inline bool isPuddle(const Liquid& q) { return q.kind == LIQ_SHALLOW && q.wave <= 0.0f; }
+static bool     s_gpuWanted = false;          // r3d.gpu(true)
+static bool     s_gpuFrame  = false;          // dieses Bild fuellt die Grafikeinheit
+static R3dGpu::Times s_gpuTimes = {};
+#endif
 #else
 static constexpr bool isHdSurface(uint8_t) { return false; }
 #endif
@@ -1974,11 +2050,27 @@ R3D_HOT static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uint1
                     int rem = len;
                     // Steil in die Tiefe laufende Waende aendern schon innerhalb eines Blocks merklich ihre Tiefe
                     const int32_t blkDiff = sMax - sMin;
-                    const int subMax = (blkDiff * 3 > sMin) ? 8 : ((sprRgb || hd || blkDiff * 10 > sMin) ? 16 : 32);
+                    const int subMax = (blkDiff * 3 > sMin) ? 8 : ((sprRgb || blkDiff * (hd ? 24 : 10) > sMin) ? 16 : 32);
                     while (rem > 0) {
                         const int subLen = (rem > subMax) ? subMax : rem;
                         const int subOffX = curX - ix0;
                         const int32_t izSub = iz12_ix0 + subOffX * step12;
+#ifndef ESP_PLATFORM
+                        // Ganz verdecktes Stueck: vor der teuren Rechnung fuer Muster und Flecken aussortieren
+                        if ((hd || fineLiq) && !fullPass) {
+                            const uint16_t* zt = zrow + curX;
+                            int32_t vis = 0, zMin = 65535;
+                            for (int i = 0; i < subLen; i++) {
+                                const int32_t z = zt[i];
+                                vis |= z - ((izSub + i * step12) >> 12);                                                // negativ: hier sichtbar
+                                zMin = z < zMin ? z : zMin;
+                            }
+                            if (vis >= 0) {
+                                if (subLen == bxEnd - bx + 1 && zMin > (int32_t)hiMin[blk]) hiMin[blk] = (uint16_t)zMin;  // von vielen Flaechen gemeinsam bedeckt
+                                hasPrevEnd = false; curX += subLen; rem -= subLen; continue;
+                            }
+                        }
+#endif
                         int32_t u16, v16, du16, dv16;
                         if (useAffine) {
                             u16 = affU0 + subOffX * affDu;
@@ -2024,7 +2116,11 @@ R3D_HOT static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uint1
 
                         if (sprRgb) {
                             writeSpanSpr(crow, zrow, curX, subLen, sprRgb, sprPw, sprPh, izSub, step12,
-                                         u16, v16, du16, dv16, fullPass, noClamp);
+                                         u16, v16, du16, dv16, fullPass, noClamp
+#ifndef ESP_PLATFORM
+                                         , tr.lum
+#endif
+                                         );
 #ifndef ESP_PLATFORM
                         } else if (hd) {
                             if (groundAtX != curX) ground(curX);
@@ -2073,6 +2169,28 @@ R3D_HOT static inline void rasterTriBand(const Tri2D& tr, uint16_t* bandC, uint1
     }
 }
 
+#ifndef ESP_PLATFORM
+
+void setCover(float x0, float y0, float x1, float y1) {
+    s_cover[0] = x0; s_cover[1] = y0; s_cover[2] = x1; s_cover[3] = y1;
+    s_coverOn  = x1 > x0 && y1 > y0;
+}
+
+static void coverBand(uint16_t* bandZ, uint16_t* rowMinZ, uint16_t* rowMaxZ, int nBlk, int rw, int rh, int by0, int bh) {
+    const int x0 = std::max(0, (int)(s_cover[0] * rw)), x1 = std::min(rw, (int)(s_cover[2] * rw));
+    const int y0 = std::max(by0, (int)(s_cover[1] * rh)), y1 = std::min(by0 + bh, (int)(s_cover[3] * rh));
+    if (x1 <= x0) return;
+    for (int y = y0; y < y1; y++) {
+        memset(bandZ + (size_t)(y - by0) * rw + x0, 0xFF, (size_t)(x1 - x0) * sizeof(uint16_t));
+        for (int b = x0 >> 5; b <= (x1 - 1) >> 5; b++) {
+            const size_t i = (size_t)(y - by0) * nBlk + b;
+            rowMaxZ[i] = 0xFFFF;
+            if (x0 <= b << 5 && x1 >= std::min(rw, (b + 1) << 5)) rowMinZ[i] = 0xFFFF;
+        }
+    }
+}
+#endif
+
 R3D_HOT static void processBand(int bandIdx, int workerId) {
     uint16_t* fb    = s_jobFb;
     const int rw = s_rw, rh = s_rh, bandH = s_bandH;
@@ -2096,6 +2214,9 @@ R3D_HOT static void processBand(int bandIdx, int workerId) {
     p4_zero128(bandZ, (size_t)pix * sizeof(uint16_t));
     memset(rowMinZ, 0, (size_t)bh * (size_t)nBlk * sizeof(uint16_t));
     memset(rowMaxZ, 0, (size_t)bh * (size_t)nBlk * sizeof(uint16_t));
+#ifndef ESP_PLATFORM
+    if (s_coverOn && !s_onlyMeshes) coverBand(bandZ, rowMinZ, rowMaxZ, nBlk, rw, rh, by0, bh);
+#endif
 
     // Step B: Nur eingetragene Dreiecke (Front-to-Back!) rasterisieren
     int32_t node = s_bandHead[bandIdx];
@@ -2953,6 +3074,8 @@ static void hostWorkerLoop(int workerId) {
             drawStaticProps(workerId, MAX_WORKERS);
         } else if (s_jobPhase == 2) {
             processVisQuadsWorker(workerId);
+        } else if (s_jobPhase == 5) {
+            kartWork();
         } else if (s_jobPhase == 4) {
             fxWork();
         } else if (s_jobPhase == 3) {
@@ -3089,6 +3212,9 @@ void release() {
     s_viewGroup  = 1;
     clearMeshes();
 #ifndef ESP_PLATFORM
+#ifdef R3D_GPU
+    R3dGpu::imageChanged(nullptr);
+#endif
     surfacesRelease();
     s_fxZ = {}; s_fxGloss = {}; s_fxAo = {}; s_fxAoTmp = {}; s_fxHalf = {}; s_fxQuarter = {};
 #endif
@@ -3232,8 +3358,12 @@ static void buildPalettedLevel(int slot, int mip, TexBuildWork* w) {
 
 // Legt die Textur aus w->tmp samt aller Fernstufen an. Jede Stufe bleibt 32x32 gross (Bloecke gleicher
 // Farbe), dadurch ist die innere Schleife des Rasterizers fuer alle Stufen dieselbe.
+static uint32_t s_trackTex = 0;              // Texturplaetze, die die Strecke benutzt (finalize)
+static uint32_t s_texRev = 0;                // zaehlt neu gebaute Texturen, fuer die Grafikeinheit
+
 static void buildPalettedTex(int slot, TexBuildWork* w) {
     if (!w) return;
+    s_texRev++;
     if (slot >= 1 && slot <= MAX_TEX) {
         uint32_t r = 0, g = 0, b = 0;
         for (int i = 0; i < TEX_PIXELS; i++) { const uint16_t c = w->tmp[i]; r += c >> 11; g += (c >> 5) & 63; b += c & 31; }
@@ -4045,6 +4175,7 @@ static void transformMesh(const MeshDef& m, Quad3D* dst, float wx, float wy, flo
 #ifndef ESP_PLATFORM
         q.coat = 0;
         q.glass = m.glass;
+        q.lum = 255;
 #endif
         q.flags = (nv == 3) ? 4 : 0;
         if (maxDist > 0.0f) q.flags |= s_buildFlags; // nur feste Meshes, bewegliche haben maxDist 0
@@ -4170,6 +4301,7 @@ static void pushPrimInternal(const float* x, const float* y, const float* z,
 #ifndef ESP_PLATFORM
     q.coat = 0;
     q.glass = false;
+    q.lum = 255;
 #endif
     q.flags = flags;
     q.texId = (texId <= MAX_TEX || (texId >= 128 && (int)(texId - 128) < MAX_SPR_TEX)) ? texId : 0;
@@ -4296,8 +4428,10 @@ void finalize() {
     }
 
     float minX = 1e9f, maxX = -1e9f, minZ = 1e9f, maxZ = -1e9f;
+    s_trackTex = 0;
     for (int qi = 0; qi < s_quadCnt; qi++) {
         const Quad3D& q = s_quads[qi];
+        if (q.texId >= 1 && q.texId <= MAX_TEX) s_trackTex |= 1u << (q.texId - 1);
         const int nv = (q.flags & 4) ? 3 : 4;
         for (int i = 0; i < nv; i++) {
             if (q.x[i] < minX) minX = q.x[i];
@@ -4373,8 +4507,8 @@ void finalize() {
     s_cellOff[GRID_CELLS] = running;
     s_gridRefCnt = (running <= MAX_GRID_REFS) ? running : MAX_GRID_REFS;
 
-    uint16_t writePos[GRID_CELLS];
-    for (int ci = 0; ci < GRID_CELLS; ci++) writePos[ci] = (uint16_t)s_cellOff[ci];
+    QuadRef writePos[GRID_CELLS];                     // am Handy passen die Verweise nicht sicher in 16 Bit
+    for (int ci = 0; ci < GRID_CELLS; ci++) writePos[ci] = (QuadRef)s_cellOff[ci];
 
     for (int qi = 0; qi < s_quadCnt; qi++) {
         const Quad3D& q = s_quads[qi];
@@ -4403,7 +4537,7 @@ void finalize() {
                 const int dst = writePos[ci];
                 if (dst < MAX_GRID_REFS && dst < s_cellOff[ci + 1]) {
                     s_gridRefs[dst] = (uint16_t)qi;
-                    writePos[ci] = (uint16_t)(dst + 1);
+                    writePos[ci] = (QuadRef)(dst + 1);
                 }
             }
         }
@@ -4467,6 +4601,7 @@ R3D_HOT static inline void addTri2D(ScrVert v0, ScrVert v1, ScrVert v2, uint16_t
 #ifndef ESP_PLATFORM
     tr.coat = coat;
     tr.glass = false;
+    tr.lum = 255;
     if (coat) {
         tr.cu0 = v0.cu; tr.cv0 = v0.cv;
         tr.dcu02 = (v2.cu - v0.cu) * invH02;
@@ -4786,6 +4921,19 @@ R3D_HOT static void projectQuad(const Quad3D& q, int liqShade, float camX, float
         }
     }
 
+#ifdef R3D_GPU
+    if (s_gpuFrame) {
+        if (liq) useCol = GameGfx::blend565(liq->deep, liq->light, 110);     // nur Pfuetzen, siehe gpuReason
+        const bool image = useTex >= 128;
+        static constexpr uint8_t PUDDLE_COVER = 120;
+        static const uint8_t LIGHT[5] = { 128, 159, 191, 223, 255 };      // dieselben Stufen wie fastShadeTex565
+        const uint8_t light = liq ? PUDDLE_COVER : image ? (painted ? q.lum : (uint8_t)255) : LIGHT[shadeLvl >= 7 ? 4 : (shadeLvl <= 3 ? 0 : shadeLvl - 3)];
+        R3dGpu::Vert* d = R3dGpu::reserve(cCnt, liq ? R3dGpu::CLEAR : image ? (uint8_t)(useTex - 127) : (uint8_t)0);
+        for (int i = 0; d && i < cCnt; i++)
+            d[i] = { sv[i].x, sv[i].y, sv[i].iz, clipped[i].u, clipped[i].v, useCol, image ? (uint8_t)255 : liq ? (uint8_t)0 : useTex, light };
+        return;
+    }
+#endif
 #ifndef ESP_PLATFORM
     const int first = outCnt;
 #endif
@@ -4801,6 +4949,9 @@ R3D_HOT static void projectQuad(const Quad3D& q, int liqShade, float camX, float
     for (int i = 1; i + 1 < cCnt; i++) {
         addTri2D(sv[0], sv[i], sv[i + 1], useCol, useTex, shadeLvl, rw, rh, outBuf, outCnt, outCap, coat);
     }
+#ifndef ESP_PLATFORM
+    if (painted && q.lum < 255) for (int i = first; i < outCnt; i++) outBuf[i].lum = q.lum;
+#endif
 #ifndef ESP_PLATFORM
     if (glass) {
         const GlassLook look = glassLook(q, useCol, cdx, cdy, cdz, fovRX / fmaxf(cvz, Z_NEAR));
@@ -5119,66 +5270,102 @@ static bool prepareSprite3D(int outW, int outH, const DecodedPng& png,
 
 #ifndef ESP_PLATFORM
 // Rechnet die aufgestellten Kart-Teile um, nur die der Kamera zugewandten Flaechen
+//! Ein Teil aufstellen, die sichtbaren Flaechen ab s_quads[at]. Liefert, wie viele es sind.
+static int placeKart(const KartInst& k, int at, float camX, float camY, float camZ) {
+    const int from = at;
+    const MeshDef& m = s_meshes[k.id - 1];
+    const float sy = sinf(k.yaw), cy = cosf(k.yaw), sp = sinf(k.pitch), cp = cosf(k.pitch), sr = sinf(k.roll), cr = cosf(k.roll);
+    const float m00 = cy * cr + sy * sp * sr,  m01 = -cy * sr + sy * sp * cr, m02 = sy * cp;
+    const float m10 = cp * sr,                 m11 = cp * cr,                 m12 = -sp;
+    const float m20 = -sy * cr + cy * sp * sr, m21 = sy * sr + cy * sp * cr,  m22 = cy * cp;
+    // Kamera im Mass des Teils
+    const float inv = 1.0f / k.scale, dx = (camX - k.x) * inv, dy = (camY - k.y) * inv, dz = (camZ - k.z) * inv;
+    const float ex = m00 * dx + m10 * dy + m20 * dz, ey = m01 * dx + m11 * dy + m21 * dz, ez = m02 * dx + m12 * dy + m22 * dz;
+    const float strength = (k.shade > 0.0f) ? k.shade : 0.40f;
+    const float* V = s_meshV + (size_t)m.v0 * 3;
+    const float* T = (k.paintTex && m.hasUv) ? s_meshUv + (size_t)m.v0 * 2 : nullptr;
+    const float* P = &s_kartPlane[(size_t)(m.f0 - MAX_MESH_FACES) * 4];
+    const float* N = &s_kartNormal[(size_t)(m.v0 - MAX_MESH_VERTS) * 3];
+    const float far2 = COAT_FAR * COAT_FAR;
+    const bool coat = m.coat && (s_fxMask & FX_COAT) && (camX - k.x) * (camX - k.x) + (camZ - k.z) * (camZ - k.z) < far2;
+    for (int f = 0; f < m.fCnt; f++, P += 4) {
+        if (P[0] * ex + P[1] * ey + P[2] * ez <= P[3]) continue;
+        Quad3D& q = s_quads[at++];
+        const MeshFace& mf = s_meshF[m.f0 + f];
+        const int nv = (mf.v[3] == 0xFFFFu) ? 3 : 4;
+        bool paint = T != nullptr;
+        float sx = 0.0f, sy2 = 0.0f, sz = 0.0f;
+        for (int i = 0; i < 4; i++) {
+            const int vi = (int)mf.v[(i < nv) ? i : 2];
+            const float* p = V + (size_t)vi * 3;
+            const float x = p[0] * k.scale, y = p[1] * k.scale, z = p[2] * k.scale;
+            q.x[i] = k.x + m00 * x + m01 * y + m02 * z;
+            q.y[i] = k.y + m10 * x + m11 * y + m12 * z;
+            q.z[i] = k.z + m20 * x + m21 * y + m22 * z;
+            q.u[i] = q.v[i] = 0.0f;
+            if (paint) { if (T[vi * 2] < 0.0f) paint = false; else { q.u[i] = T[vi * 2]; q.v[i] = T[vi * 2 + 1]; } }
+            if (i < nv) { sx += q.x[i]; sy2 += q.y[i]; sz += q.z[i]; }
+        }
+        const float n1 = 1.0f / (float)nv;
+        q.cx = sx * n1; q.cy = sy2 * n1; q.cz = sz * n1;
+        float r2 = 0.0f;
+        for (int i = 0; i < nv; i++) {
+            const float ax = q.x[i] - q.cx, ay = q.y[i] - q.cy, az = q.z[i] - q.cz, d2 = ax * ax + ay * ay + az * az;
+            if (d2 > r2) r2 = d2;
+        }
+        q.rad = sqrtf(r2) + 0.05f;
+        q.nx = m00 * P[0] + m01 * P[1] + m02 * P[2];
+        q.ny = m10 * P[0] + m11 * P[1] + m12 * P[2];
+        q.nz = m20 * P[0] + m21 * P[1] + m22 * P[2];
+        q.col = shadeRgb565(mf.col, sunShade(q.nx, q.ny, q.nz, strength));
+        q.maxDist2 = 0.0f;
+        q.flags = (uint8_t)((nv == 3 ? 4 : 0) | (paint ? FLAG_PAINTED : 0));
+        q.coat = coat ? 1 : 0;
+        q.glass = 0;                                            // der Platz kann vorher ein Edelstein gewesen sein
+        for (int i = 0; coat && i < 4; i++) {
+            const float* n = N + (size_t)mf.v[(i < nv) ? i : 2] * 3;
+            // Scharfe Kante: dort gilt die Flaeche selbst, sonst liefe der Glanz um die Ecke
+            if (n[0] * P[0] + n[1] * P[1] + n[2] * P[2] < 0.80f) n = P;
+            const float wx = m00 * n[0] + m01 * n[1] + m02 * n[2], wy = m10 * n[0] + m11 * n[1] + m12 * n[2], wz = m20 * n[0] + m21 * n[1] + m22 * n[2];
+            q.nrmX[i] = (int8_t)(clampRangeF(wx * s_rx + wy * s_ry + wz * s_rz, -1.0f, 1.0f) * 126.0f);
+            q.nrmY[i] = (int8_t)(clampRangeF(wx * s_ux + wy * s_uy + wz * s_uz, -1.0f, 1.0f) * 126.0f);
+        }
+        q.texId = paint ? k.paintTex : 0;
+        q.lum = (paint && strength >= PAINT_SHADE) ? (uint8_t)std::min(255, sunShade(q.nx, q.ny, q.nz, strength)) : 255;
+    }
+    return at - from;
+}
+
+//! Naechstes freies Teil nehmen, bis alle stehen. Laeuft auf allen Threads zugleich.
+static void kartWork() {
+    while (true) {
+        const int i = s_nextKart.fetch_add(1, std::memory_order_acq_rel);
+        if (i >= (int)s_kartInst.size()) break;
+        s_kartRange[i].count = placeKart(s_kartInst[i], s_kartRange[i].start, s_kartCam[0], s_kartCam[1], s_kartCam[2]);
+    }
+}
+
+//! Alle Teile der 3D-Karts dieses Bildes hinter die bewegten Meshes stellen. Wo sie liegen, steht danach in s_kartRange:
+//! Jedes Teil hat seinen eigenen Abschnitt, so gross wie alle seine Flaechen. Deshalb koennen die Threads sich nicht stoeren.
 static void placeKarts(float camX, float camY, float camZ) {
+    s_kartRange.clear();
+    if (s_kartInst.empty()) return;
+    const int first = s_quadCnt + s_dynCnt, end = std::min(MAX_QUADS, s_quadCnt + MAX_DYN_QUADS);
+    int at = first;
     for (const KartInst& k : s_kartInst) {
-        const MeshDef& m = s_meshes[k.id - 1];
-        const float sy = sinf(k.yaw), cy = cosf(k.yaw), sp = sinf(k.pitch), cp = cosf(k.pitch), sr = sinf(k.roll), cr = cosf(k.roll);
-        const float m00 = cy * cr + sy * sp * sr,  m01 = -cy * sr + sy * sp * cr, m02 = sy * cp;
-        const float m10 = cp * sr,                 m11 = cp * cr,                 m12 = -sp;
-        const float m20 = -sy * cr + cy * sp * sr, m21 = sy * sr + cy * sp * cr,  m22 = cy * cp;
-        // Kamera im Mass des Teils
-        const float inv = 1.0f / k.scale, dx = (camX - k.x) * inv, dy = (camY - k.y) * inv, dz = (camZ - k.z) * inv;
-        const float ex = m00 * dx + m10 * dy + m20 * dz, ey = m01 * dx + m11 * dy + m21 * dz, ez = m02 * dx + m12 * dy + m22 * dz;
-        const float strength = (k.shade > 0.0f) ? k.shade : 0.40f;
-        const float* V = s_meshV + (size_t)m.v0 * 3;
-        const float* T = (k.paintTex && m.hasUv) ? s_meshUv + (size_t)m.v0 * 2 : nullptr;
-        const float* P = &s_kartPlane[(size_t)(m.f0 - MAX_MESH_FACES) * 4];
-        const float* N = &s_kartNormal[(size_t)(m.v0 - MAX_MESH_VERTS) * 3];
-        const float far2 = COAT_FAR * COAT_FAR;
-        const bool coat = m.coat && (s_fxMask & FX_COAT) && (camX - k.x) * (camX - k.x) + (camZ - k.z) * (camZ - k.z) < far2;
-        for (int f = 0; f < m.fCnt; f++, P += 4) {
-            if (P[0] * ex + P[1] * ey + P[2] * ez <= P[3]) continue;
-            if (s_dynCnt >= MAX_DYN_QUADS || s_quadCnt + s_dynCnt >= MAX_QUADS) { s_kartInst.clear(); return; }
-            Quad3D& q = s_quads[s_quadCnt + s_dynCnt++];
-            const MeshFace& mf = s_meshF[m.f0 + f];
-            const int nv = (mf.v[3] == 0xFFFFu) ? 3 : 4;
-            bool paint = T != nullptr;
-            float sx = 0.0f, sy2 = 0.0f, sz = 0.0f;
-            for (int i = 0; i < 4; i++) {
-                const int vi = (int)mf.v[(i < nv) ? i : 2];
-                const float* p = V + (size_t)vi * 3;
-                const float x = p[0] * k.scale, y = p[1] * k.scale, z = p[2] * k.scale;
-                q.x[i] = k.x + m00 * x + m01 * y + m02 * z;
-                q.y[i] = k.y + m10 * x + m11 * y + m12 * z;
-                q.z[i] = k.z + m20 * x + m21 * y + m22 * z;
-                q.u[i] = q.v[i] = 0.0f;
-                if (paint) { if (T[vi * 2] < 0.0f) paint = false; else { q.u[i] = T[vi * 2]; q.v[i] = T[vi * 2 + 1]; } }
-                if (i < nv) { sx += q.x[i]; sy2 += q.y[i]; sz += q.z[i]; }
-            }
-            const float n1 = 1.0f / (float)nv;
-            q.cx = sx * n1; q.cy = sy2 * n1; q.cz = sz * n1;
-            float r2 = 0.0f;
-            for (int i = 0; i < nv; i++) {
-                const float ax = q.x[i] - q.cx, ay = q.y[i] - q.cy, az = q.z[i] - q.cz, d2 = ax * ax + ay * ay + az * az;
-                if (d2 > r2) r2 = d2;
-            }
-            q.rad = sqrtf(r2) + 0.05f;
-            q.nx = m00 * P[0] + m01 * P[1] + m02 * P[2];
-            q.ny = m10 * P[0] + m11 * P[1] + m12 * P[2];
-            q.nz = m20 * P[0] + m21 * P[1] + m22 * P[2];
-            q.col = shadeRgb565(mf.col, sunShade(q.nx, q.ny, q.nz, strength));
-            q.maxDist2 = 0.0f;
-            q.flags = (uint8_t)((nv == 3 ? 4 : 0) | (paint ? FLAG_PAINTED : 0));
-            q.coat = coat ? 1 : 0;
-            for (int i = 0; coat && i < 4; i++) {
-                const float* n = N + (size_t)mf.v[(i < nv) ? i : 2] * 3;
-                // Scharfe Kante: dort gilt die Flaeche selbst, sonst liefe der Glanz um die Ecke
-                if (n[0] * P[0] + n[1] * P[1] + n[2] * P[2] < 0.80f) n = P;
-                const float wx = m00 * n[0] + m01 * n[1] + m02 * n[2], wy = m10 * n[0] + m11 * n[1] + m12 * n[2], wz = m20 * n[0] + m21 * n[1] + m22 * n[2];
-                q.nrmX[i] = (int8_t)(clampRangeF(wx * s_rx + wy * s_ry + wz * s_rz, -1.0f, 1.0f) * 126.0f);
-                q.nrmY[i] = (int8_t)(clampRangeF(wx * s_ux + wy * s_uy + wz * s_uz, -1.0f, 1.0f) * 126.0f);
-            }
-            q.texId = paint ? k.paintTex : 0;
+        s_kartRange.push_back({ at, 0 });
+        at += s_meshes[k.id - 1].fCnt;
+    }
+    if (at <= end && !s_pipeInFlight) {
+        ensureWorker();
+        s_kartCam[0] = camX; s_kartCam[1] = camY; s_kartCam[2] = camZ;
+        s_nextKart.store(0, std::memory_order_release);
+        runDualPhase(5, []() { kartWork(); }, true);
+    } else {                                               // zu viele fuer eigene Abschnitte: nacheinander und lueckenlos
+        at = first;
+        for (size_t i = 0; i < s_kartInst.size() && at + s_meshes[s_kartInst[i].id - 1].fCnt <= end; i++) {
+            s_kartRange[i] = { at, placeKart(s_kartInst[i], at, camX, camY, camZ) };
+            at += s_kartRange[i].count;
         }
     }
     s_kartInst.clear();
@@ -5275,7 +5462,7 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
             for (int g = 0; g < s_globalCnt; g++) {
                 const int qi = s_globalIdx[g];
                 seen[qi >> 5] |= (1u << (qi & 31));
-                if (s_visQuadCnt < MAX_QUADS) s_visQuads[s_visQuadCnt++] = (uint16_t)qi;
+                if (s_visQuadCnt < MAX_QUADS) s_visQuads[s_visQuadCnt++] = (QuadRef)qi;
             }
             for (int ci = 0; ci < GRID_CELLS; ci++) {
                 const int i0 = s_cellOff[ci];
@@ -5297,19 +5484,23 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
                     const uint32_t bit = 1u << (qi & 31);
                     if (seen[qi >> 5] & bit) continue;
                     seen[qi >> 5] |= bit;
-                    if (s_visQuadCnt < MAX_QUADS) s_visQuads[s_visQuadCnt++] = (uint16_t)qi;
+                    if (s_visQuadCnt < MAX_QUADS) s_visQuads[s_visQuadCnt++] = (QuadRef)qi;
                 }
             }
         } else {
             for (int qi = 0; qi < s_quadCnt && s_visQuadCnt < MAX_QUADS; qi++) {
-                s_visQuads[s_visQuadCnt++] = (uint16_t)qi;
+                s_visQuads[s_visQuadCnt++] = (QuadRef)qi;
             }
         }
 
         // Bewegliche Meshes dieses Bildes anhaengen; sie gelten nur fuer genau ein render()
         for (int d = 0; pass == 1 && d < s_dynCnt && s_visQuadCnt < MAX_QUADS; d++) {
-            s_visQuads[s_visQuadCnt++] = (uint16_t)(s_quadCnt + d);
+            s_visQuads[s_visQuadCnt++] = (QuadRef)(s_quadCnt + d);
         }
+#ifndef ESP_PLATFORM
+        if (pass == 1) for (const KartRange& k : s_kartRange)
+            for (int d = 0; d < k.count && s_visQuadCnt < MAX_QUADS; d++) s_visQuads[s_visQuadCnt++] = (QuadRef)(k.start + d);
+#endif
         if (pass == 1) s_dynCnt = 0;
 
         // Laeuft im Pipeline-Betrieb noch die Rasterung des Vorbilds auf Kern 0, ist der
@@ -5341,13 +5532,20 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
 
     // Front-to-Back Counting Sort + Band-Binning. Fach 1: klares Wasser, kommt nach allem Festen. Fach 0: Edelsteine.
     if (s_triCnt > 0 && s_sortOrder && s_binTri && s_binNext) {
-        constexpr int BUCKETS = 34;
+        // Tiefe in Achtel-Oktaven: Mit gleich breiten Faechern lag alles jenseits von rund 27 Einheiten ungeordnet in
+        // einem einzigen, und ferne Flaechen wurden mehrfach uebermalt.
+        constexpr int BUCKETS = 90;
         int bCnt[BUCKETS] = {};
         auto bucket = [](const Tri2D& t) {
 #ifndef ESP_PLATFORM
             if (t.glass) return 0;
 #endif
-            return isClearWater(t.texId) ? 1 : ((t.maxIz >> 11) & 31) + 2;
+            if (isClearWater(t.texId)) return 1;
+            const float iz = (float)t.maxIz + 1.0f;
+            uint32_t bits;
+            memcpy(&bits, &iz, 4);
+            const int k = (int)(bits >> 20) - ((127 + 5) << 3);
+            return k < 0 ? 2 : (k > BUCKETS - 3 ? BUCKETS - 1 : k + 2);
         };
         for (int ti = 0; ti < s_triCnt; ti++) {
             int bk = bucket(s_tris[ti]);
@@ -5402,6 +5600,13 @@ static void fxPhase(void (*rows)(int, int)) {
     runDualPhase(4, []() { fxWork(); }, true);
 }
 
+// Bildzeilen 0..h auf allen Kernen bearbeiten, ausserhalb eines laufenden Bildes
+static void runRows(int h, void (*rows)(int, int)) {
+    if (s_pipeInFlight || s_workerCount <= 0) { rows(0, h); return; }
+    s_fxJob.h = h;
+    fxPhase(rows);
+}
+
 // Zweiter Durchlauf: alles, was nur die eigene Bildzeile veraendert, hintereinander fuer dieselben Zeilen
 static void fxCombineRows(int y0, int y1) {
     if (s_fxJob.ao) { fxAoBlur(y0, y1); fxAoApplyRows(y0, y1); }
@@ -5448,6 +5653,56 @@ static void fxFinish(uint16_t* fb, int w, int h) {
 }
 #endif
 
+#ifdef R3D_GPU
+//! Warum dieses Bild nicht ueber die Grafikeinheit laufen kann, nullptr = es geht
+static const char* gpuReason(bool expand) {
+    if (!s_gpuWanted)      return "aus";
+    if (s_onlyMeshes)      return "freigestellte Modelle";
+    if (expand)            return "halbe Aufloesung";
+    if (s_dome.on || s_atmo.on) return "Himmel und Wetter";
+    if (s_fxMask)          return "Effekte";
+    for (int i = 0; i < MAX_TEX; i++)
+        if (s_liq[i].kind != LIQ_NONE && !isPuddle(s_liq[i]) && (s_trackTex & (1u << i))) return "Wasser oder Lava";
+    if (!R3dGpu::ready())  return R3dGpu::info();
+    return nullptr;
+}
+static char s_gpuWhy[160] = "aus";
+
+// Zweite Haelfte des Zeichnens, statt der Streifen auf dem Prozessor
+static int s_gpuCell = 0, s_gpuZw = 0;
+
+static bool gpuDraw(int w, int h, uint16_t bgCol) {
+    R3dGpu::Frame f;
+    f.w = w; f.h = h;
+    f.zw = s_zw; f.zh = s_zh; f.zStepX = 1 << s_zShiftX; f.zStepY = 1 << s_zShiftY;
+    f.texIdx = s_texIdx; f.texPal = s_texPal; f.texRev = s_texRev;
+    f.texCount = MAX_TEX; f.texMips = TEX_MIPS; f.texShades = SHADE_LEVELS; f.palColors = MAX_PAL_COLORS;
+    f.images = s_sprTex; f.imageCount = s_sprTexCnt;
+    f.bgCol = bgCol;
+    if (s_skyUsePano) {
+        f.pano = s_skyPano; f.skyTopCol = s_skyTopCol; f.skyGroundCol = s_skyGroundCol;
+        f.panoTopY = s_skyPanoTopY; f.panoBotY = s_skyPanoBotY; f.panoH = s_skyPanoH;
+        f.uStart16 = s_skyUStart16; f.uDu16 = s_skyUDu16;
+    }
+    const bool ok = R3dGpu::scene(f);
+    // Was verdeckt ist, beantwortet der Tiefenpuffer eines frueheren Bildes; solange es keinen gibt, ist alles zu sehen
+    if (ok && !R3dGpu::depth(s_gpuCell, s_zw, s_zh, s_zbufHalf) && s_gpuZw != s_zw) memset(s_zbufHalf, 0, (size_t)s_zw * s_zh * sizeof(uint16_t));
+    s_gpuZw = s_zw;
+    s_drawnTris = R3dGpu::triangles();
+    return ok;
+}
+
+void setGpu(bool on) { s_gpuWanted = on; }
+bool gpuWanted() { return s_gpuWanted && !R3dGpu::broken(); }
+void gpuTarget(int w, int h, int x, int y, int cell) { s_gpuCell = cell; R3dGpu::target(w, h, x, y, cell); }
+void setGpuTimes(const R3dGpu::Times& t) { s_gpuTimes = t; }
+const char* gpuState() { return s_gpuWhy; }
+void gpuTimes(uint32_t out[4]) {
+    out[0] = s_gpuTimes.submit; out[1] = s_gpuTimes.wait; out[2] = s_gpuTimes.copy; out[3] = s_gpuTimes.gpu;
+}
+void imageChanged(const DecodedPng* png) { R3dGpu::imageChanged(png); }
+#endif
+
 static void renderInternal(uint16_t* fb, int w, int h, int outW, int outH,
                            float camX, float camY, float camZ,
                            float yaw, float pitch, float outFov, uint16_t bgCol,
@@ -5489,7 +5744,26 @@ static void renderInternal(uint16_t* fb, int w, int h, int outW, int outH,
     s_outZShiftX = (expandMode != 0 || outW > w) ? (s_zShiftX + 1) : s_zShiftX;
     s_outZShiftY = (expandMode == 1 || outH > h) ? (s_zShiftY + 1) : s_zShiftY;
 
+#ifdef R3D_GPU
+    {
+        const char* why = gpuReason(expandMode != 0);
+        s_gpuFrame = !why;
+        if (!s_onlyMeshes) snprintf(s_gpuWhy, sizeof(s_gpuWhy), "%s", why ? why : "");
+        if (s_gpuFrame) R3dGpu::begin();
+        else if (!s_onlyMeshes) R3dGpu::endCell();
+    }
+#endif
     runPhase1Setup(rw, rh, bandH, outW, outH, camX, camY, camZ, yaw, pitch, outFov);
+#ifdef R3D_GPU
+    if (s_gpuFrame) {
+        s_gpuFrame = false;
+        s_perfPhase1Us = micros() - tStartUs;
+        gpuDraw(rw, rh, bgCol);                       // geht es schief, zeichnet ab dem naechsten Bild wieder der Prozessor
+        s_lastRenderUs = micros() - tStartUs;
+        if (runProps) renderStaticProps(fb, outW, outH);
+        return;
+    }
+#endif
 
     // Phase 2: Dual-Core Band-Rasterizer (Core 0 Worker + Core 1 Main parallel)
     const uint32_t tPhase1End = micros();
@@ -5530,6 +5804,9 @@ static void renderStaticProps(uint16_t* outFb, int outW, int outH) {
         s_jobFb = outFb;
         s_jobW  = outW;
         s_jobH  = outH;
+#ifdef R3D_GPU
+        if (R3dGpu::canvas()) drawStaticProps(0, 1); else
+#endif
         runDualPhase(1, []() { drawStaticProps(0, MAX_WORKERS); }, false);
         const uint32_t dt = micros() - tSp0;
         s_perfSpriteUs    += dt;
@@ -5544,6 +5821,7 @@ void render(uint16_t* fb, int w, int h,
     waitPipelineIdle();
     renderInternal(fb, w, h, w, h, camX, camY, camZ, yaw, pitch, fov, bgCol, true, true);
 #ifndef ESP_PLATFORM
+    s_coverOn = false;
     s_softFb = fb; s_softW = w; s_softH = h;
 #endif
 }
@@ -6147,7 +6425,7 @@ bool projectVisible(float wx, float wy, float wz,
         int32_t node = s_bandHead[band];
         while (node >= 0) {
             const Tri2D& tr = s_tris[s_binTri[node]];
-            if ((int32_t)tr.maxIz + 2048 <= iz) break;
+            if ((int32_t)tr.maxIz + 4200 <= iz) break;                   // groesstes Fach der Sortierung
 #ifndef ESP_PLATFORM
             if (tr.glass) break;                               // Edelsteine verdecken nichts und kommen zuletzt
 #endif
@@ -6210,6 +6488,29 @@ R3D_HOT static bool drawSpritePngCore(uint16_t* fb, int w, int h, const DecodedP
     outSx = cxF;
     outSy = byF;
     outScale = scale;
+
+#ifdef R3D_GPU
+    if (R3dGpu::canvas()) {
+        const float iz = fminf(Z_SCALE / fmaxf(vz - 0.25f, Z_NEAR), 65535.0f);
+        float x[4], y[4];
+        if (fabsf(rotDeg) > 0.5f) {
+            const float rad = rotDeg * 0.0174532925f, ca = cosf(rad) * scale, sa = sinf(rad) * scale;
+            const float hw = (float)png.w * 0.5f, hh = (float)png.h * 0.5f;
+            for (int i = 0; i < 4; i++) {
+                const float tx = (i == 1 || i == 2) ? hw : -hw, ty = i < 2 ? -hh : hh;
+                x[i] = (float)cx + tx * ca - ty * sa;
+                y[i] = (float)(by0 + (sh >> 1)) + tx * sa + ty * ca;
+            }
+        } else {
+            if (bottomY <= 0 || by0 >= h) return png.rowX0 != nullptr;
+            const float l = (float)(cx - (sw >> 1));
+            x[0] = l + shearPx; x[1] = l + (float)sw + shearPx; x[2] = l + (float)sw; x[3] = l;
+            y[0] = y[1] = (float)by0; y[2] = y[3] = (float)bottomY;
+        }
+        R3dGpu::image(png, x, y, iz, flipX, w >= 800);
+        return true;
+    }
+#endif
 
     if (fabsf(rotDeg) > 0.5f) {
         const bool cutout = (w >= 800);

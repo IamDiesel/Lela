@@ -2,6 +2,9 @@
 
 #include <stdint.h>
 #include "GameMediaDecode.h"
+#ifdef R3D_GPU
+#include "LuaRenderer3DGpu.h"
+#endif
 
 // Schneller Dual-Core & SRAM-Band 3D-Software-Renderer
 // mit 8x8 Spatial-Grid, Band-Binning, Block-Hi-Z, Deferred Sky, Paletten-LUT,
@@ -116,7 +119,7 @@ void setAtmo(const AtmoParams& p);
 void clearAtmo();
 //! Gerechneter Himmel ueber der Landschaft des Panoramas, nach setSkyPanorama aufrufen
 void setSkyDome(const DecodedPng* png, const char* skyline);
-//! Lampe fuer das naechste render(). kind: 1 Scheinwerfer, 2 Ruecklicht, 3 Laterne, 4 Turbo. spread 0 = leuchtet rundum
+//! Lampe fuer das naechste render(). kind: 1 Scheinwerfer, 2 Ruecklicht, 3 Laterne, 4 Turbo, 5 bis 10 Hoehlenlicht (tuerkis, blau, violett, rosa, gruen, Feuer). spread 0 = leuchtet rundum
 void pushLamp(int kind, float x, float y, float z, float dx, float dy, float dz, float range, float spread, float power);
 //! Leuchtpunkt mit weichem Hof. late = erst nach den gemalten Bildern (Lampen am Kart)
 void pushFlare(float x, float y, float z, float radius, uint16_t col, float power, bool late);
@@ -156,6 +159,8 @@ void render(uint16_t* fb, int w, int h,
             float yaw, float pitch, float fov, uint16_t bgCol);
 
 #ifndef ESP_PLATFORM
+//! Fuer das naechste render(): Diese Flaeche (Anteile 0..1) verdeckt gleich ein Fenster, dort wird nichts gezeichnet
+void setCover(float x0, float y0, float x1, float y1);
 //! Nur die gerade gestellten Meshes in ein eigenes Bild zeichnen, ohne Strecke, Himmel, Nebel und Bilder (Kart in der
 //! Garage, Siegertreppe). Wo nichts steht, bleibt bgCol.
 void renderMeshes(uint16_t* fb, int w, int h,
@@ -246,6 +251,24 @@ void pushOverlaySprite8(const uint8_t* pixels, const uint16_t* palette, int srcW
 void pushOverlayRgb565A(const uint8_t* data, int srcW, int srcH,
                         int x, int y, int sw, int sh, int y0, int y1, int step,
                         float shearPx, bool flipX, bool centered3d);
+
+#ifdef R3D_GPU
+// ---- Grafikeinheit (LuaRenderer3DGpu.h) ----
+//! true: Die Grafikeinheit fuellt das Bild, wo sie alles kann, was es zeigt. Vorgabe ist der Prozessor.
+void setGpu(bool on);
+bool gpuWanted();
+//! Platz des naechsten Bildes: Groesse des Ganzen, Ecke und Nummer des Fensters darin
+void gpuTarget(int w, int h, int x, int y, int cell);
+void setGpuTimes(const R3dGpu::Times& t);
+//! Letztes Bild: leer = Grafikeinheit, sonst der Grund fuer den Prozessor
+const char* gpuState();
+//! Auftrag, Warten, Zurueckholen, reine Rechenzeit der Grafikeinheit in Mikrosekunden
+void gpuTimes(uint32_t out[4]);
+//! Nach jeder Aenderung am Inhalt eines Bildes und vor dem Freigeben rufen
+void imageChanged(const DecodedPng* png);
+#else
+inline void imageChanged(const DecodedPng*) {}
+#endif
 
 void getStats(int& outQuads, int& outDrawnTris);
 uint32_t getLastRenderUs();

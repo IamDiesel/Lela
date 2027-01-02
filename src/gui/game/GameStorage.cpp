@@ -416,6 +416,40 @@ bool GameStorage_SafeRelPath(const char* relPath, char* outClean, size_t outSize
     return oi > 0 && outClean[oi - 1] != '/';
 }
 
+bool GameStorage_StreamFile(const GameEntry& entry, const char* relPath, GameStorageBlockFn onBlock, void* ctx) {
+    static constexpr size_t BLOCK = 8192;
+    char clean[96];
+    if (!onBlock || !GameStorage_SafeRelPath(relPath, clean, sizeof(clean))) return false;
+    char full[220];
+    snprintf(full, sizeof(full), "%s/%s", entry.basePath, clean);
+
+    FILE* fp = nullptr;
+    File  lf;
+    if (entry.source == GameSource::SdCard) {
+        if (!GameStorage_IsSdMounted()) return false;
+        fp = fopen(full, "rb");
+        if (!fp) return false;
+    } else if (entry.source == GameSource::LittleFs) {
+        if (!isLittleFsReady()) return false;
+        lf = LittleFS.open(full, "r");
+        if (!lf || lf.isDirectory()) return false;
+    } else {
+        return false;
+    }
+    uint8_t* buf = (uint8_t*)heap_caps_malloc(BLOCK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    bool ok = buf != nullptr;
+    while (ok) {
+        const size_t got = fp ? fread(buf, 1, BLOCK, fp) : lf.read(buf, BLOCK);
+        if (got == 0) break;
+        ok = onBlock(ctx, buf, got);
+        if (got < BLOCK) break;
+    }
+    if (fp) fclose(fp);
+    else    lf.close();
+    free(buf);
+    return ok;
+}
+
 bool GameStorage_ReadFile(const GameEntry& entry, const char* relPath,
                           uint8_t** outBuf, size_t* outSize, size_t maxBytes) {
     if (outBuf)  *outBuf  = nullptr;

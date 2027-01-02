@@ -1,6 +1,7 @@
 // Der uebrige Bau laeuft im Debug-Modus (-Og); der Spielkern braucht volle Optimierung.
 #pragma GCC optimize ("O3", "jump-tables", "tree-switch-conversion", "no-stack-protector")
 #include "ViewLuaGame.h"
+#include "GameBgm8.h"
 #include "GameImuCal.h"
 #include "GameMediaDecode.h"
 #include "GamePixelFont.h"
@@ -174,7 +175,8 @@ static bool          s_exitRequested  = false;
 // festes Feld kostete sie 9,2 KB internes SRAM, auch ohne laufendes Spiel.
 static SpriteSlot*   s_sprites        = nullptr;   // MAX_LUA_SPRITES Eintraege
 static WavSlot*      s_wavs           = nullptr;   // MAX_LUA_WAVS Eintraege, wie s_sprites
-static WavSlot       s_bgmWav;
+static WavSlot       s_bgmWav;    // Musik: nur wenn GameBgm8 die Datei nicht lesen kann
+static GameBgm8      s_bgm8;
 
 // Input-Zustand (Multi-Touch + A164 Tastatur)
 static CtrlScheme    s_ctrlScheme     = CtrlScheme::Platformer;
@@ -1413,10 +1415,8 @@ static int l_gfx_recolor_paint(lua_State* L) {
 
     DecodedPng& dstPng = s_sprites[dstIdx].png;
     if (!reuse) {
-        dstPng.rgb = (uint16_t*)heap_caps_malloc(nPix * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!dstPng.rgb) dstPng.rgb = (uint16_t*)malloc(nPix * sizeof(uint16_t));
-        dstPng.alpha = (uint8_t*)heap_caps_malloc(nPix, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!dstPng.alpha) dstPng.alpha = (uint8_t*)malloc(nPix);
+        dstPng.rgb   = (uint16_t*)gameMediaAllocPsram(nPix * sizeof(uint16_t));
+        dstPng.alpha = (uint8_t*)gameMediaAllocPsram(nPix);
         if (!dstPng.rgb || !dstPng.alpha) {
             GameMedia_FreePng(dstPng);
             lua_pushnil(L);
@@ -2151,7 +2151,13 @@ static int l_sfx_bgm_load(lua_State* L) {
         GameMedia_FreeWav(s_bgmWav.wav);
         s_bgmWav = WavSlot();
     }
+    GameBgm8_Free(s_bgm8);
     if (!rel || rel[0] == '\0') { lua_pushboolean(L, 0); return 1; }
+    if (GameBgm8_Load(s_target, rel, s_bgm8)) {
+        LolaAudio::setCustomBgm(nullptr, s_bgm8.pcm, s_bgm8.samples, s_bgm8.rate);
+        lua_pushboolean(L, 1);
+        return 1;
+    }
     uint8_t* raw = nullptr;
     size_t sz = 0;
     if (!GameStorage_ReadFile(s_target, rel, &raw, &sz, 3u * 1024u * 1024u)) {
@@ -2159,12 +2165,10 @@ static int l_sfx_bgm_load(lua_State* L) {
         return 1;
     }
     DecodedWav wav;
-    const bool ok = GameMedia_DecodeWav(raw, sz, wav);
-    free(raw);
-    if (!ok) { lua_pushboolean(L, 0); return 1; }
+    if (!GameMedia_TakeWav(raw, sz, wav)) { lua_pushboolean(L, 0); return 1; }
     s_bgmWav.used = true;
     s_bgmWav.wav  = wav;
-    LolaAudio::setCustomBgm(wav.pcm, wav.samples, wav.rate);
+    LolaAudio::setCustomBgm(wav.pcm, nullptr, wav.samples, wav.rate);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -2196,9 +2200,7 @@ static int l_sfx_load_wav(lua_State* L) {
         return 1;
     }
     DecodedWav wav;
-    const bool ok = GameMedia_DecodeWav(raw, sz, wav);
-    free(raw);
-    if (!ok) { lua_pushnil(L); return 1; }
+    if (!GameMedia_TakeWav(raw, sz, wav)) { lua_pushnil(L); return 1; }
 
     s_wavs[slot].used = true;
     s_wavs[slot].wav  = wav;
@@ -2354,7 +2356,9 @@ static int l_game_exit(lua_State*) {
     return 0;
 }
 
+//! game.load_module(pfad [, einmal]) -> Modul; einmal = true: nicht fuer spaeter behalten
 static int l_game_load_module(lua_State* L) {
+    const bool once = lua_toboolean(L, 2);
     waitRenderIdle();
     const char* raw = luaL_checkstring(L, 1);
     if (!raw || !*raw) return luaL_error(L, "load_module: leeres Modul");
@@ -2401,8 +2405,10 @@ static int l_game_load_module(lua_State* L) {
         lua_pop(L, 1);
         lua_pushboolean(L, 1);
     }
-    lua_pushvalue(L, -1);
-    lua_setfield(L, -3, clean);
+    if (!once) {                       // einmal gebrauchter Code (Bauplaene einer Strecke) bleibt sonst fuer immer im Speicher
+        lua_pushvalue(L, -1);
+        lua_setfield(L, -3, clean);
+    }
     lua_remove(L, -2);
     return 1;
 }
@@ -3006,6 +3012,7 @@ static void freeAssetsAndVm() {
     GameUiKit::release();
     LolaAudio::clearCustomBgm();
     if (s_bgmWav.used) { GameMedia_FreeWav(s_bgmWav.wav); s_bgmWav = WavSlot(); }
+    GameBgm8_Free(s_bgm8);
     LolaAudio::clearEngineSamples();
     for (int i = 0; s_wavs && i < MAX_LUA_WAVS; i++) {
         if (s_wavs[i].used) GameMedia_FreeWav(s_wavs[i].wav);

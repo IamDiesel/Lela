@@ -206,6 +206,19 @@ inline int l_glow(lua_State* L) {
 }
 #endif
 
+#ifdef R3D_GPU
+// r3d.gpu(an): Bild von der Grafikeinheit fuellen lassen. Ohne Wert nur fragen. -> "" wenn sie das letzte Bild gezeichnet hat,
+// sonst der Grund, dazu Auftrag, Warten, Zurueckholen und reine Rechenzeit in Millisekunden
+inline int l_gpu(lua_State* L) {
+    if (!lua_isnoneornil(L, 1)) LuaRenderer3D::setGpu(lua_toboolean(L, 1) != 0);
+    uint32_t t[4];
+    LuaRenderer3D::gpuTimes(t);
+    lua_pushstring(L, LuaRenderer3D::gpuState());
+    for (int i = 0; i < 4; i++) lua_pushnumber(L, t[i] * 1e-3);
+    return 5;
+}
+#endif
+
 // r3d.mesh_tex(id, platz)
 inline int l_mesh_tex(lua_State* L) {
     LuaRenderer3D::setMeshTex((int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2));
@@ -245,6 +258,9 @@ inline void registerInto(lua_State* L) {
 #ifndef ESP_PLATFORM
         { "set_tex_surface", l_set_tex_surface }, { "set_effects", l_set_effects }, { "mesh_coat", l_mesh_coat }, { "mesh_glass", l_mesh_glass },
         { "decal", l_decal }, { "spark", l_spark }, { "glow", l_glow },
+#ifdef R3D_GPU
+        { "gpu", l_gpu },
+#endif
         { "atmo", l_atmo }, { "lamp", l_lamp }, { "flare", l_flare }, { "pane", l_pane },
 #endif
         { nullptr, nullptr }

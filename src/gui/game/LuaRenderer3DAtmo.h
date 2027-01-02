@@ -266,9 +266,19 @@ static inline uint32_t discPixel(uint32_t c, float dx, float dy) {
 // Himmel einer Bildzeile, nur wo noch keine Flaeche steht. Zwischen den Punkten der Kuppel wird gemittelt und
 // beim Runden auf 16 Bit gerastert, sonst zeigt der Verlauf Streifen.
 R3D_HOT static void domeSkyRow(int y, int rw, uint16_t* crow, const uint16_t* zrow, const uint16_t* hiMin, int nBlk) {
+    // Ein Block kann auch von vielen kleinen Flaechen ganz bedeckt sein, das weiss hiMin nicht: dann selbst nachsehen
+    const auto open = [&](int blk) {
+        if (hiMin[blk] > 0) return false;
+        const int x0 = blk << 5, x1 = (x0 + 32 < rw) ? x0 + 32 : rw;
+        int zero = 0;
+        for (int x = x0; x < x1; x++) zero |= (zrow[x] == 0);
+        return zero != 0;
+    };
     int b0 = 0;
-    while (b0 < nBlk && hiMin[b0] > 0) b0++;
+    while (b0 < nBlk && !open(b0)) b0++;
     if (b0 == nBlk) return;
+    int bEnd = nBlk;
+    while (!open(bEnd - 1)) bEnd--;
     const Dome& D = s_dome;
     const float sy = clampRangeF(((float)(y - s_skyPanoTopY) + 0.5f) * (float)DOME_H / (float)s_skyPanoH - 0.5f, 0.0f, (float)DOME_H - 1.001f);
     const int r0 = (int)sy;
@@ -280,18 +290,41 @@ R3D_HOT static void domeSkyRow(int y, int rw, uint16_t* crow, const uint16_t* zr
     const uint32_t* pb = pa + DOME_W;
     static thread_local uint32_t tmp[DOME_W + 4];                        // senkrecht schon gemittelt, nur der sichtbare Ausschnitt
     const int32_t u0 = s_skyUStart16 - 32768, du = s_skyUDu16;
-    const int first = u0 >> 16, n = (int)(((int64_t)du * rw) >> 16) + 3;
-    for (int i = 0; i < n && i < DOME_W + 4; i++) { const int k = (first + i) & (DOME_W - 1); tmp[i] = mix8888(a[k], b[k], fv); }
-    if (mixNew < 256u) for (int i = 0; i < n && i < DOME_W + 4; i++) { const int k = (first + i) & (DOME_W - 1); tmp[i] = mix8888(mix8888(pa[k], pb[k], fv), tmp[i], mixNew); }
+    const int first = u0 >> 16;
+    const int i0 = std::max(0, (int)(((int64_t)u0 + (int64_t)du * (b0 << 5)) >> 16) - first);
+    const int i1 = std::min(DOME_W + 4, (int)(((int64_t)du * std::min(bEnd << 5, rw)) >> 16) + 3);
+    for (int i = i0; i < i1;) {                                          // stueckweise bis zur Naht, damit Vektorbefehle greifen
+        const int k = (first + i) & (DOME_W - 1), run = std::min(i1 - i, DOME_W - k);
+        uint32_t* t = tmp + i;
+        for (int j = 0; j < run; j++) t[j] = mix8888(a[k + j], b[k + j], fv);
+        if (mixNew < 256u) for (int j = 0; j < run; j++) t[j] = mix8888(mix8888(pa[k + j], pb[k + j], fv), t[j], mixNew);
+        i += run;
+    }
     static const uint8_t BAYER[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+    static const uint32_t BAYER_ROW[4] = { 0x0A020800u, 0x060E040Cu, 0x09010B03u, 0x050D070Fu };      // dieselben Zahlen, x & 3 = Byte
     const uint8_t* by = BAYER[y & 3];
     const float dy = (float)y + 0.5f - s_disc.y;
     const bool discRow = s_disc.on && fabsf(dy) < s_disc.halo;
-    for (int blk = b0; blk < nBlk; blk++) {
-        if (hiMin[blk] > 0) continue;
+    for (int blk = b0; blk < bEnd; blk++) {
+        if (!open(blk)) continue;
         const int x0 = blk << 5, x1 = (x0 + 32 < rw) ? x0 + 32 : rw;
         const bool disc = discRow && (float)x1 > s_disc.x - s_disc.halo && (float)x0 < s_disc.x + s_disc.halo;
         int32_t u = u0 + x0 * du - (first << 16);
+        if (!disc && x1 - x0 == 32) {                                    // ohne Spruenge, sonst dieselbe Rechnung
+            uint32_t ca[32], cb[32], f[32];
+            for (int i = 0; i < 32; i++, u += du) { ca[i] = tmp[u >> 16]; cb[i] = tmp[(u >> 16) + 1]; f[i] = (uint32_t)(u >> 8) & 255u; }
+            uint16_t* out = crow + x0;
+            const uint16_t* z = zrow + x0;
+#pragma GCC ivdep
+            for (int i = 0; i < 32; i++) {
+                const uint32_t c = mix8888(ca[i], cb[i], f[i]), q = (BAYER_ROW[y & 3] >> ((i & 3) * 8)) & 255u;
+                uint32_t r = (c & 255u) + (q >> 1), g = ((c >> 8) & 255u) + (q >> 2), bl = ((c >> 16) & 255u) + (q >> 1);
+                r = r > 255u ? 255u : r; g = g > 255u ? 255u : g; bl = bl > 255u ? 255u : bl;
+                const uint16_t v = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (bl >> 3));
+                out[i] = z[i] ? out[i] : v;
+            }
+            continue;
+        }
         for (int x = x0; x < x1; x++, u += du) {
             if (zrow[x]) continue;
             uint32_t c = mix8888(tmp[u >> 16], tmp[(u >> 16) + 1], (uint32_t)(u >> 8) & 255u);
@@ -341,10 +374,12 @@ struct Grade {                               // je Farbkanal eine Tabelle, vier 
     inline uint16_t map(uint16_t c, int d) const { return (uint16_t)(r[d][c >> 11] | g[d][(c >> 5) & 63] | b[d][c & 31]); }
 };
 
-enum : int { LAMP_HEAD = 1, LAMP_TAIL, LAMP_WARM, LAMP_TURBO, LAMP_KINDS };
-static const float LAMP_COL[LAMP_KINDS][3] = { { 0, 0, 0 }, { 1.0f, 0.93f, 0.74f }, { 1.05f, 0.16f, 0.10f }, { 1.05f, 0.72f, 0.36f }, { 0.35f, 0.85f, 1.10f } };
+enum : int { LAMP_HEAD = 1, LAMP_TAIL, LAMP_WARM, LAMP_TURBO, LAMP_TEAL, LAMP_BLUE, LAMP_VIOLET, LAMP_PINK, LAMP_GREEN, LAMP_FIRE, LAMP_KINDS };
+static const float LAMP_COL[LAMP_KINDS][3] = { { 0, 0, 0 }, { 1.0f, 0.93f, 0.74f }, { 1.05f, 0.16f, 0.10f }, { 1.05f, 0.72f, 0.36f }, { 0.35f, 0.85f, 1.10f },
+    { 0.16f, 1.05f, 0.92f }, { 0.24f, 0.50f, 1.25f }, { 0.78f, 0.30f, 1.25f }, { 1.20f, 0.34f, 0.80f }, { 0.52f, 1.10f, 0.32f }, { 1.25f, 0.60f, 0.20f } };  // Hoehlenlicht (Strecke 14)
 static Grade    s_grade;
 static uint8_t  s_litTab[3][32][32];         // Farbkanal, Lampenlicht, Farbe des Belags -> Helligkeit 0..247, auf 3 Bit genauer
+static uint16_t s_litBase[3], s_litCap[3];   // dasselbe fuer die Rechnung in Bloecken: Tageslicht und Grenze * 256
 static constexpr int HAZE_TAB = 1200;        // 1/z halbiert; naeher als etwa 23 Einheiten gibt es keinen Dunst
 static uint8_t  s_hazeTab[HAZE_TAB];         // 0..124
 static uint16_t s_hazeCol[96];               // je 32 Bildpunkte: zur Sonne hin leuchtet der Dunst
@@ -394,28 +429,57 @@ static void lampRects(int w, int h) {
     s_lampCnt = n;
 }
 
+// Je Zeile erst die Weltpunkte, dann Lampe fuer Lampe: ohne Spruenge, der Compiler macht daraus Vektorbefehle.
+static constexpr int LAMP_ROW = 1100;            // halbe Bildbreite
 static void lampRows(int y0, int y1) {
     const FxJob& J = s_fxJob;
-    const int hw = J.w >> 1;
+    const int hw = J.w >> 1 < LAMP_ROW ? J.w >> 1 : LAMP_ROW;
+    static thread_local float wx[LAMP_ROW], wy[LAMP_ROW], wz[LAMP_ROW], r[LAMP_ROW], g[LAMP_ROW], b[LAMP_ROW];
     for (int y = y0 & ~1; y < y1; y += 2) {
-        uint16_t* out = s_lampBuf.data() + (size_t)(y >> 1) * hw;
-        memset(out, 0, (size_t)hw * 2);
-        const uint16_t* Z = s_fxZ.data() + (size_t)y * J.w;
-        const float Y = (J.halfH - ((float)y + 0.5f)) / J.fov;
+        uint16_t* out = s_lampBuf.data() + (size_t)(y >> 1) * (J.w >> 1);
+        memset(out, 0, (size_t)(J.w >> 1) * 2);
+        int a = hw, e = 0;
         for (int i = 0; i < s_lampCnt; i++) {
             const Lamp& L = s_lamps[i];
             if (y < L.y0 || y >= L.y1) continue;
-            for (int hx = L.x0 >> 1, e = L.x1 >> 1; hx < e; hx++) {
-                const int iz = Z[hx * 2];
-                if (!iz) continue;
-                const float d = Z_SCALE / (float)iz, X = ((float)(hx * 2) + 0.5f - J.halfW) / J.fov;
-                const float v = lampAt(L, s_camX + d * (s_fx + X * s_rx + Y * s_ux), s_camY + d * (s_fy + X * s_ry + Y * s_uy), s_camZ + d * (s_fz + X * s_rz + Y * s_uz));
-                if (v <= 0.02f) continue;
-                const float* C = LAMP_COL[L.kind];
-                const int o = out[hx];
-                const int R = (o >> 10) + (int)(v * C[0] * 26.0f + 0.5f), G = ((o >> 5) & 31) + (int)(v * C[1] * 26.0f + 0.5f), B = (o & 31) + (int)(v * C[2] * 26.0f + 0.5f);
-                out[hx] = (uint16_t)(((R > 31 ? 31 : R) << 10) | ((G > 31 ? 31 : G) << 5) | (B > 31 ? 31 : B));
+            a = (L.x0 >> 1) < a ? (L.x0 >> 1) : a; e = (L.x1 >> 1) > e ? (L.x1 >> 1) : e;
+        }
+        e = e < hw ? e : hw;
+        if (a >= e) continue;
+        const uint16_t* Z = s_fxZ.data() + (size_t)y * J.w;
+        const float Y = (J.halfH - ((float)y + 0.5f)) / J.fov, ix = 1.0f / J.fov, x0 = (0.5f - J.halfW) * ix;
+        const float fx = s_fx + Y * s_ux, fy = s_fy + Y * s_uy, fz = s_fz + Y * s_uz, rx = s_rx, ry = s_ry, rz = s_rz, cx = s_camX, cy = s_camY, cz = s_camZ;
+        for (int hx = a; hx < e; hx++) {
+            const int iz = Z[hx * 2];
+            const float d = iz ? Z_SCALE / (float)(iz ? iz : 1) : 1.0e6f, X = x0 + (float)(hx * 2) * ix;      // Himmel liegt ausser Reichweite
+            wx[hx] = cx + d * (fx + X * rx); wy[hx] = cy + d * (fy + X * ry); wz[hx] = cz + d * (fz + X * rz);
+        }
+        for (int hx = a; hx < e; hx++) r[hx] = g[hx] = b[hx] = 0.5f;
+        for (int i = 0; i < s_lampCnt; i++) {
+            const Lamp& L = s_lamps[i];
+            if (y < L.y0 || y >= L.y1) continue;
+            const int h1 = (L.x1 >> 1) < e ? (L.x1 >> 1) : e;
+            const float cr = LAMP_COL[L.kind][0] * 26.0f, cg = LAMP_COL[L.kind][1] * 26.0f, cb = LAMP_COL[L.kind][2] * 26.0f;
+            if (L.spread <= 0.0f) {                                                       // rundum, wie in lampAt
+                const float px = L.p[0], py = L.p[1], pz = L.p[2], ky = L.kind == LAMP_TAIL ? 2.4f : 1.0f, q = 1.0f / (L.range * L.range), pw = L.power;
+                for (int hx = L.x0 >> 1; hx < h1; hx++) {
+                    const float vx = wx[hx] - px, vy = (wy[hx] - py) * ky, vz = wz[hx] - pz;
+                    float f = 1.0f - (vx * vx + vy * vy + vz * vz) * q;
+                    f = f > 0.0f ? f : 0.0f;
+                    float v = f * f * pw;
+                    v = v > 0.02f ? v : 0.0f;
+                    r[hx] += v * cr; g[hx] += v * cg; b[hx] += v * cb;
+                }
+            } else {
+                for (int hx = L.x0 >> 1; hx < h1; hx++) {
+                    const float v = lampAt(L, wx[hx], wy[hx], wz[hx]);
+                    if (v > 0.02f) { r[hx] += v * cr; g[hx] += v * cg; b[hx] += v * cb; }
+                }
             }
+        }
+        for (int hx = a; hx < e; hx++) {
+            const float R = r[hx] < 31.0f ? r[hx] : 31.0f, G = g[hx] < 31.0f ? g[hx] : 31.0f, B = b[hx] < 31.0f ? b[hx] : 31.0f;
+            out[hx] = (uint16_t)(((int)R << 10) | ((int)G << 5) | (int)B);
         }
     }
 }
@@ -434,11 +498,14 @@ static void atmoPrepare(int w, int h) {
     const Atmo& A = s_atmo;
     s_grade.set(A.light, 0.0f);
     if (A.lamps > 0.0f && s_lampCnt > 0) {
-        for (int k = 0; k < 3; k++)
+        for (int k = 0; k < 3; k++) {
+            s_litBase[k] = (uint16_t)(clampRangeF(A.light[k], 0.0f, 3.9f) * 256.0f + 0.5f);
+            s_litCap[k]  = (uint16_t)(clampRangeF(fmaxf(A.light[k], 1.25f), 0.0f, 3.9f) * 256.0f + 0.5f);
             for (int l = 0; l < 32; l++) {
                 const float m = fmaxf(A.light[k], fminf(A.light[k] + (float)l * (1.0f / 26.0f), 1.25f));
                 for (int c = 0; c < 32; c++) s_litTab[k][l][c] = (uint8_t)clampRangeF(((float)c * m + (float)l * 0.012f) * 8.0f, 0.0f, 247.0f);
             }
+        }
         const size_t n = (size_t)(w >> 1) * ((h + 1) >> 1);
         if (s_lampBuf.size() < n) s_lampBuf.resize(n);
         lampRects(w, h);
@@ -455,12 +522,28 @@ static void atmoPrepare(int w, int h) {
 // 16 Bildpunkte ohne Lampe auf einmal: rechnet statt nachzuschlagen, der Compiler macht daraus Vektorbefehle.
 // Weicht hoechstens um eine Farbstufe von Grade::map ab.
 static constexpr int GRADE_LANES = 16;
-static inline void gradeBlock(uint16_t* c, const uint16_t* Z, int dy, uint16_t hz) {
+// Mit lb (Lampenlicht, ein Wert je zwei Bildpunkte) wird wie in s_litTab aufgehellt.
+static inline void gradeBlock(uint16_t* c, const uint16_t* Z, int dy, uint16_t hz, const uint16_t* lb = nullptr) {
     static const uint16_t ROUND[2][2] = { { 64, 320 }, { 448, 192 } };             // 1/8, 5/8, 7/8, 3/8 wie D in Grade::set
     const uint16_t d0 = ROUND[dy >> 1][0], d1 = ROUND[dy >> 1][1], mr = s_grade.mul[0], mg = s_grade.mul[1], mb = s_grade.mul[2];
     uint16_t o[GRADE_LANES];
     int farAway = 0;
-    for (int i = 0; i < GRADE_LANES; i++) {
+    if (lb) {
+        uint16_t lx[GRADE_LANES];
+        for (int i = 0; i < GRADE_LANES / 2; i++) lx[2 * i] = lx[2 * i + 1] = lb[i];
+        const uint16_t br = s_litBase[0], bg = s_litBase[1], bb = s_litBase[2], kr = s_litCap[0], kg = s_litCap[1], kb = s_litCap[2];
+        const uint16_t e0 = d0 >> 1, e1 = d1 >> 1;
+        for (int i = 0; i < GRADE_LANES; i++) {
+            const uint16_t v = c[i], d = (i & 1) ? e1 : e0, l = lx[i];
+            const uint16_t lr = l >> 10, lg = (l >> 5) & 31, lb5 = l & 31;
+            uint16_t r = (uint16_t)(br + ((uint16_t)(lr * 315) >> 5)), g = (uint16_t)(bg + ((uint16_t)(lg * 315) >> 5)), b = (uint16_t)(bb + ((uint16_t)(lb5 * 315) >> 5));      // 256 / 26 je Stufe
+            r = r < kr ? r : kr; g = g < kg ? g : kg; b = b < kb ? b : kb;
+            r = (uint16_t)((uint16_t)((v >> 11) * r + lr * 3 + d) >> 8); g = (uint16_t)((uint16_t)(((v >> 5) & 63) * g + lg * 6 + d) >> 8); b = (uint16_t)((uint16_t)((v & 31) * b + lb5 * 3 + d) >> 8);
+            r = r > 31 ? 31 : r; g = g > 63 ? 63 : g; b = b > 31 ? 31 : b;
+            o[i] = (uint16_t)((r << 11) | (g << 5) | b);
+            farAway |= Z[i] < HAZE_TAB * 2;
+        }
+    } else for (int i = 0; i < GRADE_LANES; i++) {
         const uint16_t v = c[i], d = (i & 1) ? d1 : d0;
         uint16_t r = (uint16_t)((uint16_t)((v >> 11) * mr + d) >> 9), g = (uint16_t)((uint16_t)(((v >> 5) & 63) * mg + d) >> 9), b = (uint16_t)((uint16_t)((v & 31) * mb + d) >> 9);
         r = r > 31 ? 31 : r; g = g > 63 ? 63 : g; b = b > 31 ? 31 : b;
@@ -501,9 +584,9 @@ R3D_HOT static void atmoRows(int y0, int y1) {
             for (; x + GRADE_LANES <= x1; x += GRADE_LANES) {
                 uint32_t lit = 0, solid = 0;
                 if (lb) for (int i = 0; i < GRADE_LANES / 2; i++) lit |= lb[(x >> 1) + i];
-                if (lit) break;                                           // ab hier einzeln, mit Lampenlicht
                 for (int i = 0; i < GRADE_LANES; i++) solid |= Z[x + i];
-                if (solid) gradeBlock(c + x, Z + x, dy, hz);
+                if (s_coverOn && Z[x] == 0xFFFF && Z[x + GRADE_LANES - 1] == 0xFFFF) continue;      // liegt hinter einem Fenster
+                if (solid) gradeBlock(c + x, Z + x, dy, hz, lit ? lb + (x >> 1) : nullptr);
             }
             for (; x < x1; x++) {
                 const int iz = Z[x];
@@ -672,33 +755,52 @@ static void panesDraw(uint16_t* fb, int w, int h, float fov, float halfW, float 
 
 enum class Flare { Glow, Ghost };                // weicher Schein oder Scheibchen mit hellem Rand
 
-// Hellt einen runden Fleck auf. Wird addiert und gerastert, deshalb ohne sichtbare Stufen.
-static void flareSpot(uint16_t* fb, int w, int h, float cx, float cy, float r, const float* col, float power, Flare shape) {
-    if (power < 0.012f || r < 1.0f) return;
-    static const uint8_t BAYER[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
-    int tab[129][3];                             // Abstand im Quadrat -> Zuwachs je Farbe, 1/16 Farbstufe
+// Runde Flecke, erst gesammelt und dann auf allen Kernen gemalt: Der Schleier der Sonne bedeckt fast das halbe Bild.
+struct FlareSpot { float cx, cy, r; int tab[129][3]; };      // tab: Abstand im Quadrat -> Zuwachs je Farbe, 1/16 Farbstufe
+static FlareSpot s_spot[9];
+static int s_spotCnt = 0;
+static uint16_t* s_spotFb = nullptr;
+static int s_spotW = 0;
+static void runRows(int h, void (*rows)(int y0, int y1));    // in LuaRenderer3D.cpp
+
+static void flareSpot(float cx, float cy, float r, const float* col, float power, Flare shape) {
+    if (power < 0.012f || r < 1.0f || s_spotCnt >= 9) return;
+    FlareSpot& F = s_spot[s_spotCnt++];
+    F.cx = cx; F.cy = cy; F.r = r;
+    auto& tab = F.tab;
     for (int i = 0; i <= 128; i++) {
         const float q = sqrtf((float)i / 128.0f);
         const float v = shape == Flare::Glow ? (1.0f - q) * (1.0f - q) : (0.45f + 0.55f * smooth01(0.55f, 0.93f, q)) * (1.0f - smooth01(0.93f, 1.0f, q));
         for (int k = 0; k < 3; k++) tab[i][k] = (int)(clampRangeF(v * power * col[k], 0.0f, 1.0f) * (k == 1 ? 63.0f : 31.0f) * 16.0f);
     }
-    const float inv = 128.0f / (r * r);
-    const int x0 = (int)fmaxf(cx - r, 0.0f), x1 = (int)fminf(cx + r + 1.0f, (float)w), y0 = (int)fmaxf(cy - r, 0.0f), y1 = (int)fminf(cy + r + 1.0f, (float)h);
+}
+
+// Hellt auf. Wird addiert und gerastert, deshalb ohne sichtbare Stufen.
+static void flareSpotRows(const FlareSpot& F, int ya, int yb) {
+    static const uint8_t BAYER[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+    const float cx = F.cx, cy = F.cy, r = F.r, inv = 128.0f / (r * r);
+    const int w = s_spotW, x0 = (int)fmaxf(cx - r, 0.0f), x1 = (int)fminf(cx + r + 1.0f, (float)w), y0 = (int)fmaxf(cy - r, (float)ya), y1 = (int)fminf(cy + r + 1.0f, (float)yb);
     for (int y = y0; y < y1; y++) {
         const float ey = (float)y + 0.5f - cy, e2 = r * r - ey * ey;
         if (e2 <= 0.0f) continue;
         const float half = sqrtf(e2);
         const int a = (int)fmaxf(cx - half, (float)x0), b = (int)fminf(cx + half, (float)x1);
-        uint16_t* row = fb + (size_t)y * w;
+        uint16_t* row = s_spotFb + (size_t)y * w;
         const uint8_t* by = BAYER[y & 3];
         for (int x = a; x < b; x++) {
             const float ex = (float)x + 0.5f - cx;
-            const int* t = tab[(int)((ex * ex + ey * ey) * inv) & 127];
+            const int* t = F.tab[(int)((ex * ex + ey * ey) * inv) & 127];
             const int d = by[x & 3], c = row[x];
             const int R = (c >> 11) + ((t[0] + d) >> 4), G = ((c >> 5) & 63) + ((t[1] + d) >> 4), B = (c & 31) + ((t[2] + d) >> 4);
             row[x] = (uint16_t)(((R > 31 ? 31 : R) << 11) | ((G > 63 ? 63 : G) << 5) | (B > 31 ? 31 : B));
         }
     }
+}
+
+static void flareSpotsDraw(uint16_t* fb, int w, int h) {
+    s_spotFb = fb; s_spotW = w;
+    if (s_spotCnt > 0) runRows(h, [](int y0, int y1) { for (int i = 0; i < s_spotCnt; i++) flareSpotRows(s_spot[i], y0, y1); });
+    s_spotCnt = 0;
 }
 
 // Wie viel von der Sonne ist zu sehen, 0..1? Stichproben auf der Scheibe: Baum, Haus, Bildrand und Wolken nehmen Licht weg.
@@ -729,8 +831,9 @@ static void sunFlare(uint16_t* fb, int w, int h) {
     const bool full = A.level >= 2;
     float warm[3];
     for (int k = 0; k < 3; k++) warm[k] = 0.35f * A.discCol[k] + 0.65f * A.glow[k];
-    if (full) flareSpot(fb, w, h, cx, cy, H * 0.55f, warm, 0.26f * power, Flare::Glow);       // Schleier ueber dem Bild
-    flareSpot(fb, w, h, cx, cy, H * 0.15f, A.discCol, 0.60f * power, Flare::Glow);
+    if (full) flareSpot(cx, cy, H * 0.55f, warm, 0.26f * power, Flare::Glow);       // Schleier ueber dem Bild
+    flareSpot(cx, cy, H * 0.15f, A.discCol, 0.60f * power, Flare::Glow);
+    flareSpotsDraw(fb, w, h);
     // Strahlen: feste Winkel, ein langer waagerecht
     static const float RAY[7][2] = { { 0.02f, 0.50f }, { 0.55f, 0.20f }, { 1.05f, 0.27f }, { 1.62f, 0.22f }, { 2.10f, 0.28f }, { 2.66f, 0.18f }, { 1.33f, 0.14f } };
     for (int i = 0; i < (full ? 7 : 3); i++) {
@@ -761,8 +864,9 @@ static void sunFlare(uint16_t* fb, int w, int h) {
     const float mx = (float)w * 0.5f, my = H * 0.42f;
     for (int i = 0; i < (full ? 7 : 3); i++) {
         const Spot& S = SPOT[i];
-        flareSpot(fb, w, h, cx + (mx - cx) * S.at, cy + (my - cy) * S.at, S.r * H, S.col, S.power * 1.5f * power, Flare::Ghost);
+        flareSpot(cx + (mx - cx) * S.at, cy + (my - cy) * S.at, S.r * H, S.col, S.power * 1.5f * power, Flare::Ghost);
     }
+    flareSpotsDraw(fb, w, h);
 }
 
 static float s_dropCam[3] = {}, s_dropVel[3] = {};

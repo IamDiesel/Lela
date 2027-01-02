@@ -49,6 +49,7 @@ struct FrameOutput {
     float           fps    = 0.0f;
     bool            exitRequested = false;
     bool            smoothFilter  = false;
+    bool            onGpu         = false;      // liegt auf der Grafikeinheit; rgb565 stimmt dann nur mit setNeedPicture(true)
 };
 
 bool init(const std::string& gamesRoot, const std::string& gameId,
@@ -69,6 +70,9 @@ void enableHostMenu();
 bool takeHostMenu();
 //! Vor init(): Die App kann waehlen, wo der Ton herauskommt. Das Spiel bekommt dann game.audio_out().
 void enableAudioOut();
+//! Vor init(): Die App richtet ihren Bildtakt nach frameCap(). Das Spiel bekommt dann game.frame_cap().
+void enableFrameCap();
+int  frameCap();                    // Bilder je Sekunde, hoechstens; 0 = keine Grenze
 //! Je Bild: available = Bits (1 << Ziel) der angeschlossenen Ziele, actual = Ziel, das gerade spielt. Zurueck: der Wunsch
 //! des Spiels. Ziele: 0 automatisch, 1 Fernseher, 2 Kopfhoerer, 3 Geraet (AudioOut.java).
 int syncAudioOut(int available, int actual);
@@ -78,6 +82,8 @@ void injectRemoteInput(int x, int y, const std::string& btn, int durationMs);
 
 //! Zeitschritt des naechsten Bildes in Sekunden, wenn die App den Bildtakt vorgibt; 0 = seit dem letzten Bild messen.
 void setFrameStep(double sec);
+//! Braucht die App das Bild im Speicher (rgb565), auch wenn die Grafikeinheit es gezeichnet hat? Kostet Wartezeit, ab Werk ja.
+void setNeedPicture(bool on);
 FrameOutput tickAndRender();
 int takePacketCount();              // Netzpakete seit der letzten Abfrage
 //! Die App liegt im Hintergrund: Darf sie das Spiel anhalten? Das entscheidet on_background() im Spiel (true = ja).

@@ -10,9 +10,13 @@
 #ifdef ESP_PLATFORM
 #include <esp_heap_caps.h>
 #include <lgfx/utility/lgfx_pngle.h>
+// So viel interner Speicher bleibt fuer WLAN, DMA und Aufgaben frei. Ohne diese Grenze nahmen zwei Kart-Bilder
+// 43 KB davon, sobald das PSRAM beim Laden einer grossen Strecke kurz voll war.
+static constexpr size_t GAME_MEDIA_INTERNAL_KEEP = 96u * 1024u;
 static inline void* gameMediaAllocPsram(size_t sz) {
     void* p = heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    return p ? p : malloc(sz);
+    if (p) return p;
+    return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) >= sz + GAME_MEDIA_INTERNAL_KEEP ? malloc(sz) : nullptr;
 }
 #else
 #include "lgfx_pngle.h"
@@ -259,7 +263,8 @@ static inline void GameMedia_FreeWav(DecodedWav& w) {
     w.samples = 0;
 }
 
-static inline bool GameMedia_DecodeWav(const uint8_t* data, size_t len, DecodedWav& out) {
+//! own: derselbe Puffer wie data, wenn er dem Aufrufer gehoert und weiterverwendet werden darf (GameMedia_TakeWav)
+static inline bool GameMedia_DecodeWav(const uint8_t* data, size_t len, DecodedWav& out, uint8_t* own = nullptr) {
     GameMedia_FreeWav(out);
     if (!data || len < 44) return false;
     if (memcmp(data, "RIFF", 4) != 0 || memcmp(data + 8, "WAVE", 4) != 0) return false;
@@ -293,6 +298,14 @@ static inline bool GameMedia_DecodeWav(const uint8_t* data, size_t len, DecodedW
     const size_t frames = pcmBytes / bytesPerFrame;
     if (frames == 0 || frames > 2u * 1024u * 1024u) return false;
 
+    if (own && bps == 16 && ch == 1) {
+        memmove(own, pcmPtr, frames * 2);
+        out.pcm = (int16_t*)own;
+        out.samples = frames;
+        out.rate = rate;
+        return true;
+    }
+
     int16_t* mono = (int16_t*)gameMediaAllocPsram(frames * sizeof(int16_t));
     if (!mono) return false;
 
@@ -318,4 +331,12 @@ static inline bool GameMedia_DecodeWav(const uint8_t* data, size_t len, DecodedW
     out.samples = frames;
     out.rate = rate;
     return true;
+}
+
+//! Uebernimmt raw (aus malloc) und gibt es selbst frei. Mono mit 16 Bit bleibt im selben Puffer, statt kurz doppelt
+//! im Speicher zu liegen: Die Musik (1,4 MB) passte auf dem Tab5 sonst neben einer grossen Strecke nicht mehr.
+static inline bool GameMedia_TakeWav(uint8_t* raw, size_t len, DecodedWav& out) {
+    const bool ok = GameMedia_DecodeWav(raw, len, out, raw);
+    if (!ok || (uint8_t*)out.pcm != raw) free(raw);
+    return ok;
 }

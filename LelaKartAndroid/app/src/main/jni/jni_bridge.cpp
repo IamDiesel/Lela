@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <android/bitmap.h>
+#include <android/native_window_jni.h>
 #include <stdint.h>
 #include <string.h>
 #include <string>
@@ -7,6 +8,7 @@
 #include "LelaHostAudio.h"
 #include "LelaHostEngine.h"
 #include "LelaHostNet.h"
+#include "LuaRenderer3D.h"
 
 extern "C" {
 
@@ -19,6 +21,7 @@ Java_de_lela_kart_MainActivity_nativeInit(JNIEnv* env, jobject,
     const char* cDev  = env->GetStringUTFChars(deviceName, nullptr);
     LelaHostEngine::enableHostMenu();
     LelaHostEngine::enableAudioOut();
+    LelaHostEngine::enableFrameCap();
     bool ok = LelaHostEngine::init(cRoot ? cRoot : "", cId ? cId : "lola_kart",
                                    cDev ? cDev : "RG353V", (uint16_t)webPort);
     if (cRoot) env->ReleaseStringUTFChars(gamesRoot, cRoot);
@@ -130,10 +133,13 @@ Java_de_lela_kart_MainActivity_nativeSetPadInfo(JNIEnv* env, jobject, jint n, js
     if (cname) env->ReleaseStringUTFChars(name, cname);
 }
 
+static LelaHostEngine::FrameOutput s_last;
+
 JNIEXPORT jintArray JNICALL
 Java_de_lela_kart_MainActivity_nativeTickRender(JNIEnv* env, jobject, jobject bmp, jdouble stepSec) {
     LelaHostEngine::setFrameStep(stepSec);
-    LelaHostEngine::FrameOutput fr = LelaHostEngine::tickAndRender();
+    LelaHostEngine::setNeedPicture(bmp != nullptr);
+    const LelaHostEngine::FrameOutput fr = s_last = LelaHostEngine::tickAndRender();
     if (bmp && fr.rgb565 && fr.width > 0 && fr.height > 0) {
         AndroidBitmapInfo info{};
         void* pixels = nullptr;
@@ -152,18 +158,43 @@ Java_de_lela_kart_MainActivity_nativeTickRender(JNIEnv* env, jobject, jobject bm
             AndroidBitmap_unlockPixels(env, bmp);
         }
     }
-    jint ret[7] = {
+    jint ret[9] = {
         fr.width,
         fr.height,
         (jint)(fr.fps * 10.0f),
         fr.exitRequested ? 1 : 0,
         fr.smoothFilter ? 1 : 0,
         LelaHostEngine::takeHostMenu() ? 1 : 0,
-        LelaHostEngine::takePacketCount()
+        LelaHostEngine::takePacketCount(),
+        LelaHostEngine::frameCap(),
+        LuaRenderer3D::gpuWanted() ? 1 : 0
     };
-    jintArray arr = env->NewIntArray(7);
-    if (arr) env->SetIntArrayRegion(arr, 0, 7, ret);
+    jintArray arr = env->NewIntArray(9);
+    if (arr) env->SetIntArrayRegion(arr, 0, 9, ret);
     return arr;
+}
+
+// Flaeche 0 = Handy, 1 = Fernseher; surface = null gibt sie wieder frei. Beide nur vom Zeichenthread.
+JNIEXPORT jboolean JNICALL
+Java_de_lela_kart_MainActivity_nativeSetSurface(JNIEnv* env, jobject, jint slot, jobject surface) {
+    ANativeWindow* w = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+    const bool ok = R3dGpu::setWindow(slot, w);
+    if (w) ANativeWindow_release(w);                 // EGL haelt sie selbst fest
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// bmp = null: das letzte Bild des Spiels, egal wer es gezeichnet hat
+JNIEXPORT jboolean JNICALL
+Java_de_lela_kart_MainActivity_nativeShow(JNIEnv* env, jobject, jint slot, jobject bmp, jfloat l, jfloat t, jfloat r, jfloat b, jboolean smooth) {
+    const float rect[4] = { l, t, r, b };
+    if (!bmp) return R3dGpu::show(slot, s_last.onGpu ? nullptr : s_last.rgb565, s_last.width, s_last.width, s_last.height, rect, smooth == JNI_TRUE);
+    AndroidBitmapInfo info{};
+    void* px = nullptr;
+    if (AndroidBitmap_getInfo(env, bmp, &info) != ANDROID_BITMAP_RESULT_SUCCESS || info.format != ANDROID_BITMAP_FORMAT_RGB_565 ||
+        AndroidBitmap_lockPixels(env, bmp, &px) != ANDROID_BITMAP_RESULT_SUCCESS) return JNI_FALSE;
+    const bool ok = R3dGpu::show(slot, (const uint16_t*)px, (int)(info.stride / 2), (int)info.width, (int)info.height, rect, smooth == JNI_TRUE);
+    AndroidBitmap_unlockPixels(env, bmp);
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

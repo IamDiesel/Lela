@@ -33,6 +33,7 @@ final class FramePacer implements Choreographer.FrameCallback {
     private boolean mRunning = false, mResting = false;
     private long mTickNs = 0;                                    // Zeitpunkt der letzten Auffrischung, die zaehlt
     private boolean mFresh = false;                              // seit dem letzten Bild gab es eine neue
+    private long mGapNs = 0;                                     // gewuenschter Abstand der Bilder, 0 = keiner
     private long mShownNs = 0;                                   // Auffrischung, zu der das laufende Bild gehoert
 
     private final File mLog;
@@ -45,6 +46,9 @@ final class FramePacer implements Choreographer.FrameCallback {
         mLog = dir != null ? new File(dir, "takt.txt") : null;
         mWifiMhz = wifiMhz;
     }
+
+    /** Hoechstens so viele Bilder je Sekunde, 0 = bei jeder Auffrischung eins. Nur vom Zeichenthread rufen. */
+    void cap(int fps) { mGapNs = fps > 0 ? 1_000_000_000L / fps : 0; }
 
     /** So viele Netzpakete kamen in diesem Bild an. */
     void received(int packets) { mPackets += packets; }
@@ -90,13 +94,15 @@ final class FramePacer implements Choreographer.FrameCallback {
     /** Wartet auf den Beginn des naechsten Bildes. Liefert, um wie viele Sekunden das Spiel weiterrechnen soll. */
     double next() throws InterruptedException {
         synchronized (mLock) {
-            long until = System.currentTimeMillis() + PATIENCE_MS, left;
-            while (mRunning && !mFresh && (left = until - System.currentTimeMillis()) > 0) mLock.wait(left);
+            // Mit Grenze zaehlt erst die Auffrischung, bei der das vorige Bild lange genug stand (halbes Bild Spielraum)
+            final long due = mGapNs > 0 && mShownNs != 0 ? mShownNs + mGapNs - FRAME_NS / 2 : 0;
+            long until = System.currentTimeMillis() + PATIENCE_MS + mGapNs / 1_000_000L, left;
+            while (mRunning && (!mFresh || mTickNs < due) && (left = until - System.currentTimeMillis()) > 0) mLock.wait(left);
             long now = mFresh ? mTickNs : System.nanoTime();
             mFresh = false;
             long step = mShownNs == 0 ? FRAME_NS : Math.max(1_000_000L, now - mShownNs);
             mShownNs = now;
-            if (step > FRAME_NS * 3 / 2) mLate++;
+            if (step > Math.max(FRAME_NS, mGapNs) + FRAME_NS / 2) mLate++;
             return step * 1e-9;
         }
     }

@@ -31,6 +31,9 @@ static inline float softZ(float vz, float bias) {
 
 //! Konvexer Umriss in Bildpunkten. Tiefe = z0 + gx * x + gy * y
 static void fillSoftPoly(const float* px, const float* py, int n, float z0, float gx, float gy, uint16_t col, uint8_t alpha) {
+#ifdef R3D_GPU
+    if (R3dGpu::canvas()) { R3dGpu::poly(px, py, n, z0, gx, gy, col, alpha); return; }
+#endif
     float top = py[0], bottom = py[0];
     for (int i = 1; i < n; i++) { top = fminf(top, py[i]); bottom = fmaxf(bottom, py[i]); }
     const int y0 = top < 0.0f ? 0 : (int)top, y1 = bottom + 1.0f > (float)s_softH ? s_softH : (int)(bottom + 1.0f);
@@ -125,6 +128,9 @@ void drawGlow(float wx, float wy, float wz, float radius, uint16_t col, uint8_t 
     if (!add) col = litColor(col, wx, wy, wz);                                    // Rauch leuchtet nachts nicht, Glut schon
     const float iz = softZ(vz, radius * 0.5f), inv = 1.0f / (r * r);
     const float soft = vz * vz / (Z_SCALE * fmaxf(radius * 0.6f, 0.02f));        // kurz vor dem Boden auslaufen statt hart schneiden
+#ifdef R3D_GPU
+    if (R3dGpu::canvas()) { R3dGpu::glow(cx, cy, r, iz, soft, col, alpha, add); return; }
+#endif
     const int y0 = cy - r < 0.0f ? 0 : (int)(cy - r), y1 = cy + r + 1.0f > (float)s_softH ? s_softH : (int)(cy + r + 1.0f);
     for (int y = y0; y < y1; y++) {
         const float dy = (float)y + 0.5f - cy, rest = r * r - dy * dy;

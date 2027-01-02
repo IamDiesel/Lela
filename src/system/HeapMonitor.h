@@ -10,7 +10,7 @@
 // der groesste zusammenhaengende Block.
 //
 // Ausgabe:
-//   [Heap] <Anlass>: intern frei X KB, groesster Block Y KB, DMA-Block Z KB, Minimum M KB
+//   [Heap] <Anlass>: intern frei X KB, groesster Block Y KB, DMA-Block Z KB, Minimum M KB | PSRAM frei ...
 // ==============================================================================
 
 #include <Arduino.h>

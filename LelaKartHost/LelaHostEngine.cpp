@@ -22,6 +22,7 @@ extern "C" {
 #include <dirent.h>
 #include <map>
 #include <math.h>
+#include <condition_variable>
 #include <mutex>
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,6 +78,8 @@ struct SplitCell { int x, y, w, h; };
 static constexpr int MAX_SPLIT = 9;
 static SplitCell   s_splitCells[MAX_SPLIT];
 static int         s_splitCount = 0;
+static int         s_splitAt = 0;                 // dieses Fenster ist gerade dran
+static bool        s_cellOnGpu[MAX_SPLIT] = {};   // hat die Grafikeinheit gezeichnet
 static bool        s_splitActive = false;
 
 // Breite Anzeigen (Handys): Das Rennbild wird so breit wie der Bildschirm. Gezeichnet wird weiter auf BUF_W x BUF_H,
@@ -105,10 +108,15 @@ static float       s_curFps = 0.0f;
 static int         s_rxCount = 0;               // Netzpakete seit der letzten Abfrage
 static uint32_t    s_fpsFrames = 0;
 
+// Bildschirmfoto: Das Bild wird nur kopiert, wenn jemand eins haben will
 static std::mutex  s_snapMtx;
+static std::condition_variable s_snapCv;
+static bool        s_snapWanted = false;
+static uint32_t    s_snapNo = 0;
 static std::vector<uint16_t> s_snapFb;
 static int         s_snapW = BUF_W;
 static int         s_snapH = BUF_H;
+static bool snapToBmp(std::vector<uint8_t>& outBmp);       // das zuletzt kopierte Bild als BMP
 static std::string s_pendingShotName;
 
 static std::map<std::string, int32_t> s_kvStore;
@@ -239,6 +247,46 @@ static int allocSpriteSlot() {
 static int l_gfx_width(lua_State* L)  { lua_pushinteger(L, BUF_W); return 1; }
 static int l_gfx_height(lua_State* L) { lua_pushinteger(L, BUF_H); return 1; }
 
+// ---------- Bildpuffer oder Grafikeinheit ----------
+// Alle Zeichenbefehle gehen hier durch: Hat die Grafikeinheit die Szene gezeichnet, kommt auch der Rest dorthin.
+#ifdef R3D_GPU
+static inline bool onGpu() { return R3dGpu::canvas(); }
+#else
+static constexpr bool onGpu() { return false; }
+namespace R3dGpu {                                   // nie gerufen, haelt nur die Abfragen unten lesbar
+template <class... A> static inline void rect(A...) {}
+template <class... A> static inline void circle(A...) {}
+template <class... A> static inline void line(A...) {}
+template <class... A> static inline void gradient(A...) {}
+template <class... A> static inline void mask(A...) {}
+template <class... A> static inline void image(A&&...) {}
+template <class... A> static inline void bitmap(A...) {}
+template <class... A> static inline void paste(A...) {}
+template <class... A> static inline void clippedImage(A&&...) {}
+static constexpr float NEAR = 0.0f;
+}
+#endif
+
+static inline void fbFill(int x, int y, int w, int h, uint16_t col) {
+    if (onGpu()) R3dGpu::rect((float)x, (float)y, (float)w, (float)h, col, (uint8_t)255);
+    else         GameGfx::fillRect32(s_fb, s_fbW, s_fbH, x, y, w, h, col);
+}
+
+static void gpuImage(const DecodedPng& p, float x, float y, float w, float h, float shear, bool flip) {
+    const float xs[4] = { x + shear, x + w + shear, x + w, x }, ys[4] = { y, y, y + h, y + h };
+    R3dGpu::image(p, xs, ys, R3dGpu::NEAR, flip, false);
+}
+
+//! Der Prozessor braucht das Bild selbst: zurueckholen und dort weitermalen
+static void toCpu() {
+#ifdef R3D_GPU
+    if (!onGpu()) return;
+    R3dGpu::Times t;
+    R3dGpu::whole();
+    if (!s_splitActive) R3dGpu::finish(s_fb, t); else R3dGpu::abandon();
+#endif
+}
+
 static int l_gfx_rgb(lua_State* L) {
     int r = (int)luaL_checkinteger(L, 1); if (r < 0) r = 0; if (r > 255) r = 255;
     int g = (int)luaL_checkinteger(L, 2); if (g < 0) g = 0; if (g > 255) g = 255;
@@ -249,7 +297,7 @@ static int l_gfx_rgb(lua_State* L) {
 
 static int l_gfx_clear(lua_State* L) {
     uint16_t col = (uint16_t)luaL_optinteger(L, 1, 0);
-    if (s_fb) GameGfx::fillRect32(s_fb, s_fbW, s_fbH, 0, 0, s_fbW, s_fbH, col);
+    if (s_fb) fbFill(0, 0, s_fbW, s_fbH, col);
     return 0;
 }
 
@@ -263,13 +311,18 @@ static int l_gfx_gradient(lua_State* L) {
     if (y1 > s_fbH) y1 = s_fbH;
     const int span = y1 - y0;
     if (span <= 0) return 0;
+    if (onGpu()) {
+        const uint8_t top[3] = { (uint8_t)r0, (uint8_t)g0, (uint8_t)b0 }, bottom[3] = { (uint8_t)r1, (uint8_t)g1, (uint8_t)b1 };
+        R3dGpu::gradient((float)y0, (float)y1, top, bottom);
+        return 0;
+    }
     for (int y = y0; y < y1; y++) {
         const float t = (span > 1) ? ((float)(y - y0) / (float)(span - 1)) : 0.0f;
         const int r = r0 + (int)lrintf((r1 - r0) * t);
         const int g = g0 + (int)lrintf((g1 - g0) * t);
         const int b = b0 + (int)lrintf((b1 - b0) * t);
         const uint16_t col = GameGfx::c565((uint8_t)r, (uint8_t)g, (uint8_t)b);
-        GameGfx::fillRect32(s_fb, s_fbW, s_fbH, 0, y, s_fbW, 1, col);
+        fbFill(0, y, s_fbW, 1, col);
     }
     return 0;
 }
@@ -281,7 +334,7 @@ static int l_gfx_rect(lua_State* L) {
     const int w = (int)lrintf((float)luaL_checknumber(L, 3));
     const int h = (int)lrintf((float)luaL_checknumber(L, 4));
     const uint16_t col = (uint16_t)luaL_checkinteger(L, 5);
-    GameGfx::fillRect32(s_fb, s_fbW, s_fbH, sxMap(x), syMap(y), swMap(x, w), shMap(y, h), col);
+    fbFill(sxMap(x), syMap(y), swMap(x, w), shMap(y, h), col);
     return 0;
 }
 
@@ -295,12 +348,12 @@ static int l_gfx_rect_outline(lua_State* L) {
     const uint16_t border = (uint16_t)luaL_checkinteger(L, 6);
     const int x = sxMap(lx), y = syMap(ly), w = swMap(lx, lw), h = shMap(ly, lh);
     if (w <= 0 || h <= 0) return 0;
-    GameGfx::fillRect32(s_fb, s_fbW, s_fbH, x, y, w, h, fill);
+    fbFill(x, y, w, h, fill);
     const int bw = (s_fbW >= 960 && w >= 4 && h >= 4) ? 2 : 1;
-    GameGfx::fillRect32(s_fb, s_fbW, s_fbH, x, y, w, bw, border);
-    GameGfx::fillRect32(s_fb, s_fbW, s_fbH, x, y + h - bw, w, bw, border);
-    GameGfx::fillRect32(s_fb, s_fbW, s_fbH, x, y, bw, h, border);
-    GameGfx::fillRect32(s_fb, s_fbW, s_fbH, x + w - bw, y, bw, h, border);
+    fbFill(x, y, w, bw, border);
+    fbFill(x, y + h - bw, w, bw, border);
+    fbFill(x, y, bw, h, border);
+    fbFill(x + w - bw, y, bw, h, border);
     return 0;
 }
 
@@ -314,6 +367,12 @@ static int l_gfx_rect_alpha(lua_State* L) {
     int alpha = (int)luaL_optinteger(L, 6, 128);
     if (alpha < 0) alpha = 0; if (alpha > 255) alpha = 255;
     fullWidth(x, w);
+    if (onGpu()) {                                   // in Achteln wie blendRect
+        if (alpha <= 8) return 0;
+        const int eighths = std::max(1, std::min(7, (alpha + 16) >> 5));
+        R3dGpu::rect((float)sxMap(x), (float)syMap(y), (float)swMap(x, w), (float)shMap(y, h), col, (uint8_t)(alpha >= 248 ? 255 : eighths * 255 / 8));
+        return 0;
+    }
     GameGfx::blendRect(s_fb, s_fbW, s_fbH, sxMap(x), syMap(y), swMap(x, w), shMap(y, h), col, (uint8_t)alpha);
     return 0;
 }
@@ -329,11 +388,12 @@ static int l_gfx_circle(lua_State* L) {
                            : ((lr * s_fbW + (BUF_W >> 1)) / BUF_W));
     if (lr > 0 && r < 1) r = 1;
     const uint16_t col = (uint16_t)luaL_checkinteger(L, 4);
+    if (onGpu()) { R3dGpu::circle((float)cx, (float)cy, (float)r, col); return 0; }
     for (int dy = -r; dy <= r; dy++) {
         const int py = cy + dy;
         if (py < 0 || py >= s_fbH) continue;
         const int span = (int)sqrtf((float)(r * r - dy * dy));
-        GameGfx::fillRect32(s_fb, s_fbW, s_fbH, cx - span, py, span * 2 + 1, 1, col);
+        fbFill(cx - span, py, span * 2 + 1, 1, col);
     }
     return 0;
 }
@@ -345,6 +405,7 @@ static int l_gfx_line(lua_State* L) {
     int x1 = sxMap((int)lrintf((float)luaL_checknumber(L, 3)));
     int y1 = syMap((int)lrintf((float)luaL_checknumber(L, 4)));
     const uint16_t col = (uint16_t)luaL_checkinteger(L, 5);
+    if (onGpu()) { R3dGpu::line(x0, y0, x1, y1, col); return 0; }
     const int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     const int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
     int err = dx + dy;
@@ -380,6 +441,18 @@ static int l_gfx_text(lua_State* L) {
     const uint16_t col = (uint16_t)luaL_optinteger(L, 4, 0xFFFF);
     int sc = (int)luaL_optinteger(L, 5, 1);
     if (sc < 1) sc = 1; if (sc > 6) sc = 6;
+    if (onGpu()) {
+        const int px = (s_fbW <= 320 && sc == 1) ? 1 : textPixScale(sc);
+        int cx = sxMap(lx);
+        const int y0 = syMap(ly);
+        while (*s) {
+            uint8_t glyph[5];
+            GameGfx::getGlyph5x7(GameGfx::nextUtf8(s), glyph);
+            for (int i = 0; i < 5; i++) for (int r = 0; r < 7; r++) if (glyph[i] & (1u << r)) fbFill(cx + i * px, y0 + r * px, px, px, col);
+            cx += 6 * px;
+        }
+        return 0;
+    }
     if (s_fbW <= 320 && sc == 1) {
         GameGfx::drawTextMicro(s_fb, s_fbW, s_fbH, sxMap(lx), syMap(ly), s, col);
     } else {
@@ -436,6 +509,7 @@ static int l_gfx_load_sprite(lua_State* L) {
 static int l_gfx_free_sprite(lua_State* L) {
     const int id = (int)luaL_optinteger(L, 1, 0) - 1;
     if (id >= 0 && id < MAX_LUA_SPRITES && s_sprites[id].used) {
+        LuaRenderer3D::imageChanged(&s_sprites[id].png);
         GameMedia_FreePng(s_sprites[id].png);
         s_sprites[id] = SpriteSlot();
     }
@@ -508,6 +582,7 @@ static void drawPngBuf(const DecodedPng& p, int dx0, int dy0, bool flip, float s
     const int dstW = (int)lrintf(p.w * scale);
     const int dstH = (int)lrintf(p.h * scale);
     if (dstW <= 0 || dstH <= 0) return;
+    if (onGpu()) { gpuImage(p, (float)dx0, (float)dy0, (float)dstW, (float)dstH, 0.0f, flip); return; }
     for (int y = 0; y < dstH; y++) {
         const int py = dy0 + y;
         if (py < 0 || py >= s_fbH) continue;
@@ -542,7 +617,8 @@ static int l_gfx_sprite(lua_State* L) {
 // ---------- Menue- und HUD-Bausteine (GameUiKit.h) ----------
 struct UiSink {
     void rect(int x, int y, int w, int h, uint16_t col, uint8_t alpha) {
-        if (alpha >= 248) { GameGfx::fillRect32(s_fb, s_fbW, s_fbH, x, y, w, h, col); return; }
+        if (onGpu()) { R3dGpu::rect((float)x, (float)y, (float)w, (float)h, col, (uint8_t)(alpha >= 248 ? 255 : alpha)); return; }
+        if (alpha >= 248) { fbFill(x, y, w, h, col); return; }
         // Genau gemischt statt in Achteln (blendRect), sonst heben sich die runden Ecken von der Flaeche ab
         const int x1 = std::min(x + w, s_fbW), y1 = std::min(y + h, s_fbH);
         for (int py = std::max(y, 0); py < y1; py++) {
@@ -551,6 +627,7 @@ struct UiSink {
         }
     }
     void mask(int x, int y, int w, int h, const uint8_t* a, uint16_t col, uint8_t alpha) {
+        if (onGpu()) { R3dGpu::mask(a, w, h, (float)x, (float)y, col, alpha); return; }
         GameUiKit::blendMask(s_fb, s_fbW, 0, s_fbH, x, y, w, h, a, col, alpha);
     }
 };
@@ -560,6 +637,9 @@ static inline float uiScale() { return (float)s_fbW / (float)s_viewW; }
 //! gfx.begin_ui([farbe]): Menuebilder zeichnen wir hier in doppelter Aufloesung, damit Schrift und Figuren
 //! auf grossen Bildschirmen scharf sind.
 static int l_gfx_begin_ui(lua_State* L) {
+#ifdef R3D_GPU
+    if (!s_splitActive) R3dGpu::abandon();           // das ganze Bild wird neu gemalt
+#endif
     s_fbW = BUF_W * 2;
     s_fbH = BUF_H * 2;
     s_viewW = BUF_W; s_viewX = 0;
@@ -625,6 +705,7 @@ static int l_gfx_sprite_smooth(lua_State* L) {
     if (dw < 2 || dh < 2 || dw > 1600 || dh > 1600) return 0;
     const int x = (int)lrintf(((float)luaL_checknumber(L, 2) + s_viewX) * k), y = (int)lrintf((float)luaL_checknumber(L, 3) * k);
     const GameUiKit::ScaledSprite& s = GameUiKit::scaledSprite(p, dw, dh, lua_toboolean(L, 4) != 0);
+    if (onGpu()) { R3dGpu::bitmap(s.id, s.rgb.data(), s.a.data(), dw, dh, (float)x, (float)y); return 0; }
     const int x0 = x < 0 ? -x : 0, x1 = (x + dw > s_fbW) ? s_fbW - x : dw;
     for (int dy = y < 0 ? -y : 0; dy < dh && y + dy < s_fbH; dy++) {
         uint16_t* d = s_fb + (size_t)(y + dy) * s_fbW + x;
@@ -646,6 +727,7 @@ static inline void fillSpan32(uint16_t* row, int x0, int x1, uint16_t col) {
 
 static int l_gfx_road_seg(lua_State* L) {
     if (!s_fb) return 0;
+    toCpu();
     const float sxScale = (float)s_fbW / (float)BUF_W;
     const int yTop = syMap((int)lrintf((float)luaL_checknumber(L, 1)));
     const int yBot = syMap((int)lrintf((float)luaL_checknumber(L, 2)));
@@ -753,6 +835,11 @@ static int l_gfx_sprite_3d(lua_State* L) {
     const int yClipEnd = (clipY > 0 && clipY < s_fbH) ? clipY : s_fbH;
     const int y0 = std::max(0, by0), y1 = std::min(yClipEnd, bottomY);
     if (y0 >= y1) return 0;
+    if (onGpu()) {                                   // unten bei clipY abgeschnitten: dann den sichtbaren Teil als eigenes Bild
+        if (bottomY <= yClipEnd) gpuImage(png, (float)(cx - (sw >> 1)), (float)by0, (float)sw, (float)sh, shearPx, flipX);
+        else R3dGpu::clippedImage(png, (float)(cx - (sw >> 1)), (float)by0, (float)sw, (float)sh, (float)y1, shearPx, flipX);
+        return 0;
+    }
     const int step = std::max(1, (int)(65536.0f / scaleX));
     const int halfSw = sw >> 1;
     const float invSh = 1.0f / (float)sh;
@@ -823,6 +910,7 @@ static int l_gfx_stamp(lua_State* L) {
     const DecodedPng* src = spritePng(L, 2);
     const bool ok = dst && src && dst != src &&
                     GameMedia_Stamp(*dst, *src, (int)luaL_checkinteger(L, 3), (int)luaL_checkinteger(L, 4), lua_toboolean(L, 5) != 0);
+    if (ok) LuaRenderer3D::imageChanged(dst);
     lua_pushboolean(L, ok ? 1 : 0);
     return 1;
 }
@@ -900,6 +988,7 @@ static int l_gfx_recolor_paint(lua_State* L) {
             dstPng.rgb[i] = c;
         }
     }
+    LuaRenderer3D::imageChanged(&dstPng);
     s_sprites[dstIdx].used = true;
     lua_pushinteger(L, dstIdx + 1);
     return 1;
@@ -907,6 +996,7 @@ static int l_gfx_recolor_paint(lua_State* L) {
 
 static int l_gfx_bg_scroll(lua_State* L) {
     if (!s_fb) return 0;
+    toCpu();
     const int id = (int)luaL_checkinteger(L, 1) - 1;
     if (id < 0 || id >= MAX_LUA_SPRITES || !s_sprites[id].used) return 0;
     const DecodedPng& png = s_sprites[id].png;
@@ -1110,7 +1200,22 @@ static int l_r3d_render(lua_State* L) {
     uint16_t bgCol = (uint16_t)luaL_optinteger(L, 7, 0);
     const float fovScale = viewScale();
     float effFov = fov * fovScale;
+#ifdef R3D_GPU
+    if (s_splitActive) {
+        const SplitCell& c = s_splitCells[s_splitAt];
+        LuaRenderer3D::gpuTarget(s_splitOutW, s_splitOutH, c.x, c.y, s_splitAt);
+    } else {
+        LuaRenderer3D::gpuTarget(s_fbW, s_fbH, 0, 0, 0);
+    }
+#endif
     LuaRenderer3D::render(s_fb, s_fbW, s_fbH, camX, camY, camZ, yaw, pitch, effFov, bgCol);
+    return 0;
+}
+
+//! r3d.cover(x0, y0, x1, y1): Diese Flaeche (Anteile 0..1 des Bilds) verdeckt gleich ein deckendes Fenster, das
+//! naechste r3d.render laesst sie aus
+static int l_r3d_cover(lua_State* L) {
+    LuaRenderer3D::setCover((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4));
     return 0;
 }
 
@@ -1131,6 +1236,10 @@ static int l_r3d_scene(lua_State* L) {
     LuaRenderer3D::renderMeshes(buf.data(), bw, h * ss, (float)luaL_checknumber(L, 5), (float)luaL_checknumber(L, 6),
                                 (float)luaL_checknumber(L, 7), (float)luaL_checknumber(L, 8), (float)luaL_checknumber(L, 9),
                                 (float)luaL_checknumber(L, 10) * k * ss, EMPTY);
+    if (onGpu()) {
+        R3dGpu::paste(buf.data(), bw, bw, h * ss, (int)EMPTY, (float)x0, (float)y0, (float)w, (float)h, ss > 1);
+        return 0;
+    }
     for (int y = std::max(0, -y0); y < h && y0 + y < s_fbH; y++) {
         uint16_t* dst = s_fb + (size_t)(y0 + y) * s_fbW + x0;
         const uint16_t* src = buf.data() + (size_t)y * ss * bw;
@@ -1439,6 +1548,7 @@ static int l_sfx_engine(lua_State* L) {
 //! split_capture macht die Leinwand gleich passend fuer das naechste Fenster.
 static void splitUseCell(int idx) {
     if (idx < 0 || idx >= s_splitCount) return;
+    s_splitAt = idx;
     s_fbW = s_splitCells[idx].w;
     s_fbH = s_splitCells[idx].h;
 }
@@ -1468,7 +1578,10 @@ static int l_gfx_split_begin(lua_State* L) {
         if (c.x + c.w > s_splitOutW || c.y + c.h > s_splitOutH) { lua_pushboolean(L, 0); return 1; }
     }
     s_splitCount = n;
-    memset(s_splitFb, 0, (size_t)s_splitOutW * (size_t)s_splitOutH * sizeof(uint16_t));
+    memset(s_cellOnGpu, 0, sizeof(s_cellOnGpu));
+    size_t covered = 0;                                      // Fenster ueberlappen nicht: Nur mit freiem Feld bleibt etwas stehen
+    for (int i = 0; i < n; i++) covered += (size_t)s_splitCells[i].w * (size_t)s_splitCells[i].h;
+    if (covered < (size_t)s_splitOutW * (size_t)s_splitOutH) memset(s_splitFb, 0, (size_t)s_splitOutW * (size_t)s_splitOutH * sizeof(uint16_t));
     s_viewW = BUF_W; s_viewX = 0;
     s_splitActive = true;
     splitUseCell(0);
@@ -1480,6 +1593,14 @@ static int l_gfx_split_capture(lua_State* L) {
     const int idx = (int)luaL_checkinteger(L, 1) - 1;
     if (!s_splitActive || !s_splitFb || !s_fb || idx < 0 || idx >= s_splitCount) return 0;
     const SplitCell& c = s_splitCells[idx];
+#ifdef R3D_GPU
+    if (onGpu()) {
+        R3dGpu::endCell();
+        s_cellOnGpu[idx] = true;
+        splitUseCell(idx + 1);
+        return 0;
+    }
+#endif
     for (int y = 0; y < std::min(s_fbH, c.h); y++) {
         memcpy(s_splitFb + (size_t)(c.y + y) * s_splitOutW + c.x, s_fb + (size_t)y * s_fbW,
                (size_t)std::min(s_fbW, c.w) * sizeof(uint16_t));
@@ -1492,12 +1613,28 @@ static int l_gfx_split_capture(lua_State* L) {
 static int l_gfx_split_end(lua_State* L) {
     if (s_splitActive && s_splitFb && s_fb) {
         const uint16_t barCol = GameGfx::c565(18, 22, 32);       // feine dunkle Trennlinien
+        bool gpu = false;
+        for (int i = 0; i < s_splitCount; i++) gpu |= s_cellOnGpu[i];
+#ifdef R3D_GPU
+        if (gpu) {                                               // Fenster, die der Prozessor gemalt hat, dazulegen
+            R3dGpu::whole();
+            for (int i = 0; i < s_splitCount; i++) {
+                const SplitCell& c = s_splitCells[i];
+                if (!s_cellOnGpu[i]) R3dGpu::paste(s_splitFb + (size_t)c.y * s_splitOutW + c.x, s_splitOutW, c.w, c.h, -1, (float)c.x, (float)c.y, (float)c.w, (float)c.h, false);
+            }
+        }
+#endif
         for (int i = 0; i < s_splitCount; i++) {
             const SplitCell& c = s_splitCells[i];
+            if (gpu) {
+                if (c.x > 0) fbFill(c.x - 1, c.y, 3, c.h, barCol);
+                if (c.y > 0) fbFill(c.x, c.y - 1, c.w, 3, barCol);
+                continue;
+            }
             if (c.x > 0) GameGfx::fillRect32(s_splitFb, s_splitOutW, s_splitOutH, c.x - 1, c.y, 3, c.h, barCol);
             if (c.y > 0) GameGfx::fillRect32(s_splitFb, s_splitOutW, s_splitOutH, c.x, c.y - 1, c.w, 3, barCol);
         }
-        memcpy(s_fb, s_splitFb, (size_t)s_splitOutW * (size_t)s_splitOutH * sizeof(uint16_t));
+        std::swap(s_fb, s_splitFb);                              // beide sind gleich gross, siehe init() und split_begin
         s_fbW = s_splitOutW;
         s_fbH = s_splitOutH;
         s_viewW = (int)lrintf((float)BUF_H * s_fbW / s_fbH);     // Pixel bleiben quadratisch
@@ -1588,7 +1725,9 @@ static int l_game_set_hud(lua_State* L) {
 }
 static int l_game_exit(lua_State*) { s_exitRequested = true; return 0; }
 
+//! game.load_module(pfad [, einmal]) -> Modul; einmal = true: nicht fuer spaeter behalten
 static int l_game_load_module(lua_State* L) {
+    const bool once = lua_toboolean(L, 2);
     const char* raw = luaL_checkstring(L, 1);
     if (!raw || !*raw) return luaL_error(L, "load_module: empty module path");
     std::string clean = raw;
@@ -1622,8 +1761,10 @@ static int l_game_load_module(lua_State* L) {
         lua_pop(L, 1);
         lua_pushboolean(L, 1);
     }
-    lua_pushvalue(L, -1);
-    lua_setfield(L, -3, clean.c_str());
+    if (!once) {                       // einmal gebrauchter Code (Bauplaene einer Strecke) bleibt sonst fuer immer im Speicher
+        lua_pushvalue(L, -1);
+        lua_setfield(L, -3, clean.c_str());
+    }
     lua_remove(L, -2);
     return 1;
 }
@@ -1727,6 +1868,12 @@ static int l_game_audio_out(lua_State* L) {
     return 3;
 }
 
+static bool s_hasFrameCap = false;
+static int  s_frameCap = 0;
+//! game.frame_cap(bilder): hoechstens so viele Bilder je Sekunde, 0 = so viele wie moeglich. Gilt, bis das Spiel es aendert.
+//! Gibt es nur, wenn die App den Bildtakt danach richtet.
+static int l_game_frame_cap(lua_State* L) { s_frameCap = (int)luaL_checknumber(L, 1); return 0; }
+
 static void registerLuaApi(lua_State* L) {
     static const luaL_Reg gfxLib[] = {
         { "width", l_gfx_width }, { "height", l_gfx_height }, { "rgb", l_gfx_rgb },
@@ -1786,6 +1933,8 @@ static void registerLuaApi(lua_State* L) {
     };
     luaL_newlib(L, gameLib);
     if (s_hasAudioOut) { lua_pushcfunction(L, l_game_audio_out); lua_setfield(L, -2, "audio_out"); }
+    s_frameCap = 0;
+    if (s_hasFrameCap) { lua_pushcfunction(L, l_game_frame_cap); lua_setfield(L, -2, "frame_cap"); }
     lua_setglobal(L, "game");
 
     static const luaL_Reg imuLib[] = {
@@ -1801,7 +1950,7 @@ static void registerLuaApi(lua_State* L) {
         { "add_quad", l_r3d_add_quad }, { "add_quad_tex", l_r3d_add_quad_tex },
         { "add_quad_sprite", l_r3d_add_quad_sprite }, { "swap_quad_sprite", l_r3d_swap_quad_sprite },
         { "add_box", l_r3d_add_box }, { "add_box_tex", l_r3d_add_box_tex },
-        { "add_prop", l_r3d_add_prop }, { "hide_prop", l_r3d_hide_prop }, { "render", l_r3d_render }, { "scene", l_r3d_scene },
+        { "add_prop", l_r3d_add_prop }, { "hide_prop", l_r3d_hide_prop }, { "render", l_r3d_render }, { "scene", l_r3d_scene }, { "cover", l_r3d_cover },
         { "sprite", l_r3d_sprite }, { "project", l_r3d_project },
         { "stats", l_r3d_stats }, { "set_fog", l_r3d_set_fog },
         { "set_res", l_r3d_set_res }, { "max_res", l_r3d_max_res },
@@ -1838,6 +1987,9 @@ static void freeVm() {
         s_sprites[i] = SpriteSlot();
     }
     GameUiKit::release();
+#ifdef R3D_GPU
+    R3dGpu::masksCleared();
+#endif
     LelaHostAudio::clearCustomBgm();
     if (s_bgmWav.used) { GameMedia_FreeWav(s_bgmWav.wav); s_bgmWav = WavSlot(); }
     LelaHostAudio::clearEngineSamples();
@@ -1988,6 +2140,8 @@ void enableHostMenu() { s_hasHostMenu = true; }
 bool takeHostMenu() { return s_hostMenu.exchange(false); }
 
 void enableAudioOut() { s_hasAudioOut = true; }
+void enableFrameCap() { s_hasFrameCap = true; }
+int frameCap() { return s_frameCap; }
 int syncAudioOut(int available, int actual) {
     s_audioHave = available;
     s_audioNow = actual;
@@ -2147,6 +2301,8 @@ static void collectInput() {
 
 static double s_frameStep = 0.0;
 void setFrameStep(double sec) { s_frameStep = sec; }
+static bool s_cpuWantsPicture = true;
+void setNeedPicture(bool on) { s_cpuWantsPicture = on; }
 
 FrameOutput tickAndRender() {
     if (s_reloadRequested.exchange(false)) {
@@ -2164,7 +2320,12 @@ FrameOutput tickAndRender() {
     s_splitActive = false;
     s_viewW = BUF_W; s_viewX = 0;
     GameUiKit::tickScaled();
-    if (GameUiKit::cacheFull()) GameUiKit::clearMasks();
+    if (GameUiKit::cacheFull()) {
+        GameUiKit::clearMasks();
+#ifdef R3D_GPU
+        R3dGpu::masksCleared();
+#endif
+    }
     collectInput();
     if (s_resMode3d >= 6) {
         applyResMode(s_resMode3d);
@@ -2193,18 +2354,36 @@ FrameOutput tickAndRender() {
         s_fpsTp = now;
     }
 
+#ifdef R3D_GPU
+    if (onGpu()) {
+        bool photo = s_cpuWantsPicture || !s_pendingShotName.empty();
+        { std::lock_guard<std::mutex> lk(s_snapMtx); photo |= s_snapWanted; }
+        R3dGpu::Times t;
+        if (R3dGpu::finish(photo ? s_fb : nullptr, t)) {
+            LuaRenderer3D::setGpuTimes(t);
+            out.onGpu = true;
+        }
+    } else {
+        R3dGpu::abandon();
+    }
+#endif
     if (s_fb) {
         std::lock_guard<std::mutex> lk(s_snapMtx);
-        s_snapW = s_fbW;
-        s_snapH = s_fbH;
-        s_snapFb.assign(s_fb, s_fb + (size_t)s_fbW * (size_t)s_fbH);
+        if (s_snapWanted || !s_pendingShotName.empty()) {
+            s_snapW = s_fbW;
+            s_snapH = s_fbH;
+            s_snapFb.assign(s_fb, s_fb + (size_t)s_fbW * (size_t)s_fbH);
+            s_snapWanted = false;
+            s_snapNo++;
+            s_snapCv.notify_all();
+        }
     }
 
     if (!s_pendingShotName.empty()) {
         std::string fname = std::move(s_pendingShotName);
         s_pendingShotName.clear();
         std::vector<uint8_t> bmp;
-        if (getScreenshotBmp(bmp) && !bmp.empty()) {
+        if (snapToBmp(bmp) && !bmp.empty()) {
             std::string dir = s_gamesRoot + "/" + s_gameId + "/screenshots";
             mkdir(dir.c_str(), 0755);
             std::string full = dir + "/" + fname;
@@ -2264,6 +2443,16 @@ float getFps() {
 }
 
 bool getScreenshotBmp(std::vector<uint8_t>& outBmp) {
+    {
+        std::unique_lock<std::mutex> lk(s_snapMtx);
+        const uint32_t no = s_snapNo;
+        s_snapWanted = true;
+        s_snapCv.wait_for(lk, std::chrono::seconds(1), [no]() { return s_snapNo != no; });    // steht das Spiel, gilt das letzte Foto
+    }
+    return snapToBmp(outBmp);
+}
+
+static bool snapToBmp(std::vector<uint8_t>& outBmp) {
     int w, h;
     std::vector<uint16_t> copy;
     {

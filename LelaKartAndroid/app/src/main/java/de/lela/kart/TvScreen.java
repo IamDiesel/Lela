@@ -44,14 +44,21 @@ final class TvScreen implements DisplayManager.DisplayListener {
     private final Paint mGuidePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF mDest = new RectF();
     private Output mWindow;
-    // Der Zeichenthread liest, der UI-Thread schreibt. mLock haelt die Flaeche fest, solange gezeichnet wird.
-    private final Object mLock = new Object();
-    private SurfaceHolder mHolder;
+    // Der Zeichenthread liest, der UI-Thread schreibt.
+    private volatile Stage mStage;
+    private final Stage.Gpu mGpu;
+    private final ShowBitmap mShowBitmap;
+    private Bitmap mGuideBmp;
     private volatile float mAspect = 0.0f;  // 0 = kein Fernseher
     private volatile int mMargin = 0;
     private volatile boolean mGuide = false;
 
-    TvScreen(Activity activity, Listener listener) {
+    /** Wie Stage.Gpu.show, aber mit einem Bild aus dem Speicher. */
+    interface ShowBitmap { boolean show(int slot, Bitmap bmp, float left, float top, float right, float bottom, boolean smooth); }
+
+    TvScreen(Activity activity, Listener listener, Stage.Gpu gpu, ShowBitmap showBitmap) {
+        mGpu = gpu;
+        mShowBitmap = showBitmap;
         mActivity = activity;
         mListener = listener;
         mDisplays = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
@@ -112,34 +119,45 @@ final class TvScreen implements DisplayManager.DisplayListener {
         mWindow = null;
         mGuide = false;
         if (w != null) w.dismiss();
-        setSurface(null, 0, 0);
+        setStage(null, 0, 0);
     }
 
-    private void setSurface(SurfaceHolder holder, int w, int h) {
-        synchronized (mLock) { mHolder = holder; }
-        mAspect = (holder != null && h > 0) ? (float) w / h : 0.0f;
+    private void setStage(Stage stage, int w, int h) {
+        mStage = stage;
+        mAspect = (stage != null && h > 0) ? (float) w / h : 0.0f;
         mListener.onTvChanged();
     }
 
-    /** Vom Zeichenthread: das fertige Spielbild auf den Fernseher bringen. */
-    void draw(Bitmap bmp, Rect src, boolean smooth) {
-        synchronized (mLock) {
-            if (mHolder == null) return;
-            Canvas c = null;
-            try {
-                c = mHolder.lockHardwareCanvas();
-                if (c == null) return;
-                fit(src, c.getWidth(), c.getHeight(), mMargin, mDest);
-                mPaint.setFilterBitmap(smooth);
-                c.drawColor(Color.BLACK);
-                c.drawBitmap(bmp, src, mDest, mPaint);
+    /** Vom Zeichenthread: das fertige Spielbild auf den Fernseher bringen. onGpu: Es liegt bei der Grafikeinheit, nicht in bmp. */
+    void draw(Bitmap bmp, Rect src, boolean smooth, boolean onGpu) {
+        Stage stage = mStage;
+        if (stage == null) return;
+        if (!onGpu) {
+            stage.draw(c -> {
+                paintGame(c, bmp, src, smooth);
                 if (mGuide) drawGuide(c);
-            } catch (IllegalStateException e) {
-                c = null;                    // Flaeche ist gerade verschwunden
-            } finally {
-                if (c != null) mHolder.unlockCanvasAndPost(c);
-            }
+            });
+            return;
         }
+        if (!mGuide) {
+            mGuideBmp = null;
+            stage.show(src, mMargin, smooth, mDest);
+            return;
+        }
+        // Eckmarken malt Android, die Grafikeinheit zeigt nur das fertige Blatt
+        if (mGuideBmp == null) mGuideBmp = Bitmap.createBitmap(Math.round(720 * mAspect), 720, Bitmap.Config.RGB_565);
+        Canvas c = new Canvas(mGuideBmp);
+        c.drawColor(Color.BLACK);
+        drawGuide(c);
+        Rect full = new Rect(0, 0, mGuideBmp.getWidth(), mGuideBmp.getHeight());
+        stage.show(mGuideBmp, full, mDest, mShowBitmap);
+    }
+
+    private void paintGame(Canvas c, Bitmap bmp, Rect src, boolean smooth) {
+        fit(src, c.getWidth(), c.getHeight(), mMargin, mDest);
+        mPaint.setFilterBitmap(smooth);
+        c.drawColor(Color.BLACK);
+        c.drawBitmap(bmp, src, mDest, mPaint);
     }
 
     /** Groesstes Bild im richtigen Seitenverhaeltnis, mittig, mit margin Prozent Rand je Seite. */
@@ -178,6 +196,8 @@ final class TvScreen implements DisplayManager.DisplayListener {
 
     /** Das Fenster auf dem Fernseher. Tasten gehen immer an das Spiel auf dem Handy. */
     private final class Output extends Presentation implements SurfaceHolder.Callback {
+        private Stage mOwn;
+
         Output(Display display) { super(mActivity, display); }
 
         @Override protected void onCreate(Bundle state) {
@@ -190,6 +210,7 @@ final class TvScreen implements DisplayManager.DisplayListener {
             }
             setCancelable(false);
             SurfaceView view = new SurfaceView(getContext());
+            mOwn = new Stage(mActivity, view, mGpu, 1);
             view.getHolder().addCallback(this);
             setContentView(view);
         }
@@ -199,13 +220,15 @@ final class TvScreen implements DisplayManager.DisplayListener {
             return mActivity.dispatchGenericMotionEvent(ev);
         }
 
-        @Override public void surfaceCreated(SurfaceHolder holder) {}
+        @Override public void surfaceCreated(SurfaceHolder holder) { mOwn.created(); }
         @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
             FramePacer.ask60(holder.getSurface());
-            if (mWindow == this || mWindow == null) setSurface(holder, w, h);
+            mOwn.changed(holder, w, h);
+            if ((mWindow == this || mWindow == null) && mStage != mOwn) setStage(mOwn, w, h);
         }
         @Override public void surfaceDestroyed(SurfaceHolder holder) {
-            if (mHolder == holder) setSurface(null, 0, 0);
+            mOwn.gone();
+            if (mStage == mOwn && !mOwn.swapping()) setStage(null, 0, 0);
         }
     }
 }

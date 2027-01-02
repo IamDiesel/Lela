@@ -12,6 +12,7 @@ LOCAL_SRC_FILES := \
     $(LELA_ROOT)/LelaKartHost/third_party/lgfx_miniz.c \
     $(LELA_ROOT)/LelaKartHost/third_party/lgfx_pngle.c \
     $(LELA_ROOT)/src/gui/game/LuaRenderer3D.cpp \
+    $(LELA_ROOT)/src/gui/game/LuaRenderer3DGpu.cpp \
     $(LELA_ROOT)/LelaKartHost/LelaHostAudio.cpp \
     $(LELA_ROOT)/LelaKartHost/LelaHostNet.cpp \
     $(LELA_ROOT)/LelaKartHost/LelaHostWebServer.cpp \
@@ -25,7 +26,7 @@ LOCAL_C_INCLUDES := \
     $(LELA_ROOT)/src/gui/game
 
 LOCAL_CFLAGS   := -O3 -ffast-math -DNDEBUG -DLUA_USE_POSIX
-LOCAL_CPPFLAGS := -O3 -ffast-math -DNDEBUG -std=c++17 -fexceptions
-LOCAL_LDLIBS   := -llog -landroid -ljnigraphics -lm
+LOCAL_CPPFLAGS := -O3 -ffast-math -DNDEBUG -std=c++17 -fexceptions -DR3D_GPU -DEGL_EGLEXT_PROTOTYPES
+LOCAL_LDLIBS   := -llog -landroid -ljnigraphics -lm -lEGL -lGLESv3 -lnativewindow
 
 include $(BUILD_SHARED_LIBRARY)

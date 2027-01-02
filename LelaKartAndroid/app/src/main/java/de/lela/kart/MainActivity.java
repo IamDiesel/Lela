@@ -64,7 +64,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                                        float steerAxis, boolean hasGamepad, int padBits, int[] morePads, int[] rawPads, int source,
                                        int touchCount, int[] touchesXY);
     private native void nativeSetPadInfo(int n, String id, String name);
+    // bmp = null: Das Bild bleibt, wo es entstanden ist, nativeShow zeigt es an. stats[8] = Grafikeinheit gewuenscht
     private native int[] nativeTickRender(Bitmap bmp, double stepSec);
+    private native boolean nativeSetSurface(int slot, Surface surface);
+    private native boolean nativeShow(int slot, Bitmap bmp, float left, float top, float right, float bottom, boolean smooth);
     private native void nativeSetScreenAspect(float aspect);
     private native boolean nativeMayRest();
     private native String nativeGetLocalIp();
@@ -83,7 +86,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
     private static final int SRC_KEYBOARD = 3;
 
     private SurfaceView mSurface;
-    private SurfaceHolder mHolder;
+    private Stage mStage;                      // Bildflaeche des Handys
     private TextView mMenuButton;              // kleiner Knopf im Spielbild, fuer Geraete ohne Controller
     private AlertDialog mAppMenu;
     private AlertDialog mTvDialog;
@@ -95,14 +98,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
     private Bitmap mBitmap;
     private volatile boolean mRunning = false;
     // Verlaesst jemand das Spiel, nimmt Android die Flaeche weg. Wird dann noch ein Bild fertig, stuerzt die App ab.
-    // Deshalb malt der Zeichenthread nur zwischen onResume und onPause und haelt die Flaeche dabei mit der Sperre fest.
+    // Deshalb malt der Zeichenthread nur zwischen onResume und onPause und Stage haelt die Flaeche dabei fest.
     private volatile boolean mInFront = false;
     // Liegt die App ganz im Hintergrund (onStop bis onStart), steht das Spiel still, ausser andere Geraete spielen mit.
     private final Object mAwayLock = new Object();
     private volatile boolean mAway = false;
-    private final Object mSurfaceLock = new Object();
-    private volatile boolean mSurfaceReady = false;
     private Thread mRenderThread;
+    private KeyLog mKeyLog;                    // Fehlersuche: was die Controller wirklich melden
     private AudioOut mAudio;                   // Ton: Fernseher, Kopfhoerer oder Lautsprecher
     private WifiManager.MulticastLock mMulticastLock;
     private WifiManager.WifiLock mWifiLock;          // haelt das WLAN wach, sonst kommen Pakete der Mitspieler schubweise
@@ -193,6 +195,12 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         boolean down = ev.getAction() == KeyEvent.ACTION_DOWN;
         if (down) pad.keys |= bit; else pad.keys &= ~bit;
         if (down && ev.getRepeatCount() == 0) pad.lat |= bit;
+    }
+
+    private void logKey(ExtraPad pad, int code, boolean down) {
+        int no = 0;
+        while (no < RAW_PADS && mRaw[no] != pad) no++;
+        mKeyLog.key(no + 1, KeyEvent.keyCodeToString(code).replace("KEYCODE_", ""), down, pad.keys);
     }
 
     /** Welcher weitere Controller schickt das Ereignis? null = Fahrer 1. Neue bekommen den naechsten freien Platz. */
@@ -287,6 +295,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         root.setBackgroundColor(Color.BLACK);
         mSurface = new SurfaceView(this);
         mSurface.getHolder().addCallback(this);
+        final Stage.Gpu gpu = new Stage.Gpu() {
+            @Override public boolean take(int slot, Surface s) { return nativeSetSurface(slot, s); }
+            @Override public boolean show(int slot, float l, float t, float r, float b, boolean smooth) { return nativeShow(slot, null, l, t, r, b, smooth); }
+        };
+        mStage = new Stage(this, mSurface, gpu, 0);
         mSurface.setFocusable(true);
         mSurface.setFocusableInTouchMode(true);
         mSurface.requestFocus();
@@ -317,8 +330,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         mInputMgr = (InputManager) getSystemService(Context.INPUT_SERVICE);
 
         detectGamepads();
-        mTv = new TvScreen(this, this);
+        mTv = new TvScreen(this, this, gpu, this::nativeShow);
         mAudio = new AudioOut(this, this::nativeFillAudio);
+        mKeyLog = new KeyLog(getExternalFilesDir(null));
         startLoops(gamesRoot.getAbsolutePath(), dev);
     }
 
@@ -595,6 +609,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
             final FramePacer pacer = new FramePacer(getExternalFilesDir(null), this::wifiBand);
             pacer.start();
 
+            boolean onGpu = false;
             while (mRunning) {
                 if (mAway && nativeMayRest()) {
                     pacer.pause();
@@ -634,7 +649,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                             mTouchCount, mTouchXY);
                 }
 
-                int[] stats = nativeTickRender(mBitmap, step);
+                int[] stats = nativeTickRender(onGpu ? null : mBitmap, step);
                 long t1 = System.nanoTime();
                 mAudio.choose(nativeSyncAudioOut(mAudio.available(), mAudio.actual()));
                 if (stats != null && stats.length >= 4 && stats[3] != 0) {
@@ -648,11 +663,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                 final int srcH = (stats != null && stats.length >= 2 && stats[1] > 0) ? stats[1] : CANVAS_H;
                 final boolean scaled = stats != null && stats.length >= 5 && stats[4] != 0;
                 srcRect.set(0, 0, srcW, srcH);
-                if (mInFront) mTv.draw(mBitmap, srcRect, true);
+                onGpu = stats != null && stats.length >= 9 && stats[8] != 0;      // das Bild dazu kommt ab der naechsten Runde
+                if (mInFront) mTv.draw(mBitmap, srcRect, true, onGpu);
 
                 // Am Fernseher schaut kaum jemand aufs Handy: Dort reicht jedes vierte Bild, ausser jemand tippt.
                 boolean onPhone = !mTv.active() || System.currentTimeMillis() - mLastTouchMs < 5000 || frame++ % 4 == 0;
-                if (onPhone && mInFront) drawOnPhone(paint, srcRect, scaled);
+                if (onPhone && mInFront) {
+                    if (onGpu) mStage.show(srcRect, 0, scaled, mDestRect);
+                    else drawOnPhone(paint, srcRect, scaled);
+                }
 
                 long nowMs = System.currentTimeMillis();
                 if (nowMs - lastUiMs > 350 && stats != null && stats.length >= 3) {
@@ -662,7 +681,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
                 }
 
                 if (stats != null && stats.length >= 7) pacer.received(stats[6]);
-                pacer.measured(t1 - t0, System.nanoTime() - t1, srcW + "x" + srcH + (mTv.active() ? " Fernseher" : ""));
+                pacer.cap(stats != null && stats.length >= 8 ? stats[7] : 0);
+                pacer.measured(t1 - t0, System.nanoTime() - t1, srcW + "x" + srcH + (onGpu ? " GPU" : "") + (mTv.active() ? " Fernseher" : ""));
             }
             pacer.stop();
         }, "LelaRender");
@@ -703,22 +723,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
     }
 
     private void drawOnPhone(Paint paint, Rect src, boolean scaled) {
-        synchronized (mSurfaceLock) {
-            if (!mSurfaceReady || mHolder == null) return;
-            Canvas c = null;
-            try {
-                c = (Build.VERSION.SDK_INT >= 26) ? mHolder.lockHardwareCanvas() : mHolder.lockCanvas();
-                if (c == null) return;
-                int vw = c.getWidth();
-                TvScreen.fit(src, vw, c.getHeight(), 0, mDestRect);
-                boolean smooth = scaled || (src.width() > vw && (src.width() % vw) != 0);
-                paint.setFilterBitmap(smooth);
-                c.drawColor(Color.BLACK);
-                c.drawBitmap(mBitmap, src, mDestRect, paint);
-            } finally {
-                if (c != null) mHolder.unlockCanvasAndPost(c);
-            }
-        }
+        mStage.draw(c -> {
+            int vw = c.getWidth();
+            TvScreen.fit(src, vw, c.getHeight(), 0, mDestRect);
+            paint.setFilterBitmap(scaled || src.width() > vw);
+            c.drawColor(Color.BLACK);
+            c.drawBitmap(mBitmap, src, mDestRect, paint);
+        });
     }
 
     private boolean handleSurfaceTouch(MotionEvent ev) {
@@ -785,7 +796,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         boolean handled = true;
         synchronized (mInLock) {
             ExtraPad raw = isPad ? rawPad(ev.getDevice()) : null;
-            if (raw != null) readKey(raw, extraBit(code), ev);
+            if (raw != null) {
+                readKey(raw, extraBit(code), ev);
+                if (ev.getRepeatCount() == 0) logKey(raw, code, down);
+            }
             ExtraPad pad = isPad ? extraPad(ev.getDevice()) : null;
             if (pad != null) {
                 int bit2 = extraBit(code);
@@ -920,19 +934,19 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback,
         synchronized (mAwayLock) { mAwayLock.notifyAll(); }
         try { if (mRenderThread != null) mRenderThread.join(1000); } catch (InterruptedException ignored) {}
         mAudio.stop();
+        mKeyLog.stop();
         nativeShutdown();
         super.onDestroy();
     }
 
-    @Override public void surfaceCreated(SurfaceHolder holder) { mHolder = holder; mSurfaceReady = true; }
+    @Override public void surfaceCreated(SurfaceHolder holder) { mStage.created(); }
     @Override public void surfaceChanged(SurfaceHolder holder, int f, int w, int h) {
-        mHolder = holder;
-        mSurfaceReady = true;
+        mStage.changed(holder, w, h);
         FramePacer.ask60(holder.getSurface());
         if (h > 0) mPhoneAspect = (float) w / h;
         onTvChanged();
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
-        synchronized (mSurfaceLock) { mSurfaceReady = false; }   // wartet, bis das laufende Bild fertig ist
+        mStage.gone();
     }
 }
