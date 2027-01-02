@@ -125,7 +125,7 @@ return function(G)
     [9]  = { shade = 0.85, mist = { { 0.84, 0.88, 0.90 }, 0.0030, 0.18, 0.40 }, shaft = 0.40 },
     [10] = { shade = 0.50, mist = { { 0.62, 0.52, 0.86 }, 0.0090, 0.20, 0.50 } },
     [11] = { shade = 0.50, roof = 14 },
-    [12] = { shade = 0.85, mist = { { 0.88, 0.90, 0.86 }, 0.0025, 0.16, 0.35 }, shaft = 0.45 },
+    [12] = { shade = 0.85, mist = { { 0.88, 0.90, 0.86 }, 0.0025, 0.16, 0.35 }, shaft = 0.32, clear = true },
     [13] = { shade = 0.85, mist = { { 0.74, 0.78, 0.86 }, 0.0060, 0.15, 0.50 }, shaft = 0.55 },
     [14] = { shade = 0.60, mist = { { 0.68, 0.79, 0.70 }, 0.0060, 0.13, 0.55 }, shaft = 0.90 },
     [15] = { shade = 0.80, mist = { { 0.84, 0.92, 0.96 }, 0.0020, 0.18, 0.35 }, shaft = 0.35 },
@@ -217,6 +217,9 @@ return function(G)
     local low = T.roof and 0 or 1 - clamp((P.sun[2] - 0.30) / 0.35, 0, 1)
     set(P.shadeCol, mix(0.48, 0.46, low), mix(0.53, 0.46, low), mix(0.70, 0.66, low))
 
+    -- clear: Am hellen Tag bleibt die Luft klar. Ueber dem offenen Meer blickt man sonst nur in hellen Dunst.
+    local haze = T.clear and mix(mix(0.1, 1, low), 1, night) or 1
+
     -- Bodennebel auf der Hoehe des Fahrers, sanft nachgefuehrt
     local m = T.mist
     P.fogDense = 0
@@ -227,17 +230,17 @@ return function(G)
       local early, rain = clamp((9.5 - hour) / 2.5, 0, 1), sky and sky.drops or 0
       local lr, lg, lb = 1, 1, 1
       if sky and sky.light then lr, lg, lb = sky.light[1], sky.light[2], sky.light[3] end
-      P.fogDense = m[2] * (0.6 + 0.9 * early + 0.9 * night + 0.9 * rain) * open
+      P.fogDense = m[2] * (0.6 * haze + 0.9 * early + 0.9 * night + 0.9 * rain) * open
       P.fogBase, P.fogFall, P.fogMax = cs.mistY, m[3], m[4] * 0.8
       set(P.fogCol, m[1][1] * lr, m[1][2] * lg, m[1][3] * lb)
       local g = sky and sky.glow or { 1, 0.95, 0.82 }
       set(P.fogSun, mix(P.fogCol[1], g[1], 0.6 * free), mix(P.fogCol[2], g[2], 0.6 * free), mix(P.fogCol[3], g[3], 0.6 * free))
     end
-    P.shaft = (T.shaft or 0) * free * mix(1, 0.35, night) * mix(0.75, 1.25, low)
+    P.shaft = (T.shaft or 0) * free * mix(1, 0.35, night) * mix(0.75, 1.25, low) * haze
     local d = sky and sky.discCol or { 1, 0.94, 0.78 }
     set(P.shaftCol, d[1], d[2] * mix(1, 0.92, low), d[3] * 0.85)
 
-    P.glow = (P.bloom == 2 and 0.80 or 0.45) * mix(0.8, 1.15, night)
+    P.glow = (P.bloom == 2 and 0.80 or 0.45) * mix(0.8, 1.15, night) * mix(0.5, 1, haze)
     P.glowFrom = mix(0.86, 0.66, night)
 
     local want = pl and (pl.boostTimer or 0) > 0 and G.state == "race" and 1 or 0

@@ -399,16 +399,18 @@ return function(G)
   --- Pfaehle, Dicke und Seilgelaender. Gelaender steht dort, wo seg.wallL/wallR gesetzt ist.
   local function buildPier(segs, a, b)
     G.VERGE.deck(segs, a, b, { thick = 0.9, col = col.wood, under = col.woodDk, curbH = 0.16, use = function(s) return s.pier end })
+    local function rail(s, side) return s.pier and ((side < 0) and s.wallL or (side > 0) and s.wallR) and true or false end
     for i = a, b do
       local s, q = segs[i], segs[i + 1]
-      if s.pier and i % 5 == 0 then
-        for side = -1, 1, 2 do
+      for side = -1, 1, 2 do
+        -- alle 5 Stuecke ein Pfahl, dazu einer, wo das Gelaender beginnt oder endet
+        if s.pier and (i % 5 == 0 or rail(s, side) ~= rail(segs[i - 1], side)) then
           local x, z = beside(s, side, 1.0)
           r3d.add_box(x - 0.42, SEABED_Y, z - 0.42, x + 0.42, s.wy + 1.9, z + 0.42, col.cream, col.woodDk, col.wood, col.woodDk, 170, 61, 0)
         end
       end
       for side = -1, 1, 2 do
-        if s.pier and ((side < 0) and s.wallL or (side > 0) and s.wallR) then
+        if rail(s, side) then
           local x0, z0 = beside(s, side, 1.0); local x1, z1 = beside(q, side, 1.0)
           r3d.add_quad(x1, q.wy + 1.66, z1, x0, s.wy + 1.66, z0, x0, s.wy + 1.44, z0, x1, q.wy + 1.44, z1, col.rope, 130, 1)
         end
@@ -710,7 +712,7 @@ return function(G)
   local function paintRoutes()
     local P = G.ROUTES.paint
     P(S12.fries, { col = C.white, tex = TX.BOARDS, edge = C.red, edge2 = col.white, turbo = TX.TURBO })
-    P(S12.whaleRoute, { col = C.white, tex = TX.BOARDS, edge = col.wood, edge2 = col.rope, thick = 0.9, side = col.wood })
+    P(S12.whaleRoute, { col = C.white, tex = TX.BOARDS, edge = col.wood, edge2 = col.rope, thick = 0.9, side = col.wood, turbo = TX.TURBO })
     P(S12.bank, { col = C.white, tex = TX.TRACK, edge = col.sandDk, edge2 = col.shell, skirt = col.sandDk, wall = { h = 0.9, col = C.white, tex = TX.WET }, turbo = TX.TURBO })
     P(S12.castle, { col = C.white, tex = TX.TRACK, edge = col.sandDk, edge2 = col.turq, wall = { h = 3.6, col = C.white, tex = TX.CASTLE, thick = 1.0 }, turbo = TX.TURBO })
   end

@@ -554,7 +554,7 @@ Nur wenn die Grafikeinheit zeichnet. Reine Anzeige: Fahren, Regeln und WLAN wiss
 | Hitzeflimmern | `gfxheat` | Aus, An | An |
 | Bewegungsunschärfe | `gfxblur` | Aus, An | An |
 
-- **Aussehen je Strecke** steht in `TRACKS` in `render/gpu_light.lua`: Stärke der Schatten, Bodennebel, Strahlen, bei Innenräumen die Höhe der Decke. Neue Strecken brauchen dort eine Zeile, sonst gilt `PLAIN`. Tageszeit und Wetter kommen aus `render/atmosphere.lua`.
+- **Aussehen je Strecke** steht in `TRACKS` in `render/gpu_light.lua`: Stärke der Schatten, Bodennebel, Strahlen, bei Innenräumen die Höhe der Decke. Neue Strecken brauchen dort eine Zeile, sonst gilt `PLAIN`. Tageszeit und Wetter kommen aus `render/atmosphere.lua`. Mit `clear` (Strand) bleibt die Luft bei hoher Sonne klar, Nebel und Strahlen kommen erst abends, nachts und bei Regen.
 - **Schatten**: zwei Schattenkarten aus Sicht der Sonne. Die große (Strecke) wird nur neu gezeichnet, wenn die Kamera 14 Einheiten weiter oder die Sonne gewandert ist, die kleine (Karts, Figuren) in jedem Bild. Gemalte Figuren werfen den Schatten ihres Bildes aus dem vorigen Bild.
 - **Lichter**: höchstens 32 je Fenster. Lampen an der Strecke kommen wie bisher über `G.NIGHT` und `r3d.lamp`, der Turbo leuchtet zusätzlich auf den Boden.
 - **Glut**: `r3d.gl_glow_tex(platz, glut)` lässt einen Texturplatz von selbst leuchten (Lava, Turbofelder). Sie steht als 1 − Alpha im Bild, daraus werden Leuchten und Hitzeflimmern.
