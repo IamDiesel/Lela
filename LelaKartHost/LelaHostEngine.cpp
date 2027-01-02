@@ -668,10 +668,26 @@ static int l_gfx_font(lua_State* L) {
     return 1;
 }
 
-//! gfx.ftext(schrift, x, y, text, versalhoehe, farbe[, konturfarbe])
+// Schrift, deren Groesse sich laufend aendert (Zahlen auf den Toren): aus wenigen festen Groessen, den Rest skaliert die Grafikeinheit
+struct ZoomSink {
+    float x, y, k;
+    void rect(int, int, int, int, uint16_t, uint8_t) {}
+    void mask(int mx, int my, int w, int h, const uint8_t* a, uint16_t col, uint8_t alpha) { R3dGpu::mask(a, w, h, x + (float)mx * k, y + (float)my * k, col, alpha, k); }
+};
+
+//! gfx.ftext(schrift, x, y, text, versalhoehe, farbe[, konturfarbe[, waechst]])
 static int l_gfx_ftext(lua_State* L) {
     if (!s_fb) return 0;
     const float k = uiScale();
+    if (lua_toboolean(L, 8) && onGpu()) {
+        const float px = (float)luaL_checknumber(L, 5) * k;
+        int step = 12;
+        while (step < px && step < 380) step = step * 5 / 4;
+        ZoomSink zoom{ ((float)luaL_checknumber(L, 2) + s_viewX) * k, (float)luaL_checknumber(L, 3) * k, px / (float)step };
+        if (px >= 4.0f) GameUiKit::drawText(zoom, (int)luaL_checkinteger(L, 1), 0.0f, 0.0f, luaL_checkstring(L, 4), step,
+                                            (uint16_t)luaL_checkinteger(L, 6), lua_isnoneornil(L, 7) ? -1 : (int)luaL_checkinteger(L, 7));
+        return 0;
+    }
     UiSink out;
     GameUiKit::drawText(out, (int)luaL_checkinteger(L, 1), ((float)luaL_checknumber(L, 2) + s_viewX) * k,
                         (float)luaL_checknumber(L, 3) * k, luaL_checkstring(L, 4),
@@ -1279,6 +1295,11 @@ static int l_r3d_scene(lua_State* L) {
     const int w = (int)lrintf((float)luaL_checknumber(L, 3) * k), h = (int)lrintf((float)luaL_checknumber(L, 4) * k);
     const int ss = lua_toboolean(L, 11) ? 2 : 1;
     if (w < 8 || h < 8 || w * ss > MAX_FB_W || h * ss > MAX_FB_W) return 0;
+#ifdef R3D_GPU
+    if (onGpu() && LuaRenderer3D::gpuMeshes(w * ss, h * ss, (float)luaL_checknumber(L, 5), (float)luaL_checknumber(L, 6), (float)luaL_checknumber(L, 7),
+                                            (float)luaL_checknumber(L, 8), (float)luaL_checknumber(L, 9), (float)luaL_checknumber(L, 10) * k * ss,
+                                            (float)x0, (float)y0, (float)w, (float)h, ss > 1)) return 0;
+#endif
     static constexpr uint16_t EMPTY = 0xE01C;            // kommt in keinem Modell vor
     static std::vector<uint16_t> buf;
     const int bw = w * ss;

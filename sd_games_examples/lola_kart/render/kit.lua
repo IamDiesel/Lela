@@ -100,9 +100,10 @@ return function(G)
   function KIT.titleWidth(s, h) return gfx.ftext_width(titleFont, s, h) end
   function KIT.textWidth(s, h) return gfx.ftext_width(textFont, s, h) end
 
-  function KIT.title(x, y, s, h, col, outline, align)
+  --- grows: Die Groesse aendert sich laufend. Dann skaliert die Grafikeinheit, statt jede Groesse neu zu rechnen
+  function KIT.title(x, y, s, h, col, outline, align, grows)
     if align and align > 0 then x = x - KIT.titleWidth(s, h) * align end
-    gfx.ftext(titleFont, x, y, s, h, col, outline)
+    gfx.ftext(titleFont, x, y, s, h, col, outline, grows)
   end
 
   function KIT.text(x, y, s, h, col, align)

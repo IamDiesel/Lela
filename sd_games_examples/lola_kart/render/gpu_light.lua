@@ -65,17 +65,52 @@ return function(G)
     game.save_kv(KEY[view], n)
   end
 
+  -- Nach einer ruhigen Strecke (Prozessor, Raum, Minispiel) laesst das Handy die Grafikeinheit oft zu langsam laufen: zu 80 %
+  -- beschaeftigt, das reicht ihm nicht zum Hochschalten. Weniger Effekte machen das sogar schlimmer. Darum zuerst kurz anschieben
+  -- (r3d.gpu_kick: Arbeit, die man nicht sieht), dabei alles wieder voll zeigen und danach ein klein wenig davon behalten: Ohne
+  -- diesen Rest faellt der Takt nach einer Sekunde zurueck (S21, Strand: 45 statt 60 Bilder). Hilft das nicht, wird gespart wie sonst.
+  local PUSH_AFTER, PUSH_TIME, PUSH_PASSES = 0.5, 0.5, 24
+  local PUSH_AGAIN = 2.0                                 -- Geduld danach: Jeder Schub kostet selbst Bilder
+  local PUSH_HOLD, PUSH_TRIES = 3, 3                     -- so viele Durchgaenge je Bild bleiben (mehr passt warm nicht hinein), so viele Versuche
+  local PUSH_WAIT, PUSH_CHECK = 10, 8                   -- so lange bis zum naechsten Anlauf (verdoppelt sich); so lange fluessig = gelungen
+  local push, hold, tries, pushWait, sincePush, before = 0, 0, 0, PUSH_WAIT, 99, 0
+  --- Von vorn: nach dem Umschalten auf die Grafikeinheit
+  function L.fresh()
+    slowT, fastT, avgDt, push, hold, tries, pushWait, sincePush = 0, 0, 1 / 60, 0, 0, 0, PUSH_WAIT, 99
+    for i, k in ipairs(KEY) do if saved[i] > 0 then saved[i] = 0; game.save_kv(k, 0) end end
+  end
+
   --- Je Bild im Rennen, vor den anderen Sparstufen. true, solange das Bild stockt und hier noch etwas zu sparen ist.
   function L.watchSpeed(dt)
     if not (G.GPU.on and G.use3d and (G.detail3d or 2) >= 2) then return false end
     local now, race = G.isSplit(G.splitViews()) and 2 or 1, G.raceTime or 0
     if now ~= view or race < lastRace then               -- anderes Bild oder neues Rennen: unbefangen neu probieren
       view, slowT, fastT, avgDt, wait, sinceUp = now, 0, 0, 1 / 60, FAST_TIME, PROBE_TIME
+      push, hold, tries, pushWait, sincePush = 0, 0, 0, PUSH_WAIT, 99
     end
-    lastRace, sinceUp = race, sinceUp + dt
+    lastRace, sinceUp, sincePush = race, sinceUp + dt, sincePush + dt
+    if push > 0 then
+      push, slowT, fastT, avgDt = push - dt, 0, 0, 1 / 60
+      r3d.gpu_kick(PUSH_PASSES)
+      return true
+    end
+    if hold > 0 then r3d.gpu_kick(hold) end
     avgDt = avgDt + (min(dt, 0.1) - avgDt) * 0.05
     slowT = avgDt > G.slowDt(SLOW_FPS) and slowT + dt or 0
     fastT = avgDt < 1 / (G.isCalm() and CALM_FAST_FPS or FAST_FPS) and fastT + dt or 0
+
+    if tries > 0 and sincePush > PUSH_CHECK then tries = 0 end             -- gelungen, hold bleibt bis zum naechsten Rennen
+    if r3d.gpu_kick and slowT > (hold > 0 and PUSH_AGAIN or PUSH_AFTER) and (tries > 0 or sincePush > pushWait) then
+      if tries == 0 then before, pushWait = saved[view], pushWait * 2 end
+      if tries < PUSH_TRIES then
+        tries, hold, push, sincePush = tries + 1, PUSH_HOLD, PUSH_TIME, 0
+        if saved[view] > 0 then setSaved(0) end
+      else                                                                 -- umsonst: zurueck auf die alte Sparstufe
+        tries, hold = 0, 0
+        setSaved(before)
+      end
+      return true
+    end
 
     if fastT > wait and saved[view] > 0 then
       local n = saved[view]

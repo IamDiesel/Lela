@@ -262,8 +262,12 @@ return function(G)
           if level >= 2 then r3d.lamp(boost and TURBO or TAIL, x - fx * 2.7, y + 0.3, z - fz * 2.7, 0, 0, 0, boost and 7 or 4.2, 0, boost and 0.7 or 0.35) end
           -- Gemalte Karts stehen als Bild ueber der Kartmitte, dort sitzen die Lampen hoeher und nur bei Blick von hinten
           local mesh = r.mesh3d and G.K3D.shown(r)
+          local tail = mesh and G.K3LOOK.on() and r.mesh3d.tails                -- Karts mit Materialien haben richtige Ruecklichter
           local back, up = mesh and 1.45 or 0, mesh and 0.78 or 0.95
-          if not sail and (mesh or dx * fx + dz * fz > 0.93 * sqrt(d2) and (r.spinTimer or 0) <= 0) then      -- am Schirm pendelt das Kart, dort bleiben sie weg
+          if tail then
+            local s = 0.26 + 0.10 * G.K3LOOK.stateOf(r).brake
+            for i = 1, 4, 3 do r3d.flare(tail[i], tail[i + 1], tail[i + 2], s, red, 0.85 * lampsOn, true) end
+          elseif not sail and (mesh or dx * fx + dz * fz > 0.93 * sqrt(d2) and (r.spinTimer or 0) <= 0) then      -- am Schirm pendelt das Kart, dort bleiben sie weg
             for side = -1, 1, 2 do r3d.flare(x - fx * back + fz * 0.62 * side, y + up, z - fz * back - fx * 0.62 * side, 0.42, red, 0.85 * lampsOn, true) end
           end
         else
@@ -297,7 +301,7 @@ return function(G)
     end
     A.hallDark = true
     for k = 1, 3 do ROOM.light[k] = mix(1, ROOM_NIGHT[k], dark) end
-    ROOM.level, ROOM.lamps, lampsOn = level, lamps, lamps
+    ROOM.level, ROOM.lamps, lampsOn, A.lampsNow = level, lamps, lamps, lamps
     r3d.atmo(ROOM)
     if lamps <= 0 then return end
     if not white then lampColors() end
@@ -307,6 +311,7 @@ return function(G)
   --- Vor r3d.render(). cs = Kamera, pl = wem das Bild gehoert, split = geteiltes Bild.
   function A.before(now, cs, pl, split)
     local level = A.level()
+    A.lampsNow = 0                                                         -- wie hell die Lampen an den Karts gerade brennen
     if (level > 0) ~= domeOn and pano then applySky() end                 -- im Rennen umgeschaltet
     if #pools > 0 then pushPools(cs, level) end
     if hall then return hallLight(now, cs, pl, split) end
@@ -328,6 +333,7 @@ return function(G)
       for k = 1, 3 do P.light[k] = P.light[k] * mix(1, cave.thick[k], cs.thick) end
     end
     P.lamps = cave and mix(cave.lamps, lampsOn, open) or lampsOn * mix(0.5, 1, open)
+    A.lampsNow = P.lamps
     headMul = cave and mix(cave.head or 1, 1, open) or 1
     P.windows = dusk()
     P.wet = P.wetness * open

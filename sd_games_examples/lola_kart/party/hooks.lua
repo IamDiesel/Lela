@@ -206,11 +206,16 @@ return function(G)
   -- Tore, Kartoffel und Leckerlis liegen auf der Strecke: zusammen mit den Hupwellen zeichnen, einmal je Spielerbild
   local wavesBase, viewBase = G.FX.drawHornWaves3D, G.R3D.drawWorld3DForRacer
   local viewSlot = nil
+  --- Breite des einzelnen Rennbilds: auf breiten Schirmen mehr als G.W, gerechnet wie l_r3d_render in LelaHostEngine.cpp
+  local function pictureW()
+    local wide = gfx.screen_aspect and gfx.screen_aspect() or 0
+    return wide > 1.96 and math.min(math.floor(G.H * wide + 0.5), 760) or G.W
+  end
   function G.R3D.drawWorld3DForRacer(racer, cam, split, slot)
     viewSlot = slot
     -- Beim Zuschauen (geteilt gezeichnet, aber ohne Fenster) und in der Pause fehlt das Torspiel im Bild
     if PARTY.on and G.state == "race" and not MP.paused and (G.inSplit or not split) then
-      PARTY.GATE.cover(slot, G.inSplit and G.splitW or G.W, G.inSplit and G.splitH or G.H)
+      PARTY.GATE.cover(slot, G.inSplit and G.splitW or pictureW(), G.inSplit and G.splitH or G.H)
     end
     viewBase(racer, cam, split, slot)
     viewSlot = nil

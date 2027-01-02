@@ -59,7 +59,7 @@ return function(G)
       return true
     end
 
-    function pen.title(x, y, s, h, col, outline, align) KIT.title(ox + x * k, oy + y * k, s, h * k, col, outline, align) end
+    function pen.title(x, y, s, h, col, outline, align, grows) KIT.title(ox + x * k, oy + y * k, s, h * k, col, outline, align, grows) end
     function pen.text(x, y, s, h, col, align) KIT.text(ox + x * k, oy + y * k, s, h * k, col, align) end
     return pen
   end

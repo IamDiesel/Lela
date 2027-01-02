@@ -16,7 +16,7 @@ return function(G)
     STEEL = rgb(150, 156, 170), CHROME = rgb(214, 220, 230), DARK = rgb(44, 42, 52), GREY = rgb(98, 100, 114), WHITE = rgb(250, 250, 252),
     GOLD = rgb(246, 196, 56), GOLD2 = rgb(196, 140, 34), BLACK = rgb(24, 22, 30), SEAT = rgb(58, 58, 70), SEAT2 = rgb(78, 78, 92), LAMP = rgb(255, 236, 150),
     TAIL = rgb(255, 92, 78), CARD = rgb(208, 160, 104), CARD2 = rgb(178, 130, 80), TAPE = rgb(232, 200, 150), WOOD = rgb(178, 116, 62), WOOD2 = rgb(146, 90, 46), WOOD3 = rgb(206, 146, 84),
-    LED = rgb(74, 220, 250),
+    LED = rgb(74, 220, 250), TREAD = rgb(106, 104, 114),
   }
   KART.C = C
   local STEEL, CHROME, DARK, GREY, WHITE, GOLD, GOLD2, BLACK = C.STEEL, C.CHROME, C.DARK, C.GREY, C.WHITE, C.GOLD, C.GOLD2, C.BLACK
@@ -642,6 +642,7 @@ return function(G)
     if not fn then return nil end
     local m = G.M3.newMesh()
     fn(m, P)
+    if part == "shell" then G.K3LOOK.lamps(m, id) end
     return m
   end
 end

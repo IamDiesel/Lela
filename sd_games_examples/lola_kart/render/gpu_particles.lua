@@ -39,7 +39,7 @@ return function(G)
   local COVER = game.load_module("render/ground_cover.lua")(G, { CONFETTI = CONFETTI, FEATHER = FEATHER, FUR = FUR, LEAF = LEAF, SNOW = SNOW, SAND = SAND, BLADE = BLADE })
   local WHITE = rgb(255, 255, 255)
   local PARTY = { rgb(255, 84, 120), rgb(255, 204, 62), rgb(72, 190, 255), rgb(126, 220, 92) }
-  PARTS.ground = COVER.mark
+  PARTS.ground, PARTS.cover = COVER.mark, COVER
   local WATER = { rgb(150, 216, 252), rgb(206, 240, 255), rgb(104, 190, 244) }
   local LAVA = { rgb(255, 150, 36), rgb(255, 206, 70), rgb(240, 84, 24) }
 
@@ -253,7 +253,9 @@ return function(G)
     local up = sail or alt > 0.12 or hop > 2
     local bump, spin, wall, wet = r.bumpCd or 0, r.spinTimer or 0, r.wallBumpCd or 0, r.inPuddle and true or false
 
-    if bump > (s.bump or 0) + 0.1 then shed(r, s, 18) end
+    -- Am Minispiel-Tor stehen die Karts Seite an Seite und stossen staendig aneinander: dort bleibt das Fell dran
+    local held = G.PARTY and G.PARTY.on and r.kartSlot and G.PARTY.GATE.isBusy(r.kartSlot)
+    if bump > (s.bump or 0) + 0.1 and not held then shed(r, s, 18) end
     if spin > (s.spin or 0) + 0.2 then shed(r, s, 34) end
     if wall > (s.wall or 0) + 0.1 then shed(r, s, 7) end
     if s.up and not up and not fall and (s.high or 0) > 0.35 then                    -- gelandet

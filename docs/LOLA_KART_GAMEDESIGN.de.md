@@ -23,6 +23,7 @@ Pfade ohne Ordner davor liegen in `sd_games_examples/lola_kart/`.
 - [D] Auf dem Gras darf man bleiben und wird nur langsamer. Zurückgesetzt wird nur bei Wasser, Abgrund oder wo es unten nicht weitergeht.
 - [D] Steigungen wirken nur leicht auf das Tempo.
 - [D] Was die Reifen aufwirbeln (Staub, Matsch, Gischt, Funken), entscheidet der Untergrund und ob er nass ist, nie die Karte. Gras ist auf jeder Karte
+- [D] Die 3D-Karts sollen echt aussehen: Rücklichter, Lack, haftender Schmutz, Reifen aus Gummi, richtige Materialien (Daniel, 02.01.2027). [C] Was haftet, entscheidet ebenfalls der Untergrund; Figuren bleiben dabei, wie sie sind.
   Gras. Neben der Bahn staubt es mehr als auf ihr.
 - [D] Die Touch-Steuerung bleibt, wie sie ist. Mit Controller gibt man selbst Gas.
 - [D] Kein Geist- und kein Zeitfahrmodus.
@@ -154,6 +155,7 @@ Für die übrigen Figuren gibt es noch keinen bestätigten Steckbrief.
 - [ ] `KARTS` in `data/config.lua`, Drehzahl und Gänge in `core/physics.lua` (`BASE_RPM_MAP`, `KART_GEARS`)
 - [ ] Radkästen und Höhen in `tools/build_kart_mods.py` (`WHEELS`, `MOUNT`) und `HUBS` in `tools/build_kart_anim.py`
 - [ ] 3D-Modell in `render/kart3d_karts.lua` oder `kart3d_painted.lua`
+- [ ] `render/kart3d_look.lua`: Rücklichter in `TAILS`, neue Farben, die kein Lack sind, in `OF`
 - [ ] Eigener Motorklang: `kMaxEngBanks` in Firmware und App, beide neu bauen
 
 ## 5. Neues Item

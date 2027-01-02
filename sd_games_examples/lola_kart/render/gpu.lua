@@ -39,6 +39,7 @@ return function(G)
       if m.auto and m.mode == 0 then m.auto[1], m.auto[2] = top, top end
     end
     forgetAuto()
+    if GPU.on and G.LIGHT and G.LIGHT.fresh then G.LIGHT.fresh() end
     G.M3.refreshDetail()
   end
 

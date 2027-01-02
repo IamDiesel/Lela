@@ -149,6 +149,7 @@ function on_init()
   G.SURF.init()
   G.TRAIL.init()
   G.PARTS.init()
+  if G.K3LOOK then G.K3LOOK.rows() end
   G.ATMO.init()
   if G.LIGHT.init then G.LIGHT.init() end
   G.pipeOn     = G.pipeAvail and (r3d.set_pipeline(true) ~= false) or false
@@ -439,12 +440,14 @@ function on_update(dt)
     end
     PHYS.updateIntro(dt, touches, confEdge)
     G.ANIM.update(dt)
+    if G.K3LOOK then G.K3LOOK.step(dt) end
     return
   end
 
   if G.state == "countdown" then
     PHYS.updateCountdown(dt)
     G.ANIM.update(dt)
+    if G.K3LOOK then G.K3LOOK.step(dt) end
     return
   end
 
@@ -465,6 +468,7 @@ function on_update(dt)
     G.ANIM.update(dt)
     G.TRAIL.update(dt)
     G.PARTS.update(dt)
+    if G.K3LOOK then G.K3LOOK.step(dt) end
     if G.drsOn and G.use3d and r3d and r3d.set_res then
       G.drsTimer = (G.drsTimer or 0) + dt
       if G.drsTimer >= 0.50 then

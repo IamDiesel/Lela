@@ -247,6 +247,8 @@ static const KartModel& kartModel(int id) {
             for (int i = 0; i < nv && paint; i++) paint = T[mf.v[i] * 2] >= 0.0f;
             if (paint != (pass == 1)) continue;
             const uint32_t at = (uint32_t)s_kaVerts.size();
+            const size_t face = (size_t)(m.f0 - MAX_MESH_FACES) + f;
+            const uint16_t mat = face < s_kartMat.size() ? s_kartMat[face] : (uint16_t)0;
             float mid[3] = {};
             for (int i = 0; i < nv; i++) for (int k = 0; k < 3; k++) mid[k] += V[(size_t)mf.v[i] * 3 + k] / (float)nv;
             for (int i = 0; i < nv; i++) {
@@ -256,7 +258,7 @@ static const KartModel& kartModel(int id) {
                 if (n[0] * P[0] + n[1] * P[1] + n[2] * P[2] < 0.80f) n = P;         // scharfe Kante, wie placeKart
                 R3dGpu::KartVert v = { p[0], p[1], p[2], paint ? T[vi * 2] : 0.0f, paint ? T[vi * 2 + 1] : 0.0f,
                     { (int16_t)lrintf(P[0] * 32767.0f), (int16_t)lrintf(P[1] * 32767.0f), (int16_t)lrintf(P[2] * 32767.0f), 0 },
-                    { (int8_t)lrintf(n[0] * 127.0f), (int8_t)lrintf(n[1] * 127.0f), (int8_t)lrintf(n[2] * 127.0f), 0 }, mf.col, 0, { mid[0], mid[1], mid[2] } };
+                    { (int8_t)lrintf(n[0] * 127.0f), (int8_t)lrintf(n[1] * 127.0f), (int8_t)lrintf(n[2] * 127.0f), 0 }, mf.col, mat, { mid[0], mid[1], mid[2] } };
                 s_kaVerts.push_back(v);
                 r2 = fmaxf(r2, p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
             }
@@ -270,7 +272,7 @@ static const KartModel& kartModel(int id) {
 }
 
 //! Alle Teile dieses Fensters uebergeben. false: zu viele, dann rechnet sie placeKart.
-static bool pickKarts() {
+static bool pickKarts(size_t most = (size_t)R3dGpu::KART_PARTS) {
     R3dGpu::KartGeo& G = s_kaGeo;
     s_kaParts.clear();
     if (s_kaSeen != s_kartRev) {
@@ -279,17 +281,19 @@ static bool pickKarts() {
         G.epoch++;
     }
     if (s_kaModels.size() < (size_t)s_kartCnt) s_kaModels.resize((size_t)s_kartCnt);
-    if (s_kartInst.size() > (size_t)R3dGpu::KART_PARTS) { G.partCount = 0; return false; }
+    if (s_kartInst.size() > most) { G.partCount = 0; return false; }
     for (const KartInst& k : s_kartInst) {
         const KartModel& M = kartModel(k.id);
         const float sy = sinf(k.yaw), cy = cosf(k.yaw), sp = sinf(k.pitch), cp = cosf(k.pitch), sr = sinf(k.roll), cr = cosf(k.roll), s = k.scale;
         const float strength = (k.shade > 0.0f) ? k.shade : 0.40f, dx = k.x - s_camX, dy = k.y - s_camY, dz = k.z - s_camZ;
-        const bool coat = s_meshes[k.id - 1].coat && (s_fxMask & FX_COAT) && dx * dx + dz * dz < COAT_FAR * COAT_FAR;
+        const float d2 = dx * dx + dz * dz;
+        const bool coat = s_meshes[k.id - 1].coat && (s_fxMask & FX_COAT) && d2 < COAT_FAR * COAT_FAR;
+        const int look = (s_fxMask & FX_COAT) && d2 < 70.0f * 70.0f ? k.look : 0;              // weiter weg sieht man den Unterschied nicht mehr
         const float z = dx * s_fx + dy * s_fy + dz * s_fz, rad = M.rad * s + 0.05f;
         R3dGpu::KartPart p = { { (cy * cr + sy * sp * sr) * s, (-cy * sr + sy * sp * cr) * s, sy * cp * s, k.x,
                                  cp * sr * s, cp * cr * s, -sp * s, k.y,
                                  (-sy * cr + cy * sp * sr) * s, (sy * sr + cy * sp * cr) * s, cy * cp * s, k.z,
-                                 strength, coat ? 1.0f : 0.0f, strength >= PAINT_SHADE ? 1.0f : 0.0f, s },
+                                 strength, (coat ? 1.0f : 0.0f) + 2.0f * (float)look, strength >= PAINT_SHADE ? 1.0f : 0.0f, s },
             M.first, M.flat, M.painted, rad, k.paintTex >= 128 ? k.paintTex - 127 : 0,
             z + rad >= Z_NEAR && !outsideView(dx * s_rx + dy * s_ry + dz * s_rz, dx * s_ux + dy * s_uy + dz * s_uz, z, rad) };
         s_kaParts.push_back(p);
@@ -297,5 +301,6 @@ static bool pickKarts() {
     G.verts = s_kaVerts.data(); G.vertCount = s_kaVerts.size();
     G.index = s_kaIndex.data(); G.indexCount = s_kaIndex.size();
     G.parts = s_kaParts.data(); G.partCount = (int)s_kaParts.size();
+    G.looks = s_kartLook[0];
     return true;
 }

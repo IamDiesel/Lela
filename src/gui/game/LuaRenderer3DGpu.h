@@ -103,15 +103,18 @@ struct StaticGeo {
     float org[3], step[3], fog[4], sun[3], day[3], wind = 0, fovY = 1, texFar = 0, tex[16][4], shift[16][4];
 };
 //! Ecke eines Kart-Teils im eigenen Mass: Ort, Platz im Bild, Flaeche, Rundung, Farbe, Mitte der Flaeche
-struct KartVert { float x, y, z, u, v; int16_t n[4]; int8_t r[4]; uint16_t col, pad; float mid[3]; };
+//! mat = Material der Flaeche, siehe KM_... in LuaRenderer3DGpuKartLook.h
+struct KartVert { float x, y, z, u, v; int16_t n[4]; int8_t r[4]; uint16_t col, mat; float mid[3]; };
 static constexpr int KART_PARTS = 120;
-//! Aufgestelltes Teil: m = drei Zeilen Lage (mit Groesse), dann Schattenstaerke, Klarlack, Licht auf dem Bild, Groesse.
+static constexpr int KART_LOOKS = 17;            // Platz 0 = ohne Materialien
+//! Aufgestelltes Teil: m = drei Zeilen Lage (mit Groesse), dann Schattenstaerke, Klarlack + 2 * Platz in looks, Licht auf dem Bild, Groesse.
 //! Ecken: erst flat einfarbige, dann painted gemalte (mit image = Nummer in Frame::images + 1)
 struct KartPart { float m[16]; uint32_t first, flat, painted; float rad; int image; bool seen; };
 struct KartGeo {
     const KartVert* verts = nullptr; const uint32_t* index = nullptr; size_t vertCount = 0, indexCount = 0;
     uint32_t epoch = 0;                                          // zaehlt, wenn alles neu ist; sonst kommt nur hinten etwas dazu
     const KartPart* parts = nullptr; int partCount = 0;
+    const float* looks = nullptr;                                // KART_LOOKS mal 12 Werte, siehe setKartLook
 };
 //! Gehen die festen Flaechen den kurzen Weg? Richtet ihn beim ersten Aufruf ein.
 bool staticReady();
@@ -176,7 +179,8 @@ void line(int x0, int y0, int x1, int y1, uint16_t col);
 void poly(const float* x, const float* y, int n, float z0, float gx, float gy, uint16_t col, uint8_t alpha);
 void glow(float cx, float cy, float r, float iz, float soft, uint16_t col, uint8_t alpha, bool add);
 //! Schriftzeichen oder runde Ecke; a muss bis masksCleared() stehen bleiben
-void mask(const uint8_t* a, int w, int h, float x, float y, uint16_t col, uint8_t alpha);
+//! zoom != 1: stufenlos skaliert, fuer Schrift, die staendig waechst (sonst braucht jede Groesse eine eigene Maske)
+void mask(const uint8_t* a, int w, int h, float x, float y, uint16_t col, uint8_t alpha, float zoom = 1.0f);
 void masksCleared();
 //! Ecken: oben links, oben rechts, unten rechts, unten links. cutout: nur ganz deckend oder gar nicht
 //! tint: Farbe * tint[0..2] + tint[3..5], nullptr = wie gemalt
@@ -192,6 +196,13 @@ void clippedImage(const DecodedPng& p, float x, float y, float w, float h, float
 void bitmap(uint32_t id, const uint16_t* rgb, const uint8_t* a, int w, int h, float x, float y);
 //! Einmaliges Bild aus dem Speicher, empty = durchsichtige Farbe oder -1
 void paste(const uint16_t* rgb, int stride, int w, int h, int empty, float x, float y, float dw, float dh, bool smooth);
+
+//! Freigestellte Modelle (f.karts, f.fixed; beliebig viele Teile) in der Groesse f.w x f.h zeichnen und an diese Stelle der
+//! Anzeigen setzen. false: geht hier nicht, dann rechnet der Prozessor und nimmt paste()
+bool meshes(const Frame& f, float x, float y, float dw, float dh, bool smooth);
+
+//! Zusatzarbeit ohne sichtbares Ergebnis im naechsten Bild, damit das Handy den Takt der Grafikeinheit anhebt (0..64)
+void kick(int passes);
 
 //! Flaeche der App (ANativeWindow) uebernehmen, nullptr = abgeben. slot: 0 = Handy, 1 = Fernseher
 bool setWindow(int slot, void* window);

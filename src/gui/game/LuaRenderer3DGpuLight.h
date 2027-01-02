@@ -138,7 +138,7 @@ highp vec3 gfxNormal(highp vec2 frag, highp vec3 ray, highp float z) {
 mediump vec4 gfxLit(mediump vec3 raw, mediump vec3 day, mediump int mat, highp vec2 frag, highp float z) {
     highp vec3 ray = gfxRay(frag), p = lCam.xyz + ray * z;
     mediump int slot = mat <= 16 ? mat : 0;
-    mediump float ember = lSlots[slot >> 2][slot & 3];
+    mediump float ember = mat == 126 ? 1.0 : lSlots[slot >> 2][slot & 3];     // 126: Lampe am Kart, siehe FS_KART
     highp uint bits = lMisc.x > 0.0 ? texelFetch(uTiles, ivec2(clamp(frag / vec2(2.0 * lRight.w, 2.0 * lUp.w), 0.0, 0.9999) * vec2(32.0, 16.0)), 0).r : 0u;
     bool sunny = lSun.w > 0.0 && ember < 0.9;
     highp vec3 n = sunny || bits != 0u ? gfxNormal(frag, ray, z) : vec3(0.0, 1.0, 0.0);

@@ -258,8 +258,8 @@ return function(G)
       for e = 1, 2 do
         local hx, hy, k = at2D(pen, (e == 1 and -1 or 1) * LANE, 2.14, MATHE.gateAt(p.passed + 1) * LEN - 0.08)
         local h = k and max(k * 0.86, 9) or 0
-        h = 1.02 ^ floor(math.log(h + 0.01, 1.02))       -- in kleinen Stufen: Jede neue Schriftgroesse muss erst gerechnet werden
-        if k and hx - h > pen.left and hx + h < pen.right and hy - h / 2 > pen.top then pen.title(hx, hy - h / 2, SIGN[task[e].sign] .. task[e].n, h, WHITE, INK, 0.5) end
+        if not (r3d.gpu and r3d.gpu() == "") then h = 1.02 ^ floor(math.log(h + 0.01, 1.02)) end      -- in kleinen Stufen: Jede neue Schriftgroesse muss erst gerechnet werden
+        if k and hx - h > pen.left and hx + h < pen.right and hy - h / 2 > pen.top then pen.title(hx, hy - h / 2, SIGN[task[e].sign] .. task[e].n, h, WHITE, INK, 0.5, true) end
       end
     end
     -- durchs Tor gelaufen: Papierschnipsel und der Gewinn

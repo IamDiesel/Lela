@@ -237,8 +237,16 @@ struct KartInst {
     float         x, y, z, yaw, scale, pitch, roll, shade;
     uint8_t       paintTex;
     const DecodedPng* paint;
+    uint8_t       look;                                  // Platz in s_kartLook, 0 = ohne Materialien
 };
 static std::vector<KartInst> s_kartInst;
+// Materialien der 3D-Karts (nur Grafikeinheit): Nummer je Flaeche und je Kart Schmutz, Naesse und Licht
+#ifndef ESP_PLATFORM
+static constexpr int KART_LOOK_MAX = 17;
+static std::vector<uint8_t> s_kartMat;
+static float   s_kartLook[KART_LOOK_MAX][12] = {};
+static uint8_t s_kartLookNow = 0;
+#endif
 #ifdef R3D_GPU
 static uint32_t s_kartRev = 1;                            // zaehlt, wenn die Nummern der Teile neu vergeben werden
 #endif
@@ -4158,6 +4166,7 @@ void clearMeshes(bool onlyKarts) {
     s_kartInst.clear();
 #ifndef ESP_PLATFORM
     dropKept();
+    s_kartMat.clear();
 #endif
     s_dynCnt = 0;
 }
@@ -4231,6 +4240,21 @@ static void transformMesh(const MeshDef& m, Quad3D* dst, float wx, float wy, flo
     }
 }
 
+#ifndef ESP_PLATFORM
+void setMeshMaterials(int id, const uint8_t* mats, int n) {
+    if (id <= MAX_MESHES || !meshOk(id)) return;
+    const MeshDef& m = s_meshes[id - 1];
+    const size_t at = (size_t)(m.f0 - MAX_MESH_FACES);
+    if (s_kartMat.size() < at + m.fCnt) s_kartMat.resize(at + m.fCnt, 0);
+    for (int f = 0; f < (int)m.fCnt; f++) s_kartMat[at + (size_t)f] = f < n ? mats[f] : (uint8_t)0;
+}
+
+void setKartLook(int slot, const float* v) {
+    s_kartLookNow = slot > 0 && slot < KART_LOOK_MAX ? (uint8_t)slot : (uint8_t)0;
+    if (s_kartLookNow && v) memcpy(s_kartLook[slot], v, sizeof(s_kartLook[0]));
+}
+#endif
+
 void setMeshTex(int id, int slot) {
     if (meshOk(id) && slot >= 0 && slot <= MAX_TEX) s_meshes[id - 1].tex = (uint16_t)slot;
 }
@@ -4249,7 +4273,7 @@ bool pushMesh(int id, float wx, float wy, float wz, float yaw, float scale, floa
 #ifndef ESP_PLATFORM
     if (id > MAX_MESHES) {
         const int slot = (paint && paint->rgb && m.hasUv) ? sprTexSlot(paint) : -1;
-        s_kartInst.push_back({ id, wx, wy, wz, yaw, scale, pitch, roll, shade, (uint8_t)(slot >= 0 ? 128 + slot : 0), slot >= 0 ? paint : nullptr });
+        s_kartInst.push_back({ id, wx, wy, wz, yaw, scale, pitch, roll, shade, (uint8_t)(slot >= 0 ? 128 + slot : 0), slot >= 0 ? paint : nullptr, s_kartLookNow });
         return true;
     }
 #endif
@@ -6004,6 +6028,7 @@ bool gpuWanted() { return s_gpuWanted && !R3dGpu::broken(); }
 void gpuTarget(int w, int h, int x, int y, int cell) { s_gpuCell = cell; R3dGpu::target(w, h, x, y, cell); }
 void setGpuTimes(const R3dGpu::Times& t) { s_gpuTimes = t; }
 const char* gpuState() { return s_gpuWhy; }
+void gpuKick(int passes) { R3dGpu::kick(passes); }
 void gpuTimes(uint32_t out[4]) {
     out[0] = s_gpuTimes.submit; out[1] = s_gpuTimes.wait; out[2] = s_gpuTimes.copy; out[3] = s_gpuTimes.gpu;
 }
@@ -6151,6 +6176,35 @@ void renderMeshes(uint16_t* fb, int w, int h,
     s_onlyMeshes = false;
     s_fogStart   = fog;
 }
+
+#ifdef R3D_GPU
+bool gpuMeshes(int w, int h, float camX, float camY, float camZ, float yaw, float pitch, float fov,
+               float x, float y, float dw, float dh, bool smooth) {
+    if (!s_gpuWanted || !R3dGpu::canvas() || s_dynCnt > 0 || s_kartInst.empty() || !R3dGpu::staticReady()) return false;
+    waitPipelineIdle();
+    const float sy = sinf(yaw), cy = cosf(yaw), sp = sinf(pitch), cp = cosf(pitch);
+    s_camX = camX; s_camY = camY; s_camZ = camZ;
+    s_fx = sy * cp;  s_fy = sp; s_fz = cy * cp;
+    s_rx = cy;       s_ry = 0;  s_rz = -sy;
+    s_ux = -sy * sp; s_uy = cp; s_uz = -cy * sp;
+    s_halfW = (float)w * 0.5f; s_halfH = (float)h * 0.5f; s_fov = fov;
+    setViewCone(s_halfW / fov, s_halfH / fov);
+    if (!pickKarts((size_t)-1)) return false;
+    static R3dGpu::StaticGeo G;                                // nur Kamera, Sonne und kein Nebel
+    G.rev = 0; G.vertCount = 0; G.runCount = 0; G.fovY = fov;
+    G.fog[0] = 1e9f; G.fog[1] = 0.0f; G.fog[2] = 256.0f; G.fog[3] = s_distScale2;
+    G.day[0] = s_sunX; G.day[1] = s_sunY; G.day[2] = s_sunZ;
+    memcpy(G.sun, G.day, sizeof(G.day));
+    R3dGpu::Frame f;
+    f.w = w; f.h = h;
+    f.cam = { { s_camX, s_camY, s_camZ }, { s_rx, s_ry, s_rz }, { s_ux, s_uy, s_uz }, { s_fx, s_fy, s_fz }, s_halfW, s_halfH, fov, yaw, pitch, 0.0f };
+    f.images = s_sprTex; f.imageCount = s_sprTexCnt;
+    f.fixed = &G; f.karts = &s_kaGeo;
+    if (!R3dGpu::meshes(f, x, y, dw, dh, smooth)) return false;
+    s_kartInst.clear();
+    return true;
+}
+#endif
 #endif
 
 bool beginUnifiedFrame(uint16_t* fb, int w, int h,

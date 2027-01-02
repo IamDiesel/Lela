@@ -167,6 +167,9 @@ return function(G)
   end
 
   function FUN.onBump(a, b)
+    -- Am Minispiel-Tor stehen die Karts Seite an Seite: Das Gedraenge dort ist kein Rempler
+    local P = G.PARTY
+    if P and P.on and (P.GATE.isBusy(a.kartSlot) or P.GATE.isBusy(b.kartSlot)) then return end
     for _, r in ipairs({ a, b }) do
       local st = FUN.stats[r.kartSlot or 0]
       if st then st.bumps = st.bumps + 1 end

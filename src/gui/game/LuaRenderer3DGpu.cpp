@@ -299,6 +299,7 @@ static GLuint imageTex(const DecodedPng* p);
 #include "LuaRenderer3DGpuGrass.h"
 #include "LuaRenderer3DGpuStatic.h"
 #include "LuaRenderer3DGpuKart.h"
+#include "LuaRenderer3DGpuMeshes.h"
 void worldView(const View& v) { s_view = v; }
 
 static bool setup() {
@@ -971,6 +972,44 @@ static void sendDepths() {
     }
 }
 
+// Anschub: Das S21 laesst die Grafikeinheit nach einer ruhigen Strecke (Raum oder Minispiel vom Prozessor) auf 130 bis 221 MHz
+// haengen. Sie ist dann zu 80 % beschaeftigt, das reicht ihm nicht zum Hochschalten, aber fuer 60 Bilder ist es zu langsam.
+// Ein paar Bilder lang Zusatzarbeit ohne sichtbares Ergebnis fuellt die Luecken, danach haelt der hoehere Takt von selbst.
+static const char* FS_KICK = R"(#version 300 es
+precision highp float;
+uniform highp float uSeed;
+out mediump vec4 oCol;
+void main() {
+    vec4 v = vec4(gl_FragCoord.xy * 0.01, uSeed, 1.0);
+    for (int i = 0; i < 64; i++) v = fract(v * 1.37 + v.yzwx * v.zwxy);
+    oCol = v;
+})";
+static int s_kick = 0;
+void kick(int passes) { s_kick = passes < 0 ? 0 : passes > 64 ? 64 : passes; }
+static void runKick() {
+    if (!s_kick) return;
+    static GLuint prog = 0, tex = 0, fbo = 0;
+    static GLint seed = -1;
+    if (!prog) {
+        prog = program(VS_FULL, FS_KICK);
+        seed = glGetUniformLocation(prog, "uSeed");
+        glActiveTexture(GL_TEXTURE0);
+        tex = target2D(GL_RGBA8, 512, 512);
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, 512, 512);
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE);            // sonst duerfte sie alle Durchgaenge bis auf den letzten weglassen
+    glUseProgram(prog);
+    glBindVertexArray(s_emptyVao);
+    for (int i = 0; i < s_kick; i++) { glUniform1f(seed, 0.1f + 0.013f * (float)i); glDrawArrays(GL_TRIANGLES, 0, 3); }
+    glDisable(GL_BLEND);
+    s_kick = 0;
+}
+
 bool finish(uint16_t* fb, Times& t) {
     const uint32_t t0 = nowUs();
     if (!s_open) return false;
@@ -979,6 +1018,7 @@ bool finish(uint16_t* fb, Times& t) {
     closeWindow();
     toPicture();
     sendDepths();
+    runKick();
     if (s_hasQuery) { glEndQuery(GL_TIME_ELAPSED_EXT); s_queryUsed[s_queryAt] = true; }
     s_open = s_canvas = false;
     const uint32_t t1 = nowUs();

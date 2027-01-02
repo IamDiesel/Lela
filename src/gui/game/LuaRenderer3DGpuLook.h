@@ -347,7 +347,7 @@ void main() {
     if (dayLight.w > 0.5 && (uUse & 2) != 0) {
         vec3 l = textureLod(uLamp, gl_FragCoord.xy * cSize.xy, 0.0).rgb * 1.25;
         c = c * max(day, min(day + l, vec3(1.25))) + l * 0.01;
-    } else c *= day;
+    } else if (day != vec3(1.0) && int(texelFetch(uInfo, at, 0).a * 255.0 + 0.5) != 126) c *= day;      // 126: leuchtet selbst, siehe FS_KART
 #endif
     if ((uUse & 2) != 0) {
         float h = z <= hazeP.x ? 0.0 : hazeP.z * (1.0 - exp(-(z - hazeP.x) / hazeP.y));
@@ -632,7 +632,7 @@ static void uploadLook(const Look& L) {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 64, 64, GL_RG, GL_BYTE, L.ripple);
     }
     if (L.coat) {
-        if (!s_coatTex) { s_coatTex = map2D(GL_RGBA8, 1, 64, 64); texMode(GL_TEXTURE_2D, GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE); }
+        if (!s_coatTex) { s_coatTex = map2D(GL_RGBA8, 4, 64, 64); texMode(GL_TEXTURE_2D, GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE); }
         buf.resize(64 * 64 * 4);
         uint32_t* px = (uint32_t*)buf.data();
         for (int i = 0; i < 64 * 64; i++) {                 // (x * 1053) >> 7 und so weiter: dasselbe wie x * 255 / 31, 63 und 32
@@ -641,6 +641,15 @@ static void uploadLook(const Look& L) {
         }
         glBindTexture(GL_TEXTURE_2D, s_coatTex);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
+        for (int m = 1, h = 32; m < 4; m++, h >>= 1) {       // verwaschene Stufen fuer Gummi, Leder und rauhes Metall (GpuKartLook.h)
+            for (int y = 0; y < h; y++) for (int x = 0; x < h; x++) {
+                const uint32_t *r0 = px + (size_t)(y * 2) * (h * 2) + x * 2, *r1 = r0 + h * 2;
+                uint32_t lo = 0, hi = 0;                     // zwei Kanaele auf einmal
+                for (const uint32_t c : { r0[0], r0[1], r1[0], r1[1] }) { lo += c & 0xFF00FFu; hi += (c >> 8) & 0xFF00FFu; }
+                px[y * h + x] = ((lo >> 2) & 0xFF00FFu) | (((hi >> 2) & 0xFF00FFu) << 8);
+            }
+            glTexSubImage2D(GL_TEXTURE_2D, m, 0, 0, h, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        }
     }
     if (L.liquids && L.slopeX && !s_liqSlopeTex) {
         buf.resize(256 * 256 * 2);

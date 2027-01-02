@@ -54,7 +54,7 @@ out mediump vec4 oCol;
 void main() {
     mediump vec4 c = vCol;
     if (vKind.x == 1) {
-        c.a *= texelFetch(uMask, ivec2(vUv), 0).r;
+        c.a *= vKind.y == 1 ? textureLod(uMask, vUv * (1.0 / 2048.0), 0.0).r : texelFetch(uMask, ivec2(vUv), 0).r;      // MASK_SZ
         if (c.a < 0.026) discard;
         if (c.a > 0.979) c.a = 1.0;
     } else if (vKind.x == 2 || vKind.x == 3) {
@@ -147,6 +147,8 @@ static bool setupCanvas() {
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_quadIbo);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(idx.size() * 4), idx.data(), GL_STATIC_DRAW);
     s_maskTex = target2D(GL_R8, MASK_SZ, MASK_SZ);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);      // nur fuer skalierte Schrift, alles andere liest mit texelFetch
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     return true;
 }
 
@@ -323,7 +325,7 @@ void glow(float cx, float cy, float r, float iz, float soft, uint16_t col, uint8
     paint(q, col, alpha, add ? K_LIGHT : K_GLOW, (uint8_t)(s < 0.0f ? 0.0f : s > 255.0f ? 255.0f : s));
 }
 
-void mask(const uint8_t* a, int w, int h, float x, float y, uint16_t col, uint8_t alpha) {
+void mask(const uint8_t* a, int w, int h, float x, float y, uint16_t col, uint8_t alpha, float zoom) {
     if (!a || w <= 0 || h <= 0 || w > MASK_SZ || h > MASK_SZ) return;
     worldDone();
     auto it = s_maskAt.find(a);
@@ -341,6 +343,12 @@ void mask(const uint8_t* a, int w, int h, float x, float y, uint16_t col, uint8_
     }
     const float u = (float)(it->second & 0xFFFF), v = (float)(it->second >> 16);
     Quad2* q = addQuad(0, false);
+    if (zoom != 1.0f) {                                          // einen halben Bildpunkt innen bleiben, sonst scheint der Nachbar durch
+        const float e = 0.5f * zoom, W = (float)w, H = (float)h;
+        place(q, x + e, y + e, x + W * zoom - e, y + H * zoom - e, NEAR, u + 0.5f, v + 0.5f, u + W - 0.5f, v + H - 0.5f);
+        paint(q, col, alpha, K_MASK, 1);
+        return;
+    }
     place(q, x, y, x + (float)w, y + (float)h, NEAR, u, v, u + (float)w, v + (float)h);
     paint(q, col, alpha, K_MASK);
 }

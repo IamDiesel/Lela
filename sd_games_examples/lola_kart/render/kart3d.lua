@@ -11,6 +11,7 @@
 --   kart3d_skins.lua    Zweitoutfits
 --   kart3d_costumes.lua  die zwoelf Kostueme vom Dezember 2026
 --   kart3d_repair.lua   Fahrer neben dem Kart bei einer Panne
+--   kart3d_look.lua     Materialien, Schmutz und Ruecklichter
 --   kart3d_ground.lua   Hoehe und Neigung des Belags unter dem Kart
 --
 --   K3D.fits(r)                   steht dieses Kart als Modell im Rennen?
@@ -26,11 +27,11 @@ return function(G)
     G.K3D = { on = false, mode = 0, available = no, init = no, prepareRace = no, pushAll = no, fits = no, shown = no, show = no, prepareFigure = no }
     return
   end
-  for _, name in ipairs({ "kit", "karts", "painted", "mods", "drivers", "skins", "figures", "costumes", "repair", "ground" }) do game.load_module("render/kart3d_" .. name .. ".lua")(G) end
+  for _, name in ipairs({ "kit", "karts", "painted", "mods", "drivers", "skins", "figures", "costumes", "repair", "ground", "look" }) do game.load_module("render/kart3d_" .. name .. ".lua")(G) end
 
   local sin, cos, pi, sqrt, floor, min, max, abs, exp = math.sin, math.cos, math.pi, math.sqrt, math.floor, math.min, math.max, math.abs, math.exp
   local atan = math.atan
-  local K, KART, MOD, DRV, M3 = G.K3KIT, G.K3KART, G.K3MOD, G.K3DRV, G.M3
+  local K, KART, MOD, DRV, M3, LOOK = G.K3KIT, G.K3KART, G.K3MOD, G.K3DRV, G.M3, G.K3LOOK
   local K3D = { on = false, pass = 0, faces = 0, gen = 0 }     -- pass zaehlt die Kamerabilder
   G.K3D = K3D
 
@@ -70,6 +71,7 @@ return function(G)
       id = r3d.mesh_def(m.v, m.f, K.uvDone(m), true)
       id = id and id > 0 and id or false
       if id and r3d.mesh_coat and key:find("^[kat]") then r3d.mesh_coat(id) end      -- Karosserie und Heck glaenzen wie Lack
+      if id then LOOK.dress(id, key, m) end
       if id and born then born(id) end
       if id then used[1], used[2], used[3] = used[1] + 1, used[2] + m.n, used[3] + #m.f // 5 else K3D.full = true end
       count[key] = #m.f // 5
@@ -211,6 +213,7 @@ return function(G)
     id, n = steerPart(w[5], lod) add(id, n, wheel)
 
     -- Fahrer
+    if not still then LOOK.use() end
     if o.empty then return K3D.faces end
     o.rim = w[4]
     local seat = at(body, 0, spec.seat[1], spec.seat[2])
@@ -253,6 +256,7 @@ return function(G)
     local road = K.frame(o.x, o.y + (o.bounce or 0), o.z, o.yaw, (o.pitch or 0) + (o.dive or 0), (o.roll or 0) + (o.tilt or 0))
     if size ~= 1 then for i = 1, 9 do road[i] = road[i] * size end end
     put(id, n, road, KART.shellArt(kid, o.col))
+    LOOK.use()
     put(did, dn, K.on(road, 0, seat[1] + cheer * 0.12 * abs(sin(now * 9)), seat[2], (o.steer or 0) * 0.15, 0, (o.lean or 0) + cheer * 0.12 * sin(now * 9)), paintOf(driver))
     return K3D.faces
   end
@@ -301,7 +305,7 @@ return function(G)
   function K3D.available() return G.FOLK.capable and M3.on end
 
   --- Gespeicherte Einstellung holen, nach M3.init aufrufen. Ab Werk bleiben die Karts gemalt.
-  function K3D.init() setMode(K3D.available() and G.clamp(game.load_kv("kart3d", 0), 0, 2) or 0) end
+  function K3D.init() LOOK.init() setMode(K3D.available() and G.clamp(game.load_kv("kart3d", 0), 0, 2) or 0) end
 
   function K3D.cycle(dir)
     setMode((K3D.mode + (dir or 1)) % 3)
@@ -334,6 +338,7 @@ return function(G)
 
   --- Modelle aller Karts des Rennens bauen. Passt eines nicht mehr in den Speicher, bleibt dieses Kart gemalt.
   function K3D.prepareRace()
+    LOOK.reset()
     if not K3D.on then dropArt({}) KART.dropArt({}) return end
     tidy(0.6)
     local keep, coats = {}, {}
@@ -390,7 +395,7 @@ return function(G)
 
   local eye, queue = { 0, 0, 0 }, {}
   local FLIP_MID = 1.1                                     -- so hoch ueber den Raedern liegt die Mitte von Kart und Fahrer
-  local function push(r, x, y, z, view, now, rel, d2, fly, along, across, heading, slot)
+  local function push(r, x, y, z, view, now, rel, d2, fly, along, across, heading, slot, nr)
     local o = r.mesh3d or { bumps = { 0, 0, 0, 0 } }
     local flip = G.PHYS.flipAngle(r, now)
     fly = fly or flip ~= nil
@@ -436,7 +441,9 @@ return function(G)
     local act = G.REPAIR.act(r)                             -- Panne: der Fahrer steht daneben und haemmert
     o.empty = act and act.seat < 0.8
     if act then o.roll, o.bounce = o.roll + act.jolt * act.side * 0.13, abs(act.jolt) * 0.05 end
+    LOOK.use(r, nr)
     o.pass, o.faces = K3D.pass, place(r, o, rel and d2 > still * still and not act, not act and slot or nil)
+    LOOK.use()
     if o.empty then
       local gone = 1 - act.seat
       local wx, _, wz = G.evalTrack3D(r.z, r.x + act.side * BESIDE / ((G.ROUTES.segFor(r) or {}).hw or 6) * gone, r.route)
@@ -460,6 +467,13 @@ return function(G)
         q[1], q[2], q[3] = K.point(f, p[1] * SIZE, p[2] * SIZE, p[3] * SIZE)
         o.pipes[i] = q
       else o.pipes[i] = nil end
+    end
+    -- Ruecklichter fuer ihren Schein bei Nacht (render/atmosphere.lua): links x, y, z, rechts x, y, z
+    local l, e = LOOK.tails(o.kart), o.tails or {}
+    if l then
+      e[1], e[2], e[3] = K.point(f, -l[1] * SIZE, l[2] * SIZE, (l[3] - 0.06) * SIZE)
+      e[4], e[5], e[6] = K.point(f, l[1] * SIZE, l[2] * SIZE, (l[3] - 0.06) * SIZE)
+      o.tails = e
     end
     -- Bodenpunkte der Hinterreifen fuer Driftfunken, Reifenrauch und Bremsspuren: links x, y, z, rechts x, y, z
     local t, wheel = o.tires or {}, KART.spec(o.kart).wheels
@@ -513,7 +527,7 @@ return function(G)
           local q = queue[n] or {}
           queue[n] = q
           q.r, q.x, q.y, q.z, q.view, q.rel, q.d2, q.fly = r, x, y, z, view, rel, d2, sail or alt > 0.3
-          q.slot = isSplit and AGAIN and nr <= 8 and nr - 1 or nil
+          q.nr, q.slot = nr, isSplit and AGAIN and nr <= 8 and nr - 1 or nil
           q.heading, r.k3rise = atan(tx, tz), rise
           local i = n
           while i > 1 and queue[i - 1].d2 > q.d2 do queue[i], i = queue[i - 1], i - 1 end
@@ -523,7 +537,7 @@ return function(G)
     end
     for i = 1, n do
       local q = queue[i]
-      push(q.r, q.x, q.y, q.z, q.view, now, q.rel, q.d2, q.fly, q.r.k3along, q.r.k3across, q.heading, q.slot)
+      push(q.r, q.x, q.y, q.z, q.view, now, q.rel, q.d2, q.fly, q.r.k3along, q.r.k3across, q.heading, q.slot, q.nr)
     end
   end
 

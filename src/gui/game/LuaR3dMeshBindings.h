@@ -252,6 +252,29 @@ inline int l_mesh_coat(lua_State* L) {
     return 0;
 }
 
+// r3d.mesh_mats(id, bytes): Material je Flaeche eines Karts, ein Zeichen je Flaeche (Nummern in render/kart3d_look.lua)
+inline int l_mesh_mats(lua_State* L) {
+    size_t n = 0;
+    const char* b = luaL_checklstring(L, 2, &n);
+    LuaRenderer3D::setMeshMaterials((int)luaL_checkinteger(L, 1), (const uint8_t*)b, (int)n);
+    return 0;
+}
+
+// r3d.kart_look(platz, staub, schlamm, nass, bremse, staubfarbe, schlammfarbe, lampen, muster): gilt fuer alle folgenden Kart-Teile
+// bis zum naechsten Aufruf. platz = 1..16 je Kart, ohne Werte: wieder ohne Materialien
+inline int l_kart_look(lua_State* L) {
+    const int slot = (int)luaL_optinteger(L, 1, 0);
+    float v[12] = {};
+    for (int i = 0; i < 4; i++) v[i] = (float)luaL_optnumber(L, i + 2, 0.0);
+    for (int i = 0; i < 2; i++) {
+        const int c = (int)luaL_optinteger(L, i + 6, 0);
+        v[4 + i * 4] = (float)(c >> 11) / 31.0f; v[5 + i * 4] = (float)((c >> 5) & 63) / 63.0f; v[6 + i * 4] = (float)(c & 31) / 31.0f;
+    }
+    v[7] = (float)luaL_optnumber(L, 8, 0.0); v[11] = (float)luaL_optnumber(L, 9, 0.0);
+    LuaRenderer3D::setKartLook(slot, v);
+    return 0;
+}
+
 // r3d.mesh_glass(id [, an]): Mesh ist ein Edelstein und durchsichtig, vor r3d.add_mesh aufrufen
 inline int l_mesh_glass(lua_State* L) {
     LuaRenderer3D::setMeshGlass((int)luaL_checkinteger(L, 1), lua_isnoneornil(L, 2) || lua_toboolean(L, 2));
@@ -296,6 +319,8 @@ inline int l_gpu(lua_State* L) {
     for (int i = 0; i < 4; i++) lua_pushnumber(L, t[i] * 1e-3);
     return 5;
 }
+// r3d.gpu_kick(n): siehe R3dGpu::kick
+inline int l_gpu_kick(lua_State* L) { LuaRenderer3D::gpuKick((int)luaL_checkinteger(L, 1)); return 0; }
 #endif
 
 // r3d.mesh_tex(id, platz)
@@ -337,10 +362,10 @@ inline void registerInto(lua_State* L) {
 #ifndef ESP_PLATFORM
         { "mesh_keep", l_mesh_keep }, { "mesh_again", l_mesh_again }, { "mesh_at", l_mesh_at },
         { "pose_frame", l_pose_frame }, { "pose_on", l_pose_on }, { "pose_mul", l_pose_mul },
-        { "set_tex_surface", l_set_tex_surface }, { "set_effects", l_set_effects }, { "mesh_coat", l_mesh_coat }, { "mesh_glass", l_mesh_glass },
+        { "set_tex_surface", l_set_tex_surface }, { "set_effects", l_set_effects }, { "mesh_coat", l_mesh_coat }, { "mesh_mats", l_mesh_mats }, { "kart_look", l_kart_look }, { "mesh_glass", l_mesh_glass },
         { "decal", l_decal }, { "spark", l_spark }, { "glow", l_glow },
 #ifdef R3D_GPU
-        { "gpu", l_gpu }, { "motes", l_motes }, { "motes_reset", l_motes_reset }, { "motes_step", l_motes_step }, { "motes_draw", l_motes_draw },
+        { "gpu", l_gpu }, { "gpu_kick", l_gpu_kick }, { "motes", l_motes }, { "motes_reset", l_motes_reset }, { "motes_step", l_motes_step }, { "motes_draw", l_motes_draw },
         { "fur", l_fur }, { "mesh_fur", l_mesh_fur },
         { "sway", l_sway }, { "mesh_sway", l_mesh_sway }, { "brush", l_brush }, { "tex_ground", l_tex_ground }, { "ground_at", l_ground_at },
 #endif

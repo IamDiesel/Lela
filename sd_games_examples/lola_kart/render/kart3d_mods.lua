@@ -50,7 +50,7 @@ return function(G)
             id[#id + 1] = m:vert(p[1], cos(b + p[3]) * p[2], sin(b + p[3]) * p[2])
           end
           local cx, cy, cz = (x0 + x1) / 2, cos(b) * R, sin(b) * R
-          m:face(cx, cy, cz, GREY, id[5], id[6], id[7], id[8])
+          m:face(cx, cy, cz, C.TREAD, id[5], id[6], id[7], id[8])
           m:face(cx, cy, cz, TYRE, id[1], id[2], id[6], id[5]) m:face(cx, cy, cz, TYRE, id[4], id[3], id[7], id[8])
           m:face(cx, cy, cz, TYRE, id[2], id[3], id[7], id[6]) m:face(cx, cy, cz, TYRE, id[1], id[4], id[8], id[5])
         end

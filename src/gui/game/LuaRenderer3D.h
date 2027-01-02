@@ -138,6 +138,13 @@ void atmoFront(uint16_t* fb, int w, int h);
 
 //! Mesh aus dem Fach der 3D-Karts bekommt Klarlack
 void setMeshCoat(int id, bool on);
+#ifndef ESP_PLATFORM
+//! Material je Flaeche eines Karts, Nummern siehe LuaRenderer3DGpuKartLook.h. Wirkt nur, wenn die Grafikeinheit zeichnet
+void setMeshMaterials(int id, const uint8_t* mats, int n);
+//! Aussehen des Karts, dessen Teile jetzt aufgestellt werden (slot 1..16, 0 = ohne Materialien):
+//! Staub, Schlamm, Naesse, Bremslicht | Farbe des Staubs, Lampen an | Farbe des Schlamms, Versatz des Musters
+void setKartLook(int slot, const float* v);
+#endif
 //! Edelstein: durchsichtig, solange der Effekt an ist (setEffects, Bit 16)
 void setMeshGlass(int id, bool on);
 //! true = fein (nur Android/Linux), false = einfaches Muster in der 32x32-Textur
@@ -273,6 +280,11 @@ void setGpu(bool on);
 bool gpuWanted();
 //! Platz des naechsten Bildes: Groesse des Ganzen, Ecke und Nummer des Fensters darin
 void gpuTarget(int w, int h, int x, int y, int cell);
+void gpuKick(int passes);                     // siehe R3dGpu::kick
+//! Wie renderMeshes, aber auf der Grafikeinheit und gleich an seinen Platz im Bild (x, y, dw, dh in Bildpunkten des Fensters).
+//! false: geht hier nicht, die Meshes stehen dann noch fuer renderMeshes bereit
+bool gpuMeshes(int w, int h, float camX, float camY, float camZ, float yaw, float pitch, float fov,
+               float x, float y, float dw, float dh, bool smooth);
 void setGpuTimes(const R3dGpu::Times& t);
 //! Letztes Bild: leer = Grafikeinheit, sonst der Grund fuer den Prozessor
 const char* gpuState();
