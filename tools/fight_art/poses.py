@@ -225,6 +225,7 @@ def attacks(n):
 
 
 def frames(name):
+    name = name.split("_skin")[0]                               # im Kostuem kaempft jeder wie sonst auch
     out = common(name)
     for no, four in enumerate(attacks(name), 1):
         for k, pose in enumerate(four, 1):
