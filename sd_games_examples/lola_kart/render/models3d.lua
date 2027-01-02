@@ -622,17 +622,19 @@ return function(G)
   end
 
   local function pushObstacles(now)
-    for _, v in ipairs(G.vacuums) do
+    for _, v in ipairs(G.vacuums) do if not v.away then
       local a = G.EVENTS.now(now) * 1.45 + v.phase
       local x, y, z, _, _, _, rx, rz = G.evalTrack3D(v.z, sin(a) * 0.72)
       if dist2(x, y, z, 120) then
         local dir = (cos(a) >= 0) and 1 or -1          -- schaut dahin, wohin er saugt
         r3d.mesh(M3.id.robo, x, y + 0.06, z, heading(rx * dir, rz * dir) + sin(now * 9) * 0.10, 1.15)
       end
-    end
+    end end
     for _, ob in ipairs(G.dynObs) do
       local name = OBSTACLES[ob.kind]
-      if ob.pose then
+      if ob.away then
+        -- weggeschossen (core/shoot_off.lua)
+      elseif ob.pose then
         if M3.id[name] then pushPosed(ob, name) end
       elseif M3.drawsObstacle(ob) then
         local sg = G.segs[ob.seg]
@@ -660,6 +662,45 @@ return function(G)
     end
   end
 
+  -- Modell und Groesse eines weggeschossenen Dings; nil = Tier mit eigener Zeichenfunktion oder kein Modell
+  local function flyingMesh(f)
+    if f.sort == "trap" then return M3.id[TRAP_MESH[f.kind] or "napf"], f.kind == "crab" and 1.9 or 1.15 end
+    if f.sort == "vac" then return M3.id.robo, 1.15 end
+    if f.kind == "s15volley" then return M3.id.beachball, 1.25 end
+    local name, h = OBSTACLES[f.kind], f.o.h
+    if name == "beachball" or name == "yarn" then return M3.id[name], (h or 1.95) * 0.5 / (name == "yarn" and 0.72 or 0.98) end
+    if name == "car" then return M3.id.car, 1.35 end
+    return M3.id[name or ""], f.o.pose and (h or 1.6) or (h or 1.6) / 1.6
+  end
+
+  --- Fliegt `f` (core/shoot_off.lua) hier als Modell davon?
+  function M3.flies(f)
+    if not M3.on or f.sort == "ob" and not M3.drawsObstacle(f.o) then return false end
+    local c = M3.CRITTERS[f.kind]
+    return flyingMesh(f) ~= nil or f.sort == "ob" and c ~= nil and M3.id[c[1]] ~= nil
+  end
+
+  --- Weggeschossenes wirbelt im Bogen nach aussen davon, Zurueckkehrendes faellt von oben auf seinen Platz.
+  local function pushFlying(now)
+    for _, f in ipairs(G.SHOT.flying) do
+      if M3.flies(f) then
+        local u = f.t / (f.back and G.SHOT.LAND or G.SHOT.FLY)
+        local z, x, up, spin, size = f.o.z, 0, 15 * (1 - u) ^ 2, 0, 1
+        if f.back then x = G.SHOT.lane(f, now)
+        else z, x, up, spin, size = (f.z + 1500 * u) % G.TRACK_LEN, f.x + f.side * 1.7 * u, 9 * sin(u * pi * 0.8), f.t * 11, 1 - 0.5 * u * u end
+        local wx, wy, wz, tx, _, tz = G.evalTrack3D(z, x, f.route)
+        if dist2(wx, wy, wz, 130) then
+          local id, scale = flyingMesh(f)
+          if id then r3d.mesh(id, wx, wy + 0.5 + up, wz, heading(tx, tz) + spin * 0.6, scale * size, spin, 0)
+          else
+            local c = M3.CRITTERS[f.kind]
+            c[3](f.o, wx, wy + 0.45 + up, wz, heading(tx, tz) + pi + spin, (f.o.h or c[2]) * size, now, x * 6)
+          end
+        end
+      end
+    end
+  end
+
   local function pushTreats(now)
     local list = G.GOLD_TREATS and G.GOLD_TREATS[G.trackIdx]
     if not (list and G.PROG) then return end
@@ -680,6 +721,7 @@ return function(G)
     camX, camY, camZ, fx, fz = cx, cy, cz, sin(yaw), cos(yaw)
     pushTrapsAndShots(now, py)
     pushObstacles(now)
+    pushFlying(now)
     pushTreats(now)
     local tMeta = G.TRACKS[G.trackIdx]
     if tMeta and tMeta.pushMeshes then tMeta.pushMeshes(now, dist2, cx, cy, cz) end

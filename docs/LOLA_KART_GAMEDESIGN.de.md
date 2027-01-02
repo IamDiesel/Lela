@@ -25,6 +25,7 @@ Pfade ohne Ordner davor liegen in `sd_games_examples/lola_kart/`.
 - [D] Was die Reifen aufwirbeln (Staub, Matsch, Gischt, Funken), entscheidet der Untergrund und ob er nass ist, nie die Karte. Gras ist auf jeder Karte
 - [D] Die 3D-Karts sollen echt aussehen: Rücklichter, Lack, haftender Schmutz, Reifen aus Gummi, richtige Materialien (Daniel, 02.01.2027). [C] Was haftet, entscheidet ebenfalls der Untergrund; Figuren bleiben dabei, wie sie sind.
   Gras. Neben der Bahn staubt es mehr als auf ihr.
+- [D] Mitlenken gibt es nur als Option „Lenkhilfe“, ab Werk aus. Bei jedem Sprung muss eindeutig zu sehen sein, wo man hin muss (Landeziel, `render/landing.lua`).
 - [D] Die Touch-Steuerung bleibt, wie sie ist. Mit Controller gibt man selbst Gas.
 - [D] Kein Geist- und kein Zeitfahrmodus.
 - [D] Umdrehen und Rückwärtsfahren gibt es als Option „Freies Fahren“, ab Werk aus. [C] Eine neue Karte muss sich damit auch von hinten befahren lassen.
@@ -245,5 +246,6 @@ Für die übrigen Figuren gibt es noch keinen bestätigten Steckbrief.
 - Drehen bei Treffern (Stufen und Vorgabe 1/2 von Daniel): gilt auch für Pfützen, Motorplatzer und Computergegner, Tempoverlust und
   Schutzzeit bleiben in jeder Stufe gleich, im WLAN zählt der Host
 - Karts sind ab Werk gemalt, 3D ist eine Option
+- Landeziel: Zielscheibe und Pfeil in Türkis, auch bei eingeschalteter Lenkhilfe
 - Der Name „Pfotenparty“
 - Alle Regeln mit [C] in dieser Datei

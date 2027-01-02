@@ -15,7 +15,7 @@ return function(G)
   MP.customLastTrack = 1
 
   MP.PORT = 42110
-  MP.PROTO = 43        -- Paketformat und Streckenverlauf; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
+  MP.PROTO = 44        -- Paketformat und Streckenverlauf; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
   MP.active = false
   MP.role = "none"
   MP.lobbyView = "search"
@@ -893,6 +893,7 @@ return function(G)
             elseif kind == "ice_patch" then G.traps[#G.traps + 1] = { z = iz, x = ix, owner = srcSlot, life = 20.0, kind = "ice_patch", route = G.ROUTES.at(road, iz) }
             elseif kind == "schleuder" then                             -- Wehrgang der Burg (tracks/track13_leben.lua)
               if G.S13 and G.S13.shoot then G.S13.shoot(G.racers[srcSlot], math.floor(itgt), iz) end
+            elseif G.SHOT.receive(kind, iz, ix, itgt) then
             elseif G.LASSO.receive(kind, iz, srcSlot, itgt) then
             elseif G.BEACH.place(kind, iz, ix, ivx, srcSlot, road) then      -- Strand-Items
             elseif kind == "soccer" then G.yarns[#G.yarns + 1] = { z = iz, x = ix, vx = ivx, kind = "soccer", owner = srcSlot, life = 5.2, route = G.ROUTES.at(road, iz) }

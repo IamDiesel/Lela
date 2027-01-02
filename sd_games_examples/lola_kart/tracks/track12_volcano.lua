@@ -2,9 +2,9 @@
 --
 -- In der letzten Runde versperrt Lava die Bruecke im Dschungel, dafuer geht der Berg auf: Alle fahren hindurch
 -- (ROUTES mit detour = true). Innen eine Holz-Achterbahn: steile Abfahrt vom Tor in der Lore, einmal rund um die
--- Schatzinsel und unter der eigenen Abfahrt hindurch. Dort kippt die Lore weg. Danach auf eigenen Raedern: Sprung
--- ueber den Lava-Abhang (Luecke in der Bahn), eine zweite Runde hinauf bis zum Krater, oben hinaus und im
--- Gleitflug zum Katzenklo.
+-- Schatzinsel und unter der eigenen Abfahrt hindurch bis zum Lava-Abhang (Luecke in der Bahn). Beim Sprung huepft
+-- das Kart aus der Lore, sie stuerzt in die Tiefe. Danach auf eigenen Raedern eine zweite Runde hinauf bis zum
+-- Krater, oben hinaus und im Gleitflug zum Katzenklo.
 -- An einer Weiche zweigt das Schatzgleis ab (3 Pfoten): kuerzer, mit Item-Boxen und Turbo, aber schmal, ohne
 -- Gelaender und dicht ueber der Lava.
 --
@@ -35,7 +35,8 @@ return function(G, S12, env)
   local CONE_IN = 0.36                     -- Radius des Kraters als Anteil des Fusses
   local NOTCH_AT, NOTCH = 2.95, 9.5        -- Richtung und Tiefe der Scharte im Kraterrand (dort geht es hinaus)
   local JUMP_LAVA, JUMP_TOP = 11, 12       -- Nummern der beiden Spruenge in R3H.jumps
-  local LORE_FALL = 1.5                    -- Sekunden, die eine leere Lore in die Tiefe taumelt
+  local LORE_FALL = 2.1                    -- Sekunden, die eine leere Lore in die Tiefe taumelt
+  local LORE_SPEED, LORE_HIT = 36, 0.62    -- so schnell schiesst sie voraus, nach so vielen Sekunden prallt sie an die Felswand
 
   -- Innere Huelle von unten nach oben: { Radius, Hoehe }. Zeile HOLE_ROW hat das Loch fuer den Stollen, oben ist sie offen.
   local HULL = { { 57, -51 }, { 61, -38 }, { 63, -21 }, { 60, -4.6 }, { 55, 7.2 }, { 50.5, 16 }, { 39.5, 27 }, { 29.3, 39 }, { 24, 49.6 } }
@@ -102,7 +103,7 @@ return function(G, S12, env)
       return bi
     end
     VOLC.gateIn = near(V.x + V.r, 0, 368)
-    VOLC.cartIn, VOLC.cartOut = near(358, 0, 368), near(326, -27, 389)
+    VOLC.cartIn = near(358, 0, 368)          -- ab hier steht das Kart in der Lore, bis zur Kante lip
     local lip, land, top, down = near(272, -8, 367), near(274, -8.6, 341), near(265, 53.5, 359), rt.to - 3
     VOLC.lip, VOLC.land, VOLC.top = lip, land, top
     segs[down].wy = 0
@@ -372,7 +373,19 @@ return function(G, S12, env)
         local function pb(o, y) return b.wx + b.rx * o, yb + (y or 0), b.wz + b.rz * o end
         local function strip(o0, o1, p0, p1, y0, y1, c, maxD, flg, tex, us)
           local x0, h0, z0 = pb(p0, y0); local x1, h1, z1 = pb(p1, y1); local x2, h2, z2 = pa(o1, y1); local x3, h3, z3 = pa(o0, y0)
-          if tex then R3H.addQuadTex(x0, h0, z0, x1, h1, z1, x2, h2, z2, x3, h3, z3, c, maxD, flg, tex, us, step)
+          -- In der Spirale ist ein Bahnstueck in sich verdreht. Zwei grosse Dreiecke laegen dort bis zu 0,3 m neben der Fahrflaeche und
+          -- schnitten Schienen, Turbofeld und Reifenspuren an. Darum so viele Streifen, dass hoechstens 2 cm bleiben.
+          local twist = abs((p1 - p0) * sqrt((b.rx - a.rx) ^ 2 + (b.rz - a.rz) ^ 2) * a.ty) / 4
+          local n = (tex and full() and a.ty) and min(12, floor(twist / 0.02) + 1) or 1
+          if n > 1 then
+            for k = 0, n - 1 do
+              local u0, u1 = k / n, (k + 1) / n
+              local ax, ay, az = pa(o0 + (o1 - o0) * u0, y0 + (y1 - y0) * u0); local cx, cy, cz = pa(o0 + (o1 - o0) * u1, y0 + (y1 - y0) * u1)
+              local bx, by, bz = pb(p0 + (p1 - p0) * u0, y0 + (y1 - y0) * u0); local dx, dy, dz = pb(p0 + (p1 - p0) * u1, y0 + (y1 - y0) * u1)
+              r3d.add_tri(bx, by, bz, dx, dy, dz, cx, cy, cz, c, maxD, flg, tex, us * u0, 0, us * u1, 0, us * u1, step)
+              r3d.add_tri(bx, by, bz, cx, cy, cz, ax, ay, az, c, maxD, flg, tex, us * u0, 0, us * u1, step, us * u0, step)
+            end
+          elseif tex then R3H.addQuadTex(x0, h0, z0, x1, h1, z1, x2, h2, z2, x3, h3, z3, c, maxD, flg, tex, us, step)
           else r3d.add_quad(x0, h0, z0, x1, h1, z1, x2, h2, z2, x3, h3, z3, c, maxD, flg) end
         end
         -- Wo die Bahn noch auf der anderen liegt, nur den Teil daneben zeichnen
@@ -399,7 +412,7 @@ return function(G, S12, env)
             end
           end
         end
-        if a.boost then strip(-a.hw * 0.4, a.hw * 0.4, -b.hw * 0.4, b.hw * 0.4, 0.16, 0.16, C.white, 150, 11, TX.TURBO, 1) end
+        if a.boost then strip(-a.hw * 0.4, a.hw * 0.4, -b.hw * 0.4, b.hw * 0.4, 0.09, 0.09, C.white, 150, 11, TX.TURBO, 1) end
       end
       i = j
     end
@@ -457,7 +470,7 @@ return function(G, S12, env)
     wall(-8.4, -5.2); wall(-5.2, 5.2, true); wall(5.2, 8.4)
   end
 
-  --- Kristalle, Schatzinsel, Piratenwrack, Katzenschaedel (Modelle aus models3d_beach.lua), Laternen, Stalaktiten
+  --- Kristalle, Schatzinsel, Piratenwrack, Katzenschaedel (Modelle aus models3d_beach.lua), Laternen
   local function furnish()
     local id, big = G.M3.id, full()
     local function put(name, x, y, z, yaw, scale, maxD)
@@ -479,10 +492,6 @@ return function(G, S12, env)
     put("wreck", 251, LAVA_Y - 0.5, 392, 1.15, 1.25)
     put("catskull", V.x - 57, -14, 366, pi / 2, 12, 170)
     if big then
-      for k = 0, 16 do                      -- Stalaktiten
-        local a, r = k * 2.399, 12 + noise(k, 3) * 28
-        put("spike", V.x + cos(a) * r, 33 - (r / 44) ^ 2 * 17, V.z + sin(a) * r, k, 6 + noise(k, 6) * 7, 150)
-      end
       local rt = VOLC.route
       for i = VOLC.gateIn + 9, VOLC.top - 4, 9 do
         local s = rt.segs[i]
@@ -490,7 +499,10 @@ return function(G, S12, env)
           local o = side * (s.hw + 0.8)
           local x, z, free = s.wx + s.rx * o, s.wz + s.rz * o, true
           for _, q in pairs(VOLC.gold.segs) do if abs(q.wy - s.wy) < 6 and (q.wx - x) ^ 2 + (q.wz - z) ^ 2 < 36 then free = false end end
-          if free and not s.gap then put("lantern", x, s.wy + 0.2, z, atan(s.tx, s.tz), 1.0, 110) end
+          -- Auf der Innenseite der Kurve schoebe sich eine hohe Laterne zwischen Kamera und Kart: dort nur kniehoch
+          local q = rt.segs[i + 3]
+          local inner = side * (s.tz * (q.tx - s.tx) - s.tx * (q.tz - s.tz)) > 0.02
+          if free and not s.gap then put("lantern", x, s.wy + 0.2, z, atan(s.tx, s.tz), inner and 0.42 or 1.0, 110) end
         end
       end
     end
@@ -529,6 +541,7 @@ return function(G, S12, env)
   function VOLC.reset()
     VOLC.active, VOLC.openT, VOLC.shakeAt, VOLC.warned = false, 0, nil, false
     VOLC.route.open, VOLC.gold.open = false, false
+    for _, r in ipairs(G.racers or {}) do r.lore = nil end
   end
 
   --- Finale: Der Berg geht auf.
@@ -580,33 +593,39 @@ return function(G, S12, env)
     r3d.view_group(view)
   end
 
-  -- Lore unter Kart r. Sie steht wie das Kart darin (Lenken, Driften), kippt am Ende des ersten Kreises weg und
-  -- fliegt ueber die Bande in den Lavasee.
+  -- Lore unter Kart r, vom Tor bis zur Kante des Lava-Abhangs. Sie steht wie das Kart darin (Lenken, Driften).
+  -- Beim Sprung schiesst sie unter dem Kart voraus, prallt unter der Landekante an die Felswand und stuerzt in den
+  -- Abgrund, so sieht man sie fallen. Wer danach noch einmal springen muss, faehrt schon ohne sie.
   local function pushLore(r, now, near)
-    local id, si = G.M3.id.lore, floor(r.z / G.SEG_LEN) + 1
-    if r.route and r.route.zone == 8 and si >= VOLC.cartIn and si <= VOLC.cartOut then
+    local id, si, L = G.M3.id.lore, floor(r.z / G.SEG_LEN) + 1, r.lore
+    local inside = r.route and r.route.zone == 8
+    if L and L.off and L.lap ~= r.lap then r.lore, L = nil, nil end
+    if inside and si >= VOLC.cartIn and si < VOLC.lip and not (L and L.off) then
       local x, y, z, tx, ty, tz = G.evalTrack3D(r.z, r.x, r.route)
       local own = r == G.viewer
       local yaw = own and G.cam3dYaw + G.ANIM.yaw(r) or atan(tx, tz) + G.ANIM.yaw(r, 0)
-      local L = r.lore or {}
+      L = L or {}
       r.lore = L
-      L.x, L.y, L.z, L.yaw, L.vx, L.vz, L.off = x, y + 0.42, z, yaw, tx * 27, tz * 27, nil
+      L.x, L.y, L.z, L.yaw, L.vx, L.vz, L.lap = x, y + 0.42, z, yaw, tx * LORE_SPEED, tz * LORE_SPEED, r.lap
       if near(x, y, z, 120) then
         r3d.mesh(id, x, L.y, z, yaw, LORE, -math.asin(G.clamp(ty, -1, 1)) * cos(yaw - atan(tx, tz)), sin(now * 21 + r.z) * 0.015)
       end
-    elseif r.lore then
-      local L = r.lore
+    elseif L then
       if not L.off then
         L.off = now
-        if r.isPlayer and not r.finished then
-          play("rumble", "bump")
-          G.showBubble("TSCHUESS, LORE! JETZT AUF EIGENEN RAEDERN!", 1.6, C.gold)
-        end
+        if r.isPlayer and not r.finished then play("rumble", "bump") end
+      end
+      -- Erst nach der Landung melden, im Sprung steht dort noch der Hinweis der Rampe
+      if inside and si > VOLC.land and not L.said then
+        L.said = true
+        if r.isPlayer and not r.finished then G.showBubble("TSCHUESS, LORE! JETZT AUF EIGENEN RAEDERN!", 1.6, C.gold) end
       end
       local t = now - L.off
-      if t > LORE_FALL then r.lore = nil return end
-      local x, y, z = L.x + (L.vx + L.vz * 0.7) * t, max(LAVA_Y - 1, L.y + 17 * t - 24 * t * t), L.z + (L.vz - L.vx * 0.7) * t
-      if near(x, y, z, 120) then r3d.mesh(id, x, y, z, L.yaw + t * 2, LORE, -t * 4, t * 3) end
+      if t > LORE_FALL then return end
+      local go = min(t, LORE_HIT) - max(0, t - LORE_HIT) * 0.12             -- Weg voraus, nach dem Aufprall etwas zurueck
+      local off = min(t, LORE_HIT) * 0.24                                   -- leicht zur Seite, sonst verdeckt sie das Kart
+      local x, y, z = L.x + L.vx * go + L.vz * off, max(LAVA_Y - 2, L.y + 6 * t - 14 * t * t), L.z + L.vz * go - L.vx * off
+      if near(x, y, z, 120) then r3d.mesh(id, x, y, z, L.yaw + t * 0.6, LORE, t * 3.4, t * 1.1) end
     end
   end
 

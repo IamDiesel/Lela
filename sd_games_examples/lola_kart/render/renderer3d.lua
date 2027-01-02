@@ -214,35 +214,8 @@ return function(G)
     r3d.render(cs.cam3dX + shakeX, cs.cam3dY + shakeY, cs.cam3dZ, cs.cam3dYaw, cs.cam3dPitch, cs.camFov3d or 268, skyClear)
     G.TRAIL.draw(pl, now)
     G.SIGNS.draw(pl, now)
+    G.LAND.draw(pl, now)
     if tMeta.drawDecorWorld then tMeta.drawDecorWorld(now) end
-
-    -- Landezonen-Zielmarker voraus waehrend Gleiterflug
-    if G.R3H.airJumpId and G.gliderTimer > 0 then
-      R3H.jumpLandSeg = R3H.jumpLandSeg or {}
-      local lSeg = R3H.jumpLandSeg[G.R3H.airJumpId]
-      if not lSeg then
-        for sOff = 1, 70 do
-          local sIdx = ((pSeg + sOff - 1) % G.NUM_SEGS) + 1
-          local sgT = segs[sIdx]
-          if sgT and (not sgT.gap) and (not sgT.glide) and (not sgT.launchBoost) then
-            lSeg = sIdx; break
-          end
-        end
-        R3H.jumpLandSeg[G.R3H.airJumpId] = lSeg or 0
-      end
-      if lSeg and lSeg > 0 then
-        local lx0, ly0, lz0 = G.evalTrack3D((lSeg + 0.5) * G.SEG_LEN, -0.55)
-        local lx1, ly1, lz1 = G.evalTrack3D((lSeg + 0.5) * G.SEG_LEN,  0.55)
-        local v0, sx0, sy0, sc0 = r3d.project(lx0, ly0 + 0.55, lz0, false)
-        local v1, sx1, sy1 = r3d.project(lx1, ly1 + 0.55, lz1, false)
-        if v0 and v1 and sc0 > 3 then
-          local pulseCol = (floor(now * 8) % 2 == 0) and C.padCyan or C.gold
-          gfx.line(floor(sx0), floor(sy0), floor(sx1), floor(sy1), pulseCol)
-          gfx.line(floor(sx0), floor(sy0) - 2, floor((sx0 + sx1) * 0.5), floor((sy0 + sy1) * 0.5) - 7, C.white)
-          gfx.line(floor(sx1), floor(sy1) - 2, floor((sx0 + sx1) * 0.5), floor((sy0 + sy1) * 0.5) - 7, C.white)
-        end
-      end
-    end
 
     R3H.sprN = 0
     local KART_NEAR = 2.2
@@ -285,7 +258,7 @@ return function(G)
     -- Was als 3D-Modell gezeichnet wird (models3d.lua), braucht hier kein Sprite mehr
     local mesh3d = G.M3.on
     if G.sprRoboVac and not mesh3d then
-      for _, v in ipairs(G.vacuums) do
+      for _, v in ipairs(G.vacuums) do if not v.away then
         local vx = math.sin(G.EVENTS.now(now) * 1.45 + v.phase) * 0.72
         local x, y, z = G.evalTrack3D(v.z, vx)
         local dx, dy, dz = x - G.cam3dX, y - G.cam3dY, z - G.cam3dZ
@@ -295,12 +268,12 @@ return function(G)
           sid = sid + 1
           pushSpr(sid, "v", v, x, y, z, d2, nil, nil, nil, (math.cos(G.EVENTS.now(now) * 1.45 + v.phase) < 0), false)
         end
-      end
+      end end
     end
     if #G.dynObs > 0 then
       for _, ob in ipairs(G.dynObs) do
         local osg = segs[ob.seg]
-        local doEval = not G.M3.drawsObstacle(ob)
+        local doEval = not ob.away and not G.M3.drawsObstacle(ob)
         if osg and doEval then
           local odx, odz = osg.wx - G.cam3dX, osg.wz - G.cam3dZ
           if (odx * cFx + odz * cFz) < -3.0 or (odx*odx + odz*odz) > 16900 * G.view2 then doEval = false end
@@ -614,6 +587,13 @@ return function(G)
             gfx.circle(math.floor(sx), math.floor(sy) - rad, math.max(1, math.floor(rad * 0.5)), C.amber)
           end
         end
+      end
+    end
+    for _, f in ipairs(G.SHOT.flying) do                       -- Weggeschossenes ohne 3D-Modell: Brocken
+      if not G.M3.flies(f) then
+        local fx3, fy3, fz3 = G.evalTrack3D(f.z, f.x, f.route)
+        local vis, sx, sy, sc = r3d.project(fx3, fy3 + 0.45, fz3, true)
+        if vis and sc > 4 then G.SHOT.drawBits(f, sx, sy, 1.8 * sc) end
       end
     end
     for _, y in ipairs(mesh3d and {} or G.yarns) do

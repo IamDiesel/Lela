@@ -252,7 +252,6 @@ return function(G)
     def("treasure", treasure(new, full)); def("wreck", wreck(new, full))
     def("catskull", catSkull(new(), 0, 0, 0, 1, rgb(244, 226, 196), rgb(60, 20, 30), rgb(255, 190, 60), full and 12 or 7, full and 8 or 5))
     if full then
-      def("spike", new():prism(6, 0, 0, -1, 0, 0.15, 0.28, rgb(112, 66, 82)))
       def("lantern", new():limb(0, -1, 0, 0.18, 0, 4.0, 0, 0.14, rgb(116, 74, 46), 4):box(-0.42, 3.9, -0.42, 0.42, 5.0, 0.42, rgb(255, 226, 130), rgb(116, 74, 46)))
     end
     -- Felstor: verschlafener Mund mitten im Stein

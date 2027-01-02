@@ -166,7 +166,7 @@ return function(G)
       if not avoidLane and #G.vacuums > 0 then
         for _, v in ipairs(G.vacuums) do
           local dseg = (v.seg - segIdx + G.NUM_SEGS) % G.NUM_SEGS
-          if dseg <= 5 then
+          if dseg <= 5 and not v.away then
             local vx = math.sin(G.EVENTS.now(now) * 1.45 + v.phase) * 0.72
             if math.abs(r.targetLane - vx) < 0.46 and dodgeSkill > 0.45 then
               avoidLane = (vx > 0) and -0.58 or 0.58

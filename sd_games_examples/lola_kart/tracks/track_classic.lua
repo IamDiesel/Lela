@@ -64,6 +64,7 @@ return function(G)
 
   --- Querlage eines beweglichen Hindernisses. Dinge aus core/events.lua liefern zusaetzlich ihren Zustand.
   function G.evalDynObsX(ob, now)
+    if ob.away then return 9, "gone" end                      -- weggeschossen (core/shoot_off.lua)
     if ob.pose then return ob:pose() end
     now = G.EVENTS.now(now)
     if ob.kind == "garageCar" then

@@ -137,9 +137,11 @@ return function(G)
   end
 
   local function beeLane(t) return t.lane + sin(clock() * 1.3 + t.phase) * 0.10 end
+  CL.beeLane = beeLane
 
   --- Beruehrt ein Kart bei Querlage x dieses Ding?
   local function touches(t, x)
+    if t.away then return false end                   -- weggeschossen (core/shoot_off.lua)
     if t.kind == "hose" then return (x - hoseTip(t)) * t.side > -0.10 end
     local lane = (t.kind == "bee") and beeLane(t) or t.lane
     return abs(x - lane) < THINGS[t.kind].half
@@ -498,10 +500,10 @@ return function(G)
   function CL.signsAt(i, p, now)
     for _, t in ipairs(CL.at[i] or {}) do
       local q = SIGN[t.kind]
-      G.SIGNS.ground2D("bad", p, t.kind == "hose" and hoseTip(t) or t.kind == "bee" and beeLane(t) or t.lane, q[1], q[2])
+      if not t.away then G.SIGNS.ground2D("bad", p, t.kind == "hose" and hoseTip(t) or t.kind == "bee" and beeLane(t) or t.lane, q[1], q[2]) end
     end
     for _, v in ipairs(G.vacuums) do
-      if v.seg == i then G.SIGNS.ground2D("bad", p, sin(G.EVENTS.now(now) * 1.45 + v.phase) * 0.72, 54, 78) end
+      if v.seg == i and not v.away then G.SIGNS.ground2D("bad", p, sin(G.EVENTS.now(now) * 1.45 + v.phase) * 0.72, 54, 78) end
     end
   end
 
@@ -511,7 +513,7 @@ return function(G)
     if p.sy > p.clipY + 60 * p.scale then return end    -- hinter einer Kuppe
     if i == d.lane[1] then sign(p, d.lane[3] * 1.22, 1) end
     if i == d.gate[1] then drawGate(p, d.gate[2]) sign(p, d.gate[2] * 1.26, 2) end
-    if CL.at[i] then for _, t in ipairs(CL.at[i]) do draw[t.kind](p, t, now) end end
+    if CL.at[i] then for _, t in ipairs(CL.at[i]) do if not t.away then draw[t.kind](p, t, now) end end end
     if CL.wetAt and i >= d.wet[1] and i <= d.wet[2] and i % 13 == 0 then drawSprinkler(p, now) end
     if CL.smokeAt and n <= 34 then
       for _, c in ipairs(d.smoke) do if c[1] == i then drawChimney(p, c[2], now) end end
@@ -519,7 +521,7 @@ return function(G)
     if CL.carpetAt and i == d.carpet[2] + 1 then drawRoll(p, d.carpet[3]) end
     -- Saugroboter der Wohnzimmer-Strecke
     for _, v in ipairs(G.vacuums) do
-      if v.seg == i and G.sprRoboVac then
+      if v.seg == i and G.sprRoboVac and not v.away then
         gfx.sprite_3d(G.sprRoboVac, floor(p.sx + sin(G.EVENTS.now(now) * 1.45 + v.phase) * 0.72 * p.rw), floor(p.sy), G.clamp(p.scale * 0.95, 0.06, 1.8), 0, p.clipY, false)
       end
     end

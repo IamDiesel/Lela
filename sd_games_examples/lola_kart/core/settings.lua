@@ -139,7 +139,7 @@ return function(G)
     add("ctrl", t[1], t[2], function() return o.names[o.sel] end, function(dir) G.IN.cycleTab5(o, dir) end, nil, function() return o.set ~= nil end)
   end
   val, press = flag("assistOn", "assist3")
-  add("ctrl", "assist", "Lenkhilfe", val, press, "Hilft, auf der Strecke zu bleiben")
+  add("ctrl", "assist", "Lenkhilfe", val, press, "Hält dich auf der Bahn, auch auf Abkürzungen")
 
   -- Rennen und Regeln. Tageszeit und Wetter gibt es nur, wo die App sie malen kann (nicht auf dem Tab5).
   link("race", "sky", "Tageszeit und Wetter", NEXT_RACE, function() return G.ATMO.available() end)

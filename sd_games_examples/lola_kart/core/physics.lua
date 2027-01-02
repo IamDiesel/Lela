@@ -85,6 +85,7 @@ return function(G)
   local HOP_SINK = 12.0       -- Schwerkraft bei Huepfern ohne Schirm
   local GLIDE_SINK = 7.0      -- Sinkrate mit Schirm
   local GAP_ALT = 2.2         -- so hoch fliegen Computergegner ueber eine Luecke
+  local AIR_FREE = 1.25       -- ohne Lenkhilfe darf man im Sprung mindestens so weit neben die Mitte geraten
   local RAMP_SPEED = 0.86     -- Tempo (Anteil der Hoechstgeschwindigkeit), ab dem gebaute Rampen weit tragen
   local PERFECT_BEFORE, PERFECT_AFTER = 0.22, 0.18   -- Zeitfenster fuer den perfekten Absprung (Sekunden)
   local PERFECT_BOOST = 1.5   -- Turbo bei der Landung (Sekunden)
@@ -1097,6 +1098,7 @@ return function(G)
     G.racers = {}
     G.yarns = {}
     G.traps = {}
+    G.SHOT.reset()
     G.hornWaves = {}
     G.boxRespawn = {}
     G.hopZ, G.hopVz = 0, 0
@@ -1988,8 +1990,7 @@ return function(G)
           local dzStep = go * (free and cosR or math.max(0.20, cosR)) * dt * zMul
           local dTrackYaw = (sg.dYaw or 0) * (dzStep / G.SEG_LEN)
           local maxYaw = G.drifting and 0.82 or 1.15
-          -- Schmale Wege ohne Gelaender fuehren das Kart ein Stueck mit in die Kurve (rt.lead), sonst sind sie
-          -- fuer Menschen kaum zu halten
+          -- Mit Lenkhilfe fuehren schmale Wege das Kart ein Stueck mit in die Kurve (rt.lead)
           if r.route then dTrackYaw = dTrackYaw * (1 - G.ROUTES.leadNow(r)) end
           r.relYaw = G.FREE.limit(r, r.relYaw - dTrackYaw, yawWas, maxYaw, maxSpd, isAirborne)
           -- Dreht sich das Kart im Drift wirklich? Quer an einer Wand oder am Anschlag entlang zu rutschen laedt nichts
@@ -2022,7 +2023,7 @@ return function(G)
               local lim = wall or (side < 0 and sg.limL or sg.limR) or 2.45
               r.x = side * math.min(math.abs(nextX), math.max(lim - 0.02, math.abs(prevX) - 1.6 * dt))
             elseif isAirborne then
-              local far = sg.airLim or 2.45                                    -- airLim: So breit ist die Landung
+              local far = math.max(sg.airLim or 2.45, G.assistOn and 0 or AIR_FREE)      -- airLim: So breit ist die Landung
               r.x = G.clamp(nextX, -far, far)
             elseif mouth and nextX * side <= mouth then
               r.x = nextX
@@ -2417,7 +2418,7 @@ return function(G)
         local ballSpd = beach and maxSpd * 1.55 or math.max(baseYarnSpd * 1.10, maxSpd * 2.1)
         local stepZ = ballSpd * throwRate(y) * dt
         y.z = (y.z + stepZ) % G.TRACK_LEN
-        y.x = y.x + (y.vx or 0.6) * dt
+        if not G.SHOT.guide(y, prevZ, dt, now) then y.x = y.x + (y.vx or 0.6) * dt end
         if y.x > 0.92 then y.x = 0.92; y.vx = -math.abs(y.vx or 0.6)
         elseif y.x < -0.92 then y.x = -0.92; y.vx = math.abs(y.vx or 0.6) end
         for ri = 1, #G.racers do
@@ -2461,7 +2462,7 @@ return function(G)
         if tgt then
           local prevRel = (tgt.z - prevZ + G.TRACK_LEN) % G.TRACK_LEN
           local latRate = (prevRel < 900) and 14.0 or 8.0
-          y.x = y.x + (tgt.x - y.x) * (1.0 - math.exp(-latRate * dt))
+          if not G.SHOT.guide(y, prevZ, dt, now, prevRel) then y.x = y.x + (tgt.x - y.x) * (1.0 - math.exp(-latRate * dt)) end
           local dz = math.abs(tgt.z - y.z)
           if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
           if (dz < 140 or prevRel <= stepZ + 140) and math.abs(tgt.x - y.x) < 0.48 and not jumpedOver(y, tgt) then
@@ -2490,6 +2491,7 @@ return function(G)
           end
         end
       end
+      if y.life > 0 then G.SHOT.sweep(y, prevZ, (y.z - prevZ) % G.TRACK_LEN, now) end      -- raeumt Fallen und Hindernisse weg
       if y.life <= 0 then table.remove(G.yarns, yi) end
     end
 
@@ -2515,6 +2517,7 @@ return function(G)
       G.homingTrackCd = 0.34
     end
 
+    G.SHOT.update(dt)
     G.BEACH.update(dt, absorbOrSpin)
     G.LASSO.update(dt)
     G.WEAR.update(dt)
@@ -2526,7 +2529,7 @@ return function(G)
       if tr.kind == "crab" then tr.x = G.BEACH.crabLane(tr) end      -- flitzt quer ueber die Bahn
       local hitW, reach, msg, msgC, spinT, spdM, hitSnd = table.unpack(TRAPS[tr.kind or "napf"] or TRAPS.napf)
       reach = reach * throwRate(tr)
-      for ri = 1, #G.racers do
+      for ri = 1, tr.life > 0 and #G.racers or 0 do
         local r = G.racers[ri]
         if r.route == tr.route and r.spinTimer <= 0 and r.starTimer <= 0 and r.blinkTimer <= 0 and not PHYS.isAloft(r) then
           local dz = PHYS.zDist(r.z, tr.z)
@@ -2546,7 +2549,7 @@ return function(G)
     if #G.vacuums > 0 then
       for _, v in ipairs(G.vacuums) do
         local vx = math.sin(G.EVENTS.now(now) * 1.45 + v.phase) * 0.72
-        for ri = 1, #G.racers do
+        for ri = 1, v.away and 0 or #G.racers do
           local r = G.racers[ri]
           local dz = r.route and 1e9 or math.abs(r.z - v.z)
           if dz > G.TRACK_LEN * 0.5 then dz = math.abs(G.TRACK_LEN - dz) end
@@ -2574,7 +2577,7 @@ return function(G)
       for _, ob in ipairs(G.dynObs) do
         local ox, state = G.evalDynObsX(ob, now)
         local hitHalf = ob.half or ((ob.kind == "garageCar" or ob.kind == "smCart") and 0.42 or 0.34)
-        for ri = 1, (ob.pose and state ~= "live") and 0 or #G.racers do
+        for ri = 1, (ob.away or ob.pose and state ~= "live") and 0 or #G.racers do
           local r = G.racers[ri]
           local dz = r.route and 1e9 or math.abs(r.z - ob.z)
           if dz > G.TRACK_LEN * 0.5 then dz = math.abs(G.TRACK_LEN - dz) end

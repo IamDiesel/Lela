@@ -182,9 +182,9 @@ return function(G)
 
   local function badThings()
     for _, t in ipairs(G.traps) do put("bad", t.z, t.x, 1.35, 2.2, t.route, t.kind == "fake_box" and LURE) end
-    for _, v in ipairs(G.vacuums) do put("bad", v.z, sin(G.EVENTS.now(nowT) * 1.45 + v.phase) * .72, 1.5, 2.2) end
+    for _, v in ipairs(G.vacuums) do if not v.away then put("bad", v.z, sin(G.EVENTS.now(nowT) * 1.45 + v.phase) * .72, 1.5, 2.2) end end
     for _, ob in ipairs(G.dynObs) do
-      if ob.kind ~= "bowl" then                                       -- der Wassernapf gehoert zu den Pfuetzen
+      if ob.kind ~= "bowl" and not ob.away then                                       -- der Wassernapf gehoert zu den Pfuetzen
         local lane, state = G.evalDynObsX(ob, nowT)
         if not ob.pose or state ~= "gone" then
           if ob.at and ob.spot then lane = ob.turn < .5 and ob.spot or ob.at end      -- Volleyball: wo er aufkommt

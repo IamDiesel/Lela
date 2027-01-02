@@ -1151,7 +1151,11 @@ return function(G)
 
     local function dot(x, y, z, size, c, most)
       local on, sx, sy, sc = r3d.project(x, y, z, false)
-      if on and sc > 1 then gfx.circle(floor(sx), floor(sy), G.clamp(floor(sc * size), 1, most or 6), c) end
+      if on and sc > 1 and r3d.glow then           -- mit Tiefe: Im Vulkan schienen Lampions und Walfontaenen sonst durch Fels und Bahn
+        local r = G.clamp(sc * size, 1, most or 6) / sc * 1.4
+        r3d.glow(x, y, z, r, c, 255)
+        r3d.glow(x, y, z, r, c, 90, true)
+      elseif on and sc > 1 then gfx.circle(floor(sx), floor(sy), G.clamp(floor(sc * size), 1, most or 6), c) end
     end
     for _, d in ipairs(S12.diggers or {}) do       -- fliegender Sand
       if vis(d.x, d.z, 75) then

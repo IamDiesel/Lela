@@ -48,7 +48,7 @@ return function(G)
   local PAD_BOOST = 1.15     -- Schwung je getroffener Insel (Sekunden Turbo)
   local DRIFT_LEVEL = 1      -- Driftstufe, die ein Drift-Tor sehen will
   local DRIFT_MEMORY = 6.0   -- so lange nach dem Drift gilt sie noch (Sekunden)
-  local LEAD = 0.55          -- Anteil der Kurve, den ein Weg ohne Gelaender von selbst mitnimmt
+  local LEAD = 0.55          -- Anteil der Kurve, den ein Weg ohne Gelaender mit Lenkhilfe von selbst mitnimmt
   local EDGE = 1.22          -- weiter aussen bricht man auf Routen mit `edge` ein
   local PAD_FINAL = 2.60     -- ... und fuer die letzte, also fuer alle ohne Platscher
 
@@ -156,7 +156,7 @@ return function(G)
   --   detour (Umleitung fuer alle), parent (Route, von der diese abzweigt), zone (eigene Zonennummer), missSplash ("lava")
   --   boxes = { Segmente mit Item-Boxen }
   --   pts[k].cut = true: Hinter diesem Punkt geht es an einem anderen Ort weiter (Tor in einen Innenraum, Strecke 13)
-  --   lead (0..1: so weit lenkt die Route von selbst mit; ohne Gelaender LEAD), slippery (glatt), endBoost (Sekunden Turbo fuer alle, die heil ankommen)
+  --   lead (0..1: so weit lenkt die Route mit Lenkhilfe von selbst mit; ohne Gelaender LEAD), slippery (glatt), endBoost (Sekunden Turbo fuer alle, die heil ankommen)
   -- Vor der Einfahrt endet die Wand der Hauptstrecke: Man darf schraeg ueber das Dreieck zwischen beiden Bahnen
   -- hineinfahren. Gilt, solange die Luecke schmal (rt.gore, Welteinheiten) und die Route noch fast auf gleicher
   -- Hoehe ist. Eingetragen wird je Segment, bis zu welcher Querlage das geht.
@@ -631,9 +631,10 @@ return function(G)
   end
 
   --- Wie stark die Route gerade von selbst mitlenkt: kurz nach der Einfahrt gar nicht, danach sanft zunehmend.
+  --- Nur mit eingeschalteter Lenkhilfe (Einstellungen > Steuerung, ab Werk aus), sonst lenkt allein der Fahrer.
   function ROUTES.leadNow(r)
     local rt = r.route
-    if not (rt and rt.lead) then return 0 end
+    if not (G.assistOn and rt and rt.lead) then return 0 end
     return rt.lead * G.clamp((segOf(r.z) - (r.rtInAt or rt.from) - 4) / LEAD_IN, 0, 1)
   end
 

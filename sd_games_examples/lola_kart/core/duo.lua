@@ -203,6 +203,7 @@ local function newSeat(A, no, real, restore, toHost)
     if not B or B.MP.role == "none" then return end
     B.gasManual = A.gasManual
     B.freeDrive = A.freeDrive
+    B.assistOn = A.assistOn
     B.imuOn, B.hasImu = A.IN.tiltOn(), S.isTouch() and A.hasImu
     B.IN.zeroed = B.IN.zeroed or A.IN.zeroed
     B.MP.paused = false

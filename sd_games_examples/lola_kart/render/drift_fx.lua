@@ -157,7 +157,8 @@ return function(G)
     local alt, hop, sail = G.PHYS.airOf(r)
     if sail or alt > 0.12 or hop > 2 or alt < -0.5 and not r.low then return false end
     local sg = G.ROUTES.segFor(r)
-    return not (sg and sg.gap and not r.low) and not G.WEAR.parked(r)
+    -- Hinter dem letzten Stueck vor einem Sprung der Vulkanbahn liegt schon kein Belag mehr
+    return not (sg and (sg.gap or sg.coaster and sg.launchBoost) and not r.low) and not G.WEAR.parked(r)
   end
 
   --- Bodenpunkte beider Hinterraeder in der Welt: links x, y, z, rechts x, y, z
@@ -273,8 +274,10 @@ return function(G)
     local muddy = (mud or 0) > 0                                   -- nasse Erde an den Reifen, verblasst auf der Strasse
     if muddy then hot, alpha = false, max(alpha, 210 * min(1, mud * 1.5)) end
     t.hot, t.alpha, t.l.mud, t.r.mud = hot, alpha, muddy, muddy
-    roll(t.l, lx, ly, lz, hot, alpha)
-    roll(t.r, rx, ry, rz, hot, alpha)
+    local sg = G.ROUTES.segFor(r)
+    local up = sg and sg.coaster and 0.05 or 0                     -- verdrehte Holzbahn: der Belag aus Dreiecken liegt stellenweise etwas hoeher
+    roll(t.l, lx, ly + up, lz, hot, alpha)
+    roll(t.r, rx, ry + up, rz, hot, alpha)
     -- Geschwindigkeit in der Welt aus dem Weg seit dem letzten Bild, geglaettet
     local x, z = (lx + rx) / 2, (lz + rz) / 2
     if t.x and dt > 0.001 then

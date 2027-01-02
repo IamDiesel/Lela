@@ -1135,6 +1135,12 @@ static int l_r3d_add_tri(lua_State* L) {
     float maxDist = (float)luaL_optnumber(L, 11, 0.0);
     uint8_t flags = (uint8_t)luaL_optinteger(L, 12, 1);
     uint8_t texId = (uint8_t)luaL_optinteger(L, 13, 0);
+    if (lua_gettop(L) >= 19) {                 // eigene Texturkoordinaten, wie in ViewLuaGame.cpp
+        float u[3], v[3];
+        for (int i = 0; i < 3; i++) { u[i] = (float)luaL_checknumber(L, 14 + i * 2); v[i] = (float)luaL_checknumber(L, 15 + i * 2); }
+        LuaRenderer3D::addTri(x, y, z, col, maxDist, flags, texId, u, v);
+        return 0;
+    }
     LuaRenderer3D::addTri(x, y, z, col, maxDist, flags, texId);
     return 0;
 }

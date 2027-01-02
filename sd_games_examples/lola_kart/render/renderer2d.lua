@@ -808,6 +808,7 @@ return function(G)
         end
       end
 
+      G.SHOT.draw2D(sIdx, p)
       if hasYarns then
         for _, y in ipairs(G.yarns) do
           local yIdx = (math.floor(y.z / G.SEG_LEN) % G.NUM_SEGS) + 1

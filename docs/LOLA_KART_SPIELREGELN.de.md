@@ -107,6 +107,21 @@ Das Kart dreht sich höchstens 66° von der Straße weg und kommt deshalb immer 
   („DRUEBERGEHUEPFT!“). Der Gewitterwolke entkommt man mit einem Turbo.
 - Kein Gummiband. Items richten sich nach dem Abstand zum Führenden in Sekunden, nicht nach dem Platz.
 
+### Lenkhilfe (Option, ab Werk aus)
+
+**Optionen > Steuerung > „Lenkhilfe“** (`G.assistOn`, im Spielstand `assist3`), auch in der Pause. Gilt für alle Fahrer am selben Gerät.
+
+- **Aus:** Es lenkt allein der Fahrer, auch auf Abkürzungen und im Sprung.
+- **An:** zieht das Kart zur Bahn und zur Mitte zurück, solange niemand lenkt, nimmt auf schmalen Wegen einen Teil der Kurve ab (`route.lead`)
+  und hält es beim Turmsprung im Freibad über der Landung (`seg.airLim`).
+- In beiden Fällen: Im Sprung ist bei |x| = 2,45 Schluss, und wer neben der Bahn auf festem Boden landet, rollt an ihren Rand zurück.
+
+### Landeziel (`render/landing.lua`)
+
+Jeder Sprung über eine Lücke zeigt auf den 3D-Strecken, wo man aufsetzen soll: eine türkise Zielscheibe auf der Landestelle und darüber ein
+schwebender Pfeil, im Flug auch am Bildrand, wenn das Ziel daneben liegt. Gilt von selbst für `seg.gap` und `route.leap`, mit und ohne Lenkhilfe.
+Reine Anzeige. Auf dem Tab5 gibt es nur den Pfeil (`r3d.decal` fehlt dort).
+
 ## Neben der Bahn (`core/verge.lua`)
 
 - **Randstein:** darf überfahren werden, es rumpelt und das Kart hüpft kurz.
@@ -142,6 +157,12 @@ Das Kart dreht sich höchstens 66° von der Straße weg und kommt deshalb immer 
 - **Wurfgeschosse** (Wollknäuel, Schneeball, Fußball, Wasserball; `core/physics.lua`): Das Wollknäuel fliegt gut doppelt so schnell
   wie das Höchsttempo der Klasse. Auf Nebenstrecken bekommen Geschosse denselben Streckenfaktor (`seg.zMul`) wie die Karts
   (`throwRate`), sonst hängen die Karts sie dort ab. Neue Geschosse ebenso bewegen.
+- **Wegschießen** (`core/shoot_off.lua`): Dieselben vier Geschosse fegen Fallen und Hindernisse von der Bahn und fliegen weiter.
+  Fallen der Mitfahrer sind dann weg, Hindernisse der Strecke kommen nach 20 s wieder, sobald kein Kart in der Nähe ist; was im Takt
+  fällt, beim nächsten Wurf. Steht beim Werfen dicht voraus etwas im Weg, hält das Geschoss erst darauf zu (`S.guide`). Es bleiben:
+  Pfützen, Schlaglöcher, Wassernäpfe, Eisplatten, Maulwurfshügel und Schläuche sowie fest Aufgehängtes (`STAYS`). Neues in `G.dynObs`,
+  `G.traps` und `G.vacuums` lässt sich von selbst wegschießen; wer `ob` selbst zeichnet, beachtet `ob.away`. Im WLAN entscheidet das
+  Gerät des Werfers (`LKM|ITEM`, Art `weg_...`), seit PROTO 44.
 - **Reichweiten auf Nebenwegen**: Hupe und andere Druckwellen, Lasso, Rempeln, Fallen (Auslösung und Ablageabstand) und die Monsterwelle nehmen
   ihre Reichweite mit demselben Faktor mal (`PHYS.roadRate`), reichen also überall gleich viele Meter weit.
 - **HINDERNISSE: WENIG, NORMAL, VIEL** (`core/obstacles.lua`) in den Optionen und in der Pause unter Einstellungen. Gilt ab dem
@@ -361,7 +382,8 @@ Hauptstrecke, damit Runden, Plätze und Items unverändert gelten. Auf der kürz
 - Jeder Weg wird mit einem simulierten Fahrer geprüft, der erst nach 0,2 Sekunden reagiert und unsauber lenkt.
   Richtwerte auf „Flott“: 1 Pfote klappt fast immer, 2 Pfoten etwa in jedem zweiten Versuch oder öfter,
   3 Pfoten mit Übung, auf „Turbo“ auch einmal nicht.
-- **Lenkhilfe** (`lead`): Auf Wegen lenkt die Straße einen Teil der Kurve selbst. Standard 0,55, je Weg einstellbar.
+- **Lenkhilfe** (`lead`): Nur mit eingeschalteter Lenkhilfe lenkt auf schmalen Wegen die Straße einen Teil der Kurve selbst
+  (Standard 0,55, je Weg einstellbar). Ab Werk ist sie aus, neue Wege müssen also ohne sie zu schaffen sein.
 - **Drift-Tor** (`ROUTES.driftProof`): zählt, sobald der Drift funkelt, und bleibt danach 6 Sekunden gültig
   (`DRIFT_LEVEL`, `DRIFT_MEMORY`). Man darf also in der Kurve davor driften und dann geradeaus durchfahren.
 - **Einmündung:** in Fahrtrichtung der Hauptstrecke und nie quer dazu. Danach muss das Kart zehn Segmente lang
@@ -392,8 +414,8 @@ bergab über die Kante), `camMinY` und `camMaxY` (Grenzen der Kamera, zum Beispi
   Abkürzung. Am Schluss bricht der Vulkan aus, dazu Strandparty am Abend mit Lampions und einer Polonaise über die Bahn.
 - Vulkanfahrt am Schnurrstrand (`tracks/track12_volcano.lua`): Ab drei Runden grummelt der Berg in der vorletzten Runde. In
   der letzten Runde liegt Lava auf der Dschungelbrücke, das Felstor versinkt und alle fahren durch den Vulkan. Ablauf:
-  Abfahrt und erster Kreis in der Lore, die steht wie das Kart darin (`ANIM.yaw`) und fliegt danach in die Lava; Sprung über den
-  Lava-Abhang (wer die Landebahn verfehlt, landet in der Lava und startet kurz davor neu); zweiter Kreis hinauf zum
+  Abfahrt und erster Kreis in der Lore, die steht wie das Kart darin (`ANIM.yaw`) und bleibt bis zur Kante, auch über das Schatzgleis; Sprung über den
+  Lava-Abhang, dabei stürzt die Lore in die Tiefe (wer die Landebahn verfehlt, landet in der Lava und startet kurz davor neu); zweiter Kreis hinauf zum
   Krater, oben hinaus und im Gleitflug bis zum Katzenklo. Beide Sprünge sind feste Flugbahnen (`flight()`). Lagune, Sandbank und Sandburg entfallen in dieser Runde. Im Berg zweigt das Schatzgleis ab.
 - Burg Schnurrstein (`tracks/track13_*.lua`): Runde 1 führt über eine Umleitung durch die Ruine und den Biketrail. Sobald der Führende
   auf dem Weinberg ist, schließt die Umleitung (`REBUILD_AT`). Die Burg wächst auf jedem Gerät erst aus der Staubwolke, wenn der
@@ -480,7 +502,7 @@ Der Prozessor rechnet in beiden Fällen Spiel, Gegner und Ton. Die Lage der Drei
 
 - Ablauf je Fenster: Schattenkarten; Strecke und Karts in ein Zwischenbild, dazu Glätte, Neigung und Texturplatz; Himmel; Wasser und Edelsteine; dann in einem Durchgang Eckenschatten, Licht und Dunst; Sterne, Fenster und Laternen; Spiegelung; Partikel und Figuren; Leuchten; Anzeigen. Sind Effekte, Wetter und Licht aus, entfällt das Zwischenbild.
 - Effekte und Wetter sehen auf beiden Wegen gleich aus. **Wer eine Formel in `LuaRenderer3DFx.h` oder `LuaRenderer3DAtmo.h` ändert, ändert sie auch in `LuaRenderer3DGpuLook.h`.** Wasser ist mit der Grafikeinheit immer fein gerechnet.
-- **Freigestellte 3D-Modelle** (`r3d.scene`: Mathespiel am Tor, Stechen, Katzenstrand, Hütchenspiel, Garage) malt auch die Grafikeinheit, jedes Modell in ein eigenes kleines Bild (`LuaRenderer3DGpuMeshes.h`, höchstens 12 je Bild, der Rest geht über den Prozessor). Am Mathe-Tor des S21 brachte das zu zweit 58 statt 29 Bilder.
+- **Freigestellte 3D-Modelle** (`r3d.scene`) malt die Grafikeinheit, wenn darunter ein Rennbild liegt, also beim Mathespiel am Tor. Ohne Rennbild (Stechen, Katzenstrand, Hütchenspiel, Garage) bleibt es beim Prozessor. Jede Szene kommt in ein eigenes kleines Bild (`LuaRenderer3DGpuMeshes.h`, höchstens 12 je Bild, der Rest geht über den Prozessor). Am Mathe-Tor des S21 brachte das zu zweit 58 statt 29 Bilder.
 - **Takt halten** (`render/gpu_light.lua`, `r3d.gpu_kick`): Nach einer ruhigen Strecke (Prozessor, Raum, Minispiel) lässt das S21 die Grafikeinheit bei niedrigem Takt, weil sie dort „nur“ zu 80 % beschäftigt ist, und das Bild stockt dauerhaft bei rund 45. Stockt es im Rennen, bekommt sie deshalb eine halbe Sekunde lang Arbeit, die man nicht sieht, und behält danach einen kleinen Rest davon (bis zu drei Versuche). Währenddessen zeigen Licht und Schatten auf „Automatisch“ alles. Erst wenn das nicht hilft, wird gespart.
 - Der Prozessor springt von selbst ein bei Räumen und Minispielen, die das ganze Bild selbst aus 3D-Körpern aufbauen, und wenn die Grafikeinheit nicht bereit ist. `r3d.gpu()` liefert den Grund, leer heißt Grafikeinheit.
 - Beim Umschalten beginnen „Effekte“ und „Wetter“ auf „Automatisch“ wieder mit der höchsten Stufe.
@@ -707,8 +729,9 @@ Nur wenn die Grafikeinheit zeichnet. Reine Anzeige: Fahren, Regeln und WLAN wiss
 
 Der Vulkan enthält eine ganze Höhle. Flächen, die zwischen `r3d.interior(true)` und `r3d.interior(false)` entstehen, gehören zum
 Innenraum. Vor jedem Kamerabild wählt `VOLC.chooseView`: 0 = nur draußen, 1 = beides (an Tor und Krater), 2 = nur Höhle. So kostet
-die Höhle draußen keine Rechenzeit und die Insel drinnen keine. Das Tab5 baut die Höhle gröber: weniger Kristalle, kein
-Stalaktit, keine Laterne, halbe Schienen. Strecke 12 hat dort rund 5830 feste Flächen von 6800 möglichen (`MAX_QUADS`, davon 900 für
+die Höhle draußen keine Rechenzeit und die Insel drinnen keine. Das Tab5 baut die Höhle gröber: weniger Kristalle,
+keine Laterne, halbe Schienen. In der Spirale sind die Bahnstücke in sich verdreht: `track()` teilt den Belag dort in Streifen, sonst schneidet er
+Schienen, Turbofeld und Reifenspuren an. Laternen an der Kurveninnenseite sind kniehoch, sonst verdecken sie das Kart. Strecke 12 hat dort rund 5830 feste Flächen von 6800 möglichen (`MAX_QUADS`, davon 900 für
 Bewegliches), auf Android rund 23200 von 26000.
 
 ### Durchblick an einen anderen Ort (`r3d.portal`)

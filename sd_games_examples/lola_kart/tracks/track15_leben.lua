@@ -429,7 +429,8 @@ return function(G, S15, K)
       end
     end
     for _, ob in ipairs(G.dynObs) do
-      if ob.kind == "s15volley" then
+      if ob.away then                                       -- weggeschossen (core/shoot_off.lua)
+      elseif ob.kind == "s15volley" then
         local lane = ob:pose()
         local x, y, z = on(ob.seg, lane)
         if near(x, y, z, 150) then
