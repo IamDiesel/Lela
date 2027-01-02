@@ -196,6 +196,7 @@ return function(G)
     end
     tex(TX.ROAD,    "sprites/tex_j8_road.png",    "asphalt",  gfx.rgb(66, 74, 94),    gfx.rgb(84, 92, 112))
     tex(TX.SNOW,    "sprites/tex_j8_snow.png",    "lawn",     gfx.rgb(196, 212, 240), gfx.rgb(176, 192, 228))
+    G.PARTS.ground(0, "snow")                                 -- das Gelaende ist einfarbig
     tex(TX.PATH,    "sprites/tex_j8_path.png",    "sand",     gfx.rgb(174, 188, 222), gfx.rgb(150, 162, 198))
     tex(TX.WATER,   "sprites/tex_j8_water.png",   "water",    gfx.rgb(34, 58, 96),    gfx.rgb(90, 120, 170))
     tex(TX.TIMBER,  "sprites/tex_j8_timber.png",  "wood",     gfx.rgb(86, 56, 40),    gfx.rgb(64, 40, 28))

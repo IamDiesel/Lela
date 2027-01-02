@@ -157,6 +157,7 @@ return function(G)
     r3d.gen_tex(T.POOL, "water", rgb(24, 92, 140), rgb(70, 190, 214))
     if G.LIQUID then G.LIQUID.set(T.WATER, "river") G.LIQUID.set(T.POOL, "pond") end
     r3d.gen_tex(T.DIRT, "sand", rgb(162, 128, 88), rgb(152, 118, 79))
+    G.PARTS.ground(T.DIRT, "earth")
     if not full() then r3d.gen_tex(T.PUDDLE, "water", rgb(130, 150, 130), rgb(96, 116, 96)) end
     r3d.gen_tex(T.TURBO, "turbo_chevron", rgb(255, 96, 140), rgb(255, 238, 200))
     if r3d.set_tex_scroll then r3d.set_tex_scroll(T.TURBO, 0.0, 2.50) end

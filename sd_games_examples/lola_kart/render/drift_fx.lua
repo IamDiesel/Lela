@@ -6,6 +6,7 @@
 --   Üppig     mehr Partikel, laengere Spuren
 --
 -- Spuren entstehen beim Driften, beim Boosten und beim Durchdrehen am Start, an beiden Hinterraedern und bei allen Fahrern.
+-- Wer bei Regen von der Wiese kommt, zieht kurz braune Spuren (G.PARTS.tires). Im Wasser gibt es keine.
 -- In der Luft, beim Huepfen, im Sturz und bei einer Panne reisst die Spur ab. Alles ist nur Anzeige und geht nicht ins Netz.
 --
 --   TRAIL.update(dt)        einmal je Rechenbild: Uhr, Partikel bewegen
@@ -54,6 +55,7 @@ return function(G)
   local clock, tick, dt = 0, 0, 0     -- Uhr der Spuren, laufendes Rechenbild, dessen Dauer
   local segs, nextSeg = {}, 1         -- Ringspeicher der Spurstuecke
   local look, markCol, smokeCol, hotCols = RUBBER, 0, 0, {}
+  local mudCol = gfx.rgb(96, 66, 38)
   local level = LEVEL[1]
 
   local function mix(a, b, k) return gfx.rgb(floor(a[1] + (b[1] - a[1]) * k), floor(a[2] + (b[2] - a[2]) * k), floor(a[3] + (b[3] - a[3]) * k)) end
@@ -192,7 +194,7 @@ return function(G)
     nextSeg = nextSeg % level.segs + 1
     s.ax, s.ay, s.az, s.bx, s.by, s.bz = w.ax, w.ay, w.az, w.bx, w.by, w.bz
     s.cx, s.cy, s.cz, s.dx, s.dy, s.dz = w.cx, w.cy, w.cz, w.dx, w.dy, w.dz
-    s.born, s.hot, s.alpha = clock, hot, alpha
+    s.born, s.hot, s.alpha, s.mud = clock, hot, alpha, w.mud
   end
 
   --- Ein Rad ist jetzt bei (x, y, z). w: Kante a-b des letzten Spurstuecks und c-d am Rad.
@@ -259,15 +261,18 @@ return function(G)
     if t.tick == tick then return end
     t.tick = tick
     local dir, charge = driftOf(r)
+    local mud, wading = G.PARTS.tires(r)
     local burnout = r.isPlayer and G.state == "race" and (G.startBurnoutTimer or 0) > 0
     local boost = (r.boostTimer or 0) > 0 and r.speed > 120
-    if dir == 0 and not boost and not burnout or r.speed < 40 or not onGround(r) then
+    if dir == 0 and not boost and not burnout and (mud or 0) <= 0 or wading or r.speed < 40 or not onGround(r) then
       t.l.on, t.r.on, t.l.show, t.r.show, t.x, t.spots = false, false, false, false, nil, nil
       return
     end
     local lx, ly, lz, rx, ry, rz = tires(r, own)
-    local hot, alpha = boost and dir == 0, dir ~= 0 and 165 or 130
-    t.hot, t.alpha = hot, alpha
+    local hot, alpha = boost and dir == 0, dir ~= 0 and 165 or (boost or burnout) and 130 or 0
+    local muddy = (mud or 0) > 0                                   -- nasse Erde an den Reifen, verblasst auf der Strasse
+    if muddy then hot, alpha = false, max(alpha, 210 * min(1, mud * 1.5)) end
+    t.hot, t.alpha, t.l.mud, t.r.mud = hot, alpha, muddy, muddy
     roll(t.l, lx, ly, lz, hot, alpha)
     roll(t.r, rx, ry, rz, hot, alpha)
     -- Geschwindigkeit in der Welt aus dem Weg seit dem letzten Bild, geglaettet
@@ -287,7 +292,7 @@ return function(G)
   -- ===== Zeichnen =====
 
   local function drawSeg(s, age, alpha, hot)
-    local col = markCol
+    local col = s.mud and mudCol or markCol
     if hot and age < GLOW_TIME then
       local k = age / GLOW_TIME
       col, alpha = hotCols[floor(k * 8)], alpha + (210 - alpha) * (1 - k)

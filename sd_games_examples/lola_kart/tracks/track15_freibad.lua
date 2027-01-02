@@ -152,6 +152,7 @@ return function(G)
     end
     tex(T.TILE, "tex_k11_tileblue", "concrete", rgb(150, 210, 236), rgb(190, 230, 246))
     tex(T.PAVE, "tex_sm_floor", "concrete", rgb(232, 226, 210), rgb(214, 206, 188), "stone", .4)
+    G.PARTS.ground(T.PAVE, "stone")
     tex(T.GRAVEL, "tex_k9_gravel", "sand", rgb(226, 212, 184), rgb(204, 188, 158), "stone", .7)
     tex(T.GRASS, "tex_k9_lawn", "lawn", rgb(96, 176, 74), rgb(118, 196, 88), "grass", .9)
     tex(T.SAND, "tex_s12_sand", "sand", rgb(246, 220, 154), rgb(232, 200, 130))

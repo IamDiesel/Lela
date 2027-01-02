@@ -250,6 +250,7 @@ return function(G)
         pu, pl, pr = u, l, r
       end
     end
+    s0.puddleOf = o.heap and "snow" or not o.slot and o.col or nil      -- was herausspritzt (render/ground_cover.lua): Schnee, eine Farbe, nil = Wasser
     if o.heap then                                            -- Schneehaufen: Kuppe aus Ringen
       local N, RINGS = 12, { { 1.12, 0 }, { 0.86, 0.42 }, { 0.52, 0.84 }, { 0.20, 1.0 } }
       local function at(i, ring)

@@ -243,6 +243,8 @@ void drawSpark(float ax, float ay, float az, float bx, float by, float bz, float
 #ifdef R3D_GPU
 void setMeshFur(int id, float length, bool face, const uint16_t* cols, int colCnt);
 void setMeshSway(int id, float force);
+void setTexGround(int slot, int code);
+int  groundAt(float x, float y, float z, float& waterY);
 void setSway(int level, float high);
 void burstMotes(R3dGpu::Burst b);      // Partikel ausstossen, Farben bekommen das Licht der Stelle
 #endif

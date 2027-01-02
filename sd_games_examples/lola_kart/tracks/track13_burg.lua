@@ -146,6 +146,7 @@ return function(G)
     r3d.gen_tex(T.ROOF, "roof", rgb(196, 82, 54), rgb(172, 66, 46))
     r3d.gen_tex(T.PLASTER, "concrete", rgb(246, 238, 218), rgb(236, 226, 202))
     r3d.gen_tex(T.DIRT, "sand", rgb(190, 160, 118), rgb(170, 138, 98))
+    G.PARTS.ground(T.DIRT, "earth")
     if not full() then r3d.gen_tex(T.PUDDLE, "water", rgb(150, 176, 190), rgb(112, 140, 156)) end      -- auf Android malt SHAPES.puddle
     r3d.gen_tex(T.TURBO, "turbo_chevron", rgb(255, 96, 140), rgb(255, 238, 200))
     if r3d.set_tex_scroll then r3d.set_tex_scroll(T.TURBO, 0.0, 2.50) end

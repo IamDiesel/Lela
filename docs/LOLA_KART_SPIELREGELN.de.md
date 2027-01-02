@@ -482,7 +482,23 @@ Der Prozessor rechnet in beiden Fällen Spiel, Gegner, Ton und die Lage der Drei
 
 Nur mit „Zeichnen mit: Grafikeinheit“, reine Anzeige, PROTO bleibt gleich. Mit „Prozessor“ und auf dem Tab5 ist das Modul leer. Drei Schalter in den Bildoptionen: „Partikel“ (Aus, Einfach, Voll; KV `gpuparts`), „Flauschfell“ (Aus, An; KV `gpufur`, nur mit Karts in 3D), „Gras und Palmen“ (Aus, Einfach, Voll; KV `gpusway`).
 
-- **Partikel** (`LuaRenderer3DGpuParticles.h`): Konfetti im Ziel, Federn, Fell oder Krümel bei Remplern und Drehern, Laub, Schnee, Sand und Staub hinter den Rädern, Tropfen in Pfützen und beim Sturz ins Wasser. Jedes Teilchen wird einmal abgeschickt, seinen Weg rechnet die Grafikeinheit. Was auf einer Strecke herumliegt, steht in `GROUND`, was eine Figur verliert, in `COAT`. **Neue Strecke und neue Figur dort eintragen.** Nach der Katzbalgerei segelt dasselbe herab (`party/fight_finale.lua`).
+- **Partikel** (`LuaRenderer3DGpuParticles.h`): Konfetti im Ziel, Federn, Fell oder Krümel bei Remplern und Drehern, Laub, Schnee, Sand und Staub hinter den Rädern, Tropfen in Pfützen und beim Sturz ins Wasser. Jedes Teilchen wird einmal abgeschickt, seinen Weg rechnet die Grafikeinheit. Was eine Figur verliert, steht in `COAT`. **Neue Figur dort eintragen.** Nach der Katzbalgerei segelt dasselbe herab (`party/fight_finale.lua`).
+- **Was die Räder aufwirbeln** (`render/ground_cover.lua`) hängt nur vom Untergrund ab, nie von der Strecke. Jede Textur gehört zu einem Untergrund (`FILES`, `PRESETS`, Einzelfälle mit `G.PARTS.ground`), `r3d.ground_at` liefert den unter den Reifen und den Wasserspiegel darüber. Wie nass es ist, sagt `core/weather.lua`, drinnen ist es trocken. Neben der Bahn liegt immer mehr Loses als auf ihr. **Neue Bodentextur dort eintragen.**
+
+  | Untergrund | trocken | nass |
+  |---|---|---|
+  | Gras, Laub, Erde | Staub, dazu Halme, Blätter oder Krümel | Matsch. Auf festem Boden ziehen die Reifen danach gut 2 s braune Spuren |
+  | Sand | Staub und Körner | dunkle Klumpen, am Wassersaum immer |
+  | Kies | Staub und Steinchen | Gischt |
+  | Asphalt, Fliesen | nichts | feine Gischt |
+  | Holz | kaum Staub | Gischt |
+  | Stein, Metall | kaum Staub, beim Driften Funken | Gischt |
+  | Schnee | Flocken und Pulver | ebenso |
+  | Eis | beim Driften Splitter | ebenso |
+  | Stoff, Wolken | Fusseln, Federn | ebenso |
+  | seichtes Wasser | Fächer an beiden Rädern und Gischt, wäscht die Reifen sauber | ebenso |
+  | Pfütze | Schwall beim Hineinfahren, im Winter Schnee, Milch bleibt weiß | ebenso |
+
 - **Fell** (`LuaRenderer3DGpuFur.h`): dünne Schalen über den Teilen der Figur, die Farbe kommt Punkt für Punkt von der Fläche darunter, im Gesicht ist es kurz. Längen in `DRV.fur` (`render/kart3d_drivers.lua`). Kinder, Dobby und Kleidung bleiben glatt.
 - **Gras** (`LuaRenderer3DGpuGrass.h`, `LuaRenderer3DGpuLife.h`) wächst von selbst auf jeder Textur, die in `render/surfaces.lua` „grass“ heißt, nicht auf Hecken und nicht unter Fahrbahn und Platten. Halmhöhe je Strecke in `BLADES`. Karts drücken es beiseite.
 - **Bäume und Palmen**: Feste Modelle, deren Name in `LIMBER` steht, biegen sich im Wind. Gemalte Bäume stehen still.

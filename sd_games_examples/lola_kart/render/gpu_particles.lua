@@ -12,15 +12,18 @@
 --   PARTS.coat(fahrer)      was er beim Raufen verliert, fuer die Katzbalgerei
 --   PARTS.fountain(f)       Sturz ins Wasser; false = core/splash.lua malt die Tropfen selbst
 --
--- Neue Strecke: Eintrag in GROUND. Neue Figur: Eintrag in COAT.
+--   PARTS.tires(r)          1. Kraft der Matschspur an den Reifen 0..1, 2. true, wenn er gerade durch Wasser faehrt
+--   PARTS.ground(platz, n)  Textur ist Untergrund n, wenn ihr Muster es nicht verraet
+--
+-- Was die Raeder aufwirbeln, haengt am Untergrund, nicht an der Strecke: render/ground_cover.lua. Neue Figur: Eintrag in COAT.
 return function(G)
   local PARTS = { mode = 0, fur = 0, sway = 0 }
   G.PARTS = PARTS
 
-  function PARTS.available() return r3d and r3d.motes and G.GPU.available() or false end
+  function PARTS.available() return r3d and r3d.ground_at and G.GPU.available() or false end
   if not PARTS.available() then
     local function no() return false end
-    PARTS.init, PARTS.reset, PARTS.update, PARTS.behind, PARTS.draw, PARTS.fountain, PARTS.on, PARTS.plant, PARTS.coat = no, no, no, no, no, no, no, no, no
+    PARTS.init, PARTS.reset, PARTS.update, PARTS.behind, PARTS.draw, PARTS.fountain, PARTS.on, PARTS.plant, PARTS.coat, PARTS.tires, PARTS.ground = no, no, no, no, no, no, no, no, no, no, no
     return
   end
 
@@ -33,32 +36,10 @@ return function(G)
   local SIGHT = 42                     -- so weit vom Zuschauer entfernt wirbelt noch etwas auf
   local WIND = { 0.9, 0.5 }            -- leichter Wind ueber der Strecke, m/s
 
-  -- ===== Was liegt auf welcher Strecke herum? =====
-
+  local COVER = game.load_module("render/ground_cover.lua")(G, { CONFETTI = CONFETTI, FEATHER = FEATHER, FUR = FUR, LEAF = LEAF, SNOW = SNOW, SAND = SAND, BLADE = BLADE })
   local WHITE = rgb(255, 255, 255)
-  local GRASS = { rgb(96, 168, 62), rgb(122, 190, 74), rgb(70, 138, 50), rgb(150, 204, 92) }
   local PARTY = { rgb(255, 84, 120), rgb(255, 204, 62), rgb(72, 190, 255), rgb(126, 220, 92) }
-  -- road, side: was die Hinterraeder auf der Fahrbahn und daneben aufwirbeln: { Art, Stueck je Sekunde bei vollem Tempo, Groesse, Farben, dust = Staub }
-  -- air: was von selbst durch die Luft segelt: { Art, je Sekunde, Groesse, Farben, Hoehe }
-  local GROUND = {
-    [5]  = { side = { FUR, 5, 0.10, { rgb(222, 214, 204), rgb(190, 182, 176) } } },                                       -- Wollmaeuse
-    [6]  = { side = { BLADE, 22, 0.075, GRASS, dust = rgb(168, 148, 108) } },
-    [8]  = { road = { SNOW, 26, 0.055, { WHITE, rgb(226, 240, 255) }, dust = rgb(244, 250, 255) },
-             side = { SNOW, 60, 0.065, { WHITE, rgb(226, 240, 255) }, dust = rgb(244, 250, 255) } },
-    [9]  = { side = { BLADE, 24, 0.075, GRASS, dust = rgb(170, 152, 112) } },
-    [10] = { road = { FEATHER, 3, 0.10, { WHITE, rgb(255, 226, 244), rgb(226, 232, 255) } },
-             side = { FEATHER, 7, 0.10, { WHITE, rgb(255, 226, 244), rgb(226, 232, 255) } },
-             air  = { FEATHER, 12, 0.10, { WHITE, rgb(255, 226, 244), rgb(226, 232, 255) }, 7 } },
-    [12] = { road = { SAND, 46, 0.022, { rgb(238, 208, 148), rgb(214, 178, 118), rgb(250, 228, 178) }, dust = rgb(240, 216, 166) },
-             side = { SAND, 90, 0.024, { rgb(238, 208, 148), rgb(214, 178, 118), rgb(250, 228, 178) }, dust = rgb(240, 216, 166) } },
-    [13] = { road = { LEAF, 22, 0.13, { rgb(222, 120, 34), rgb(200, 72, 30), rgb(232, 178, 52), rgb(150, 92, 40) }, dust = rgb(190, 160, 120) },
-             side = { LEAF, 42, 0.14, { rgb(222, 120, 34), rgb(200, 72, 30), rgb(232, 178, 52), rgb(150, 92, 40) }, dust = rgb(178, 146, 104) },
-             air  = { LEAF, 26, 0.13, { rgb(222, 120, 34), rgb(200, 72, 30), rgb(232, 178, 52), rgb(206, 150, 40) }, 8 } },
-    [14] = { road = { LEAF, 16, 0.13, { rgb(82, 148, 54), rgb(120, 172, 60), rgb(166, 158, 62) }, dust = rgb(206, 190, 150) },
-             side = { LEAF, 36, 0.14, { rgb(82, 148, 54), rgb(120, 172, 60), rgb(60, 116, 48) }, dust = rgb(176, 154, 112) },
-             air  = { LEAF, 18, 0.14, { rgb(96, 160, 58), rgb(140, 184, 70), rgb(190, 170, 70) }, 9 } },
-    [15] = { road = { DROP, 26, 0.035, { rgb(190, 234, 255), rgb(150, 214, 250) } }, side = { DROP, 30, 0.035, { rgb(190, 234, 255), rgb(150, 214, 250) } } },
-  }
+  PARTS.ground = COVER.mark
   local WATER = { rgb(150, 216, 252), rgb(206, 240, 255), rgb(104, 190, 244) }
   local LAVA = { rgb(255, 150, 36), rgb(255, 206, 70), rgb(240, 84, 24) }
 
@@ -181,41 +162,88 @@ return function(G)
     throw(DROP, n, s.x, s.y + 0.15, s.z, 0.5, s.vx * 0.35, 4.6 * power, s.vz * 0.35, 3.0 * power, s.y, 0.042, 1.6, cols or WATER, 225)
   end
 
-  --- Was liegt unter diesem Kart? Drinnen und auf dem Steg gibt es kein Laub.
-  local function groundOf(r, sg)
-    local g = GROUND[G.trackIdx]
-    if not g or sg and (sg.inside or (sg.tunnel or 0) > 0) then return nil end
-    return (abs(r.x) > 1.18 or r.low) and not r.route and g.side or g.road
+  --- n Stueck hinter einem Hinterrad, side = -1 links, 1 rechts; out = so schnell nach aussen, keep = Anteil am Fahrtempo
+  local function kick(s, kind, n, side, y, out, up, keep, spread, ground, size, life, alpha, cols)
+    if n < 1 then return end
+    local hx, hz = s.vx / s.v, s.vz / s.v
+    local ox, oz = hz * side, -hx * side
+    r3d.motes(kind, n, s.x - hx * 1.15 + ox * 0.85, y, s.z - hz * 1.15 + oz * 0.85, 0.22, 0.05, 0.22, s.vx * keep + ox * out, up, s.vz * keep + oz * out, spread,
+      ground, size, life, alpha, cols[1], cols[2], cols[3], cols[4])
+  end
+  --- Dasselbe auf beide Raeder verteilt
+  local function kickBoth(s, kind, n, ...)
+    local a = (n + floor(s.t * 60) % 2) // 2
+    kick(s, kind, a, -1, ...)
+    kick(s, kind, n - a, 1, ...)
   end
 
-  local function dusty(what, x, y, z, vx, vz, n, size)
-    if what.dust then throw(DUST, n, x, y + 0.12, z, 0.3, vx, 0.7, vz, 0.8, y, size, 0.9, { what.dust }, 105) end
+  local MIST, HAZE, FOAMY = { WHITE }, {}, { WHITE, rgb(214, 242, 255), rgb(150, 216, 252) }
+  --- Durch seichtes Wasser: an beiden Raedern schiesst ein Faecher zur Seite, dahinter steht Gischt
+  local function wade(s, y, pace, wild, dt)
+    kickBoth(s, DROP, portion(s, "wade", 260 * pace * wild, dt), y + 0.08, 1.6 + 3.2 * pace, 1.8 + 3.0 * pace, 0.50, 1.6, y, 0.075, 1.5, 240, FOAMY)
+    kickBoth(s, DUST, portion(s, "mist", 34 * pace * wild, dt), y + 0.25, 1.4, 1.6, 0.50, 0.8, y, 0.62, 0.7, 135, MIST)
   end
 
+  --- Etwas aus render/ground_cover.lua { Art, Menge, Groesse, Farben } von beiden Raedern
+  local function toss(s, key, what, rate, dt, out, up, keep, spread)
+    kickBoth(s, what[1], portion(s, key, what[2] * rate, dt), s.y + 0.09, out, up, keep, spread, s.y, what[3], 1.6, 255, what[4])
+  end
+
+  local SMEAR = 2.4                                       -- Sekunden, die nasse Reifen nach der Wiese noch Spuren ziehen
   --- Aufgewirbeltes hinter den Hinterraedern
   local function wheels(r, s, sg, dt, top)
-    local what = groundOf(r, sg)
-    local pace = s.v / top
-    if not what or s.v < 4 then return end
-    local hx, hz = s.vx / s.v, s.vz / s.v
-    local wild = ((r.boostTimer or 0) > 0 and 1.8 or 1) * (r.isPlayer and G.drifting and 2.0 or r.aiDrifting and 1.6 or 1)
-    local n = portion(s, "roll", what[2] * pace * wild, dt)
-    local heavy = what[1] == SAND or what[1] == SNOW or what[1] == DROP
-    for i = 1, n do
-      local side = (i + floor(s.t * 60)) % 2 == 0 and -0.85 or 0.85
-      local x, z = s.x - hx * 1.15 + hz * side, s.z - hz * 1.15 - hx * side
+    if s.v < 4 then return end
+    local under = COVER.at(r, s, sg)
+    s.wading = under and under.water or false
+    s.soft = false
+    if s.smear then s.smear = s.smear > dt and s.smear - dt or nil end
+    if not under then return end
+    local pace = min(1.3, s.v / top)
+    local drift = r.isPlayer and G.drifting or not r.isPlayer and (r.aiDrifting or r.netDrift)
+    local wild = ((r.boostTimer or 0) > 0 and 1.8 or 1) * (drift and (r.isPlayer and 2.0 or 1.6) or 1)
+    if under.water then
+      if not s.waded and not r.inPuddle then spray(s, 30, 0.5 + 0.4 * pace) end
+      s.waded, s.smear = true, nil                        -- Wasser waescht die Reifen ab
+      wade(s, under.water, pace, min(1.5, wild), dt)
+      return
+    end
+    s.waded = false
+    local bed, wet, much = under.bed, under.wet, under.much * pace * wild
+    local damp = min(1, max(0, (wet - 0.2) / 0.35))       -- ab hier klebt es
+    if bed.loose then
       -- Schweres spritzt nach hinten weg, Leichtes wird vom Sog mitgezogen und faellt dann zurueck
-      local pull = heavy and 0.25 or 0.50
-      r3d.motes(what[1], 1, x, s.y + 0.08, z, 0.22, 0.05, 0.22, s.vx * pull, heavy and 2.6 or 2.9, s.vz * pull, heavy and 1.5 or 1.9,
-        s.y, what[3], 1.5, what[1] == DROP and 210 or 255, what[4][1], what[4][2], what[4][3], what[4][4])
+      local heavy = bed.loose[1] == SAND or bed.loose[1] == SNOW
+      toss(s, "roll", bed.loose, much * (1 - (bed.mud and 0.7 or 0) * damp), dt, 0, heavy and 2.6 or 2.9, heavy and 0.30 or 0.50, heavy and 1.5 or 1.9)
     end
-    if what.dust then
-      for i = 1, portion(s, "dust", 11 * pace * wild, dt) do
-        local side = i % 2 == 0 and -0.8 or 0.8
-        r3d.motes(DUST, 1, s.x - hx * 1.25 + hz * side, s.y + 0.18, s.z - hz * 1.25 - hx * side, 0.15, 0.04, 0.15, s.vx * 0.42, 0.6, s.vz * 0.42, 0.7,
-          s.y, 0.42, 0.9, 85, what.dust)
-      end
+    if bed.dust and wet < 0.4 then
+      HAZE[1] = bed.dust
+      kickBoth(s, DUST, portion(s, "dust", bed.cloud * much * (1 - wet * 2.5), dt), s.y + 0.25, 0.9, 1.3, 0.68, 0.9, s.y, 0.36 + bed.cloud * 0.016, 1.2, 150, HAZE)
     end
+    if bed.mud and damp > 0 then
+      toss(s, "mud", bed.mud, pace * wild * damp, dt, 1.5, 4.2, 0.66, 1.9)
+      if bed.smear then s.soft, s.smear = true, SMEAR end
+    end
+    if bed.spray and damp > 0 then                        -- nasse Strasse: feine Gischt
+      kickBoth(s, DUST, portion(s, "mist", 30 * pace * wild * damp, dt), s.y + 0.25, 0.6, 1.5, 0.66, 0.8, s.y, 0.55, 0.7, 90, MIST)
+      kickBoth(s, DROP, portion(s, "wade", 55 * pace * wild * damp, dt), s.y + 0.08, 0.7, 2.6, 0.60, 1.3, s.y, 0.040, 1.2, 200, FOAMY)
+    end
+    if bed.drift and drift and damp < 0.5 then toss(s, "chip", bed.drift, pace, dt, 1.8, 2.6, 0.84, 1.8) end
+  end
+
+  --- Fuer render/drift_fx.lua: wie matschig sind die Reifen noch (0..1, auf der Wiese selbst 0), und faehrt er gerade durchs Wasser?
+  function PARTS.tires(r)
+    local s = seen[r]
+    if not s or s.gone or not PARTS.on() then return 0, false end
+    return s.smear and not s.soft and s.smear / SMEAR or 0, s.wading and true or false
+  end
+
+  --- Pfuetze: ein Schwall beim Hineinfahren, im Winter ein Schneehaufen, im Supermarkt Milch
+  local function puddle(s, sg)
+    local of = COVER.puddle(sg)
+    if not of then return end
+    if of == "snow" then throw(SNOW, 90, s.x, s.y + 0.3, s.z, 0.7, s.vx * 0.5, 4.0, s.vz * 0.5, 3.0, s.y, 0.075, 1.8, MIST) return end
+    spray(s, 130, 1.1, of ~= "water" and { of, of, WHITE } or nil)
+    throw(DUST, 12, s.x, s.y + 0.4, s.z, 0.8, s.vx * 0.5, 1.8, s.vz * 0.5, 1.8, s.y, 0.7, 0.7, MIST, 120)
   end
 
   local function watch(r, s, dt, top)
@@ -228,17 +256,19 @@ return function(G)
     if bump > (s.bump or 0) + 0.1 then shed(r, s, 18) end
     if spin > (s.spin or 0) + 0.2 then shed(r, s, 34) end
     if wall > (s.wall or 0) + 0.1 then shed(r, s, 7) end
-    local what = not fall and groundOf(r, sg)
     if s.up and not up and not fall and (s.high or 0) > 0.35 then                    -- gelandet
       local hard = min(1.6, 0.5 + s.high * 0.35)
-      if what then
+      local under = COVER.at(r, s, sg)
+      local what = under and under.bed and under.bed.loose
+      local dust = under and under.bed and under.bed.dust
+      if under and under.water then spray(s, 60 * hard, 0.8)
+      elseif what then
         throw(what[1], 26 * hard, s.x, s.y + 0.1, s.z, 0.9, s.vx * 0.5, 2.4, s.vz * 0.5, 3.2, s.y, what[3], 1.6, what[4])
       end
-      throw(DUST, 9 * hard, s.x, s.y + 0.15, s.z, 0.9, s.vx * 0.55, 0.5, s.vz * 0.55, 2.2, s.y, 0.55, 0.8, { what and what.dust or rgb(224, 222, 226) }, 95)
+      if not (under and (under.water or under.wet > 0.4)) then throw(DUST, 9 * hard, s.x, s.y + 0.15, s.z, 0.9, s.vx * 0.55, 0.5, s.vz * 0.55, 2.2, s.y, 0.55, 0.8, { dust or rgb(224, 222, 226) }, 95) end
     end
     s.high = up and max(s.up and s.high or 0, alt + hop * 0.012) or 0
-    local dry = G.trackIdx == 13 or sg and sg.pothole
-    if wet and not s.wet and not dry then spray(s, 46, 0.9) end
+    if wet and not s.wet then puddle(s, sg) end
     if r.finished and s.finished == false then PARTS.cheer(r) end
     if not up and not fall then wheels(r, s, sg, dt, top) end
 
@@ -268,8 +298,7 @@ return function(G)
 
   --- Laub oder Federn, die von selbst herabsegeln, rund um den Zuschauer und vor allem voraus
   local function ambient(r, s, dt)
-    local g = GROUND[G.trackIdx]
-    local a = g and g.air
+    local a = COVER.air()
     local sg = G.ROUTES.segFor(r)
     if not a or sg and (sg.inside or (sg.tunnel or 0) > 0) then return end
     local n = portion(s, "air", a[2], dt)
@@ -297,6 +326,7 @@ return function(G)
     if r3d.brush then r3d.brush() end
     if G.state ~= "race" or dt <= 0 then return end
     local top = 30
+    COVER.step()
     local me, views = G.MP.localPlayer(), G.splitViews()
     local eyes = { me }
     for i = 1, #views do if G.racers[views[i]] ~= me then eyes[#eyes + 1] = G.racers[views[i]] end end

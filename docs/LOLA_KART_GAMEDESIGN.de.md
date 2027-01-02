@@ -22,6 +22,8 @@ Pfade ohne Ordner davor liegen in `sd_games_examples/lola_kart/`.
 - [D] „Wenn ich nicht treffe, dann treffe ich nicht“: kein Sog in Abkürzungen, die Einfahrt ist reine Geometrie.
 - [D] Auf dem Gras darf man bleiben und wird nur langsamer. Zurückgesetzt wird nur bei Wasser, Abgrund oder wo es unten nicht weitergeht.
 - [D] Steigungen wirken nur leicht auf das Tempo.
+- [D] Was die Reifen aufwirbeln (Staub, Matsch, Gischt, Funken), entscheidet der Untergrund und ob er nass ist, nie die Karte. Gras ist auf jeder Karte
+  Gras. Neben der Bahn staubt es mehr als auf ihr.
 - [D] Die Touch-Steuerung bleibt, wie sie ist. Mit Controller gibt man selbst Gas.
 - [D] Kein Geist- und kein Zeitfahrmodus.
 - [D] Umdrehen und Rückwärtsfahren gibt es als Option „Freies Fahren“, ab Werk aus. [C] Eine neue Karte muss sich damit auch von hinten befahren lassen.
@@ -86,6 +88,7 @@ Pfade ohne Ordner davor liegen in `sd_games_examples/lola_kart/`.
 - [ ] Wo man nach einer Abkürzung oder in einem Raum abbiegen muss, hängen Kurventafeln.
 - [ ] Vor einem Absprung rund 30 Einheiten gerade, dahinter eine lange gerade Landung.
 - [ ] Einmündungen in Fahrtrichtung, danach bleibt das Kart zehn Segmente lang auf der Bahn.
+- [ ] Jede neue Bodentextur ist in `render/ground_cover.lua` einem Untergrund zugeordnet. Keine eigenen Fahreffekte je Karte.
 - [ ] Mauern sind dicht, auch beim Hüpfen. Kein Loch in Boden oder Wand.
 - [ ] Der Höhepunkt bleibt frei sichtbar, nichts davorstellen.
 

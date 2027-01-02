@@ -262,7 +262,7 @@ inline void registerInto(lua_State* L) {
 #ifdef R3D_GPU
         { "gpu", l_gpu }, { "motes", l_motes }, { "motes_reset", l_motes_reset }, { "motes_step", l_motes_step }, { "motes_draw", l_motes_draw },
         { "fur", l_fur }, { "mesh_fur", l_mesh_fur },
-        { "sway", l_sway }, { "mesh_sway", l_mesh_sway }, { "brush", l_brush },
+        { "sway", l_sway }, { "mesh_sway", l_mesh_sway }, { "brush", l_brush }, { "tex_ground", l_tex_ground }, { "ground_at", l_ground_at },
 #endif
         { "atmo", l_atmo }, { "lamp", l_lamp }, { "flare", l_flare }, { "pane", l_pane },
 #endif

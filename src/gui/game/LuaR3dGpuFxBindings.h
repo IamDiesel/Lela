@@ -53,6 +53,18 @@ inline int l_sway(lua_State* L) { LuaRenderer3D::setSway((int)luaL_checkinteger(
 // r3d.mesh_sway(mesh, biegsam): dieses Modell biegt sich, wo es danach mit r3d.add_mesh aufgestellt wird
 inline int l_mesh_sway(lua_State* L) { LuaRenderer3D::setMeshSway((int)luaL_checkinteger(L, 1), (float)luaL_checknumber(L, 2)); return 0; }
 
+// r3d.tex_ground(platz, nummer): welcher Untergrund diese Textur ist, 1 = Wasser, 0 = keiner
+inline int l_tex_ground(lua_State* L) { LuaRenderer3D::setTexGround((int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2)); return 0; }
+
+// nummer, wasserspiegel = r3d.ground_at(x, y, z): worauf ein Kart dort steht; wasserspiegel nil = trocken
+inline int l_ground_at(lua_State* L) {
+    float water;
+    lua_pushinteger(L, LuaRenderer3D::groundAt((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), water));
+    if (water < -1e8f) return 1;
+    lua_pushnumber(L, water);
+    return 2;
+}
+
 // r3d.brush(x, y, z, kraft) drueckt das Gras beiseite, r3d.brush() richtet es wieder auf
 inline int l_brush(lua_State* L) {
     if (lua_gettop(L) < 4) { R3dGpu::grassBrush(nullptr, 0.0f); return 0; }

@@ -136,6 +136,7 @@ return function(G)
     tex(TX.FOAM,   "foam",   "water",   rgb(92, 206, 216),  rgb(250, 254, 254))
     tex(TX.JUNGLE, "jungle", "lawn",    rgb(84, 148, 62),   rgb(110, 172, 74))
     tex(TX.PATH,   "path",   "sand",    rgb(178, 132, 84),  rgb(156, 112, 70))
+    G.PARTS.ground(0, "sand")                                 -- einfarbige Flaechen neben der Bahn
     tex(TX.TRACK,  "track",  "sand",    rgb(226, 192, 130), rgb(204, 168, 108))
     tex(TX.LITTER, "litter", "sand",    rgb(232, 226, 212), rgb(108, 178, 226))
     tex(TX.ROCK,   "rock",   "concrete", rgb(124, 104, 98), rgb(96, 80, 78))

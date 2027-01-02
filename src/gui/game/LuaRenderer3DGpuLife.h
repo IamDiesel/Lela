@@ -123,7 +123,6 @@ static void mapMeadow() {
     s_meadowQuads = s_quadCnt;
     s_meadowAny = false;
     for (int qi = 0; qi < s_quadCnt && !s_meadowAny; qi++) s_meadowAny = grassy(s_quads[qi]);
-    if (!s_meadowAny) return;
     for (int qi = 0; qi < s_quadCnt; qi++) {
         const Quad3D& q = s_quads[qi];
         const float n = sqrtf(q.nx * q.nx + q.ny * q.ny + q.nz * q.nz);
@@ -149,6 +148,41 @@ static bool heightOn(const Quad3D& q, float x, float z, float& y) {
         return true;
     }
     return false;
+}
+
+// ===== Untergrund =====
+
+static uint8_t s_ground[MAX_TEX + 1] = {};                // je Textur: Nummer des Untergrunds (render/ground_cover.lua), 0 = unbekannt. Platz 0: einfarbige Flaechen
+static constexpr uint8_t GROUND_WATER = 1;
+
+void setTexGround(int slot, int code) { if (slot >= 0 && slot <= MAX_TEX) s_ground[slot] = (uint8_t)code; }
+
+//! Worauf steht ein Kart bei (x, y, z)? Nummer der obersten bekannten Flaeche unter ihm, 0 = keine. waterY: Spiegel des Wassers, das dort
+//! ueber dem Boden steht, sonst -1e9. Liegt das Wasser unter der Fahrbahn (Bruecke, Steg), zaehlt es nicht.
+//! Einfarbige Flaechen sind auch Linien und Felder auf der Fahrbahn, darum geht eine Textur vor. Was das Bild gerade weglaesst
+//! (setViewGroup: abgelassenes Becken, Mauer, die noch steht), zaehlt nur, wenn sonst nichts da ist, Wasser dann gar nicht.
+int groundAt(float x, float y, float z, float& waterY) {
+    waterY = -1e9f;
+    if (!s_meadowReady || s_meadowQuads != s_quadCnt) mapMeadow();
+    const auto it = s_meadow.find(meadowKey((int)floorf(x / R3dGpu::GRASS_CELL), (int)floorf(z / R3dGpu::GRASS_CELL)));
+    if (it == s_meadow.end()) return 0;
+    enum { TEXTURED, PLAIN, HIDDEN, KINDS };
+    float top[KINDS] = { -1e9f, -1e9f, -1e9f }, h;
+    int code[KINDS] = {};
+    for (int qi : it->second) {
+        const Quad3D& q = s_quads[qi];
+        const int c = q.texId <= MAX_TEX ? s_ground[q.texId] : 0;
+        if ((c == 0 && q.texId != 0) || !heightOn(q, x, z, h)) continue;
+        const bool hidden = s_viewGroup != 1 && ((q.flags & FLAG_INTERIOR) != 0) != (s_viewGroup == 2);
+        if (c == GROUND_WATER) {
+            if (!hidden && h > y - 1.1f && h < y + 2.0f) waterY = fmaxf(waterY, h);
+            continue;
+        }
+        const int k = hidden ? HIDDEN : q.texId == 0 ? PLAIN : TEXTURED;
+        if (h > y - 1.3f && h < y + 0.6f && h > top[k]) { top[k] = h; code[k] = c; }
+    }
+    if (waterY < fmaxf(top[TEXTURED], top[PLAIN]) - 0.05f) waterY = -1e9f;
+    return code[TEXTURED] ? code[TEXTURED] : code[PLAIN] ? code[PLAIN] : code[HIDDEN];
 }
 
 static void growCell(int cx, int cz, std::vector<R3dGpu::GrassTuft>& out) {
