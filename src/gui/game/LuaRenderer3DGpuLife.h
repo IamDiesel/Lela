@@ -160,21 +160,31 @@ static void growCell(int cx, int cz, std::vector<R3dGpu::GrassTuft>& out) {
     if (!any) return;
     uint32_t seed = (uint32_t)(cx * 73856093) ^ (uint32_t)(cz * 19349663) ^ 0x9E3779B9u;
     const auto rnd = [&]() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return (float)(seed >> 8) / 16777216.0f; };
+    // Umriss je Flaeche: So faellt fast alles weg, bevor gerechnet wird
+    struct Box { const Quad3D* q; float x0, x1, z0, z1; bool grass; };
+    static std::vector<Box> boxes;
+    boxes.clear();
+    for (int qi : it->second) {
+        const Quad3D& q = s_quads[qi];
+        Box b = { &q, q.x[0], q.x[0], q.z[0], q.z[0], grassy(q) };
+        for (int i = 1; i < 4; i++) { b.x0 = fminf(b.x0, q.x[i]); b.x1 = fmaxf(b.x1, q.x[i]); b.z0 = fminf(b.z0, q.z[i]); b.z1 = fmaxf(b.z1, q.z[i]); }
+        boxes.push_back(b);
+    }
+    const auto inside = [](const Box& b, float x, float z, float rim) { return x >= b.x0 - rim && x <= b.x1 + rim && z >= b.z0 - rim && z <= b.z1 + rim; };
     const float C = R3dGpu::GRASS_CELL;
     for (int n = (int)(C * C * s_grassDense); n > 0; n--) {
         const float x = ((float)cx + rnd()) * C, z = ((float)cz + rnd()) * C;
         float y = -1e9f, h;
         const Quad3D* on = nullptr;
-        for (int qi : it->second) if (grassy(s_quads[qi]) && heightOn(s_quads[qi], x, z, h) && h > y) { y = h; on = &s_quads[qi]; }
+        for (const Box& b : boxes) if (b.grass && inside(b, x, z, 0.0f) && heightOn(*b.q, x, z, h) && h > y) { y = h; on = b.q; }
         if (!on) continue;
         // Fahrbahn, Platten und alles andere, was knapp ueber dem Rasen liegt, bleibt frei, mit etwas Rand
         bool clear = true;
-        for (int qi : it->second) {
-            const Quad3D& q = s_quads[qi];
-            if (grassy(q)) continue;
+        for (const Box& b : boxes) {
+            if (b.grass || !inside(b, x, z, 0.35f)) continue;
             for (int k = 0; clear && k < 5; k++) {
                 const float ox = k == 1 ? 0.35f : k == 2 ? -0.35f : 0.0f, oz = k == 3 ? 0.35f : k == 4 ? -0.35f : 0.0f;
-                if (heightOn(q, x + ox, z + oz, h) && h > y - 0.06f && h < y + 1.6f) clear = false;
+                if (heightOn(*b.q, x + ox, z + oz, h) && h > y - 0.06f && h < y + 1.6f) clear = false;
             }
             if (!clear) break;
         }

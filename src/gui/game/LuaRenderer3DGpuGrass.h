@@ -14,15 +14,15 @@ static float  s_brush[16][4];
 static int    s_brushCnt = 0;
 static GLuint s_progGrass = 0;
 static WorldLoc s_grassLoc;
-static GLint  s_uGrassTime, s_uGrassHigh, s_uGrassFar, s_uGrassVerts, s_uGrassBrush, s_uGrassBrushes, s_uGrassWind;
+static GLint  s_uGrassTime, s_uGrassHigh, s_uGrassFar, s_uGrassVerts, s_uGrassBrush, s_uGrassBrushes, s_uGrassWind, s_uGrassWide;
 
 static const char* VS_GRASS = R"(
 layout(location = 0) in highp vec3 aPos;
 layout(location = 1) in mediump vec4 aRnd;            // Drehung, Hoehe, Helligkeit, Neigung
 layout(location = 2) in mediump vec4 aCol;
-uniform highp float uTime, uHigh, uFar;
+uniform highp float uTime, uHigh, uFar, uWide;
 uniform highp vec2 uWind;
-uniform int uVerts, uBrushes;                         // Ecken je Halm: 9 nah, 3 fern
+uniform int uVerts, uBrushes;                         // Ecken je Halm: 9 nah, 3 fern; uWide: weniger Halme sind dafuer breiter
 uniform highp vec4 uBrush[16];                        // Kart: Ort, Kraft
 out mediump vec3 vCol;
 void main() {
@@ -54,7 +54,7 @@ void main() {
     h *= 1.0 - 0.72 * flat_;
     highp float reach = length(bend);
     bend *= 1.0 / sqrt(1.0 + reach * reach * 0.6);
-    highp vec2 w2 = aPos.xz + dir * 0.10 * float(blade) + vec2(-dir.y, dir.x) * side * (uVerts == 3 ? 0.085 : 0.060) + bend * h * t * t;
+    highp vec2 w2 = aPos.xz + dir * 0.10 * float(blade) + vec2(-dir.y, dir.x) * side * (uVerts == 3 ? 0.085 : 0.060) * uWide + bend * h * t * t;
     gl_Position = place(vec3(w2.x, aPos.y - 0.03 + h * t * (1.0 - 0.22 * t * min(reach, 1.5)), w2.y));
     vCol = min(aCol.rgb * (0.78 + 0.46 * t) * (0.90 + 0.22 * aRnd.z) * (0.95 + 0.14 * gust * t), vec3(1.0));
 })";
@@ -125,7 +125,7 @@ static bool setupGrass() {
     s_grassLoc = worldLoc(s_progGrass);
     const auto at = [](const char* n) { return glGetUniformLocation(s_progGrass, n); };
     s_uGrassTime = at("uTime"); s_uGrassHigh = at("uHigh"); s_uGrassFar = at("uFar"); s_uGrassVerts = at("uVerts");
-    s_uGrassBrush = at("uBrush"); s_uGrassBrushes = at("uBrushes"); s_uGrassWind = at("uWind");
+    s_uGrassBrush = at("uBrush"); s_uGrassBrushes = at("uBrushes"); s_uGrassWind = at("uWind"); s_uGrassWide = at("uWide");
     return true;
 }
 
@@ -145,7 +145,6 @@ static void drawGrass() {
     glUniform1f(s_uGrassHigh, s_grassHigh);
     glUniform1f(s_uGrassFar, s_grassFar);
     glUniform2f(s_uGrassWind, 0.87f, 0.49f);
-    glUniform1i(s_uGrassBrushes, s_brushCnt);
     if (s_brushCnt) glUniform4fv(s_uGrassBrush, s_brushCnt, &s_brush[0][0]);
     const float tanX = 0.5f * (float)s_cell.w / s_view.fov;
     for (auto& c : s_grass) {
@@ -157,9 +156,19 @@ static void drawGrass() {
         const float z = dx * s_view.fwd[0] + dy * s_view.fwd[1] + dz * s_view.fwd[2], x = dx * s_view.right[0] + dy * s_view.right[1] + dz * s_view.right[2];
         if (z < -r || fabsf(x) > (z + r) * tanX + r * 1.5f) continue;
         if (!c.vbo) uploadGrass(c);
-        const bool close = d < 16.0f;
+        // Nah gebogene Halme, dahinter ein Dreieck je Halm, ganz hinten nur zwei Halme je Bueschel. Mit der Entfernung stehen
+        // gleitend weniger Bueschel da (ihre Reihenfolge ist zufaellig), dafuer werden die Halme breiter.
+        const bool close = d < 13.0f, distant = d > 26.0f;
+        const float part = fminf(1.0f, fmaxf(0.34f, 1.15f - d * 0.021f));
         glUniform1i(s_uGrassVerts, close ? 9 : 3);
+        glUniform1f(s_uGrassWide, (distant ? 1.35f : 1.0f) / sqrtf(part));
+        // Nur Felder, in denen ein Kart steht, muessen den Karts ausweichen
+        bool touched = false;
+        for (int i = 0; i < s_brushCnt && !touched; i++) {
+            touched = fabsf(s_brush[i][0] - s_view.cam[0] - dx) < GRASS_CELL * 0.5f + 3.0f && fabsf(s_brush[i][2] - s_view.cam[2] - dz) < GRASS_CELL * 0.5f + 3.0f;
+        }
+        glUniform1i(s_uGrassBrushes, touched ? s_brushCnt : 0);
         glBindVertexArray(c.vao);
-        glDrawArraysInstanced(GL_TRIANGLES, 0, close ? 36 : 12, d > 22.0f ? (c.count * 2 + 2) / 3 : c.count);
+        glDrawArraysInstanced(GL_TRIANGLES, 0, close ? 36 : distant ? 6 : 12, (GLsizei)ceilf((float)c.count * part));
     }
 }
