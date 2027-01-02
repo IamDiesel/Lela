@@ -203,7 +203,7 @@ return function(G)
   function PHYS.takeOffAhead(r)
     local tm = G.TRACKS[G.trackIdx]
     if r and tm and tm.canFlip and tm.canFlip(r) then return true end
-    if not (G.use3d and r) or r.route or G.airAlt > 0.1 or G.gliderTimer > 0 then return false end
+    if not (G.use3d and r) or r.route or r.field or G.airAlt > 0.1 or G.gliderTimer > 0 then return false end
     local first = math.floor(r.z / G.SEG_LEN)
     for k = 1, math.ceil(r.speed * 0.45 / G.SEG_LEN) do
       local sg = G.segs[(first + k) % G.NUM_SEGS + 1]
@@ -237,7 +237,8 @@ return function(G)
   end
 
   -- Zustand in der Luft und auf der Bahn als eine Zahl fuers WLAN
-  local AIR = { sail = 1, low = 2, fall = 4, dive = 8, trick = 16, safe = 32, proof = 64, left = 128 }
+  local AIR = { sail = 1, low = 2, fall = 4, dive = 8, trick = 16, safe = 32, proof = 64, left = 128,
+                field = 256, stray = 512 }      -- auf der freien Wiese; stray mal (Segment + 1) = gewerteter Fortschritt (core/meadow.lua)
 
   --- Was die anderen Geraete ueber Kart r wissen muessen: Hoehe ueber der Fahrbahn (negativ = darunter), Huepfer, Zustand.
   function PHYS.airReport(r)
@@ -252,6 +253,7 @@ return function(G)
       alt, s = alt + G.VERGE.lift(sg, r.x, y, x, z, r.low) - G.VERGE.lift(sg, r.x, y, x, z), s + AIR.low
     end
     if G.SPLASH.busy() then alt, s = alt + G.SPLASH.dropY(), s + AIR.dive end
+    if r.field then s = s + AIR.field + (r.strayZ and AIR.stray * (math.floor(r.strayZ / G.SEG_LEN) + 1) or 0) end
     return alt, hop, s + ((G.trickTimer or 0) > 0 and AIR.trick or 0) + (G.ROUTES.driftProof() and AIR.proof or 0) + (G.driftDir < 0 and AIR.left or 0)
   end
 
@@ -259,6 +261,8 @@ return function(G)
   function PHYS.takeAir(r, alt, s)
     local was = r.netAir or 0
     r.netAlt, r.netAir = alt, s
+    r.field = s and s & AIR.field ~= 0 and (r.field or {}) or nil
+    r.strayZ = s and s >= AIR.stray and (s // AIR.stray - 1) * G.SEG_LEN or nil
     if not s then r.netSail = nil return end
     r.netSail, r.netLow, r.netFall = s & AIR.sail ~= 0, s & AIR.low ~= 0, s & AIR.fall ~= 0
     r.netDir, r.driftProof = s & AIR.left ~= 0 and -1 or 1, s & AIR.proof ~= 0
@@ -373,10 +377,10 @@ return function(G)
   end
 
   --- Kart `r` wird getroffen und dreht sich, ausser Stern oder Schild schuetzen.
-  -- `by`/`kind`: Startplatz des Taeters und womit (nur fuer Anzeige und Ehrentitel, siehe core/fun.lua).
+  -- `by`/`kind`/`item`: Startplatz des Taeters, Trefferart und genaues Item (nur fuer Anzeige und Ehrentitel, siehe core/fun.lua).
   -- Danach ist es SAFE_AFTER_HIT Sekunden lang unverwundbar: niemand wird aus dem Dreher heraus gleich wieder getroffen.
   local SAFE_AFTER_HIT = 0.3
-  local function absorbOrSpin(r, spinDur, spdMul, quipTxt, col, by, kind)
+  local function absorbOrSpin(r, spinDur, spdMul, quipTxt, col, by, kind, item)
     if r.starTimer > 0 or (r.safeTimer or 0) > 0 or G.WEAR.parked(r) then return false end
     if not PHYS.ownsRacer(r) then                 -- das Geraet dieses Fahrers entscheidet und meldet den Dreher (core/mp.lua)
       r.blinkTimer = math.max(r.blinkTimer, 0.5)
@@ -405,7 +409,7 @@ return function(G)
       G.camShake = math.max(G.camShake or 0, 0.28)
       if quipTxt then G.showBubble(quipTxt, 1.5, col or G.C.blue) end
     end
-    G.FUN.onHit(r, by, kind)
+    G.FUN.onHit(r, by, kind, item)
     G.WEAR.hurt(r, "hit")
     return true
   end
@@ -455,9 +459,9 @@ return function(G)
          and math.abs(other.x - r.x) < w.halfW and other.starTimer <= 0 then
         hits = hits + 1
         if PHYS.ownsRacer(other) then
-          absorbOrSpin(other, w.spin, w.spdMul, w.msg, G.C.pink, rIdx, "wave")
+          absorbOrSpin(other, w.spin, w.spdMul, w.msg, G.C.pink, rIdx, "wave", w.item)
         else
-          G.MP.sendHit(j, rIdx)
+          G.MP.sendHit(j, rIdx, w.item)
         end
       end
     end
@@ -467,10 +471,10 @@ return function(G)
     return hits
   end
 
-  --- Treffer aus dem Netzwerk auf ein Kart, ueber das dieses Geraet entscheidet.
-  function PHYS.applyNetHit(r, srcSlot)
+  --- Treffer aus dem Netzwerk auf ein Kart, ueber das dieses Geraet entscheidet. item = womit, "star" = gerammt.
+  function PHYS.applyNetHit(r, srcSlot, item)
     if r.spinTimer > 0 or r.blinkTimer > 0 then return end  -- schon (lokal) getroffen
-    if absorbOrSpin(r, 1.4, 0.4, "Getroffen!", G.C.pink, srcSlot, "wave") then PHYS.playAt("spin", r) end
+    if absorbOrSpin(r, 1.4, 0.4, "Getroffen!", G.C.pink, srcSlot, item == "star" and "ram" or "wave", item) then PHYS.playAt("spin", r) end
   end
 
   --- true, wenn Kart `r` gerade hoch genug huepft oder fliegt, dass es ueber Bodendinge hinwegkommt.
@@ -687,7 +691,7 @@ return function(G)
       end
     elseif it == "horn" then
       play("horn")
-      local hits = blastWave(r, rIdx, { life = 0.45, range = 750, halfW = 1.35, spin = 1.25, spdMul = 0.45, sweep = 650, msg = "MIAU!! Weggehupt!" })
+      local hits = blastWave(r, rIdx, { item = "horn", life = 0.45, range = 750, halfW = 1.35, spin = 1.25, spdMul = 0.45, sweep = 650, msg = "MIAU!! Weggehupt!" })
       if isPl and G.PROG then
         for _ = 1, hits do G.PROG.onHornHit() end
       end
@@ -729,7 +733,7 @@ return function(G)
       r.boostTimer = math.max(r.boostTimer, 1.35)
       r.squashY = -0.18
       play("horn")
-      blastWave(r, rIdx, { life = 0.50, col = G.C.gold, range = 900, halfW = 1.55, spin = 1.25, spdMul = 0.45, sweep = 750, msg = "HIIA! Chi-Stoss erwischt!" })
+      blastWave(r, rIdx, { item = "chi_wave", life = 0.50, col = G.C.gold, range = 900, halfW = 1.55, spin = 1.25, spdMul = 0.45, sweep = 750, msg = "HIIA! Chi-Stoss erwischt!" })
       if isPl then
         G.camShake = math.max(G.camShake or 0, 0.22)
         G.spawnEmote(r, "star", 1.2)
@@ -768,7 +772,7 @@ return function(G)
     elseif it == "paci_wave" then
       r.shieldTimer = math.max(r.shieldTimer or 0, 5.0)
       play("shield")
-      blastWave(r, rIdx, { life = 0.48, col = G.C.padCyan, range = 750, halfW = 1.35, spin = 1.15, spdMul = 0.50, sweep = 680, msg = "PLOP! Schnuller-Alarm!" })
+      blastWave(r, rIdx, { item = "paci_wave", life = 0.48, col = G.C.padCyan, range = 750, halfW = 1.35, spin = 1.15, spdMul = 0.50, sweep = 680, msg = "PLOP! Schnuller-Alarm!" })
       if isPl then
         G.spawnEmote(r, "cheer", 1.2)
         G.showBubble("SCHNULLER-WELLE! PLOP!", 1.6, G.C.purple)
@@ -849,7 +853,7 @@ return function(G)
     elseif it == "suck_vortex" then
       r.boostTimer = math.max(r.boostTimer, 1.80)
       play("horn")
-      blastWave(r, rIdx, { life = 0.55, col = G.C.padCyan, range = 900, halfW = 1.55, spin = 1.25, spdMul = 0.48, sweep = 750, msg = "WUUUSCH! Eingesaugt!" })
+      blastWave(r, rIdx, { item = "suck_vortex", life = 0.55, col = G.C.padCyan, range = 900, halfW = 1.55, spin = 1.25, spdMul = 0.48, sweep = 750, msg = "WUUUSCH! Eingesaugt!" })
       if isPl then
         G.camShake = math.max(G.camShake or 0, 0.22)
         G.spawnEmote(r, "star", 1.2)
@@ -901,6 +905,9 @@ return function(G)
     ice_patch = { 0.46, 115, "UII! PINGUIN-EISGLATTEIS!",         "padCyan", 1.30, 0.42, "splash" },
     crab      = { 0.36, 100, "ZWICK! KNEIF-KRABBE AM REIFEN!",    "red",     1.40, 0.40, "spin" },
   }
+
+  -- Item, aus dem die Falle stammt (Symbol in der Anzeige "wer hat wen erwischt")
+  TRAPS.ITEM = { napf = "napf", bricks = "brick_trap", fake_box = "fake_box", ice_patch = "ice_trail", crab = "crab_trap" }
 
   local END_RAMP_FRAC = 0.89
 
@@ -1177,7 +1184,7 @@ return function(G)
         r.isRemote = (cfg.isHuman and not r.isPlayer) or false
         r.name = cfg.name or G.DRIVERS[d].name
         G.OUTFIT.wear(r, cfg.look)
-        if not cfg.isHuman then G.MODS.fitAI(r) end
+        if not cfg.isHuman then G.MODS.fitAI(r) G.TUNE.fitAI(r) end
         G.refreshKartSlot(s, cfg.kart or 1, cfg.kcol or 1, G.MODS.encode(r.mods), true)
         r.aiItemCd = 2.0 + s * 0.4
         r.netHopZ, r.netDrift, r.netRxAt = 0, false, 0
@@ -1201,6 +1208,7 @@ return function(G)
         local aiKart, aiCol = G.GARAGE.of(d)      -- jeder kommt mit seinem eigenen Fahrzeug
         local r = newRacer(aiIdx + 1, d, aiKart, grid[aiIdx + 1], skills[aiIdx])
         G.MODS.fitAI(r)
+        G.TUNE.fitAI(r)
         G.refreshKartSlot(aiIdx + 1, aiKart, aiCol, G.MODS.encode(r.mods), true)
         r.aiItemCd = 1.8 + aiIdx * 0.6
         G.racers[aiIdx + 1] = r
@@ -1836,10 +1844,10 @@ return function(G)
         local isAirborne = G.use3d and not r.low and ((G.gliderTimer > 0) or sg.glide or sg.gap or (G.hopZ > 6) or (G.airAlt > 0.15))
         local wallHere = (not isAirborne) and ((r.x < 0 and sg.wallL ~= nil) or (r.x > 0 and sg.wallR ~= nil))
         local absX = math.abs(r.x)
-        local onCurb  = (not isAirborne) and (not wallHere) and (absX > 0.96) and (absX <= 1.20)
+        local onCurb  = (not isAirborne) and (not wallHere) and (not sg.below) and (absX > 0.96) and (absX <= 1.20)
         local offImm  = starActive or ((r.offroadImmTimer or 0) > 0) or G.CLASSIC.isLane(r)
         -- Neben der Bahn: man darf dort bleiben, wird aber nach und nach langsamer (bis kp.offCap, Buggys besser)
-        local offRoad = (not isAirborne) and (not wallHere) and (absX > 1.20 or r.low) and (not offImm)
+        local offRoad = (not isAirborne) and (not wallHere) and (absX > 1.20 or r.low or sg.below) and (not offImm)
         G.onCurb = onCurb and (r.speed > 140)
         -- Kante des Randsteins: ein kurzer Hopser, wenn man auf den Rasen rollt oder zurueckkommt
         local outside = sg.verge and absX > 1.12 or false
@@ -1959,7 +1967,7 @@ return function(G)
             end
             -- Die Hilfe richtet das Kart gerade; im Drift wuerde sie es sonst geradeaus rutschen lassen
             -- (im freien Raum nur, solange niemand lenkt)
-            if not G.drifting and not ((r.free or G.freeDrive) and math.abs(rawSteer) >= 0.08) then G.FREE.straighten(r, math.exp(-1.6 * dt)) end
+            if not G.drifting and not r.field and not ((r.free or G.freeDrive) and math.abs(rawSteer) >= 0.08) then G.FREE.straighten(r, math.exp(-1.6 * dt)) end
           end
           if G.gliderTimer > 0 then
             -- Traeges, geschmeidiges Segel-Banking: Kurven entstehen aus der Schraeglage!
@@ -1974,11 +1982,13 @@ return function(G)
             r.relYaw = r.relYaw + steerInput * turnSpd * spdFrac * dt + G.FREE.turn(r, dt, steerInput)
           end
           -- Freier Raum (core/routes.lua): Hier halten nur die sichtbaren Waende auf
-          local roomStep, blocked = G.ROUTES.roomStep(r, dt, maxSpd, function(side, hard)
+          local function roomBump(side, hard)
             local x, yaw = r.x, r.relYaw
             emitWallBump(r, side, hard, true, math.abs(r.x) + 0.06)
             r.x, r.relYaw = x, yaw
-          end)
+          end
+          local roomStep, blocked = G.MEADOW.step(r, dt, maxSpd, isAirborne, roomBump)      -- freie Wiese (Strecke 9)
+          if not roomStep then roomStep, blocked = G.ROUTES.roomStep(r, dt, maxSpd, roomBump) end
           if roomStep then
             playerDzStep = roomStep
             G.driftStuck, G.driftYaw = G.drifting and blocked and (G.driftStuck or 0) + dt or 0, nil
@@ -2097,6 +2107,7 @@ return function(G)
         local rxAgo = now - (r.netRxAt or 0)
         if r.isRemote and rxAgo > 5.0 and G.MP.role == "host" then
           if math.abs(r.relYaw or 0) > 1.2 then r.relYaw = 0 end
+          G.MEADOW.drop(r)
           r.isRemote, r.lostGuest = false, true      -- der Computer faehrt weiter, bis er sich wieder meldet
           r.netAlt, r.netAir, r.netSail, r.netDrift = nil, nil, nil, false
         elseif not r.mirrored then      -- mirrored: faehrt an diesem Geraet, core/duo.lua uebernimmt den Stand direkt
@@ -2153,7 +2164,7 @@ return function(G)
               r.finished = true; r.finishTime = G.raceTime
             end
           end
-        elseif r.z < 0 and G.FREE.on(r) then      -- rueckwaerts ueber die Ziellinie
+        elseif r.z < 0 and (r.field or G.FREE.on(r)) then      -- rueckwaerts ueber die Ziellinie
           r.z = r.z + G.TRACK_LEN
           G.FREE.lapBack(r)
         elseif oldZ < 0 then
@@ -2163,7 +2174,7 @@ return function(G)
       if r.finished then
         r.totalZ = G.TOTAL_LAPS * G.TRACK_LEN + math.max(1, 50000 - (r.finishTime or G.raceTime) * 100)
       else
-        r.totalZ = (r.lap - 1) * G.TRACK_LEN + r.z
+        r.totalZ = (r.lap - 1) * G.TRACK_LEN + (r.strayZ or r.z)
       end
 
       local plFalling = r.isPlayer and ((G.fallTimer or 0) > 0 or r.low ~= nil)   -- nichts auf der Bahn erreichbar
@@ -2355,16 +2366,16 @@ return function(G)
         local dz = PHYS.zDist(a.z, b.z)
         if math.abs(a.x - b.x) < 0.32 and G.ROUTES.sameRoad(a, b) and dz < 95 * throwRate(a) and not (G.WEAR.parked(a) or G.WEAR.parked(b)) then
           if a.starTimer > 0 and b.spinTimer <= 0 and b.blinkTimer <= 0 then
-            absorbOrSpin(b, 1.4, 0.4, nil, nil, i, "ram")
+            if absorbOrSpin(b, 1.4, 0.4, nil, nil, i, "ram", "star") and not a.isPlayer then PHYS.playAt("spin", b) end
             if a.isPlayer then
               sfx.play("spin"); G.showBubble("Flausch-Rammstoss!", 1.1, G.C.gold)
-              if G.MP.active and b.isRemote then G.MP.sendHit(j, i) end
+              if G.MP.active and b.isRemote then G.MP.sendHit(j, i, "star") end
             end
           elseif b.starTimer > 0 and a.spinTimer <= 0 and a.blinkTimer <= 0 then
-            absorbOrSpin(a, 1.4, 0.4, nil, nil, j, "ram")
+            if absorbOrSpin(a, 1.4, 0.4, nil, nil, j, "ram", "star") and not b.isPlayer then PHYS.playAt("spin", a) end
             if b.isPlayer then
               sfx.play("spin"); G.showBubble("Flausch-Rammstoss!", 1.1, G.C.gold)
-              if G.MP.active and a.isRemote then G.MP.sendHit(i, j) end
+              if G.MP.active and a.isRemote then G.MP.sendHit(i, j, "star") end
             end
           elseif not (PHYS.isAloft(a) or PHYS.isAloft(b)) then
             bumpKarts(a, b, dt)
@@ -2428,7 +2439,7 @@ return function(G)
             local dz = math.abs(r.z - y.z)
             if dz > G.TRACK_LEN * 0.5 then dz = G.TRACK_LEN - dz end
             if (dz < 150 or prevRel <= stepZ + 150) and math.abs(r.x - y.x) < (beach and 0.60 or 0.52) and not jumpedOver(y, r) then
-              if absorbOrSpin(r, beach and 1.4 or 1.9, beach and 0.42 or 0.30, beach and "BOING!! WASSERBALL!" or "TOOOOR!! VOLLTREFFER!", G.C.green, y.owner, "ball") then
+              if absorbOrSpin(r, beach and 1.4 or 1.9, beach and 0.42 or 0.30, beach and "BOING!! WASSERBALL!" or "TOOOOR!! VOLLTREFFER!", G.C.green, y.owner, "ball", beach and "beach_ball" or "soccer_shot") then
                 PHYS.playAt("spin", r)
                 if y.owner == localSl and G.PROG then G.PROG.onYarnHit() end
               end
@@ -2534,7 +2545,7 @@ return function(G)
         if r.route == tr.route and r.spinTimer <= 0 and r.starTimer <= 0 and r.blinkTimer <= 0 and not PHYS.isAloft(r) then
           local dz = PHYS.zDist(r.z, tr.z)
           if dz < reach and math.abs(r.x - tr.x) < hitW then
-            if absorbOrSpin(r, spinT, spdM, msg, G.C[msgC], tr.owner, "trap") then
+            if absorbOrSpin(r, spinT, spdM, msg, G.C[msgC], tr.owner, "trap", TRAPS.ITEM[tr.kind or "napf"]) then
               PHYS.playAt(hitSnd, r)
             end
             tr.life = 0

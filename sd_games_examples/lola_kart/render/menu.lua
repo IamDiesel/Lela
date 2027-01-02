@@ -335,6 +335,7 @@ return function(G)
       cx = 140, by = 172 + sin(now * 6.5) * 1.3, scale = 1.12, now = now, wind = 114, kart = kart,
       model = G.K3D.on and { kart = G.KARTS[kart].id, driver = G.DRIVERS[G.selDriver].id .. G.skinSuffix(G.getDriverSkinActive(G.selDriver)),
         col = G.KART_COLORS[(G.racerKartSpr[slot] or {}).colIdx or G.selKartCol].c565, mods = G.MODS.of(G.selDriver) } or nil,
+      tune = G.TUNE.of(G.TUNE.code(G.selDriver), G.selDriver),
       glider = G.PROG and G.PROG.gliderSkin or 1, fx = G.PROG and G.PROG.fxSkin or 1, chute = G.KMODS.chuteOf(G.MODS.of(G.selDriver)),
       paint = function(view, flip, x, y, scale, lean, wide)
         G.drawModularKart2D(slot, G.selDriver, x, y, scale, lean, G.H, view, flip, 0, nil, wide)
@@ -458,16 +459,21 @@ return function(G)
 
   -- ===== Schritt 3, zweite Seite: Fahrzeugmods =====
 
-  local M_SKIN, M_GLIDER, M_BACK, M_NEXT = 5, 6, 7, 8
+  local M_GLOW, M_STICKER, M_SKIN, M_GLIDER, M_BACK, M_NEXT = 5, 6, 7, 8, 9, 10
   local R_MSKIN = { x = 282, y = 218, w = 166, h = 28, labelW = 48 }
-  local function modRect(i) return { x = 282, y = 40 + (i - 1) * 44, w = 340, h = 40 } end
+  local function modRect(i) return { x = 282, y = 40 + (i - 1) * 36, w = 340, h = 33 } end
 
   local function drawMods(f, now)
     local mods, kart = G.MODS.of(G.selDriver), G.selKart
     KIT.panel(12, 34, 256, 272, 12, KIT.PANEL, 225)
     KIT.title(140, 42, de(G.KARTS[kart].name), 12, KIT.YELLOW, nil, 0.5)
     drawPreview((f == 4 or f == M_GLIDER) and GLIDER or 1, now, 1, kart, f == 1 or f == 3)
-    KIT.text(140, 187, "Weiß kommt dazu, Rot fällt weg", 7.5, KIT.SOFT, 0.5)
+    local note = "Weiß kommt dazu, Rot fällt weg"
+    if f == M_GLOW then note = "Leuchtet unterm Kart, am schönsten bei Nacht"
+    elseif f == M_STICKER then
+      note = G.K3D.on and "Die letzten zwei hat nur diese Figur" or "Nur an 3D-Karts zu sehen, siehe Optionen"
+    end
+    KIT.text(140, 187, KIT.fit(note, 7.5, 240), 7.5, KIT.SOFT, 0.5)
     G.MODS.drawStats(kart, mods, 24, 204, 232, 96, 7.5)
 
     KIT.panel(274, 34, 354, 272, 12, KIT.PANEL, 225)
@@ -476,15 +482,18 @@ return function(G)
       local col, soft = foc and KIT.INK or KIT.WHITE, foc and KIT.INK or KIT.SOFT
       if foc then KIT.panel(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 8, KIT.WHITE) end
       KIT.panel(r.x, r.y, r.w, r.h, 7, foc and KIT.YELLOW or KIT.CARD)
-      KIT.title(r.x + 8, r.y + 15, "‹", 12, col)
-      KIT.title(r.x + r.w - 8, r.y + 15, "›", 12, col, nil, 1)
-      KIT.text(r.x + 24, r.y + 5, G.OUTFIT.label(key), 6.5, soft)
-      KIT.title(r.x + 24, r.y + 15, part.name, 10, col)
+      KIT.title(r.x + 8, r.y + 11, "‹", 12, col)
+      KIT.title(r.x + r.w - 8, r.y + 11, "›", 12, col, nil, 1)
+      KIT.text(r.x + 24, r.y + 3, G.OUTFIT.label(key), 6.5, soft)
+      KIT.title(r.x + 24, r.y + 11.5, part.name, 10, col)
       local name, need = G.MODS.nextHint(key)
-      KIT.text(r.x + r.w - 24, r.y + 5, name and "Ab " .. need .. ": " .. name or "Alle Teile frei", 6, soft, 1)
-      KIT.text(r.x + r.w - 24, r.y + 16, KIT.fit(G.MODS.effect(key, mods[key]), 7, 215), 7, col, 1)
-      KIT.text(r.x + 24, r.y + 29, part.txt, 6.5, soft)
+      KIT.text(r.x + r.w - 24, r.y + 3, name and "Ab " .. need .. ": " .. name or "Alle Teile frei", 6, soft, 1)
+      KIT.text(r.x + r.w - 24, r.y + 13, KIT.fit(G.MODS.effect(key, mods[key]), 7, 215), 7, col, 1)
+      KIT.text(r.x + 24, r.y + 24, part.txt, 6.5, soft)
     end
+    local t = G.TUNE.of(G.TUNE.code(G.selDriver), G.selDriver)
+    KIT.choice({ x = 282, y = 186, w = 166, h = 27, labelW = 36 }, "Licht", G.TUNE.name("glow", t, G.selDriver), f == M_GLOW)
+    KIT.choice({ x = 456, y = 186, w = 166, h = 27, labelW = 58 }, "Aufkleber", G.TUNE.name("sticker", t, G.selDriver), f == M_STICKER)
     KIT.choice(R_MSKIN, "Kostüm", G.OUTFIT.describe("skin", { drv = G.selDriver, look = G.OUTFIT.code() }), f == M_SKIN)
     KIT.choice({ x = 456, y = 218, w = 166, h = 28, labelW = 48 }, "Motiv", de(gliderName()), f == M_GLIDER)
     local missing, need
@@ -504,6 +513,7 @@ return function(G)
     end
     if x < 282 or x > 622 then return end
     local left = x < 452
+    if y >= 185 and y <= 215 then return left and M_GLOW or M_STICKER, x < (left and 382 or 556) and -1 or 1 end
     if y >= 218 and y <= 246 then return left and M_SKIN or M_GLIDER, x < (left and 382 or 556) and -1 or 1 end
     if y >= 256 and y <= 296 then return left and M_BACK or M_NEXT end
   end
@@ -513,6 +523,7 @@ return function(G)
   local function modsConfirm(f, _, dir)
     MP.menuFocus = f
     if f <= #G.MODS.KEYS then G.MODS.cycle(G.MODS.KEYS[f], dir or 1)
+    elseif f == M_GLOW or f == M_STICKER then G.TUNE.cycle(f == M_GLOW and "glow" or "sticker", dir or 1)
     elseif f == M_SKIN then if G.PROG and G.PROG.cycleDriverSkin(G.selDriver, dir) then G.GARAGE.loadDriver() end
     elseif f == M_GLIDER then if G.PROG then G.PROG.cycleGliderSkin(dir or 1) end
     elseif f == M_BACK then return modsBack()
@@ -524,11 +535,11 @@ return function(G)
     if f <= #G.MODS.KEYS then
       if l or r then modsConfirm(f, false, l and -1 or 1) return f end
       if u then return f > 1 and f - 1 or "tabs" end
-      return f < #G.MODS.KEYS and f + 1 or M_SKIN
+      return f < #G.MODS.KEYS and f + 1 or M_GLOW
     end
-    if u then return f <= M_GLIDER and #G.MODS.KEYS or f - 2 end
+    if u then return f <= M_STICKER and #G.MODS.KEYS or f - 2 end
     if d then return f <= M_GLIDER and f + 2 or "foot" end
-    local left = f == M_SKIN or f == M_BACK
+    local left = f == M_GLOW or f == M_SKIN or f == M_BACK
     return (left and r and f + 1) or (not left and l and f - 1) or f
   end
 

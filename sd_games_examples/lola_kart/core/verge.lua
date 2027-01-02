@@ -47,7 +47,12 @@ return function(G)
   VERGE.water = nil         -- Wasserflaechen { {x0,z0,x1,z1} } der aktuellen Strecke
   local mounds = {}         -- Huegel unter den Landezonen (VERGE.paint): wer unten ankommt, faehrt hinauf statt hindurch
 
-  function VERGE.clear() VERGE.ground, VERGE.water, mounds = nil, nil, {} end
+  VERGE.WALL = WALL
+
+  function VERGE.clear()
+    VERGE.ground, VERGE.water, mounds = nil, nil, {}
+    G.MEADOW.clear()
+  end
 
   local function groundAt(x, z) return VERGE.ground and VERGE.ground(x, z) or 0 end
 
@@ -88,6 +93,7 @@ return function(G)
       if (h or 0) > 2.3 then
         local half = max(0.7, h * 0.11)      -- grosse Baeume brauchen Platz, sonst taucht die Kamera in die Zweige
         note(x - half, y, z - half, x + half, y + h, z + half, h <= LOW)
+        solids[#solids].tree = h                -- gemalter Baum: core/meadow.lua laesst nur den Stamm stehen
       end
       return prop(spr, x, y, z, h, ...)
     end
@@ -367,6 +373,7 @@ return function(G)
   function VERGE.lift(s, x, y, wx, wz, low)
     if low then return lowGround(wx, wz) - y - 0.42 end
     if not (s and s.verge) then return 0 end
+    if s.below then return groundAt(wx, wz) - y - 0.42 end        -- auf der freien Wiese neben oder vor der Schanze
     local d = (abs(x) - 1) * s.hw
     if d <= 0 then return 0 end
     local top = s.curbH or CURB_H

@@ -46,7 +46,7 @@ return function(G)
     return math.floor(mask or 0) & (~(1 << bit))
   end
 
-  -- 45 Strecken-Missionen (3 je Strecke fuer Tracks 1..15)
+  -- 48 Strecken-Missionen (3 je Strecke fuer Tracks 1..16)
   PROG.MISSIONS = {
     -- T1: Pfoten-Ring (0..2)
     { tr = 1, slot = 1, title = "Saubere Pfoten",   desc = "Sieg ohne Pfuetze" },
@@ -108,6 +108,10 @@ return function(G)
     { tr = 15, slot = 1, title = "Kopfsprung",      desc = "Vom Zehner ohne Bauchplatscher" },
     { tr = 15, slot = 2, title = "Nervenkitzel",    desc = "Kamikatze ueberlebt + Sieg" },
     { tr = 15, slot = 3, title = "Kralles Liebling", desc = "Sieg ohne Rettungsring-Treffer" },
+    -- T16: Miaukyo (prg_m2 bits 27..29, damit ist prg_m2 voll)
+    { tr = 16, slot = 1, title = "Feinschmecker",   desc = "Lachs vom Sushi-Band + Sieg" },
+    { tr = 16, slot = 2, title = "Dachkatze",       desc = "Daechersprung geschafft" },
+    { tr = 16, slot = 3, title = "Hoeflich bleiben", desc = "Sieg ohne Schirmkatzen-Treffer" },
   }
 
   -- 12 Karriere- & Geheim-Meilensteine (prg_m2 bits 3..14)
@@ -126,7 +130,7 @@ return function(G)
     { id = "dobby",  bit = 14, title = "Dobby ist frei!",      secret = true,       desc = "Sieg mit Dobby, kein Sauger-Treffer", reward = "Kostuem Gold-Socke" },
   }
 
-  -- 33 versteckte Gold-Leckerlis (3 je 3D-Strecke fuer Tracks 5..15)
+  -- 36 versteckte Gold-Leckerlis (3 je 3D-Strecke fuer Tracks 5..16)
   -- segFrac: Anteil (0..1) entlang G.NUM_SEGS, x: Querlage (-0.95..0.95), yOff: Hoehe ueber Fahrbahn
   G.GOLD_TREATS = {
     [5] = {
@@ -183,6 +187,11 @@ return function(G)
       { segFrac = 0.109, x = -0.72, yOff = 1.2 },  -- im Babybecken
       { segFrac = 0.391, x =  0.72, yOff = 1.2 },  -- an der Liegewiese
       { segFrac = 0.612, x = -0.72, yOff = 1.2 },  -- am Rand vom Wellenbad
+    },
+    [16] = {
+      { segFrac = 0.205, x =  0.72, yOff = 1.2 },  -- in der Parkhausspirale
+      { segFrac = 0.580, x = -0.72, yOff = 1.2 },  -- gegenueber vom Teehaus
+      { segFrac = 0.800, x =  0.72, yOff = 1.2 },  -- unter den Kirschbaeumen
     },
   }
 
@@ -261,10 +270,10 @@ return function(G)
   end
 
   function PROG.treatBit(tr, slot)
-    if tr < 5 or tr > 15 or slot < 1 or slot > 3 then return nil end
+    if tr < 5 or tr > 16 or slot < 1 or slot > 3 then return nil end
     return (tr - 5) * 3 + (slot - 1)
   end
-  local TREATS = 33
+  local TREATS = 36
 
   -- Leckerli b = 0..TREATS-1: je 30 Stueck in einer Zahl, erst t1, dann t2
   local function hasTreat(b)
@@ -288,7 +297,7 @@ return function(G)
   end
 
   function PROG.trackTreatsCount(tr)
-    if tr < 5 or tr > 15 then return 0, 0 end
+    if tr < 5 or tr > 16 then return 0, 0 end
     local n = 0
     for s = 1, 3 do
       if PROG.isTreatCollected(tr, s) then n = n + 1 end
@@ -298,7 +307,7 @@ return function(G)
 
   function PROG.totalTreatsCollected()
     local n = 0
-    for tr = 5, 15 do
+    for tr = 5, 16 do
       n = n + PROG.trackTreatsCount(tr)
     end
     return n
@@ -621,17 +630,18 @@ return function(G)
     -- Ausgewaehlte gesperrte Items auf Standard zuruecksetzen (falls nicht Dev-Override)
     G.GARAGE.load()
     G.MODS.load()
+    G.TUNE.load()
     if not PROG.isEffectUnlocked(PROG.fxSkin) then PROG.fxSkin = 1 end
     if not PROG.isGliderUnlocked(PROG.gliderSkin) then PROG.gliderSkin = 1 end
   end
 
   function PROG.unlockAllPermanent()
-    -- Bits 0..29 fuer T1..T10 (30 Missionen), Bits 0..17 fuer T11 (0..2), Karriere/Geheim (3..14) T12 (15..17), T13 (18..20), T14 (21..23) und T15 (24..26),
-    -- t1 Bits 0..29 und t2 Bits 0..2 fuer 33 Gold-Leckerlis
+    -- Bits 0..29 fuer T1..T10 (30 Missionen), Bits 0..17 fuer T11 (0..2), Karriere/Geheim (3..14) T12 (15..17), T13 (18..20), T14 (21..23), T15 (24..26) und T16 (27..29),
+    -- t1 Bits 0..29 und t2 Bits 0..5 fuer 36 Gold-Leckerlis
     PROG.m1 = 0x3FFFFFFF -- Bits 0..29 (1073741823, exakt in 32-Bit-Integer!)
-    PROG.m2 = 0x7FFFFFF  -- Bits 0..26 (134217727)
+    PROG.m2 = 0x3FFFFFFF  -- Bits 0..29
     PROG.t1 = 0x3FFFFFFF -- Bits 0..29 (1073741823)
-    PROG.t2 = 0x7        -- Bits 0..2
+    PROG.t2 = 0x3F       -- Bits 0..5
     PROG.stats.rocket     = math.max(PROG.stats.rocket or 0, 15)
     PROG.stats.superDrift = math.max(PROG.stats.superDrift or 0, 25)
     PROG.stats.yarnHit    = math.max(PROG.stats.yarnHit or 0, 8)
@@ -648,7 +658,7 @@ return function(G)
     game.save_kv("prg_s4", PROG.stats.hornHit)
     game.save_kv("prg_s5", PROG.stats.stunt)
     game.save_kv("prg_s6", PROG.stats.wins)
-    PROG.pushToast("Alles freigeschaltet!", "45 Aufgaben  ·  33 Leckerlis  ·  12 Erfolge", G.C.gold)
+    PROG.pushToast("Alles freigeschaltet!", "48 Aufgaben  ·  36 Leckerlis  ·  12 Erfolge", G.C.gold)
     if G.prepareMenuSprites then G.prepareMenuSprites() end
   end
 
@@ -671,7 +681,7 @@ return function(G)
       end
     end
     PROG.pushToast(string.format("%d Aufgaben und %d Leckerlis geschenkt", addedM, addedT),
-                   string.format("Gesamt: %d/45 Miss. · %d/33 Leckerlis", PROG.totalMissionsDone(), PROG.totalTreatsCollected()),
+                   string.format("Gesamt: %d/48 Miss. · %d/36 Leckerlis", PROG.totalMissionsDone(), PROG.totalTreatsCollected()),
                    G.C.green)
     announceNewUnlocks(before)
   end
@@ -776,7 +786,7 @@ return function(G)
     local c, mx = PROG.trackTreatsCount(tr)
     local tot = PROG.totalTreatsCollected()
     if sfx and sfx.play then sfx.play("victory") end
-    PROG.pushToast(string.format("Leckerli %d von %d!", c, mx), string.format("Insgesamt %d von 33", tot), G.C.gold)
+    PROG.pushToast(string.format("Leckerli %d von %d!", c, mx), string.format("Insgesamt %d von 36", tot), G.C.gold)
     announceNewUnlocks(before)
     return true
   end
@@ -864,6 +874,10 @@ return function(G)
       if r.diveClean then setMissionDone(43) end
       if won and r.kamikatze then setMissionDone(44) end
       if won and not r.ringHit then setMissionDone(45) end
+    elseif tr == 16 then
+      if won and r.lachs then setMissionDone(46) end
+      if r.dach then setMissionDone(47) end
+      if won and not r.schirmHit then setMissionDone(48) end
     end
 
     announceNewUnlocks(before)

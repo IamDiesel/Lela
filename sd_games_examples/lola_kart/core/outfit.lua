@@ -1,53 +1,57 @@
--- Lola-Kart 3D · Ausstattung eines Fahrers: Kostuem, Schirm-Motiv, Turbo-Farbe und Fahrzeugmods
+-- Lola-Kart 3D · Ausstattung eines Fahrers: Kostuem, Schirm-Motiv, Turbo-Farbe, Fahrzeugmods und Tuning
 --
 -- Fahrer, Kart und Lack stehen in core/garage.lua. Hier kommt der Rest dazu, damit ihn auch die anderen Geraete und das
 -- geteilte Bild zeigen: Im WLAN reist er als eine Zahl ("look") im selben Feld wie der Lack mit.
 --
 --   OUTFIT.code()            look des eigenen Fahrers
 --   OUTFIT.pack / unpack     Lack und look <-> eine Zahl
---   OUTFIT.wear(r, look)     auf ein Kart im Rennen uebertragen: r.skin, r.glider, r.fx, r.mods
+--   OUTFIT.wear(r, look)     auf ein Kart im Rennen uebertragen: r.skin, r.glider, r.fx, r.mods, r.tune
 --   OUTFIT.cycle(key, dir)   im Raum durchschalten: die Felder aus FIELDS
 --   OUTFIT.label / describe  Beschriftung und Wert eines Felds
 --   OUTFIT.mods(look)        Fahrzeugmods, die in look stecken
 return function(G)
-  local OUTFIT = { FIELDS = { "drv", "skin", "kart", "col", "glider", "fx", "motor", "wheels", "tail", "chute" } }
+  local OUTFIT = { FIELDS = { "drv", "skin", "kart", "col", "glider", "fx", "motor", "wheels", "tail", "chute", "glow", "sticker" } }
   G.OUTFIT = OUTFIT
   local LABEL = { drv = "Fahrer", skin = "Kostüm", kart = "Kart", col = "Farbe", glider = "Schirm-Motiv", fx = "Turbo",
-    motor = "Motor", wheels = "Räder", tail = "Heck", chute = "Fallschirm" }
+    motor = "Motor", wheels = "Räder", tail = "Heck", chute = "Fallschirm", glow = "Licht unten", sticker = "Aufkleber" }
 
   local MOD_AT = 256      -- ab hier stehen in look die Fahrzeugmods (core/mods.lua)
+  local TUNE_AT = MOD_AT * 6 ^ 4 // 1 | 0      -- und ab hier Licht und Aufkleber (core/tune.lua)
+  local COLS = 20         -- Platz fuer den Lack. Das Ganze muss unter 2^31 bleiben: das Tab5 rechnet mit 32 Bit
 
   function OUTFIT.code()
     local P = G.PROG
-    return (G.getDriverSkinActive(G.selDriver) or 0) + ((P and P.gliderSkin or 1) - 1) * 4 + ((P and P.fxSkin or 1) - 1) * 32
-      + G.MODS.code(G.selDriver) * MOD_AT
+    return math.floor((G.getDriverSkinActive(G.selDriver) or 0) + ((P and P.gliderSkin or 1) - 1) * 4 + ((P and P.fxSkin or 1) - 1) * 32)
+      + G.MODS.code(G.selDriver) * MOD_AT + G.TUNE.code(G.selDriver) * TUNE_AT
   end
-  function OUTFIT.pack(kcol, look) return kcol + (look or 0) * 100 end
+  function OUTFIT.pack(kcol, look) return math.floor(kcol) + (look or 0) * COLS end
   function OUTFIT.unpack(v)
     v = math.floor(tonumber(v) or 1)
-    return G.clamp(v % 100, 1, #G.KART_COLORS), v // 100
+    return G.clamp(v % COLS, 1, #G.KART_COLORS), v // COLS
   end
 
   --- Fahrzeugmods aus look: als Zahl / als Tabelle { motor, wheels, tail, chute }
-  function OUTFIT.modCode(look) return (look or 0) // MOD_AT end
+  function OUTFIT.modCode(look) return (look or 0) % TUNE_AT // MOD_AT end
   function OUTFIT.mods(look) return G.MODS.decode(OUTFIT.modCode(look)) end
 
   --- Kostuem aus look: false = Original
   function OUTFIT.skin(look) return (look or 0) % 4 > 0 and look % 4 or false end
 
-  function OUTFIT.wear(r, look)
+  function OUTFIT.wear(r, look, drv)
     look = look or 0
     r.skin = OUTFIT.skin(look)
     r.glider = G.clamp(look // 4 % 8 + 1, 1, #G.GLIDER_SKINS)
     r.fx = G.clamp(look // 32 % 8 + 1, 1, #G.EFFECT_SKINS)
     r.mods = OUTFIT.mods(look)
+    r.tune = G.TUNE.of(look // TUNE_AT, drv or r.drv)
   end
 
   function OUTFIT.label(key) return LABEL[key] end
   --- Was ein Spieler in einem Feld gewaehlt hat; o = { drv, kart, col, look }
   function OUTFIT.describe(key, o)
     local KIT, d, w = G.KIT, G.DRIVERS[o.drv], {}
-    OUTFIT.wear(w, o.look)
+    OUTFIT.wear(w, o.look, o.drv)
+    if w.tune and (key == "glow" or key == "sticker") then return G.TUNE.name(key, w.tune, o.drv) end
     if G.MODS.LIST[key] then return G.MODS.LIST[key][w.mods[key]].name
     elseif key == "drv" then return KIT.name(d.name)
     elseif key == "skin" then return KIT.de(d.skins[w.skin] or "Original")
@@ -80,6 +84,7 @@ return function(G)
         hint = name and need or "Trägt nur das Original"
       end
     elseif G.MODS.LIST[key] then G.MODS.cycle(key, dir)
+    elseif key == "glow" or key == "sticker" then G.TUNE.cycle(key, dir)
     elseif key == "glider" and P then P.cycleGliderSkin(dir)
     elseif key == "fx" and P then P.cycleEffectSkin(dir) end
     MP.sendClientCfg()

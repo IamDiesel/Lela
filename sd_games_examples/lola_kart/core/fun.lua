@@ -3,7 +3,7 @@
 --
 -- WLAN-Pakete (der Host reicht Pakete seiner Mitspieler an alle anderen weiter):
 --   EMO|slot|art|ziel     art: call (rufen), cheer (ziel anfeuern) oder duo (Gespraech Nummer ziel, core/couple.lua)
---   HITBY|opfer|taeter|w  bestaetigter Treffer, gemeldet vom Geraet, das ueber das Opfer entscheidet
+--   HITBY|opfer|taeter|w|item  bestaetigter Treffer, gemeldet vom Geraet, das ueber das Opfer entscheidet
 --   WEAR|slot|...         Zustand und Panne eines Karts, siehe core/wear.lua
 --   VOTE|slot|wahl        Stimme nach dem Rennen: 1 = Revanche, 2 = Zufallsstrecke
 --   VOTES|n1|n2|alle      Zwischenstand der Stimmen vom Host
@@ -41,6 +41,15 @@ return function(G)
     storm = { "%s grillt %s",        "Du grillst %s" },
     ram   = { "%s rammt %s",         "Du rammst %s" },
   }
+  -- Genauer, wenn das Item bekannt ist
+  local ITEM_TXT = {
+    horn        = { "%s hupt %s weg",       "Du hupst %s weg" },
+    suck_vortex = { "%s saugt %s ein",      "Du saugst %s ein" },
+    tidal_wave  = { "%s überspült %s",     "Du überspülst %s" },
+  }
+  -- Symbol, wenn nur die Trefferart bekannt ist
+  local KIND_ITEM = { yarn = "yarn", lasso = "lasso", snow = "snow_burst", storm = "storm_cloud", ram = "star" }
+  local WHO_TIME, WHO_KEEP = 2.4, 1.2        -- so lange steht die Anzeige; so lange verdraengt ein eigener Erfolg kein "wer hat mich gedreht"
 
   local function short(s, n) return (#s > n) and (string.sub(s, 1, n - 1) .. ".") or s end
 
@@ -66,7 +75,7 @@ return function(G)
   function FUN.reset()
     FUN.stats = {}
     for s = 1, 6 do FUN.stats[s] = { dealt = 0, taken = 0, calls = 0, bumps = 0, off = 0, last = 0, passes = 0, rank = nil } end
-    FUN.feed, FUN.answers = {}, {}
+    FUN.feed, FUN.answers, FUN.who = {}, {}, {}
     FUN.rival = nil                 -- Startplatz, an dem noch Rache faellig ist
     FUN.callCd, FUN.fansUntil = 0, 0
     FUN.awards, FUN.votes, FUN.myVote, FUN.tally = nil, {}, nil, nil
@@ -132,18 +141,31 @@ return function(G)
     FUN.feed[FEED_LINES + 1] = nil
   end
 
-  --- Bestaetigter Treffer: `by` hat `victim` mit `kind` erwischt (Startplaetze).
-  local function countHit(victim, by, kind)
+  --- Merkt fuer beide Fahrer, was ihr Bild zeigen soll (FUN.drawWho). Jedes Geraet merkt sich alle, das geteilte Bild braucht sie.
+  local function noteWho(victim, by, t, item)
+    local now = game.time()
+    FUN.who[victim] = { by = by, victim = victim, item = item, at = now, hurt = true,
+                        txt = string.format(t[1], FUN.nameOf(by), "dich") }
+    local old = FUN.who[by]
+    if old and old.hurt and now - old.at < WHO_KEEP then return end
+    FUN.who[by] = { by = by, victim = victim, item = item, at = now, txt = string.format(t[2], FUN.nameOf(victim)) }
+  end
+
+  --- Bestaetigter Treffer: `by` hat `victim` mit `kind` (genauer: `item`) erwischt (Startplaetze).
+  local function countHit(victim, by, kind, item)
+    if item == "" then item = nil end
     local v, a = G.racers[victim], G.racers[by]
     if not (v and a) or victim == by then return end
     FUN.stats[by].dealt = FUN.stats[by].dealt + 1
     FUN.stats[victim].taken = FUN.stats[victim].taken + 1
     local human = v.isPlayer or v.isRemote or a.isPlayer or a.isRemote
     if human then
-      local t = HIT_TXT[kind] or HIT_TXT.ram
-      local vName = isMe(victim) and "dich" or FUN.nameOf(victim)
-      pushFeed(isMe(by) and string.format(t[2], vName) or string.format(t[1], FUN.nameOf(by), vName),
-               G.DRIVERS[a.drv].c565)
+      local t = ITEM_TXT[item] or HIT_TXT[kind] or HIT_TXT.ram
+      noteWho(victim, by, t, item or KIND_ITEM[kind])
+      -- Was mich betrifft, steht gross in der Mitte; die Zeilen links sind fuer die anderen
+      if not isMe(victim) and not isMe(by) then
+        pushFeed(string.format(t[1], FUN.nameOf(by), FUN.nameOf(victim)), G.DRIVERS[a.drv].c565)
+      end
     end
     if isMe(victim) then
       FUN.rival = by
@@ -158,12 +180,12 @@ return function(G)
 
   --- Wird von der Physik gerufen, wenn ein Treffer wirklich sass (kein Schild, kein Stern).
   -- Nur das Geraet, das ueber das Opfer entscheidet, zaehlt und meldet ihn weiter.
-  function FUN.onHit(r, by, kind)
+  function FUN.onHit(r, by, kind, item)
     if not by or not G.PHYS.ownsRacer(r) then return end
     local victim = r.kartSlot
     if not victim then return end
-    countHit(victim, by, kind)
-    if MP.active then MP.sendToHostOrAll(string.format("LKM|HITBY|%d|%d|%s", victim, by, kind or "ram")) end
+    countHit(victim, by, kind, item)
+    if MP.active then MP.sendToHostOrAll(string.format("LKM|HITBY|%d|%d|%s|%s", victim, by, kind or "ram", item or "")) end
   end
 
   function FUN.onBump(a, b)
@@ -394,7 +416,7 @@ return function(G)
     elseif cmd == "HITBY" then
       local victim, by = tonumber(f[3]), tonumber(f[4])
       if victim and by and not isMe(victim) and FUN.stats and FUN.stats[victim] and FUN.stats[by] then
-        countHit(victim, by, f[5])
+        countHit(victim, by, f[5], f[6])
         if G.SPIN.off() then                         -- kein Dreher, der den Treffer zeigt: Sternchen und Klang kommen von hier
           G.spawnEmote(G.racers[victim], "dizzy", G.SPIN.dizzy(1))
           G.PHYS.playAt("spin", G.racers[victim])
@@ -437,6 +459,31 @@ return function(G)
       local x = math.floor(sx)
       for i = 0, 6 do gfx.line(x - 6 + i, y + i, x + 6 - i, y + i, G.C.red) end
     end
+  end
+
+  --- Wer hat Platz `slot` gerade erwischt (roter Rand), oder wen hat er erwischt (gruener Rand)? Kopf des Taeters, Item, Text.
+  -- cx = Mitte, y = Oberkante, maxW = Platz in der Breite, size = Schrift. Ist es zu eng fuer den Text, steht rechts der Kopf des Opfers.
+  function FUN.drawWho(slot, cx, y, maxW, size, now)
+    local KIT, n = G.KIT, FUN.who and FUN.who[slot]
+    local age = n and now - n.at or 9
+    if age < 0 or age > WHO_TIME or not (G.racers[n.by] and G.racers[n.victim]) then return end
+    local h = math.floor(size * 2.6)
+    local pic = h - 4
+    local head = pic + 4
+    local icon = n.item and G.sprItems and G.sprItems[n.item] and pic + 3 or 0
+    local tw = KIT.titleWidth(n.txt, size)
+    while size > 6 and head + icon + tw + 14 > maxW do size = size - 0.5; tw = KIT.titleWidth(n.txt, size) end
+    local narrow = head + icon + tw + 14 > maxW
+    local w = head + icon + (narrow and head or tw + 12)
+    local pop = math.max(0, 1 - age / 0.18)                    -- springt kurz von oben herein
+    local x = math.floor(cx - w / 2)
+    y = math.floor(y - pop * 6)
+    KIT.panel(x - 2, y - 2, w + 4, h + 4, 9, n.hurt and KIT.RED or KIT.GREEN)
+    KIT.panel(x, y, w, h, 7, KIT.PANEL)
+    KIT.head(G.racers[n.by].drv, x + 3, y + 2, pic)
+    if icon > 0 then KIT.icon(n.item, x + head + 1, y + 2, pic) end
+    if narrow then KIT.head(G.racers[n.victim].drv, x + head + icon + 1, y + 2, pic)
+    else KIT.title(x + head + icon + 4, y + (h - size) / 2, n.txt, size, KIT.WHITE) end
   end
 
   --- Treffer-Zeilen links unter der Anzeige.

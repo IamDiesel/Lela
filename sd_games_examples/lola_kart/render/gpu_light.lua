@@ -164,6 +164,7 @@ return function(G)
     [13] = { shade = 0.85, mist = { { 0.74, 0.78, 0.86 }, 0.0060, 0.15, 0.50 }, shaft = 0.55 },
     [14] = { shade = 0.60, mist = { { 0.68, 0.79, 0.70 }, 0.0060, 0.13, 0.55 }, shaft = 0.90 },
     [15] = { shade = 0.80, mist = { { 0.84, 0.92, 0.96 }, 0.0020, 0.18, 0.35 }, shaft = 0.35 },
+    [16] = { shade = 0.70, mist = { { 0.60, 0.50, 0.80 }, 0.0026, 0.18, 0.40 }, shaft = 0.30 },
   }
   local PLAIN = { shade = 0.6 }
 
@@ -232,6 +233,14 @@ return function(G)
           r3d.gl_lamp(x - tx * 2.4, y + 0.9, z - tz * 2.4, 9, 1.25 * p, 0.62 * p, 0.22 * p)
         end
       end
+      if (r.starTimer or 0) > 0 and r.z then                     -- Stern: goldenes Licht auf der Strasse rund ums Kart
+        local x, y, z = G.evalTrack3D(r.z, r.x, r.route)
+        local dx, dz = x - G.cam3dX, z - G.cam3dZ
+        if dx * dx + dz * dz < 80 * 80 then
+          local p = min(1, r.starTimer * 3) * (0.9 + 0.1 * sin(now * 12))
+          r3d.gl_lamp(x, y + 1.6, z, 10, 1.20 * p, 0.92 * p, 0.25 * p)
+        end
+      end
     end
   end
 
@@ -282,7 +291,10 @@ return function(G)
     cs.turboBlur = (cs.turboBlur or 0) + (want - (cs.turboBlur or 0)) * (want > 0 and 0.18 or 0.10)
     P.turbo, P.kartZ = cs.turboBlur * (split and 0.8 or 1), cs.camBack3d or 9.8
     r3d.gl_light(P)
-    if M.gfxlight > 0 then turboLamps(now) end
+    if M.gfxlight > 0 then
+      turboLamps(now)
+      G.K3TUNE.lamps(now)
+    end
   end
 
   local first, last = G.ATMO.before, G.ATMO.after

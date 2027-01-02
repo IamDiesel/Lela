@@ -131,7 +131,7 @@ return function(G)
           if k ~= w.owner and not w.hit[k] and dz < (WAVE_AHEAD + 90) * G.PHYS.roadRate(me) and G.ROUTES.sameRoad(me, o)
              and math.abs(o.x) < WAVE_HALF and not G.PHYS.isAloft(o) then
             w.hit[k] = true
-            if strike(o, 1.1, 0.55, "UEBERSPUELT! GLUCK GLUCK!", G.C.padCyan, w.owner, "wave") then
+            if strike(o, 1.1, 0.55, "UEBERSPUELT! GLUCK GLUCK!", G.C.padCyan, w.owner, "wave", "tidal_wave") then
               G.PHYS.playAt("splash", o)
               G.SPLASH.at(o, 0.6)
             end

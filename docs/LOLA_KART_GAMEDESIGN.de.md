@@ -23,7 +23,7 @@ Pfade ohne Ordner davor liegen in `sd_games_examples/lola_kart/`.
 - [D] Auf dem Gras darf man bleiben und wird nur langsamer. Zurückgesetzt wird nur bei Wasser, Abgrund oder wo es unten nicht weitergeht.
 - [D] Steigungen wirken nur leicht auf das Tempo.
 - [D] Was die Reifen aufwirbeln (Staub, Matsch, Gischt, Funken), entscheidet der Untergrund und ob er nass ist, nie die Karte. Gras ist auf jeder Karte
-- [D] Die 3D-Karts sollen echt aussehen: Rücklichter, Lack, haftender Schmutz, Reifen aus Gummi, richtige Materialien (Daniel, 02.01.2027). [C] Was haftet, entscheidet ebenfalls der Untergrund; Figuren bleiben dabei, wie sie sind.
+- [D] Die 3D-Karts sollen echt aussehen: Rücklichter, Lack, haftender Schmutz, Reifen aus Gummi, richtige Materialien (Daniel, 02.01.2027). Die Schmutzmenge passt so (Daniel, 02.01.2027). [C] Was haftet, entscheidet ebenfalls der Untergrund; Figuren bleiben dabei, wie sie sind.
   Gras. Neben der Bahn staubt es mehr als auf ihr.
 - [D] Mitlenken gibt es nur als Option „Lenkhilfe“, ab Werk aus. Bei jedem Sprung muss eindeutig zu sehen sein, wo man hin muss (Landeziel, `render/landing.lua`).
 - [D] Die Touch-Steuerung bleibt, wie sie ist. Mit Controller gibt man selbst Gas.
@@ -239,6 +239,7 @@ Für die übrigen Figuren gibt es noch keinen bestätigten Steckbrief.
 - Fährt Krachkauz oder Frau Einhorn mit, kommt der andere als Computergegner dazu
 - Burg: Name, Pfotenstufen und Aufgaben der drei Wege, Abenteuer-Cup
 - Freibad Wasserscheu: Name, Bademeister Kralle, Sprung-Jury, „Badeschluss“ in der letzten Runde, Pfotenstufen der drei Rutschen, drei Aufgaben
+- Miaukyo: Name, Catzillas Auftritte, Sushi-Band, Oma Drift, Pfotenstufen der drei Abkürzungen, drei Aufgaben, Musik
 - Schnurrstrand: Name, Musik, Strand-Items nur dort, Möwenschreck für alle frei
 - Kaiserwanne für alle Fahrer frei
 - Mods: Heck als vierte Art, drei Teile je Art sofort frei

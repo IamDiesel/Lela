@@ -8,6 +8,7 @@
 --            "swing"   nur hinten herum schwenken
 --            "glide"   am Schirm: glider = Motiv, chute = Form, wind = halbe Breite des Fahrtwinds
 --            "turbo"   von hinten mit Flammen: fx = Farbe, kart = Kart
+--     tune = Unterbodenlicht und Aufkleber aus TUNE.of()
 --     model = { kart, driver, col, mods } fuer die Fassung als 3D-Modell, wenn der Schalter "Karts" an ist
 return function(G)
   local KIT = G.KIT
@@ -70,6 +71,7 @@ return function(G)
     local K3D, m = G.K3D, o.model
     if not m or not K3D.on then return false end
     local now, what = o.now, o.what
+    m.tune = o.tune
     m.now, m.cx, m.by, m.scale, m.speed, m.spin = now, o.cx, o.by - 9 * o.scale, 0.95 * o.scale, 0.15, now * 2      -- vordere Raeder stehen im Bild tiefer
     m.steer, m.look, m.cheer, m.fly, m.lift, m.nozzles, m.roll = sin(now * 1.3) * 0.7, sin(now * 0.7) * 0.5, 0, nil, 0, nil, 0
     if what == "turn" then
@@ -91,6 +93,7 @@ return function(G)
   end
 
   function SHOW.draw(o)
+    if o.what == "turn" or o.what == "swing" then G.TUNE.halo(o.tune, o.cx, o.by, o.scale, o.now) end
     if model(o) then return end
     if o.what == "glide" then glide(o) elseif o.what == "turbo" then turbo(o) else spin(o) end
   end

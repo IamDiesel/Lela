@@ -54,7 +54,7 @@ return function(G)
     if G.PARTY and G.PARTY.on then G.PARTY.GATE.onMap(function(p) return p.x, p.y end, 14) end
     for i = #G.racers, 1, -1 do
       local r = G.racers[i]
-      local p = G.mapPts[floor(r.z / G.SEG_LEN) % G.NUM_SEGS + 1]
+      local p = G.MEADOW.mapPoint(r) or G.mapPts[floor(r.z / G.SEG_LEN) % G.NUM_SEGS + 1]
       if r.route and r.route.zone and G.ROUTES.mapPoint then      -- weit weg von der Hauptstrecke: echter Ort
         local wx, _, wz = G.evalTrack3D(r.z, r.x, r.route)
         local mx, my = G.ROUTES.mapPoint(wx, wz)
@@ -412,6 +412,9 @@ return function(G)
       end
     end
     G.FUN.drawFeed(now)
+    if G.state == "race" and not HUD.starting() then
+      G.FUN.drawWho(MP.localSlot(), 370, (G.finalLapBannerTimer or 0) > 0 and 88 or 36, 300, 9, now)
+    end
     drawButtons(pl)
     local n = G.REPAIR.notice(MP.localSlot())
     if n then

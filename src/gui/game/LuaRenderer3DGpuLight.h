@@ -150,12 +150,19 @@ mediump vec4 gfxLit(mediump vec3 raw, mediump vec3 day, mediump int mat, highp v
         m *= mix(lShade.rgb, vec3(1.0), 1.0 - (1.0 - lit) * (ndl > 0.02 ? 1.0 : 0.75));
     }
     if (bits != 0u) {
-        mediump vec3 add = vec3(0.0);
+        mediump vec3 add = vec3(0.0), neon = vec3(0.0);
         for (int i = 0; bits != 0u && i < 32; i++, bits >>= 1) {
             if ((bits & 1u) == 0u) continue;
             highp vec3 v = p - lLampPos[i].xyz;
             highp float q = dot(v, v) * lLampPos[i].w;                   // w = 1 / Reichweite im Quadrat
             if (q >= 1.0) continue;
+            if (lLampCol[i].w < 0.0) {                                   // Unterbodenlicht: Rechteck auf der Strasse, aussen weich
+                highp vec2 d = lLampDir[i].xz;
+                highp vec2 b = max(abs(vec2(v.x * d.y - v.z * d.x, dot(v.xz, d))) - vec2(0.72, 1.12), 0.0);
+                mediump float g = max(1.0 - length(b) / 1.25, 0.0) * (1.0 - smoothstep(0.12, 0.40, abs(v.y))) * smoothstep(0.5, 0.8, n.y);
+                neon += lLampCol[i].rgb * (g * g);
+                continue;
+            }
             mediump float f = 1.0 - q;
             if (lLampCol[i].w > 0.0) {                                   // zwei Scheinwerfer nebeneinander, wie lampAt in LuaRenderer3DAtmo.h
                 highp vec3 d = lLampDir[i].xyz;
@@ -174,7 +181,7 @@ mediump vec4 gfxLit(mediump vec3 raw, mediump vec3 day, mediump int mat, highp v
         add = sqrt(add);                                                 // wie Betraege: eine Lampe zaehlt voll, viele uebereinander werden nicht weiss
         mediump vec3 s = m + add;
         m = max(m, s * min(1.08 / max(max(s.r, s.g), max(s.b, 0.1)), 1.0));   // hoechstens knapp ueber Tageslicht, der Farbton bleibt
-        raw += add * 0.02;
+        raw += add * 0.02 + neon * (0.48 + 0.9 * dot(raw, vec3(0.33)));      // auch dunkler Asphalt leuchtet
     }
     mediump vec3 c = raw * mix(m, vec3(1.0), ember);
     return vec4(gfxFog(c, 54000.0 / z, frag), 1.0 - ember);

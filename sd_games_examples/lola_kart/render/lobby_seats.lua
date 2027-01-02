@@ -13,7 +13,7 @@ return function(G)
 
   local READY = "ready"                                -- Knopf "Fertig" unter der Liste
   local TOP, BOTTOM, GAP, HEAD, ROW_MIN, ROW_MAX = 34, 272, 8, 18, 15.5, 25
-  local ROWS = { [FLOW.LOOK] = { "skin", "name", "kart", "col" }, [FLOW.MODS] = { "motor", "wheels", "tail", "chute", "glider", "fx" } }
+  local ROWS = { [FLOW.LOOK] = { "skin", "name", "kart", "col" }, [FLOW.MODS] = { "motor", "wheels", "tail", "chute", "glider", "fx", "glow", "sticker" } }
 
   local me = { no = 0, game = G, run = function(fn, ...) return fn(...) end }
   local states = {}                                    -- [Nummer am Geraet] = { key = Zeile, pad = Tastatur, note, noteTill }
@@ -207,7 +207,7 @@ return function(G)
   --- Figur im Kart auf dem Drehteller; am Schirm haengt oder zuendet sie, solange Zeile key davon handelt.
   local function drawFigure(a, L, fig, key, now)
     local wear = {}
-    G.OUTFIT.wear(wear, a.look)
+    G.OUTFIT.wear(wear, a.look, a.drv)
     local t = G.GARAGE.look("lobby" .. a.slot, a.drv, a.kart, a.col, wear.skin, G.OUTFIT.modCode(a.look), true)
     local bob = a.ready and 0 or math.floor(math.sin(now * 5 + a.slot) * 2 + 0.5) / 2      -- wer noch waehlt, wippt
     -- Bis alle Ansichten da sind, dreht sich das vorige Kart weiter. Dauert es laenger, zeigt sich das neue schon von vorn.
@@ -218,7 +218,7 @@ return function(G)
       cx = fig.cx, by = fig.by + bob, scale = fig.scale, now = now, wind = fig.cx - L.x - 4,
       model = G.K3D.on and { kart = G.KARTS[a.kart].id, driver = G.DRIVERS[a.drv].id .. G.skinSuffix(wear.skin),
         col = G.KART_COLORS[a.col].c565, mods = wear.mods } or nil,
-      glider = wear.glider, chute = G.KMODS.chuteOf(wear.mods), fx = wear.fx, kart = t.kart,
+      tune = wear.tune, glider = wear.glider, chute = G.KMODS.chuteOf(wear.mods), fx = wear.fx, kart = t.kart,
       paint = function(view, flip, x, y, scale, lean, wide)
         local v = view == "front" and t or t.views[view]
         for _, part in ipairs(LAYERS) do

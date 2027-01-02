@@ -251,6 +251,57 @@ return function(G)
     end
   end
 
+  --- Gibt die ganze Wiese frei (core/meadow.lua). Hier stehen die Waende, die nicht aus Kaesten gebaut sind:
+  --- Wer an Schanze, Tribuene, Huette oder Heckenlabyrinth etwas umstellt, muss es hier mit aendern.
+  function K9.openMeadow(segs, kick, solids, pond)
+    local lines = {}
+    local function line(ax, az, bx, bz, thick, h) lines[#lines + 1] = { ax, az, bx, bz, thick, h } end
+    local function off(s, d) return s.wx + s.rx * d, s.wz + s.rz * d end
+    local function rail(list, i, j, da, db, thick, h)
+      local ax, az = off(list[i], da)
+      local bx, bz = off(list[j], db)
+      line(ax, az, bx, bz, thick, h)
+    end
+    -- Schanze: Seiten und Stirnseite
+    for i = kick.start + 1, kick.lip - 1 do
+      for side = -1, 1, 2 do rail(segs, i, i + 1, side * segs[i].hw, side * segs[i + 1].hw, 0, 3) end
+    end
+    local lip = segs[kick.lip]
+    rail(segs, kick.lip, kick.lip, -lip.hw, lip.hw, 0, 3)
+    -- Tribuene: vorderste Stufe, Rueckwand, Stirnseiten (Masse wie im Abschnitt 3e)
+    local a, b = segAt(2.6), segAt(8.6) + 1
+    a = a + a % 2
+    for i = a, b - 1 do
+      rail(segs, i, i + 1, -segs[i].hw - 5, -segs[i + 1].hw - 5, 0, 4)
+      rail(segs, i, i + 1, -segs[i].hw - 14, -segs[i + 1].hw - 14, 0, 4)
+    end
+    for _, i in ipairs({ a, b }) do rail(segs, i, i, -segs[i].hw - 5, -segs[i].hw - 14, 0, 4) end
+    -- Gartenhuette: Seiten, beide Durchfahrten nur fuer Karts auf dem Weg (dort gilt die Katzenklappe)
+    local rs, half = K9.shed.segs, K9.shed.hw + 0.9
+    for i = K9.shedIn, K9.shedOut - 1 do
+      for side = -1, 1, 2 do rail(rs, i, i + 1, side * half, side * half, 0, 8) end
+    end
+    for _, i in ipairs({ K9.shedIn, K9.shedOut }) do rail(rs, i, i, -half, half, 0, 8) end
+    -- Heckenlabyrinth: dieselben Stuecke, die ROUTES.paint als Hecke malt, dazu die Miau-Tuer
+    local mz = K9.maze
+    for i = mz.from, mz.to - 1 do
+      local s, n = mz.segs[i], mz.segs[i + 1]
+      if s.apart > 0.8 and n.apart > 0.8 then
+        for side = -1, 1, 2 do rail(mz.segs, i, i + 1, side * (s.hw + 1.1), side * (n.hw + 1.1), 0.4, 3.4) end
+      end
+    end
+    rail(mz.segs, mz.gate, mz.gate, -mz.hw - 0.7, mz.hw + 0.7, 0, 3.4)
+    -- Auf diesen Wegen gibt es neben dem Belag nichts zu sehen, was aufhielte: Man darf auch seitlich herunter
+    for i, s in pairs(rs) do
+      if i < K9.shedIn - 1 or i > K9.shedOut + 1 then s.wallL, s.wallR, s.meadow = nil, nil, true end
+    end
+    local shore0, shore1 = pond.z1 + 1.5, pond.z0 - 1.5
+    for _, s in pairs(K9.lily.segs) do if s.wz > shore0 or s.wz < shore1 then s.meadow = true end end
+    local g = K9.bounds
+    G.MEADOW.build(segs, { x0 = g[1], z0 = g[3], x1 = g[2], z1 = g[4], solids = solids, lines = lines,
+                           water = G.VERGE.water, map = function(x, z) return K9.mapXf(x, z) end })
+  end
+
   function G.buildCatGP3D()
     G.use3d = true
     G.roadTop = 0.30
@@ -886,6 +937,7 @@ return function(G)
       most = function(_, i, side) if side < 0 and i >= segAt(2.6) - 1 and i <= segAt(8.6) + 1 then return 3.8 end end,   -- Tribuene
       inside = function(x, z) return x > GX0 + 8 and x < GX1 - 8 and z > GZ0 + 8 and z < GZ1 - 8 end,
     })
+    K9.openMeadow(segs, kick, watch.solids, pond)
 
     -----------------------------------------------------------------------
     -- 3g) Minimap, Nebel, Abschluss, Laufzeit-Zustand

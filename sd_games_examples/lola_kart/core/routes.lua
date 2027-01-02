@@ -75,7 +75,7 @@ return function(G)
   }
 
   -- Strecken merken sich ihre Wege in eigenen Feldern (z. B. K9.lily). Hier stehen die Tabellen, in denen das vorkommt.
-  local ROUTE_HOLDERS = { "Z5", "K6", "K7", "J8", "K9", "Z10", "Z11", "S12", "S13", "S14", "S15" }
+  local ROUTE_HOLDERS = { "Z5", "K6", "K7", "J8", "K9", "Z10", "Z11", "S12", "S13", "S14", "S15", "S16" }
 
   --- Vergisst in einer Streckentabelle alle Felder, die auf einen Weg aus `old` zeigen.
   local function dropRouteFields(holder, old)
@@ -120,6 +120,7 @@ return function(G)
   --- Segment unter Kart r; `idx` nur angeben, wenn es schon bekannt ist.
   function ROUTES.segFor(r, idx)
     idx = idx or segOf(r.z)
+    if r.field and not r.route then return G.MEADOW.seg(idx) end          -- auf der freien Wiese
     return r.route and r.route.segs[idx] or G.segs[idx]
   end
 
@@ -450,6 +451,8 @@ return function(G)
     return z, x
   end
 
+  ROUTES.solve = solve
+
   --- Schiebt den Kreis um (x, z) aus den Waenden. Liefert Ort und Richtung weg von der Wand.
   local function pushOut(walls, x, z, r)
     local nx, nz
@@ -460,7 +463,8 @@ return function(G)
         local t = G.clamp(((x - w[1]) * ex + (z - w[2]) * ez) / (ex * ex + ez * ez), 0, 1)
         local ox, oz = x - w[1] - ex * t, z - w[2] - ez * t
         local d = math.sqrt(ox * ox + oz * oz)
-        if r - d > deep and d > 1e-6 then deep, dx, dz = r - d, ox / d, oz / d end
+        local need = r + (w[5] or 0) - d
+        if need > deep and d > 1e-6 then deep, dx, dz = need, ox / d, oz / d end
       end
       if deep <= 1e-4 then break end
       x, z, nx, nz = x + dx * deep, z + dz * deep, dx, dz
@@ -483,6 +487,64 @@ return function(G)
     return best
   end
   function ROUTES.roomPush(room, x, z) return pushOut(room.sight, x, z, 0.9) end
+
+  --- Faehrt way Welteinheiten in Richtung face und gleitet an Waenden entlang. Gemeinsam fuer freie Raeume und die Wiese (core/meadow.lua).
+  -- road = Richtung der Strasse, walls = { { ax, az, bx, bz [, halbe Dicke] } }, goal(x, z [, nx, nz]) = wohin es aus einer Ecke geht
+  -- (nx, nz = Summe der Richtungen, in die die Waende dort zuletzt geschoben haben;
+  -- dritter Wert true = es darf sich rundherum drehen und bleibt dabei bei einer Drehrichtung),
+  -- wide = so weit dreht es sich dabei hoechstens von der Strasse weg. Liefert Ort, Richtung und ob es eine Wand beruehrt hat.
+  function ROUTES.slide(r, wx, wz, face, road, way, walls, goal, dt, maxSpd, bump, wide)
+    local rev = G.FREE.on(r) and r.rev or 0
+    local n = max(1, math.ceil(abs(way) / 0.9))
+    local hit, touch, px, pz = false, false, 0, 0
+    for _ = 1, n do
+      local sx, sz = math.sin(face), math.cos(face)
+      local x, z, nx, nz = pushOut(walls, wx + sx * way / n, wz + sz * way / n, KART_R)
+      wx, wz, touch = x, z, touch or nx ~= nil
+      if nx then px, pz = px + nx, pz + nz end
+      if nx and rev > 0 then r.rev = r.rev * math.exp(-6 * dt)
+      elseif nx and not r.turning and sx * nx + sz * nz < -0.02 then
+        -- an der Wand entlang drehen: in die Richtung, in die das Kart schon zeigt, sonst dorthin, wo es weitergeht
+        local ax, az = -nz, nx
+        local along = ax * sx + az * sz
+        if abs(along) < 0.35 then
+          local gx, gz = goal(wx, wz)
+          along = ax * (gx - wx) + az * (gz - wz)
+        end
+        if along < 0 then ax, az = -ax, -az end
+        local turn = (math.atan(ax, az) - face + pi) % (2 * pi) - pi
+        if not hit then
+          hit = true
+          local hard = -(sx * nx + sz * nz)
+          if hard > 0.3 and (r.wallBumpCd or 0) <= 0 then bump(turn > 0 and -1 or 1, hard > 0.6 and r.speed > maxSpd * 0.55) end
+        end
+        if (r.stuck or 0) < 0.2 then face = face + G.clamp(turn, -4.5 * dt / n, 4.5 * dt / n) end
+      end
+    end
+    -- In einer Ecke geht es weder links noch rechts weiter: Das Kart wird langsam und dreht sich von selbst zum Ausgang
+    -- (Es steht auch, wer zwischen zwei Waenden nur hin und her zittert: gemessen wird der Weg seit dem letzten Merkpunkt)
+    local at = r.roomAt
+    if not at then at = { x = wx, z = wz, t = 0 } r.roomAt = at end
+    at.nx, at.nz = (at.nx or 0) + px, (at.nz or 0) + pz
+    if (wx - at.x) ^ 2 + (wz - at.z) ^ 2 > 1.4 or way < 3 * dt then at.x, at.z, at.t, at.nx, at.nz = wx, wz, 0, px, pz else at.t = at.t + dt end
+    if touch and at.t > 0.3 then r.stuck, at.t = 0.8, 0          -- eine gute halbe Sekunde Zeit zum Herausdrehen
+    else r.stuck = max(0, (r.stuck or 0) - dt) end
+    if r.stuck > 0.2 then
+      local gx, gz, around = goal(wx, wz, at.nx, at.nz)
+      local want = G.clamp((math.atan(gx - wx, gz - wz) - road + pi) % (2 * pi) - pi, -wide, wide)
+      local off = want - ((face - road + pi) % (2 * pi) - pi)
+      if around then
+        off = (off + pi) % (2 * pi) - pi
+        if abs(off) > 1.5 then
+          r.stuckDir = r.stuckDir or (off < 0 and -1 or 1)
+          off = abs(off) * r.stuckDir
+        end
+      end
+      face = face + G.clamp(off, -5 * dt, 5 * dt)
+      r.speed = max(maxSpd * 0.25, r.speed * math.exp(-3 * dt))
+    else r.stuckDir = nil end
+    return wx, wz, face, touch
+  end
 
   --- Ein Schritt des eigenen Fahrers im freien Raum. Liefert den Fortschritt auf der Strecke oder nil, wenn er nicht in einem ist.
   -- bump(seite, hart) = Anstossen (PHYS)
@@ -518,45 +580,8 @@ return function(G)
     local rev = G.FREE.on(r) and r.rev or 0
     local face = math.atan(tx, tz) + G.clamp(r.relYaw or 0, -wide, wide)
     local way = (r.speed - rev) * (seg.ds or 4.8) / G.SEG_LEN * dt
-    local n = max(1, math.ceil(abs(way) / 0.9))
-    local hit, touch = false, false
-    for _ = 1, n do
-      local sx, sz = math.sin(face), math.cos(face)
-      local x, z, nx, nz = pushOut(room.walls, wx + sx * way / n, wz + sz * way / n, KART_R)
-      wx, wz, touch = x, z, touch or nx ~= nil
-      if nx and rev > 0 then r.rev = r.rev * math.exp(-6 * dt)
-      elseif nx and not r.turning and sx * nx + sz * nz < -0.02 then
-        -- an der Wand entlang drehen: in die Richtung, in die das Kart schon zeigt, sonst dorthin, wo es weitergeht
-        local ax, az = -nz, nx
-        local along = ax * sx + az * sz
-        if abs(along) < 0.35 then
-          local gx, gz = room.goal(wx, wz)
-          along = ax * (gx - wx) + az * (gz - wz)
-        end
-        if along < 0 then ax, az = -ax, -az end
-        local turn = (math.atan(ax, az) - face + pi) % (2 * pi) - pi
-        if not hit then
-          hit = true
-          local hard = -(sx * nx + sz * nz)
-          if hard > 0.3 and (r.wallBumpCd or 0) <= 0 then bump(turn > 0 and -1 or 1, hard > 0.6 and r.speed > maxSpd * 0.55) end
-        end
-        if (r.stuck or 0) < 0.2 then face = face + G.clamp(turn, -4.5 * dt / n, 4.5 * dt / n) end
-      end
-    end
-    -- In einer Ecke geht es weder links noch rechts weiter: Das Kart wird langsam und dreht sich von selbst zum Ausgang
-    -- (Es steht auch, wer zwischen zwei Waenden nur hin und her zittert: gemessen wird der Weg seit dem letzten Merkpunkt)
-    local at = r.roomAt
-    if not at then at = { x = wx, z = wz, t = 0 } r.roomAt = at end
-    if (wx - at.x) ^ 2 + (wz - at.z) ^ 2 > 1.4 or way < 3 * dt then at.x, at.z, at.t = wx, wz, 0 else at.t = at.t + dt end
-    if touch and at.t > 0.3 then r.stuck, at.t = 0.8, 0          -- eine gute halbe Sekunde Zeit zum Herausdrehen
-    else r.stuck = max(0, (r.stuck or 0) - dt) end
-    if r.stuck > 0.2 then
-      local gx, gz = room.goal(wx, wz)
-      local road = math.atan(tx, tz)
-      local want = G.clamp((math.atan(gx - wx, gz - wz) - road + pi) % (2 * pi) - pi, -BACK, BACK)
-      face = face + G.clamp(want - ((face - road + pi) % (2 * pi) - pi), -5 * dt, 5 * dt)
-      r.speed = max(maxSpd * 0.25, r.speed * math.exp(-3 * dt))
-    end
+    local touch
+    wx, wz, face, touch = ROUTES.slide(r, wx, wz, face, math.atan(tx, tz), way, room.walls, room.goal, dt, maxSpd, bump, BACK)
     local z, x = solve(r.z, r.x, wx, wz)
     local _, _, _, mx, _, mz = G.evalTrack3D(z, x)
     local step = z - r.z
@@ -802,7 +827,7 @@ return function(G)
       end
       if not rt.detour then return end        -- nur auf einer Umleitung kann noch eine Weiche kommen
     end
-    if r.isPlayer then crossIn(r, si) return end
+    if r.isPlayer then if not r.field then crossIn(r, si) end return end      -- auf der Wiese entscheidet MEADOW.step
     for _, o in ipairs(ROUTES.list) do
       if not o.detour and o.parent == r.route and si >= o.from and si <= o.from + 2 then
         if r.rtSeen ~= o then
@@ -992,7 +1017,7 @@ return function(G)
   --- Zeile fuer die Anleitungstafel des eigenen Fahrers: Text, Farbe, dringend, Seite (-1/1 = Pfeil) oder nil;
   --- kurz vor der Abzweigung dazu die Pfotenzahl fuer den grossen Pfeil am Bildrand.
   function ROUTES.guide(pl)
-    if pl.finished or G.SPLASH.busy() or G.FREE.back(pl) then return nil end      -- falsch herum stimmen die Seiten nicht
+    if pl.finished or pl.strayZ or G.SPLASH.busy() or G.FREE.back(pl) then return nil end      -- falsch herum stimmen die Seiten nicht
     if pl.route and not pl.route.detour then return guideOn(pl.route, pl) end
     if G.CLASSIC.def then return G.CLASSIC.guide(pl) end
     local si = segOf(pl.z)

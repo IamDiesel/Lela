@@ -48,6 +48,8 @@ return function(G)
     sm_awning = { "plain", 0.4 }, sm_pallet = { "plain", 1.0 },
     z5_floor = { "wood", 0.6, 9 }, z5_rug = { "fabric", 1.0 }, z5_sisal = { "fabric", 1.2 }, z5_fur = { "fabric", 0.8 },
     z5_sofa = { "fabric", 1.0 }, z5_books = { "plain", 1.0 },
+    t16_road = { "asphalt", 1.0, 0, 0.42 }, t16_pave = { "tiles", 0.5, 4 }, t16_dach = { "tiles", 0.9, 6 }, t16_fac_a = { "plain", 0.5 },
+    t16_fac_b = { "plain", 0.5 }, t16_werbung = { "plain", 0.4 },
   }
 
   local function apply(slot, s) if s then r3d.set_tex_surface(slot, s[1], s[2], s[3] or 0, s[4] or 0) end end

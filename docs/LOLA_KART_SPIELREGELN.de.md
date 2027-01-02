@@ -146,6 +146,20 @@ Reine Anzeige. Auf dem Tab5 gibt es nur den Pfeil (`r3d.decal` fehlt dort).
   reichen die Seiten einer Abkürzung bis zu dieser Höhe bis zum Boden (Rutsche auf Strecke 6), sonst schaut man unter der Auffahrt durch.
 - **Hügel vor einer Landezone:** Wer unten ankommt (`r.low`), fährt den Hügel hinauf statt hindurch (`lowGround` in `core/verge.lua`).
 
+### Freie Wiese (`core/meadow.lua`, bisher nur Strecke 9)
+
+- **Ohne unsichtbare Mauer:** Wer weiter als |x| = 1,20 von der Fahrbahn rollt, fährt frei über die ganze Wiese bis zur Hecke. Auf der Fahrbahn
+  ändert sich nichts. Aufgehalten wird man nur von Dingen, die man sieht: Hecke, Häuser, Baumstämme, Heckenlabyrinth, Seiten der Schanze, Tribüne.
+  Büsche und Schilder bremsen einmal kurz, der Teich führt zum Platsch. Das Gras bremst wie überall neben der Bahn.
+- **Abkürzen zählt nicht:** Die Strecke darf seit dem Verlassen der Straße höchstens um den gefahrenen Weg plus rund 100 m (`BONUS` = 33 Segmente)
+  gewachsen sein. Ist es mehr, bleiben Platz und Runde stehen (`r.strayZ`), ein Hinweis erscheint, und wer so auf die Straße fährt, wird
+  dorthin zurückgesetzt, wo er sie verlassen hat. Wer zur ehrlichen Stelle zurückfährt, darf einfach weiter. Gegner verlassen die Bahn nicht.
+- **Technik:** Gerechnet wird in Weltkoordinaten (`r.field`). `r.z` und `r.x` gehören zum nächstgelegenen Segment und springen beim Queren des
+  Gartens, das Kart nicht. Wer Fortschritt braucht, nimmt `r.strayZ or r.z`. `ROUTES.segFor` liefert auf der Wiese ein flaches Segment ohne Turbo, Rampe oder Pfütze.
+  Das Gleiten an Wänden (`ROUTES.slide`) teilt sie sich mit der Burgküche. Ins WLAN geht der Zustand über die Bits `field` und `stray` in `PHYS.airReport`.
+- **Andere Strecke freigeben:** nach `VERGE.build` `G.MEADOW.build(segs, spec)` aufrufen. Wände, die nicht aus gemeldeten Kästen bestehen, gehören in
+  `spec.lines`, auf Strecke 9 macht das `K9.openMeadow`. Wer dort Schanze, Tribüne, Hütte oder Labyrinth umbaut, muss sie dort mit ändern.
+
 ## Treffer und Hindernisse
 
 - Nach einem Treffer ist das Kart während des Drehers und danach 0,3 Sekunden unverwundbar (`SAFE_AFTER_HIT`).
@@ -294,7 +308,11 @@ Gilt in der Partyregel „Schrottkart“ und mit dem Schalter „Verschleiß“ 
   `pitch`). Die Kaiserwanne quakt mit jedem Motor.
 - **Freischalten**: Je Art sind drei Teile sofort frei (das Serienteil mitgezählt), die übrigen drei über Aufgaben oder Leckerlis (`need`).
   Gespeichert wird je Fahrer unter `mod1` bis `mod14`. Computergegner fahren mit den Teilen aus der Garage, sonst mit `AI_FIT`.
-- Im WLAN reisen die Teile in der Zahl `look` mit (`core/outfit.lua`, ab Faktor 128, Werte bis rund 166.000, nicht kürzen).
+- Im WLAN reisen die Teile in der Zahl `look` mit (`core/outfit.lua`, ab Faktor 256), darüber ab `TUNE_AT` Licht und Aufkleber. Mit dem
+  Lack zusammen (`OUTFIT.pack`, Faktor 20) bleibt sie unter 2^31: Lua rechnet hier mit 32 Bit. Kommt etwas dazu, nachrechnen.
+- **Unterbodenlicht und Aufkleber** (`core/tune.lua`, App 106): reine Optik, kostet keine Punkte und ist sofort frei. Sieben Farben und
+  Zoomies (läuft durch den Regenbogen), sechs Aufklebersätze für alle und zwei eigene je Figur. Gewählt wird auf der Seite Mods und im
+  Raum, gespeichert je Fahrer unter `tune1` bis `tune14`. Computergegner fahren mit der Wahl aus der Garage, sonst mit `AI_FIT`.
 - Ein neuer Motorklang braucht Platz in `kMaxEngBanks` (`LolaGameAudio.h` und `LelaHostAudio.cpp`), also neue Firmware und App.
 
 ## Startplätze
@@ -307,6 +325,11 @@ Gilt in der Partyregel „Schrottkart“ und mit dem Schalter „Verschleiß“ 
   (`AI.launch`, bei Normal rund 30 % Raketenstart, 6 % Motorplatzer) und suchen 8 s lang Lücken (`findGap`), statt alle auf
   dieselbe Spur zu ziehen. Drängler lassen weniger Luft.
 - **Rempler:** Das leichtere Kart wird weiter zur Seite geschoben, wer auffährt, verliert Tempo. Drehen kann nur ein Kart mit Stern.
+- **Wer dreht wen?** (Daniel, 02.01.2027: „sichtbarer machen“) Ein Kart mit Stern leuchtet golden und trägt einen Stern über dem Kopf
+  (`FX.drawStarMark`, beim eigenen Kart ohne Stern). Nach jedem Treffer durch einen anderen Fahrer steht 2,4 s oben im Bild, wer es womit
+  war (roter Rand), oder wen man selbst erwischt hat (grüner Rand), auch in jedem Fenster des geteilten Bilds (`FUN.drawWho`).
+  Die kleinen Zeilen links nennen nur noch Treffer zwischen anderen. Wer gerammt wird, hört den Dreh-Ton.
+  Neues Item, das andere dreht: an `absorbOrSpin` als letzten Wert den Item-Namen geben, sonst fehlt das Symbol.
 
 ## Startampel
 
@@ -377,6 +400,7 @@ Hauptstrecke, damit Runden, Plätze und Items unverändert gelten. Auf der kürz
 | 13 Burg Schnurrstein | Hühnerhof: Miau rufen | Geheimgang: ein Item als Wegezoll (ab Runde 2) | Mutprobe: vom Biketrail über Straße und Bach springen |
 | 14 Schnurrtempel | Katzenklappe: Miau rufen | Opfergabe: ein Item abgeben | Pendelsteg: schmal, durch drei schwingende Fischgräten |
 | 15 Freibad Wasserscheu | Raupentunnel: mit Schwung ins Maul hüpfen | Schwarzes Loch: dunkle, kurvige Röhrenrutsche | Kamikatze: steile, schmale Rutsche ohne Rand |
+| 16 Miaukyo | Durch den Laden: mit Schwung zwischen die Regale | Regenrinne: eine Haarnadel innen abkürzen, ohne Geländer | Dächersprung: aus dem Parkhaus über die Dächer, wer zu langsam ist, fällt auf die Markise |
 | 1 bis 4 (2D) | Turbo-Gasse: schmale Randspur mit zwei Pfeilen | Drift-Tor: öffnet nur, wenn der Drift funkelt | – |
 
 ### Schwierigkeit messen
@@ -460,6 +484,13 @@ Schalter „Karts“ in den Bildoptionen: Gemalt (ab Werk), 3D einfach, 3D fein.
   - Schmutz hängt nur am Untergrund (`GROUNDS` in `ground_cover.lua`, wie stark er haftet in `STICK`): trocken Staub in der Farbe des Bodens, nass Matsch. Regen spült Staub ab, Durchfahren von Wasser und ein Sturz hinein alles. Beim Rennstart sind alle sauber. Reine Anzeige, jedes Gerät rechnet für sich, PROTO bleibt.
   - Rücklichter sitzen je Kart in `TAILS`, neue Karts brauchen dort einen Eintrag. Sie leuchten bei Dunkelheit schwach und beim Bremsen hell: am eigenen Kart nach der Taste, bei den anderen, wenn das Tempo stark fällt.
   - Kein zusätzlicher Durchgang: ein eigener Shader für die Kart-Teile, das Spiegelbild ist das des Klarlacks mit drei verwaschenen Stufen. Materialnummer 126 im Zwischenbild heißt „leuchtet selbst“ (`gfxLit`, `gfxAtmo`).
+- **Aufkleber und Unterbodenlicht** (`render/kart3d_tuning.lua`): Flanken, Haube und Kennzeichen sind ein Netz, das mit Strahlen auf die
+  Karosserie gelegt wird, zusammen mit den Leuchtröhren ein einziges Teil. Ein neues Kart braucht einen Eintrag in `SPOT`. Die Bilder baut
+  `tools/build_kart_stickers.py`, eine neue Figur braucht dort zwei Einträge in `CH` und zwei Namen in `TUNE.OWN`.
+  - Der Schein auf der Straße ist je Kart eine Lampe mit Öffnung -1 (`gfxLit`), kein eigener Durchgang. Er ersetzt den Kartschatten und
+    braucht „Grafikeinheit“ und „Lichter“, dann leuchtet er auch unter gemalten Karts. Aufkleber und Röhren gibt es nur an 3D-Karts.
+  - Ab der Entfernung für Standbilder fallen die Aufkleber weg. Zeichnet der Prozessor, hat nur das eigene Kart welche.
+  - Mehr als 120 Teile je Fenster stellt der Prozessor auf (`pickKarts`). Darum neue Dinge am Kart möglichst in ein vorhandenes Teil bauen.
 - Auf dem Tab5 fehlt der Schalter, dort bleiben nur leere Aufrufe, und das Fach hat die Größe null.
 
 ### Figuren am Straßenrand (`render/folk.lua`)
@@ -712,6 +743,8 @@ Nur wenn die Grafikeinheit zeichnet. Reine Anzeige: Fahren, Regeln und WLAN wiss
 - Verlauf: Die Punkte stehen im Streckenplan (1500 x 1130). `S15.P` zieht ihn an vier Stellen auseinander, daraus entstehen die Geraden, und alles
   Gebaute wandert mit. Auf der Bahn liegt immer nur eine Sache auf einmal (Kisten, Turbo, Hindernis, Eis), mit mindestens 6 Abschnitten Abstand,
   und in den engen Kurven liegt nichts. Vor der Einfahrt zum Raupentunnel bleiben 11 Abschnitte frei.
+- Zielgerade: Eine Entenfamilie watschelt über den Zebrastreifen (`s15enten` in `track15_leben.lua`, Zeiten in `DUCKS`), am Rand macht sie Pause. Das letzte
+  Küken ist eine Katze im Entenreif. Nur zum Ausweichen, ohne Regeln: Daniel wollte dort ausdrücklich kein Minispiel.
 - Zehner: Wer durch den schwimmenden Ring (`LEBEN.ringLane`) eintaucht, bekommt Turbo, sonst bremst der Bauchplatscher.
 - Salto: Absprung kurz vor der Kante oder im Flug drücken, nochmal drücken für den nächsten. Ein Salto dauert `PHYS.FLIP` = 0,62 s, der Flug je nach
   Tempo 2,3 bis 4 s. Sauber gelandet gibt jeder Salto mehr Turbo, auch neben dem Ring. Wer noch kopfüber eintaucht, macht einen Bauchplatscher.
@@ -729,6 +762,28 @@ Nur wenn die Grafikeinheit zeichnet. Reine Anzeige: Fahren, Regeln und WLAN wiss
 - Aufgaben: sauber vom Zehner (`PROG.run.diveClean`), Kamikatze und Sieg (`PROG.run.kamikatze`), Sieg ohne Rettungsring (`PROG.run.ringHit`).
   Leckerlis ab Strecke 15 stehen in `prg_t2`, weil `prg_t1` voll ist.
 - Tab5: rund 3800 von 5900 festen Flächen, Bäume und Schirme sind dort Bilder.
+
+### Miaukyo (Strecke 16)
+
+- Dateien: `data/track16_miaukyo_data.lua` (Anmeldung, Zonen, Sprüche), `tracks/track16_miaukyo.lua` (Verlauf, Abkürzungen, Ablauf),
+  `track16_natur.lua` (Gelände, Berge, Kanal, Bäume), `track16_kit.lua` (Bauen in gedrehten Rahmen), `track16_bauwerk.lua` (Autobahn, Parkhaus,
+  Tunnel, Tore, Teehaus, Laden, Geländer), `track16_stadt.lua` (Häuser, Kreuzung, Fernsehturm), `track16_leben.lua` (Hindernisse, Figuren, Catzilla),
+  `render/models3d_miaukyo.lua`, `render/folk_miaukyo.lua`. Bahnen und Bauteile kommen aus `track14_wege.lua` und `track13_kit.lua`.
+- Ablauf: große Kreuzung, Neongasse mit Sushi-Band, Parkhausspirale, Stadtautobahn, Tunnel, Katzentor-Allee, Teehaus, drei Haarnadeln, Kirschwald,
+  unter der Autobahn hindurch, Flussbrücke, Ziel. Jedes Rennen startet im Abendrot, im Rennen wird es Nacht (`nightfall` in `core/weather.lua`).
+- Catzilla (`LEBEN.shove`, `LEBEN.sleep`): badet anfangs im Kanal. In der Mitte hüpft er neben die Autobahn, es regnet, und alle fahren auf der unteren
+  Etage (Umleitung `S16.unten`). Das Stück fällt erst, wenn niemand mehr darauf fährt. In der letzten Runde schläft er an der Kreuzung, sein Schwanz
+  hebt die Fahrbahn vor dem Ziel an (`LEBEN.lower`, im laufenden Rennen, danach `r3d.set_track_spline`). Bei zwei Runden schubst er zu Beginn der
+  letzten und schläft rund neun Sekunden später ein.
+- Hindernisse: Schirmkatzen (alle 12 s, an der Ampel zu sehen), Sushi-Band (Lachs = Turbo, Wasabi bremst), zwei Lieferwagen (blinken 1,2 s vor dem
+  Spurwechsel, Windschatten dahinter), Haarball hinter der Flussbrücke (erst nach der Mitte). Oma Drift am Pass trifft niemanden und gibt Windschatten.
+- `s.fenced` gilt auf der ganzen Strecke: Auch hüpfend kommt man nicht über den Zaun.
+- Neonfarben: Eine Fläche mit Bild zeigt ihre Farbe nicht. `S16.neon(farbe)` wählt deshalb eines von vier leuchtenden Bildern.
+- Aufgaben: Lachs und Sieg (`PROG.run.lachs`), Dächersprung (`PROG.run.dach`), Sieg ohne Schirmkatze (`PROG.run.schirmHit`). Damit ist `prg_m2` voll,
+  die nächste Strecke braucht für ihre Aufgaben eine neue Zahl.
+- Musik: `audio/bgm_miaukyo.wav`, eigene Komposition aus `tools/build_miaukyo_bgm.py`: City-Pop mit Miau-Chor, der in Eurobeat kippt.
+  Bilder: `tools/build_miaukyo_bilder.py` (Texturen, Himmel) und `tools/build_miaukyo_sprites.py` (Tab5).
+- Feste Flächen: Handy rund 45.000 von 60.000, Tab5 rund 4.700 von 5.900. Catzilla, Lieferwagen, Schirmkatzen und Bäume sind dort Bilder.
 
 ### Innenräume (`r3d.interior`, `r3d.view_group`)
 

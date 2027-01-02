@@ -149,6 +149,7 @@ return function(G)
       local atGate = G.PARTY.on and (G.PARTY.GATE.isBusy(slot) or G.PARTY.GATE.isNear(slot))
       HUD.hints((atGate or G.RACEHUD.starting()) and {} or G.HINTS.of(slot), G.PARTY.notice(slot) or G.REPAIR.notice(slot), x, y, w, h, rand, now)
       G.REPAIR.hud(slot, x, y, w, h)
+      if not atGate and not G.RACEHUD.starting() then G.FUN.drawWho(slot, x + w / 2, y + 44, w - 24, w > 400 and 8 or 7, now) end
     end
     if charge > 0 and not racer.finished then G.RACEHUD.driftBar(x + w / 2 - 36, y + h - 17, 72, 9, charge, now) end
 
@@ -256,7 +257,7 @@ return function(G)
     if G.PARTY and G.PARTY.on then G.PARTY.GATE.onMap(function(p) return ox + p.x * k, oy + p.y * k end, 15) end
     for ri = #G.racers, 1, -1 do
       local r = G.racers[ri]
-      local p = pts[math.floor(r.z / G.SEG_LEN) % G.NUM_SEGS + 1]
+      local p = G.MEADOW.mapPoint(r) or pts[math.floor(r.z / G.SEG_LEN) % G.NUM_SEGS + 1]
       if p then
         local human = r.isPlayer or r.isRemote
         local rad = human and 5 or 3

@@ -18,13 +18,13 @@ return function(G)
   local SLACK = { beachball = 0.20 }       -- Zuschlag zur halben Breite je Geschoss, sonst 0.12
   local NEAR = 900                         -- so weit darf ein bewegtes Hindernis auf zwei Geraeten auseinander liegen
 
-  local STAYS = { bowl = true, graete = true, thermo = true, vetnet = true, s15eimer = true }      -- flach oder fest aufgehaengt, Dr. Pfote
+  local STAYS = { bowl = true, graete = true, thermo = true, vetnet = true, s15eimer = true, s16schirm = true, s16van = true }      -- flach oder fest aufgehaengt, Dr. Pfote
   local FLAT_TRAP = { ice_patch = true }
 
   local SAY = {
     napf = "NAPF WEGGEPUTZT!", bricks = "BAUSTEINE WEGGEKICKT!", fake_box = "KOEDERBOX ABGERAEUMT!", crab = "KRABBE MACHT DEN ABFLUG!",
-    gull = "MOEWE VERSCHEUCHT!", parrot = "PAPAGEI VERSCHEUCHT!", huhn = "HUHN MACHT DEN ABFLUG!", ducks = "ENTEN VERSCHEUCHT!",
-    bee = "BIENEN VERSCHEUCHT!", wespen = "WESPEN VERSCHEUCHT!",
+    gull = "MOEWE VERSCHEUCHT!", parrot = "PAPAGEI VERSCHEUCHT!", huhn = "HUHN MACHT DEN ABFLUG!", ducks = "ENTEN VERSCHEUCHT!", s15enten = "ENTEN VERSCHEUCHT!",
+    bee = "BIENEN VERSCHEUCHT!", wespen = "WESPEN VERSCHEUCHT!", s16haar = "HAARBALL WEGGEFEGT!",
   }
 
   local AIM, AIM_HALF = 2200, 0.45         -- steht so dicht vor dem Werfer etwas im Weg, raeumt der Wurf erst das ab

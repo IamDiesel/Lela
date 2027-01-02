@@ -516,7 +516,7 @@ return function(G)
     sandball = "beachball", ball = "beachball", yarn = "yarn", beetle = "beetle", ducks = "ducks",
     smCart = "cart", garageCar = "car",
     pillow = "pillow", slipper = "slipper", snowman = "snowman", parcel = "parcel",
-    coconut = "coconut", icecream = "icecream", kraut = "kraut",
+    coconut = "coconut", icecream = "icecream", kraut = "kraut", s16haar = r3d and r3d.lamp and "s16haar" or "yarn",         -- Tab5: das Modell fehlt dort
   }
   --- true, wenn dieses Hindernis hier als Mesh gezeichnet wird (der Sprite-Renderer laesst es dann aus).
   -- Was aus core/events.lua kommt (ob.pose), gibt es nur als Modell.
@@ -667,6 +667,7 @@ return function(G)
     if f.sort == "trap" then return M3.id[TRAP_MESH[f.kind] or "napf"], f.kind == "crab" and 1.9 or 1.15 end
     if f.sort == "vac" then return M3.id.robo, 1.15 end
     if f.kind == "s15volley" then return M3.id.beachball, 1.25 end
+    if f.kind == "s15enten" then return M3.id.entemama or M3.id.ducks, 1.55 end
     local name, h = OBSTACLES[f.kind], f.o.h
     if name == "beachball" or name == "yarn" then return M3.id[name], (h or 1.95) * 0.5 / (name == "yarn" and 0.72 or 0.98) end
     if name == "car" then return M3.id.car, 1.35 end

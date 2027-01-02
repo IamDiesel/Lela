@@ -15,7 +15,7 @@ return function(G)
   MP.customLastTrack = 1
 
   MP.PORT = 42110
-  MP.PROTO = 45        -- Paketformat und Streckenverlauf; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
+  MP.PROTO = 47        -- Paketformat und Streckenverlauf; bei Aenderungen erhoehen. Nur gleiche Staende spielen zusammen.
   MP.active = false
   MP.role = "none"
   MP.lobbyView = "search"
@@ -473,8 +473,8 @@ return function(G)
   end
 
   --- Meldet einen Treffer. Ob Schild oder Stern schuetzen, entscheidet das Geraet des Getroffenen.
-  function MP.sendHit(targetSlot, srcSlot)
-    if targetSlot then MP.sendToHostOrAll(string.format("LKM|HIT|%d|%d", targetSlot, srcSlot or MP.localSlot())) end
+  function MP.sendHit(targetSlot, srcSlot, item)
+    if targetSlot then MP.sendToHostOrAll(string.format("LKM|HIT|%d|%d|%s", targetSlot, srcSlot or MP.localSlot(), item or "")) end
   end
 
   --- Zustands-Bits eines Karts fuer die 30-Hz-Pakete.
@@ -920,11 +920,11 @@ return function(G)
           local tgtSlot = tonumber(f[3])
           if tgtSlot == MP.localSlot() then
             local pl = MP.localPlayer()
-            if pl then G.PHYS.applyNetHit(pl, tonumber(f[4])) end
+            if pl then G.PHYS.applyNetHit(pl, tonumber(f[4]), f[5]) end
           elseif MP.role == "host" and tgtSlot and MP.peers[tgtSlot] then
             net.send(MP.peers[tgtSlot].ip, MP.peers[tgtSlot].port, msg)
           elseif MP.role == "host" and tgtSlot and G.racers[tgtSlot] and G.PHYS.ownsRacer(G.racers[tgtSlot]) then
-            G.PHYS.applyNetHit(G.racers[tgtSlot], tonumber(f[4]))  -- Mitspieler trifft ein KI-Kart
+            G.PHYS.applyNetHit(G.racers[tgtSlot], tonumber(f[4]), f[5])  -- Mitspieler trifft ein KI-Kart
           end
         elseif cmd == "READY" and MP.role == "host" then
           local seq = tonumber(f[3]) or 0

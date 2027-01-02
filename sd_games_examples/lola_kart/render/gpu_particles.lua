@@ -64,7 +64,7 @@ return function(G)
   local LIMBER = { palm = 1, treePine = 0.35, treeRound = 0.45, treeSnow = 0.3, bush = 0.6, baum = 0.4, staude = 0.9, farn = 1, bluete = 0.8, bambus = 0.8,
     busch = 0.6, linde = 0.45, birke = 0.6, pappel = 0.5, blume = 0.8 }
   -- Hoehe der Halme in Metern je Strecke, sonst 0.60. Gras waechst auf allem, was in render/surfaces.lua "grass" heisst.
-  local BLADES = { [6] = 0.75, [9] = 0.55, [12] = 0.95, [13] = 0.70, [14] = 0.90, [15] = 0.50 }
+  local BLADES = { [6] = 0.75, [9] = 0.55, [12] = 0.95, [13] = 0.70, [14] = 0.90, [15] = 0.50, [16] = 0.60 }
 
   --- Ein Modell wird angemeldet (render/models3d.lua, tracks/*_natur.lua): biegt es sich im Wind?
   function PARTS.plant(name, id)

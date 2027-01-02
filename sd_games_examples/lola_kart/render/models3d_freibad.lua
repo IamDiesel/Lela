@@ -64,10 +64,41 @@ return function(G)
     return m:limb(0, .9, 0, .06, 0, 3, 0, .06, rgb(196, 212, 224), 4)
   end end
 
+  -- Entenfamilie, laeuft nach +z, steht auf y = 0
+  local function ente(mama) return function(new)
+    local BEAK, Y2 = rgb(255, 140, 50), rgb(255, 226, 110)
+    local m = new():ball(0, .72, -.05, .62, 12, 8, function(k) return k >= 6 and Y2 or YEL end, .82, 1.25):limb(0, .82, -.7, .24, 0, 1.12, -1.02, .05, YEL, 7)
+    m:limb(0, .95, .36, .26, 0, 1.45, .48, .24, YEL, 8):ball(0, 1.62, .5, .42, 12, 8, YEL):ball(0, 1.52, .94, .17, 8, 4, BEAK, .45, 1.5)
+    for _, s in ipairs({ -1, 1 }) do
+      m:ball(s * .17, 1.72, .80, .10, 8, 5, WHITE):ball(s * .18, 1.72, .87, .055, 6, 4, DARK):ball(s * .56, .80, -.12, .34, 8, 5, Y2, .8, 1.3)
+      m:limb(s * .22, .30, 0, .05, s * .22, .06, .04, .05, BEAK, 5):ball(s * .22, .05, .16, .17, 7, 3, BEAK, .3, 1.5)
+    end
+    if mama then                                               -- Badekappe mit Blume
+      m:ball(0, 1.80, .44, .41, 12, 6, function(k) return k % 2 == 0 and WHITE or C.red end, .72)
+      for k = 0, 4 do local a = k * 2 * pi / 5 m:ball(.22 + cos(a) * .11, 2.02 + sin(a) * .11, .62, .075, 6, 3, rgb(255, 130, 180)) end
+      m:ball(.22, 2.02, .67, .07, 6, 3, YEL)
+    end
+    return m
+  end end
+  local function entekatze(new)                                 -- graues Kaetzchen im Entenreif, das sich fuer eine Ente haelt
+    local FUR, FUR2, PINK, BEAK = rgb(150, 156, 170), rgb(214, 218, 226), rgb(255, 150, 170), rgb(255, 140, 50)
+    local m = torus(new(), .56, .22, 14, function() return YEL end)
+    for i = 2, #m.v, 3 do m.v[i] = m.v[i] + .62 end             -- Reif auf Bauchhoehe
+    m:ball(0, .62, 0, .44, 10, 7, FUR, 1.1):ball(0, 1.34, .05, .46, 12, 8, FUR, .9):ball(0, 1.22, .40, .19, 8, 4, FUR2, .7):ball(0, 1.29, .56, .05, 5, 3, PINK)
+    for _, s in ipairs({ -1, 1 }) do
+      m:ball(s * .18, 1.42, .42, .10, 8, 5, WHITE):ball(s * .18, 1.42, .50, .055, 6, 4, DARK):limb(s * .27, 1.62, .02, .15, s * .34, 1.98, 0, .02, FUR, 4)
+      m:limb(s * .18, .36, 0, .11, s * .19, .08, .05, .10, FUR, 6):ball(s * .19, .07, .13, .13, 7, 3, FUR2, .6, 1.3):limb(s * .36, .92, .1, .10, s * .66, 1.06, .16, .08, FUR, 6)
+    end
+    m:limb(0, .75, .72, .13, 0, 1.0, .84, .11, YEL, 7):ball(0, 1.08, .88, .17, 8, 6, YEL):ball(0, 1.03, 1.06, .08, 6, 3, BEAK, .5, 1.4)
+    for _, s in ipairs({ -1, 1 }) do m:ball(s * .08, 1.13, 1.01, .03, 5, 3, DARK) end
+    return m:limb(0, .55, -.5, .07, .1, 1.05, -.85, .06, FUR, 6)
+  end
+
   local baseDefine = M3.defineCritters
   function M3.defineCritters(def, new)
     baseDefine(def, new)
     def("wespe", wespe(new)) def("eimer", eimer(new)) def("schwall", schwall(new)) def("pommes", pommes(new)) def("welle", welle(new)) def("strahl", strahl(new))
+    def("entemama", ente(true)(new)) def("entekind", ente(false)(new)) def("entekatze", entekatze(new))
     def("rettung", reif(1.35, .42, C.red, WHITE)(new)) def("zielring", reif(3, .5, YEL, WHITE)(new))
     def("ampel", ampel(rgb(70, 190, 90))(new)) def("ampelRot", ampel(C.red, true)(new))
   end

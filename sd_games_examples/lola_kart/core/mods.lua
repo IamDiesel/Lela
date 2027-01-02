@@ -132,6 +132,7 @@ return function(G)
   end
   function MODS.reset()
     for d = 1, #G.DRIVERS do own[d] = nil game.save_kv("mod" .. d, 0) end
+    G.TUNE.reset()
   end
 
   --- Teile eines Computergegners: wie zuletzt in der Garage, sonst sein Vorschlag

@@ -254,11 +254,7 @@ return function(G)
       local s = segs[at(p[1], p[2], nil, foot)]
       s.boost, s.boostLane = true, p[3]
     end
-    for _, i in ipairs({ at(1020, 846, land), at(940, 1036, land), lip - 5 }) do segs[i].boost, segs[i].boostLane = true, 0 end
-    for _, p in ipairs({ { 1020, 1036, .35 } }) do
-      local s = segs[at(p[1], p[2], p[1] > 1000 and land or nil, p[1] < 1000 and foot or nil)]
-      s.puddle, s.puddleLane = true, p[3]
-    end
+    for _, i in ipairs({ at(1020, 846, land), at(840, 1035, land), lip - 5 }) do segs[i].boost, segs[i].boostLane = true, 0 end
 
     -- Rinnen: Fussbecken quer ueber die Bahn, Stroemungskanal (die Stroemung schiebt in der Mitte)
     local function band(name, a, b, w, deep)

@@ -101,6 +101,7 @@ void main() {
         c = mix(c * prism * (tail ? vec3(0.95, 0.42, 0.42) : vec3(1.0)), e.rgb, e.a * 0.7 * clean);
         c = mix(c, (tail ? vec3(1.0, 0.16, 0.10) : vec3(1.0, 0.95, 0.80)) * (0.88 + 0.12 * prism), glow);
     } else if (mat == 13) c = mix(c * 0.8, e.rgb, min(e.a * 1.8, 0.9) * clean);        // Scheibe
+    if (mat == 14) { oCol = vec4(mix(base, vec3(1.0), 0.45), 1.0); oInfo = vec4(0.0, 0.5, 0.5, 126.0 / 255.0); return; }      // Leuchtroehre
     c = mix(c, vDust.rgb * day, veil * 0.80);
     c = mix(c, vMud.rgb * day * (0.70 + 0.55 * b) + s.rgb * s.a * 0.35 * wet, splat * 0.95);
     oCol = vec4(c, 1.0);

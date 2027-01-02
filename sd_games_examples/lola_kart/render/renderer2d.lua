@@ -389,6 +389,18 @@ return function(G)
     end
   end
 
+  --- Zeichen fuer ein Kart mit Stern, das andere dreht: goldener Ring und, ausser beim eigenen Kart, ein Stern ueber dem Kopf.
+  function FX.drawStarMark(r, sx, sy, sc, now, own)
+    local cx, cy = math.floor(sx), math.floor(sy - 26 * sc)
+    local sr = clamp(math.floor(38 * sc), 8, 46) + math.floor(math.sin(now * 12) * 2)
+    FX.drawRing(cx, cy, sr, C.gold, 2)
+    FX.drawRing(cx, cy, sr + 2, C.gold, 2)
+    local spr = G.sprItems and G.sprItems.star
+    if own or not spr or (r.emoteKind and (r.emoteUntil or 0) > now) then return end
+    local k = clamp(sc * 0.60, 0.22, 0.80) * (1 + 0.10 * math.sin(now * 9))
+    gfx.sprite_3d(spr, cx, math.floor(sy - 66 * sc), k, math.sin(now * 5) * 10, G.H, false)
+  end
+
   function FX.drawKartExtras(r, sx, sy, sc, now, clipY)
     local limitY = clipY or G.H
     if sy > limitY + 12 then return end
@@ -541,7 +553,7 @@ return function(G)
     local bTint = (G.trackIdx == 2) and C.t2Pad or ((G.trackIdx == 3) and C.t3Pad or ((G.trackIdx == 4) and C.t4Pad or C.padCyan))
     if r.starTimer > 0 then
       local pulse = math.floor(math.sin(now * 18) * 3)
-      gfx.circle(drawX, yDraw - math.floor(32 * scale), math.max(10, math.floor(46 * scale)) + pulse, (math.floor(now * 12) % 2 == 0) and C.gold or C.padCyan)
+      gfx.circle(drawX, yDraw - math.floor(32 * scale), math.max(10, math.floor(46 * scale)) + pulse, (math.floor(now * 12) % 2 == 0) and C.gold or C.amber)
     elseif r.boostTimer > 0 then
       gfx.circle(drawX, yDraw - math.floor(12 * scale), math.max(6, math.floor(26 * scale)), bTint)
     elseif r.blinkTimer > 0 and (math.floor(now * 14) % 2) == 0 then
@@ -567,6 +579,7 @@ return function(G)
     local effSc = scale * (1.0 - sq * 0.25)
     G.drawModularKart2D(r.kartSlot or 1, r.drv, drawX, yDraw, effSc, effLean, clipY, angKey, flip, drvLeanExtra, r, wide)
     FX.drawKartExtras(r, drawX, yDraw, scale, now, clipY)
+    if r.starTimer > 0 and yDraw < clipY then FX.drawStarMark(r, drawX, yDraw, scale, now, r.isPlayer) end
     G.REPAIR.over2D(r, drawX, yDraw, scale, clipY, now)
     if r.isPlayer and yDraw < clipY then
       FX.drawDriftSparksAndBar(r, drawX, yDraw, scale, now)

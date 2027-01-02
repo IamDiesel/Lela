@@ -14,6 +14,11 @@ return function(G)
     local seg = G.ROUTES.segFor(pl, pSeg)
     if pl.low then py = py + G.VERGE.lift(seg, pl.x, py, px, pz, pl.low) end      -- unten neben einer Rampe
     local targetYaw = atan(tx, tz) + (pl.relYaw or 0) * G.FREE.follow(pl)      -- im freien Raum und beim freien Fahren steht das Kart auch quer zur Strecke
+    if pl.field then                                        -- freie Wiese: Boden und Blick des Karts, nicht die der fernen Strasse
+      py, ty = py + G.VERGE.lift(seg, pl.x, py, px, pz) + 0.42, 0
+      targetYaw = atan(tx, tz) + (pl.relYaw or 0) * (abs(pl.x) > 1.6 and 1 or G.FREE.follow(pl))
+      tx, tz = sin(targetYaw), cos(targetYaw)
+    end
     local airAlt, airHop, airSail = G.PHYS.airOf(pl)                 -- Flug dessen, dem die Kamera folgt
     local flying = airSail and (not isLocalFocus or airAlt > 0.10 or (G.gliderOpen or 0) > 0.10)
     local ownFall = (G.fallTimer or 0) > 0                            -- der eigene Fahrer stuerzt gerade
@@ -398,6 +403,11 @@ return function(G)
           local wyMod = it.wy + 0.42 + bounce - sq * 0.35
           local kH = 2.95 * (1.0 - sq * 0.22)
           local mesh = r.mesh3d and G.K3D.shown(r)          -- Kart steht schon als 3D-Modell im Bild
+          if r.starTimer > 0 and r3d.glow then                 -- Stern: goldener Schein um das ganze Kart
+            local beat = 1 + 0.08 * sin(now * 12)
+            r3d.glow(it.wx, it.wy + 1.3, it.wz, 2.9 * beat, C.gold, 150, true)
+            r3d.glow(it.wx, it.wy + 1.3, it.wz, 1.9 * beat, C.gold, 190)
+          end
           local vis, sx, sy, sc
           if mesh then vis, sx, sy, sc = G.K3D.anchor(r, it.wx, wyMod, it.wz)
           else vis, sx, sy, sc = r3d.sprite(spB, it.wx, wyMod, it.wz, kH, lean, flip, rollDeg, wide) end
@@ -444,9 +454,7 @@ return function(G)
             end
             G.TRAIL.drawPuffs(r)
             if r.starTimer > 0 then
-              local pulse = floor(sin(now * 18) * 3)
-              local sr = clamp(floor(38 * sc), 8, 46) + pulse
-              FX.drawRing(floor(sx), floor(sy - floor(26 * sc)), sr, (floor(now * 12) % 2 == 0) and C.gold or C.padCyan, 2)
+              FX.drawStarMark(r, sx, sy, sc, now, r == pl)
             elseif r.boostTimer > 0 then
               local br = clamp(floor(14 * sc), 4, 22)
               FX.drawRing(floor(sx), floor(sy - floor(8 * sc)), br, C.padCyan, 1)

@@ -66,6 +66,13 @@ return function(G, S15, K)
       else K.quad({ x, s.wy + 2.8, z - .3 }, { x, s.wy + 2.8, z + .3 }, { x, s.wy, z + .3 }, { x, s.wy, z - .3 }, { 250, 250, 250 }) end
     end
     sprenger = S15.at(1352, 360)
+    S15.enten = S15.at(985, 1036, S15.land, G.NUM_SEGS)
+    local e = segs[S15.enten]
+    for k = -4, 4 do                                       -- Zebrastreifen
+      local a, b = k * e.hw * .21 - e.hw * .055, k * e.hw * .21 + e.hw * .055
+      local function p(o, d) return { e.wx - OX + e.rx * o + e.tx * d, e.wy + .42, e.wz - OZ + e.rz * o + e.tz * d } end
+      K.quad(p(a, 2.3), p(b, 2.3), p(b, -2.3), p(a, -2.3), k % 2 == 0 and { 30, 110, 190 } or { 255, 255, 255 }, nil, 1, 1, { 0, 1, 0 })
+    end
     for _, q in ipairs({ { 1160, 192, -.5 }, { 1160, 192, .5 } }) do snacks[#snacks + 1] = { seg = S15.at(q[1], q[2]), lane = q[3], kind = #snacks % 2, got = -9 } end
     for _, q in ipairs({ { 1165, 861, S15.chairs[1] }, { 935, 163, S15.chairs[2] } }) do
       if q[3] and q[3][1] then rings[#rings + 1] = { seg = S15.at(q[1], q[2], q[1] > 1000 and S15.land or 1, q[1] > 1000 and G.NUM_SEGS or S15.foot), from = q[3], shot = -99, lane = 0 } end
@@ -103,9 +110,23 @@ return function(G, S15, K)
     return lane, y < 2.6 and "live" or u < .5 and "warn" or "gone", y, 0, 0
   end
 
+  -- Entenfamilie auf der Zielgeraden: watschelt im Gaensemarsch ueber den Zebrastreifen, wartet kurz und geht zurueck.
+  -- Das letzte Kueken ist eine Katze im Entenreif und kommt nicht ganz hinterher.
+  local DUCKS = { walk = 6.5, rest = 2.5, n = 5, lag = .40, out = 1.5 }
+  local function duckAt(t)                                 -- Querlage und Laufrichtung zur Zeit t
+    local u = t / (DUCKS.walk + DUCKS.rest)
+    local dir, v = floor(u) % 2 == 0 and 1 or -1, min(1, u % 1 * (DUCKS.walk + DUCKS.rest) / DUCKS.walk)
+    return dir * DUCKS.out * (2 * v - 1), dir, v < 1
+  end
+  local function ducksPose(ob)                             -- getroffen wird die Mitte der Reihe
+    local lane = duckAt(clock() + 20 - 2 * DUCKS.lag)
+    return lane, abs(lane) < 1.25 and "live" or "gone", 0, 0, 0
+  end
+
   function L.reset()
     add({ kind = "s15eimer", seg = S15.eimer, lane = -.42, half = .44, pose = bucketPose, hitKey = "eimerHit", hitTxt = "PLATSCH! DER EIMER!", okTxt = "TROCKEN GEBLIEBEN!" })
     add({ kind = "s15volley", seg = S15.at(1368, 430), phase = 0, half = .36, pose = volleyPose, hitKey = "ballHit", okKey = "ballOk", hitTxt = "KOPFBALL!", okTxt = "AN DEN BAELLEN VORBEI!" })
+    add({ kind = "s15enten", seg = S15.enten, half = .40, pose = ducksPose, hitTxt = "QUAAAK! WIR GEHEN HIER!", okTxt = "QUAK! DANKE FUERS AUSWEICHEN!" })
     local function swing(kind, i, amp, spd, phase, low, h, hit, ok, a, b) return add({ kind = kind, seg = i, amp = amp, spd = spd, phase = phase, low = low, h = h, hitKey = hit, okKey = ok, hitTxt = a, okTxt = b }) end
     swing("ball", S15.at(430, 1034, 1, 90), .74, 1.1, 0, true, 2.6, "ballHit", "ballOk", "BOING! STRANDBALL!", "UEBER DEN BALL GEHUEPFT!")
     swing(G.M3.id and G.M3.id.wespe and "wespen" or "beetle", S15.at(1108, 172), .66, 1.2, 1, false, 2.4, "wespeHit", nil, "PIEKS! WESPEN!", "AN DEN WESPEN VORBEI!")
@@ -290,6 +311,10 @@ return function(G, S15, K)
     -- Jury
     local j = S15.jury
     if j then for i, n in ipairs({ "burg_jury10", "burg_jury9", "bad_jury2" }) do local a = (i - 2) * 4.2 stage(n, j.x + cos(j.yaw) * a - sin(j.yaw) * 2.2 + OX, j.y + .9, j.z - sin(j.yaw) * a - cos(j.yaw) * 2.2 + OZ, 4.6, { yaw = j.yaw, near = 260 }) end end
+    -- Kralle lotst die Entenfamilie ueber die Strasse
+    local e = G.segs[S15.enten + 2]
+    local o = (e.eR or e.hw + 1.2) + 1.5
+    stage("bad_kralle", e.wx + e.rx * o, N.lie(e.wx - OX + e.rx * o, e.wz - OZ + e.rz * o), e.wz + e.rz * o, 5, { yaw = atan(-e.rx, -e.rz), near = 200 })
     -- wer nicht springen mag, klammert sich oben fest
     local s = G.segs[S15.lip - 7]
     stage("bad_angst", s.wx - s.rx * (s.hw + .5), s.wy + .3, s.wz - s.rz * (s.hw + .5), 3.6, { yaw = atan(s.rx, s.rz) })
@@ -435,6 +460,20 @@ return function(G, S15, K)
           r3d.mesh(id.beachball, x, y + ob.up + .5, z, now * 2, 1.25, now * 5)
           local sx, sy, sz = on(ob.seg, ob.turn < .5 and ob.spot or lane)                   -- der Schatten wartet schon dort, wo er auftippt
           if abs(ob.turn < .5 and ob.spot or lane) < 1.1 then r3d.mesh(id.shade, sx, sy + .56, sz, 0, ob.turn < .5 and .6 + 1.5 * ob.turn or 1.3 - ob.turn * .6) end
+        end
+      elseif ob.kind == "s15enten" then
+        local e = G.segs[ob.seg]
+        if near(e.wx, e.wy, e.wz, 190) then
+          for k = 0, id.entemama and DUCKS.n - 1 or 0 do
+            local last = k == DUCKS.n - 1
+            local lane, dir, go = duckAt(t + 20 - k * DUCKS.lag - (last and .25 or 0))
+            local side = max(0, min(1, (abs(lane) - 1.05) / .45)) * (k - 2) * 1.5      -- am Rand stehen sie nebeneinander
+            local x, y, z = on(ob.seg, lane)
+            local step = t * (k == 0 and 9 or 13) + k
+            local hop = go and abs(sin(step)) * (last and .34 or .16) or 0
+            r3d.mesh(k == 0 and id.entemama or last and id.entekatze or id.entekind or id.ducks, x + e.tx * side, y + .32 + hop, z + e.tz * side,
+              atan(e.rx * dir, e.rz * dir) + sin(step) * .10, k == 0 and 1.55 or last and 1.15 or 1, 0, go and sin(step) * .16 or 0)
+          end
         end
       elseif ob.kind == "s15eimer" then
         ob:pose()

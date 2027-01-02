@@ -67,7 +67,7 @@ return function(G)
 
   --- Ziel im laufenden Bild. Kamera und Zuschauer hat render/renderer3d.lua schon gesetzt.
   function LAND.draw(pl, now)
-    if G.state ~= "race" and G.state ~= "countdown" or pl.finished or G.SPLASH.busy() or G.FREE.back(pl) then return end
+    if G.state ~= "race" and G.state ~= "countdown" or pl.finished or pl.field or G.SPLASH.busy() or G.FREE.back(pl) then return end
     local seg, route, inside = LAND.target(pl)
     if not seg then return end
     if icon == nil then

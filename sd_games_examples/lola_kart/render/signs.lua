@@ -215,6 +215,14 @@ return function(G)
         if since > 3 or since < 0 then put("mixed", (q.seg - .5) * G.SEG_LEN, q.lane, 1.5, 4.2) end
       end
     end,
+    [16] = function()                                                 -- Sushi-Band: Lachs gibt Turbo, Wasabi bremst
+      if not (G.S16 and G.S16.sushi) then return end
+      local seg, plate, n = G.S16.leben.sushi()
+      for k = 0, seg and n - 1 or -1 do
+        local x, kind = plate(k, G.raceTime or 0)
+        if math.abs(x) < 1.05 then put(kind == "wasabi" and "bad" or "good", (seg - .5) * G.SEG_LEN, x, 1.2, kind == "wasabi" and 2.6 or 0) end
+      end
+    end,
   }
 
   local function byDistance(a, b) return a.d < b.d end

@@ -25,6 +25,7 @@ return function(G)
     [13] = { times = { 0, 6, 1, 1 }, dusk = true }, -- die Belagerung am Schluss bei Fackellicht
     [14] = { times = { 2, 5, 2, 2 }, dusk = true }, -- das Hochwasser im Abendrot
     [15] = { times = { 2, 6, 2, 1 }, dusk = true }, -- Badeschluss im Abendrot
+    [16] = { times = { 0, 0, 1, 0 }, nightfall = true }, -- startet im Abendrot, im Ziel leuchtet nur noch das Neon
   }
   local SKY_ODDS = { 34, 26, 30, 10 }
 
@@ -32,6 +33,7 @@ return function(G)
   local DRIFT = { 1.0, 1.0, 1.1, 0.4 }              -- so viele Stunden vergehen im Rennen
   local RACE_LEN = 200                              -- in etwa so vielen Sekunden, in langen Rennen immer langsamer
   local DUSK_FROM, DUSK_TO = 14.2, 18.8             -- Strecken mit dusk: Uhrzeit am Start und im Ziel
+  local FALL_FROM, FALL_TO = 17.9, 21.2             -- Strecken mit nightfall: aus dem Abendrot in die Nacht
   local DUSK_MIN = 75                               -- Sekunden, die dieser Nachmittag mindestens dauert
   local ECLIPSE_LEN = 28                            -- Sekunden vom ersten bis zum letzten Biss
 
@@ -56,7 +58,7 @@ return function(G)
   function W.skyLabel(track)
     return W.sky == RAIN and track and (W.TRACKS[track] or {}).snow and "Schnee" or W.SKIES[W.sky]
   end
-  W.WHERE = "Ausflug, Stüble, Grand Prix, Strand, Burg, Tempel, Freibad"   -- fuer Menues: die Strecken aus W.TRACKS
+  W.WHERE = "Ausflug, Stüble, Grand Prix, Strand, Burg, Tempel, Freibad, Miaukyo"   -- fuer Menues: die Strecken aus W.TRACKS
 
   local function pick(odds)
     local sum = 0
@@ -105,7 +107,7 @@ return function(G)
   --- Anteil des Rennens, den der Fuehrende hinter sich hat, 0..1
   local function progress()
     local best = 0
-    for _, r in ipairs(G.racers) do best = max(best, (r.lap or 1) - 1 + (r.z % G.TRACK_LEN) / G.TRACK_LEN) end
+    for _, r in ipairs(G.racers) do best = max(best, (r.lap or 1) - 1 + ((r.strayZ or r.z) % G.TRACK_LEN) / G.TRACK_LEN) end
     if best > 0.5 and G.raceTime < 8 then return 0 end                      -- Startaufstellung hinter der Linie
     return min(1, best / max(1, G.TOTAL_LAPS))
   end
@@ -118,6 +120,7 @@ return function(G)
   function W.state()
     local t = G.raceTime or 0
     if W.def.dusk and W.now == NOON then S.hour = DUSK_FROM + (DUSK_TO - DUSK_FROM) * W.day
+    elseif W.def.nightfall and W.now == EVENING then S.hour = FALL_FROM + (FALL_TO - FALL_FROM) * min(1, W.day * 1.25)
     else S.hour = START[W.now] + DRIFT[W.now] * 1.6 * (1 - math.exp(-t / (1.6 * RACE_LEN))) end
     local gust = 0.05 * math.sin(t * 0.05 + W.seed)
     S.cloud = ({ 0.53, 0.66, 0.53, 0.42 })[W.kind] + gust

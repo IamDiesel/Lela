@@ -18,7 +18,7 @@ return function(G)
 
   -- ===== Materialien =====
 
-  local MAT = { PAINT = 1, CHROME = 2, STEEL = 3, RUBBER = 4, PLASTIC = 5, LEATHER = 6, WOOD = 7, MATTE = 8, TAIL = 9, HEAD = 10, INK = 11, GLOW = 12, GLASS = 13 }
+  local MAT = { PAINT = 1, CHROME = 2, STEEL = 3, RUBBER = 4, PLASTIC = 5, LEATHER = 6, WOOD = 7, MATTE = 8, TAIL = 9, HEAD = 10, INK = 11, GLOW = 12, GLASS = 13, NEON = 14 }
   local WHEEL = 32
   local OF = {}                                         -- Farbe -> Material; was fehlt, ist Lack
   local function mark(mat, ...) for _, c in ipairs({ ... }) do OF[c] = mat end end
@@ -38,14 +38,14 @@ return function(G)
   local FOAM = { [rgb(226, 236, 248)] = true, [rgb(236, 243, 252)] = true, [C.WHITE] = true }      -- Badeschaum der Wanne
 
   function LOOK.dress(id, key, m)
-    if not able or not key:find("^[kKaAtmwrs]") then return end
+    if not able or not key:find("^[kKaAtmwrsz]") then return end
     local f, out, n = m.f, {}, 0
     local paint = tonumber(key:match("^[katm].-[+,%-](%d+)$"))        -- die Lackfarbe geht vor, auch wenn sie wie Gold aussieht
     if key:find("^K") then paint = tonumber(key:match("^K%a+(%d+),")) end
     local tub, wheel = key:find("^[kKa]tub") ~= nil, key:find("^w") and WHEEL or 0
     for i = 5, #f, 5 do
       local c = f[i]
-      local mat = c == paint and MAT.PAINT or tub and FOAM[c] and MAT.MATTE or OF[c] or MAT.PAINT
+      local mat = key:byte() == 122 and (c == 0xFFFF and MAT.PAINT or MAT.NEON) or c == paint and MAT.PAINT or tub and FOAM[c] and MAT.MATTE or OF[c] or MAT.PAINT
       n = n + 1
       out[n] = string.char(mat + (mat == MAT.RUBBER and wheel or 0))
     end

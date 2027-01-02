@@ -11,6 +11,7 @@
 --   kart3d_skins.lua    Zweitoutfits
 --   kart3d_costumes.lua  die zwoelf Kostueme vom Dezember 2026
 --   kart3d_repair.lua   Fahrer neben dem Kart bei einer Panne
+--   kart3d_tuning.lua   Unterbodenlicht und Aufkleber
 --   kart3d_look.lua     Materialien, Schmutz und Ruecklichter
 --   kart3d_ground.lua   Hoehe und Neigung des Belags unter dem Kart
 --
@@ -27,11 +28,12 @@ return function(G)
     G.K3D = { on = false, mode = 0, available = no, init = no, prepareRace = no, pushAll = no, fits = no, shown = no, show = no, prepareFigure = no }
     return
   end
-  for _, name in ipairs({ "kit", "karts", "painted", "mods", "drivers", "skins", "figures", "costumes", "repair", "ground", "look" }) do game.load_module("render/kart3d_" .. name .. ".lua")(G) end
+  for _, name in ipairs({ "kit", "karts", "painted", "mods", "drivers", "skins", "figures", "costumes", "repair", "ground", "look", "tuning" }) do game.load_module("render/kart3d_" .. name .. ".lua")(G) end
 
   local sin, cos, pi, sqrt, floor, min, max, abs, exp = math.sin, math.cos, math.pi, math.sqrt, math.floor, math.min, math.max, math.abs, math.exp
   local atan = math.atan
   local K, KART, MOD, DRV, M3, LOOK = G.K3KIT, G.K3KART, G.K3MOD, G.K3DRV, G.M3, G.K3LOOK
+  local TUNING = G.K3TUNE
   local K3D = { on = false, pass = 0, faces = 0, gen = 0 }     -- pass zaehlt die Kamerabilder
   G.K3D = K3D
 
@@ -70,7 +72,7 @@ return function(G)
     if m and #m.f > 0 then
       id = r3d.mesh_def(m.v, m.f, K.uvDone(m), true)
       id = id and id > 0 and id or false
-      if id and r3d.mesh_coat and key:find("^[kat]") then r3d.mesh_coat(id) end      -- Karosserie und Heck glaenzen wie Lack
+      if id and r3d.mesh_coat and key:find("^[katz]") then r3d.mesh_coat(id) end      -- Karosserie und Heck glaenzen wie Lack
       if id then LOOK.dress(id, key, m) end
       if id and born then born(id) end
       if id then used[1], used[2], used[3] = used[1] + 1, used[2] + m.n, used[3] + #m.f // 5 else K3D.full = true end
@@ -100,6 +102,10 @@ return function(G)
       if motor > 1 then K.join(m, MOD.motor(col, motor), lay(spec.motor)) end
       return m
     end, true)
+  end
+  --- Aufkleber und Leuchtroehren in einem Stueck, hue = Farbton von Zoomies (sonst 0)
+  local function tunePart(id, tune, hue)
+    return store("z" .. id .. tune.set .. "," .. tune.glow .. "," .. hue, function() return TUNING.build(id, tune, hue) end)
   end
   local function shadowPart() return store("shadow", MOD.shadow) end
 
@@ -188,6 +194,11 @@ return function(G)
     local id, n
     if lod and not still then id, n = wholePart(kid, col, mods.tail, mods.motor) else id, n = kartPart(kid, "shell", col, lod) end
     put(id, n, body, coat)
+    local tune = o.tune
+    if tune and not still and tune.set + tune.glow > 0 and (not o.plain) then
+      id, n = tunePart(kid, tune, TUNING.hue(tune, now))
+      put(id, n, body, TUNING.sheet(tune.set))
+    end
     if lod and not still then                          -- einfache Fassung: Heck und Motor stecken schon in der Karosserie
     elseif mods.tail > 1 then id, n = tailPart(mods.tail, col, lod) add(id, n, at(body, t[1], t[2], t[3]))
     else id, n = kartPart(kid, "tail", col, lod) add(id, n, body) end
@@ -265,8 +276,12 @@ return function(G)
 
   --- Alle Teile vor dem Rennen bauen, damit im Rennen nichts stockt. false, wenn der Speicher der Engine nicht reicht.
   --- only = "fine" / "far": nur diese Fassung und keine Standbilder (Vorschau im Menue)
-  function K3D.prepare(kid, did, col, mods, only)
+  function K3D.prepare(kid, did, col, mods, only, tune)
     K3D.full = false
+    if tune and tune.set + tune.glow > 0 then
+      TUNING.sheet(tune.set)
+      for hue = 0, tune.glow == 8 and TUNING.HUES - 1 or 0 do tunePart(kid, tune, hue) end
+    end
     paintOf(did)
     KART.shellArt(kid, col)
     for i = (only == "far" or not only and K3D.coarse) and 2 or 1, only == "fine" and 1 or 2 do
@@ -347,7 +362,7 @@ return function(G)
       if K3D.fits(r) then
         keep[DRV.paint(driverOf(r)) or 0] = true
         coats[G.KARTS[r.kartIdx or 1].id .. "," .. colorOf(r)] = true
-        r.no3d = not K3D.prepare(G.KARTS[r.kartIdx or 1].id, driverOf(r), colorOf(r), r.mods or STOCK)
+        r.no3d = not K3D.prepare(G.KARTS[r.kartIdx or 1].id, driverOf(r), colorOf(r), r.mods or STOCK, nil, r.tune)
       end
     end
     dropArt(keep)
@@ -407,7 +422,8 @@ return function(G)
     o.yaw = G.ANIM.heading(r, view, rel and heading, now)
     o.steer = steer * (1 - abs(drift)) - drift * 0.6
     o.spin = (r.anWheel or 0) * 1.35
-    o.now, o.mods, o.col = now, r.mods, colorOf(r)
+    o.now, o.mods, o.col, o.tune = now, r.mods, colorOf(r), r.tune
+    o.plain = rel ~= nil and not G.GPU.on                                 -- der Prozessor klebt nur am eigenen Kart
     o.fly, o.air, o.eye = fly, fly, eye
     o.pitch, o.tilt = G.K3GROUND.tilt(along, across, o.yaw - heading)
     o.roll = fly and -(r.isPlayer and G.airRoll or steer) * 0.35 or (steer * 0.05 + drift * 0.07)     -- Karosserie neigt sich nach aussen
@@ -450,7 +466,7 @@ return function(G)
       local wy = G.K3GROUND.at(r, r.z, r.x + act.side * 0.32 * gone)
       o.faces = o.faces + figure(o, wx, wy, wz, heading - act.side * 2.1, act)
     end
-    if not fly then
+    if not fly and not TUNING.lit(r) then                                  -- das Unterbodenlicht ersetzt den Schatten
       local id, n = shadowPart()
       local f = K.frame(x, y + 0.02, z, o.yaw, o.pitch, o.tilt)
       size = SIZE
@@ -553,7 +569,7 @@ return function(G)
     if ready[key] then return ready[key] == 1 end
     if not task or task.key ~= key and (task.wait or 0) > 0.5 then
       tidy(0.75)
-      task = { key = key, co = coroutine.create(function() return K3D.prepare(o.kart, o.driver, o.col, o.mods or STOCK, only) end) }
+      task = { key = key, co = coroutine.create(function() return K3D.prepare(o.kart, o.driver, o.col, o.mods or STOCK, only, o.tune) end) }
     end
     if task.key ~= key then task.wait = (task.wait or 0) + 0.02 return false end      -- erst das andere Kart fertig bauen
     local t0 = game.time()
@@ -595,7 +611,7 @@ return function(G)
     if not K3D.on or not r3d.scene then return false end
     watch()
     local m, only = o.mods or STOCK, not K3D.coarse and thrift < 2 and o.scale > 0.7 and "fine" or "far"
-    local key = table.concat({ o.kart, o.driver, o.col, m.motor, m.wheels, m.tail, only }, ",")
+    local key = table.concat({ o.kart, o.driver, o.col, m.motor, m.wheels, m.tail, only, o.tune and o.tune.set or 0, o.tune and o.tune.glow or 0 }, ",")
     local paint = DRV.paint(o.driver)
     if paint and art[paint] == nil then
       -- Bildplaetze sind knapp: beim Durchschalten nur die Zeichnungen behalten, die gerade zu sehen sind

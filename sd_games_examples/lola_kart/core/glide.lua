@@ -57,6 +57,35 @@ return function(G)
     return min(w.old, w.new)
   end
 
+  local WILD = 60        -- schneller (Welteinheiten je Sekunde) faehrt niemand ueber die Wiese: dazwischen wurde das Kart versetzt
+
+  --- Auf der freien Wiese (core/meadow.lua) springt z beim Queren des Gartens. Geglaettet wird dort der Ort in der Welt.
+  -- u = Anteil zwischen den Staenden a und b, ahead = Sekunden hinter b. Fuellt out.wx, wz, face (Ort und Blickrichtung).
+  local function sampleField(a, b, u, ahead, out)
+    local ax, _, az, atx, _, atz = G.evalTrack3D(a.z, a.x)
+    local bx, _, bz, btx, _, btz = G.evalTrack3D(b.z, b.x)
+    local fa, fb, gap = math.atan(atx, atz) + a.yaw, math.atan(btx, btz) + b.yaw, b.t - a.t
+    local far = math.sqrt((bx - ax) ^ 2 + (bz - az) ^ 2) > WILD * max(gap, 0) + 1
+    if ahead > 0 then
+      local run = (gap > 0 and not far) and min(ahead, FREE_RUN) / gap or 0
+      out.wx, out.wz, out.face = bx + (bx - ax) * run, bz + (bz - az) * run, fb
+    else
+      if far then u = 0 end
+      out.wx, out.wz, out.face = ax + (bx - ax) * u, az + (bz - az) * u, fa + turn(fa, fb) * u
+    end
+  end
+
+  --- Rechnet den Ort aus out in z, x und Winkel um. Ueber die Ziellinie zaehlt die Runde mit.
+  local function intoTrack(out, x, z, hint)
+    local pz, px, road, i = G.MEADOW.place(x, z, hint)
+    local step = along(out.z, pz)
+    if abs(step) < G.TRACK_LEN * 0.1 then
+      if out.z + step >= G.TRACK_LEN then out.lap = out.lap + 1 elseif out.z + step < 0 then out.lap = out.lap - 1 end
+    end
+    out.z, out.x, out.yaw = pz, px, turn(0, out.face - road)
+    return i
+  end
+
   local out = {}
   --- Stand zur Absenderzeit t, Ergebnis in out. z zaehlt ab dem Bezugsstand und kann ueber die Runde hinausgehen.
   local function sample(g, t)
@@ -105,6 +134,11 @@ return function(G)
     end
     out.lap = out.lap + floor(z / G.TRACK_LEN)
     out.z = z % G.TRACK_LEN
+    out.wx = nil
+    if (a.field or b.field) and not a.route and not b.route and G.MEADOW.on then
+      out.z, out.lap = from.z, from.lap
+      sampleField(a, b, u, ahead, out)
+    end
     return out
   end
 
@@ -131,15 +165,23 @@ return function(G)
     end
 
     -- Wo stand das Kart auf dem Bildschirm, wo haette es stehen sollen?
-    local oz, ox, oroute, oy
-    if g.shown and g.n > 0 then local s = sample(g, g.shown); oz, ox, oroute, oy = s.z, s.x, s.route, s.alt end
+    local oz, ox, oroute, oy, owx, owz
+    if g.shown and g.n > 0 then local s = sample(g, g.shown); oz, ox, oroute, oy, owx, owz = s.z, s.x, s.route, s.alt, s.wx, s.wz end
     g.top = g.top % KEEP + 1
     g.n = min(g.n + 1, KEEP)
     local s = g[g.top]
     s.t, s.z, s.x, s.speed, s.yaw, s.steer, s.lap, s.hop, s.route = t, z, x, speed, yaw, steer, lap, hop, route
-    s.alt, s.air = alt, air
+    s.alt, s.air, s.field = alt, air, air and air & 256 ~= 0
     if oz then
       local now = sample(g, g.shown)
+      if now.wx or owx then                      -- Wiese: Abweichung in der Welt
+        g.ez, g.ex = 0, 0
+        if now.wx and owx then
+          g.gx, g.gz = (g.gx or 0) + owx - now.wx, (g.gz or 0) + owz - now.wz
+          if g.gx ^ 2 + g.gz ^ 2 > 100 then g.gx, g.gz = 0, 0 end
+        end
+        return
+      end
       g.ez = g.ez + along(now.z, oz)
       g.ex = (oroute == now.route) and g.ex + ox - now.x or 0
       g.ey = (oy and now.alt) and g.ey + oy - now.alt or 0
@@ -187,9 +229,21 @@ return function(G)
       end
       g.shown = GLIDE.clock - g.lag
       local fade = exp(-dt / SETTLE)
-      g.ez, g.ex, g.ey = g.ez * fade, g.ex * fade, g.ey * fade
+      g.ez, g.ex, g.ey, g.gx, g.gz = g.ez * fade, g.ex * fade, g.ey * fade, (g.gx or 0) * fade, (g.gz or 0) * fade
     end
     local s = sample(g, g.shown)
+    if s.wx then
+      local x, z = s.wx + (g.gx or 0), s.wz + (g.gz or 0)
+      local ox, _, oz = G.evalTrack3D(r.z, r.x, r.route)
+      g.at_i = intoTrack(s, x, z, g.at_i)
+      if (x - ox) ^ 2 + (z - oz) ^ 2 > 225 then r.camCut = true end
+      g.told = nil
+      r.z, r.lap, r.x, r.route = s.z, s.lap, s.x, nil
+      r.speed, r.relYaw, r.steerVis, r.netHopZ = s.speed, s.yaw, s.steer, s.hop
+      G.PHYS.takeAir(r, s.alt and (s.alt >= 0 and max(0, s.alt + g.ey) or s.alt), s.air)
+      return true
+    end
+    g.at_i = nil
     local z = s.z + g.ez
     local lap = s.lap + floor(z / G.TRACK_LEN)
     z = z % G.TRACK_LEN

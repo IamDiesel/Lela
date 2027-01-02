@@ -69,11 +69,13 @@ return function(G, KIND)
     z5_floor = "wood", z5_rug = "fabric", z5_sisal = "fabric", z5_fur = "fabric", z5_sofa = "fabric",
     b13_cobble = "stone", b13_ruin = "stone", b13_wall = "stone", b13_carpet = "fabric", b13_grass = "grass", b13_leaf = "leaves", b13_gold = "metal",
     d14_stone = "stone", d14_carve = "stone", d14_path = "stone", d14_leaf = "grass", d14_fall = "water",
+    t16_road = "asphalt", t16_pave = "stone", t16_dach = "stone",
   }
   local AIR = {                        -- { Art, je Sekunde, Groesse, Farben, Hoehe }
     [10] = { FEATHER, 12, 0.10, DOWN, 7 },
     [13] = { LEAF, 26, 0.13, { rgb(222, 120, 34), rgb(200, 72, 30), rgb(232, 178, 52), rgb(206, 150, 40) }, 8 },
     [14] = { LEAF, 18, 0.14, { rgb(96, 160, 58), rgb(140, 184, 70), rgb(190, 170, 70) }, 9 },
+    [16] = { LEAF, 20, 0.11, { rgb(255, 196, 220), rgb(255, 226, 238), rgb(246, 160, 200) }, 8 },      -- Kirschblueten
   }
   local EDGE, ON_ROAD = 1.18, 0.45     -- ab dieser Querlage rollen die Reifen neben der Fahrbahn; auf ihr liegt nur so viel Loses
   local FLOOD_TOP = 0.74               -- Hochwasser (core/events.lua) ueber der Streckenlinie

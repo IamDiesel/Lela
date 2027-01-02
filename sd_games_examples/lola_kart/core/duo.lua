@@ -185,7 +185,7 @@ local function newSeat(A, no, real, restore, toHost)
     local slot = B.MP.slot
     local src, dst = B.racers[slot], A.racers[slot]
     if not (src and dst and dst.isRemote and A.state == "race" and B.state == "race" and A.trackIdx == B.trackIdx) then return end
-    if math.abs((src.z - dst.z + A.TRACK_LEN * 0.5) % A.TRACK_LEN - A.TRACK_LEN * 0.5) > 600 then dst.camCut = true end
+    if not (src.field and dst.field) and math.abs((src.z - dst.z + A.TRACK_LEN * 0.5) % A.TRACK_LEN - A.TRACK_LEN * 0.5) > 600 then dst.camCut = true end
     dst.z, dst.x, dst.speed, dst.relYaw, dst.steerVis = src.z, src.x, src.speed, src.relYaw or 0, src.steerVis or 0
     dst.lap, dst.mirrored, dst.rev = src.lap, true, src.rev
     dst.route = src.route and A.ROUTES.list[src.route.id] or nil

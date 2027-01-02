@@ -61,6 +61,12 @@ I.TRACKS = {
     { "bad", "t15_kralle", "Kralles Pfiff", "Er wirft einen Rettungsring. Weich aus oder hüpf.", "wirft Rettungsringe" },
     { "good", "t15_ring", "Der Zehner", "Triff den gelben Ring: Turbo! Daneben bremst.", "Ring treffen: Turbo" },
     mid = { "t15_mid", "Wellen! Hüpf drüber: Turbo." }, last = { "t15_last", "Badeschluss, Wellenbad leer!" } },
+  -- 16 Miaukyo
+  { { "both", "t16_sushi", "Sushi-Band", "Lachs gibt Turbo, Wasabi bremst.", "Lachs: Turbo, Wasabi: nein" },
+    { "bad", "t16_schirm", "Schirmkatzen", "Sie gehen bei Grün. Fahr durch die Lücke.", "gehen bei Grün" },
+    { "bad", "t16_van", "Lieferwagen", "Blinkt vor dem Spurwechsel. Dahinter: Windschatten!", "blinkt, dann wechselt er" },
+    { "good", "t16_oma", "Oma Drift", "Bleib am Pass hinter ihr: Windschatten!", "gibt Windschatten" },
+    mid = { "t16_mid", "Catzilla schubst! Unten weiter." }, last = { "t16_last", "Sein Schwanz ist die Schanze!" } },
 }
 
 return I

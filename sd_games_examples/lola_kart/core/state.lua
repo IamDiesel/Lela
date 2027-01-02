@@ -71,6 +71,7 @@ local G = {
     shop   = "audio/bgm_shop.wav",   -- Strecken 7, 11
     xmas   = "audio/bgm_xmas.wav",   -- Strecke 8
     gp     = "audio/bgm_gp.wav",     -- Strecken 9..10
+    miaukyo = "audio/bgm_miaukyo.wav", -- Strecke 16, gebaut mit tools/build_miaukyo_bgm.py
     freibad = "audio/bgm_freibad.wav", -- Strecke 15, gebaut mit tools/build_freibad_bgm.py
   },
   engGear = 1,
@@ -225,6 +226,7 @@ function G.getTrackBgmTheme(tr)
   elseif tr == 7 or tr == 11 then return "shop"
   elseif tr == 5 or tr == 6 or tr == 12 or tr == 13 or tr == 14 then return "home"
   elseif tr == 15 then return "freibad"
+  elseif tr == 16 then return "miaukyo"
   else return "retro" end
 end
 

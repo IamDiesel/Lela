@@ -34,7 +34,7 @@ return function(G)
     for _, r in ipairs(G.racers) do r.gateNo = 1 end
   end
 
-  local function reached(r, g) return r.lap > g.lap or (r.lap == g.lap and r.z >= g.z and r.z < g.z + G.TRACK_LEN * 0.5) end
+  local function reached(r, g) return not r.strayZ and (r.lap > g.lap or (r.lap == g.lap and r.z >= g.z and r.z < g.z + G.TRACK_LEN * 0.5)) end
 
   local function enter(slot, r, g)
     local f = PARTY.S.field[slot]
