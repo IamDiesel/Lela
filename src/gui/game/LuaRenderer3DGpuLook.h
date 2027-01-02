@@ -733,13 +733,15 @@ static void fillView(const Frame& f, const Look& L, GLuint pano) {
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, b);
 }
 
-// Was hinter Wasser und Edelsteinen steht, festhalten: Farbe und Tiefe dieses Fensters
-static void copyBelow(GLuint from) {
+// Was hinter Wasser und Edelsteinen steht, festhalten: Farbe und Tiefe der Zeilen y0 bis y1 dieses Fensters. Gelesen wird nur in
+// der eigenen Zeile, mehr muss also nicht mit.
+static void copyBelow(GLuint from, int y0, int y1) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_copyFbo);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
-    const int x1 = s_cell.x + s_cell.w, y1 = s_cell.y + s_cell.h;
-    glBlitFramebuffer(s_cell.x, s_cell.y, x1, y1, s_cell.x, s_cell.y, x1, y1, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    const int x1 = s_cell.x + s_cell.w;
+    y0 += s_cell.y; y1 += s_cell.y;
+    glBlitFramebuffer(s_cell.x, y0, x1, y1, s_cell.x, y0, x1, y1, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, from);
     bindTex(2, GL_TEXTURE_2D, s_copyTex);
     bindTex(3, GL_TEXTURE_2D, s_copyZ);

@@ -67,6 +67,84 @@ inline int l_mesh(lua_State* L) {
     return 1;
 }
 
+#ifndef ESP_PLATFORM
+inline const float* lage(lua_State* L) {
+    static float at[6];
+    for (int i = 0; i < 6; i++) at[i] = (float)luaL_optnumber(L, i + 2, 0.0);
+    return at;
+}
+// r3d.mesh_keep(platz, x, y, z, yaw, pitch, roll) ... r3d.mesh_keep(): die Kart-Teile dazwischen merken, platz = 0..15
+inline int l_mesh_keep(lua_State* L) {
+    LuaRenderer3D::keepMeshes((int)luaL_optinteger(L, 1, -1), lage(L));
+    return 0;
+}
+// ok = r3d.mesh_again(platz, x, y, z, yaw, pitch, roll): das gemerkte Kart in dieser Lage noch einmal aufstellen
+inline int l_mesh_again(lua_State* L) {
+    lua_pushboolean(L, LuaRenderer3D::againMeshes((int)luaL_checkinteger(L, 1), lage(L)));
+    return 1;
+}
+
+// Lagen aus render/kart3d_kit.lua: { 9 Werte zeilenweise, x, y, z }. Dieselbe Rechnung wie dort, nur schneller.
+inline void getLage(lua_State* L, int t, double* f) {
+    for (int i = 0; i < 12; i++) { lua_rawgeti(L, t, i + 1); f[i] = lua_tonumber(L, -1); lua_pop(L, 1); }
+}
+inline void setLage(lua_State* L, int t, const double* f) {
+    for (int i = 0; i < 12; i++) { lua_pushnumber(L, f[i]); lua_rawseti(L, t, i + 1); }
+}
+inline void turnLage(double yaw, double pitch, double roll, double* f) {
+    const double sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch), sr = sin(roll), cr = cos(roll);
+    f[0] = cr * cy + sr * sp * sy; f[1] = cr * sp * sy - sr * cy; f[2] = cp * sy;
+    f[3] = sr * cp;                f[4] = cr * cp;                f[5] = -sp;
+    f[6] = sr * sp * cy - cr * sy; f[7] = sr * sy + cr * sp * cy; f[8] = cp * cy;
+}
+inline void mulLage(const double* a, const double* b, double* f) {
+    for (int i = 0; i < 3; i++) {
+        const double p = a[i * 3], q = a[i * 3 + 1], s = a[i * 3 + 2];
+        for (int j = 0; j < 3; j++) f[i * 3 + j] = p * b[j] + q * b[3 + j] + s * b[6 + j];
+        f[9 + i] = p * b[9] + q * b[10] + s * b[11] + a[9 + i];
+    }
+}
+// r3d.pose_frame(f, x, y, z, yaw, pitch, roll): Lage f fuellen
+inline int l_pose_frame(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    double f[12];
+    turnLage(luaL_optnumber(L, 5, 0.0), luaL_optnumber(L, 6, 0.0), luaL_optnumber(L, 7, 0.0), f);
+    for (int i = 0; i < 3; i++) f[9 + i] = luaL_checknumber(L, 2 + i);
+    setLage(L, 1, f);
+    return 0;
+}
+// r3d.pose_on(f, a, x, y, z, yaw, pitch, roll): f = Lage innerhalb von a
+inline int l_pose_on(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE); luaL_checktype(L, 2, LUA_TTABLE);
+    double a[12], b[12], f[12];
+    getLage(L, 2, a);
+    turnLage(luaL_optnumber(L, 6, 0.0), luaL_optnumber(L, 7, 0.0), luaL_optnumber(L, 8, 0.0), b);
+    for (int i = 0; i < 3; i++) b[9 + i] = luaL_checknumber(L, 3 + i);
+    mulLage(a, b, f);
+    setLage(L, 1, f);
+    return 0;
+}
+// r3d.pose_mul(f, a, b): f = Lage b innerhalb von a
+inline int l_pose_mul(lua_State* L) {
+    for (int i = 1; i <= 3; i++) luaL_checktype(L, i, LUA_TTABLE);
+    double a[12], b[12], f[12];
+    getLage(L, 2, a); getLage(L, 3, b);
+    mulLage(a, b, f);
+    setLage(L, 1, f);
+    return 0;
+}
+// ok = r3d.mesh_at(id, f, scale, schatten [, bild]): wie r3d.mesh, die Drehung kommt aus der Lage f
+inline int l_mesh_at(lua_State* L) {
+    luaL_checktype(L, 2, LUA_TTABLE);
+    double f[12];
+    getLage(L, 2, f);
+    lua_pushboolean(L, LuaRenderer3D::pushMesh((int)luaL_checkinteger(L, 1), (float)f[9], (float)f[10], (float)f[11],
+        (float)atan2(f[2], f[8]), (float)luaL_checknumber(L, 3), (float)atan2(-f[5], sqrt(f[3] * f[3] + f[4] * f[4])), (float)atan2(f[3], f[4]),
+        (float)luaL_optnumber(L, 4, 0.0), (paintSource && lua_isnumber(L, 5)) ? paintSource(L, 5) : nullptr));
+    return 1;
+}
+#endif
+
 // ok = r3d.add_mesh(id, x, y, z, yaw, scale [, maxDist]): fest in die Strecke einbauen
 inline int l_add_mesh(lua_State* L) {
     lua_pushboolean(L, LuaRenderer3D::addMesh(
@@ -257,6 +335,8 @@ inline void registerInto(lua_State* L) {
         { "mesh_clear", l_mesh_clear }, { "interior", l_interior }, { "view_group", l_view_group }, { "portal", l_portal },
         { "set_tex_liquid", l_set_tex_liquid }, { "liquid_fine", l_liquid_fine }, { "mesh_tex", l_mesh_tex },
 #ifndef ESP_PLATFORM
+        { "mesh_keep", l_mesh_keep }, { "mesh_again", l_mesh_again }, { "mesh_at", l_mesh_at },
+        { "pose_frame", l_pose_frame }, { "pose_on", l_pose_on }, { "pose_mul", l_pose_mul },
         { "set_tex_surface", l_set_tex_surface }, { "set_effects", l_set_effects }, { "mesh_coat", l_mesh_coat }, { "mesh_glass", l_mesh_glass },
         { "decal", l_decal }, { "spark", l_spark }, { "glow", l_glow },
 #ifdef R3D_GPU

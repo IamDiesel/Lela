@@ -604,7 +604,7 @@ static const std::vector<float>& nearTris(const WorldGeo& g, const float* rows) 
 }
 
 static void renderShadows(const LightView& v, const WorldGeo& g, ShadowCell& S) {
-    const int big = v.cell == 0 && v.w >= v.tw ? 2048 : 1024, small = big / 2;
+    const int big = v.cell == 0 && v.w >= v.tw && !s_windowed ? 2048 : 1024, small = big / 2;
     if (S.sizeS != big) {
         if (S.texS) { glDeleteTextures(1, &S.texS); glDeleteTextures(1, &S.texD); glDeleteFramebuffers(1, &S.fboS); glDeleteFramebuffers(1, &S.fboD); }
         glActiveTexture(GL_TEXTURE0);
@@ -801,6 +801,12 @@ static void postPass(GLuint prog, PostSet& P, int to, GLuint src, float texelX, 
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
+static void toPicture();
+static GLuint noGlow() {                            // schwarz, wenn nur die Unschaerfe an ist
+    static GLuint t = 0;
+    if (!t) { glActiveTexture(GL_TEXTURE0); t = target2D(GL_RGBA8, 1, 1); const uint8_t zero[4] = {}; glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, zero); }
+    return t;
+}
 //! Nach Welt, Rauch und Figuren eines Fensters, vor den Anzeigen
 static void lightPost(const LightView& v) {
     if (!s_lvOn) return;
@@ -854,7 +860,28 @@ static void lightPost(const LightView& v) {
     }
 
     const bool copy = heat && embers;
-    const bool whole = copy && v.w == v.tw && v.h == v.th;       // geteiltes Bild: die anderen Fenster muessen stehen bleiben
+    if (s_windowed) {                                // geteiltes Bild: beim Umzug ins ganze Bild gleich alles zusammen, das spart zwei Durchgaenge
+        const Cell at = s_winAt;
+        s_winOpen = false;
+        toPicture();
+        s_cell = at;                                 // die Anzeigen malt dieses Fenster schon dort
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_BLEND);
+        glViewport(at.x, at.y, at.w, at.h);
+        glUseProgram(s_progFinal);
+        glUniform4fv(uni(s_progFinal, "uSrc"), 1, rect);
+        glUniform4f(uni(s_progFinal, "uMove"), copy ? 1.0f : 0.0f, blur ? L.turbo : 0.0f, L.kartZ, fmodf(v.time, 600.0f));
+        const GLuint tex[3] = { v.color, needBloom || shaft ? P.tex[POST_GLOW] : noGlow(), blur ? P.tex[POST_BLUR] : 0 };
+        for (int i = 2; i >= 0; i--) { glActiveTexture(GL_TEXTURE0 + i); glBindTexture(GL_TEXTURE_2D, tex[i]); }
+        glBindSampler(0, s_smooth);
+        glBindVertexArray(s_emptyVao);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindSampler(0, 0);
+        for (int i = 3; i >= 0; i--) { glActiveTexture(GL_TEXTURE0 + i); glBindTexture(GL_TEXTURE_2D, 0); }
+        glViewport(0, 0, s_w, s_h);
+        return;
+    }
+    const bool whole = copy && v.w == v.tw && v.h == v.th && !s_windowed;       // geteiltes Bild: die anderen Fenster muessen stehen bleiben
     if (copy && !whole) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, v.fbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, P.fbo[POST_COPY]);

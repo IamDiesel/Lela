@@ -480,6 +480,14 @@ return function(G)
     return K.mul(a, K.frame(x, y, z, yaw, pitch, roll))
   end
 
+  -- Dieselben drei Rechnungen in der Engine, wo es sie gibt: Zu zweit sind es je Bild mehrere hundert
+  if r3d and r3d.pose_on then
+    local pf, po, pm = r3d.pose_frame, r3d.pose_on, r3d.pose_mul
+    function K.frame(x, y, z, yaw, pitch, roll) local f = fresh() pf(f, x, y, z, yaw, pitch, roll) return f end
+    function K.mul(a, b) local f = fresh() pm(f, a, b) return f end
+    function K.on(a, x, y, z, yaw, pitch, roll) local f = fresh() po(f, a, x, y, z, yaw, pitch, roll) return f end
+  end
+
   --- Punkt aus der Lage nach aussen
   function K.point(f, x, y, z)
     return f[1] * x + f[2] * y + f[3] * z + f[10], f[4] * x + f[5] * y + f[6] * z + f[11], f[7] * x + f[8] * y + f[9] * z + f[12]

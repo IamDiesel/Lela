@@ -123,12 +123,14 @@ return function(G)
 
   local size, painted, driver, lod, skin = 1, nil, nil, false, nil
 
+  local meshAt = r3d and r3d.mesh_at
   local function put(id, n, f, spr)
     if not id then return end
     if still then if not mute then K.join(still, id, { table.unpack(f, 1, 12) }, spr ~= nil) end return end
+    K3D.faces = K3D.faces + n
+    if meshAt then meshAt(id, f, size, SHADE, spr) return end
     local yaw, pitch, roll = K.angles(f)
     r3d.mesh(id, f[10], f[11], f[12], yaw, size, pitch, roll, SHADE, spr)
-    K3D.faces = K3D.faces + n
   end
   local function placeDriver(name, f)
     local id, n = driverPart(driver, name, lod)
@@ -358,9 +360,37 @@ return function(G)
 
   local BUMPS = {}
 
+  -- Geteiltes Bild: Ein Kart steht in jedem Fenster mit derselben Haltung. Seine Teile werden nur im ersten zusammengesetzt, die
+  -- Engine merkt sie sich und stellt sie in den anderen nur noch an die neue Lage (das eigene Kart dreht sich dort etwas anders).
+  local AGAIN = r3d.mesh_again and { "now", "steer", "roll", "lean", "spin", "nod", "cheer", "scare", "visor", "speed", "drift", "hold", "dizzy", "fly", "driver", "kart", "col", "size" }
+  local function place(r, o, far, slot)
+    local build = far and K3D.modelStill or K3D.model
+    if not slot or DRV.rig(o.driver).bubble then return build(o) end             -- der Glashelm schaut immer zur Kamera
+    local y, pitch, roll = o.y, o.pitch, o.fly and o.roll or o.tilt
+    if far then y, pitch, roll = y + o.bounce, pitch + o.dive, o.roll + o.tilt end
+    -- Braucht ein Fenster die feine Fassung, nehmen die anderen sie mit: zweimal zusammensetzen kostet mehr als die Flaechen
+    if not far then
+      if not o.far then r.k3fine = o.now elseif o.now - (r.k3fine or -1) < 0.1 and o.now >= r.k3fine then o.far = false end
+    end
+    local kind = far and 2 or o.far and 1 or 0
+    local at = far and "k3still" or "k3kept"
+    local k = r[at] or {}
+    r[at] = k
+    if far then slot = slot + 8 end
+    local same = k.kind == kind and k.gen == K3D.gen
+    for i = 1, #AGAIN do if not same then break end same = k[i] == o[AGAIN[i]] end
+    if same and r3d.mesh_again(slot, o.x, y, o.z, o.yaw, pitch, roll) then K.frames() return k.faces end
+    for i = 1, #AGAIN do k[i] = o[AGAIN[i]] end
+    k.kind, k.gen = kind, K3D.gen
+    r3d.mesh_keep(slot, o.x, y, o.z, o.yaw, pitch, roll)
+    k.faces = build(o)
+    r3d.mesh_keep()
+    return k.faces
+  end
+
   local eye, queue = { 0, 0, 0 }, {}
   local FLIP_MID = 1.1                                     -- so hoch ueber den Raedern liegt die Mitte von Kart und Fahrer
-  local function push(r, x, y, z, view, now, rel, d2, fly, along, across, heading)
+  local function push(r, x, y, z, view, now, rel, d2, fly, along, across, heading, slot)
     local o = r.mesh3d or { bumps = { 0, 0, 0, 0 } }
     local flip = G.PHYS.flipAngle(r, now)
     fly = fly or flip ~= nil
@@ -406,7 +436,7 @@ return function(G)
     local act = G.REPAIR.act(r)                             -- Panne: der Fahrer steht daneben und haemmert
     o.empty = act and act.seat < 0.8
     if act then o.roll, o.bounce = o.roll + act.jolt * act.side * 0.13, abs(act.jolt) * 0.05 end
-    o.pass, o.faces = K3D.pass, (rel and d2 > still * still and not act and K3D.modelStill or K3D.model)(o)
+    o.pass, o.faces = K3D.pass, place(r, o, rel and d2 > still * still and not act, not act and slot or nil)
     if o.empty then
       local gone = 1 - act.seat
       local wx, _, wz = G.evalTrack3D(r.z, r.x + act.side * BESIDE / ((G.ROUTES.segFor(r) or {}).hw or 6) * gone, r.route)
@@ -449,14 +479,19 @@ return function(G)
     local fx, fz = sin(cs.cam3dYaw), cos(cs.cam3dYaw)
     eye[1], eye[2], eye[3] = cs.cam3dX, cs.cam3dY, cs.cam3dZ
     local n = 0
-    for _, r in ipairs(G.racers) do
+    for nr, r in ipairs(G.racers) do
       if K3D.fits(r) then
-        local x, y, z, tx, ty, tz, _, _, si = G.evalTrack3D(r.z, r.x, r.route)
-        local sg = G.ROUTES.segFor(r, si)
-        local base = y + G.VERGE.lift(sg, r.x, y, x, z, r.low)      -- darauf rechnen die Effekte
-        local along, across
-        y, along, across = G.K3GROUND.at(r, r.z, r.x)
-        local rise = y - base
+        -- Die Stelle auf der Strecke ist in jedem Fenster dieselbe
+        local w = r.k3where or {}
+        if not isSplit or w.now ~= now or w.rz ~= r.z or w.rx ~= r.x or w.route ~= r.route or w.low ~= r.low or w.door ~= G.viewDoor then
+          local x, y, z, tx, ty, tz, _, _, si = G.evalTrack3D(r.z, r.x, r.route)
+          local base = y + G.VERGE.lift(G.ROUTES.segFor(r, si), r.x, y, x, z, r.low)      -- darauf rechnen die Effekte
+          w.now, w.rz, w.rx, w.route, w.low, w.door = now, r.z, r.x, r.route, r.low, G.viewDoor
+          w.x, w.z, w.tx, w.ty, w.tz = x, z, tx, ty, tz
+          w.y, w.along, w.across = G.K3GROUND.at(r, r.z, r.x)
+          w.rise, r.k3where = w.y - base, w
+        end
+        local x, y, z, tx, ty, tz, along, across, rise = w.x, w.y, w.z, w.tx, w.ty, w.tz, w.along, w.across, w.rise
         local alt, hop, sail = G.PHYS.airOf(r)
         if r.isPlayer then y = y + (ownFall and (G.fallDropY or 0) or (G.airAlt + G.hopZ * 0.012)) + G.SPLASH.dropY() else y = y + alt + hop * 0.012 end
         local dx, dy, dz = x - cs.cam3dX, y - cs.cam3dY, z - cs.cam3dZ
@@ -468,13 +503,17 @@ return function(G)
           -- Bildern. Nach der Landung etwas weicher, damit das Kart nicht umspringt.
           local up = sail or alt > 0.3 or r.isPlayer and G.airAlt > 0.3
           if up then along, across, r.k3grip = ty / max(0.01, sqrt(tx * tx + tz * tz)), 0, 0.2 else r.k3grip = min(0.5, (r.k3grip or 0.5) + 0.06) end
-          r.k3along = (r.k3along or along) + (along - (r.k3along or along)) * r.k3grip
-          r.k3across = (r.k3across or across) + (across - (r.k3across or across)) * r.k3grip
+          if not isSplit or r.k3now ~= now then                                    -- je Bild ein Schritt, nicht je Fenster
+            r.k3along = (r.k3along or along) + (along - (r.k3along or along)) * r.k3grip
+            r.k3across = (r.k3across or across) + (across - (r.k3across or across)) * r.k3grip
+            r.k3now = now
+          end
           -- erst sammeln, nach Entfernung geordnet: die naechsten Gegner bekommen die schoenere Fassung
           n = n + 1
           local q = queue[n] or {}
           queue[n] = q
           q.r, q.x, q.y, q.z, q.view, q.rel, q.d2, q.fly = r, x, y, z, view, rel, d2, sail or alt > 0.3
+          q.slot = isSplit and AGAIN and nr <= 8 and nr - 1 or nil
           q.heading, r.k3rise = atan(tx, tz), rise
           local i = n
           while i > 1 and queue[i - 1].d2 > q.d2 do queue[i], i = queue[i - 1], i - 1 end
@@ -484,7 +523,7 @@ return function(G)
     end
     for i = 1, n do
       local q = queue[i]
-      push(q.r, q.x, q.y, q.z, q.view, now, q.rel, q.d2, q.fly, q.r.k3along, q.r.k3across, q.heading)
+      push(q.r, q.x, q.y, q.z, q.view, now, q.rel, q.d2, q.fly, q.r.k3along, q.r.k3across, q.heading, q.slot)
     end
   end
 

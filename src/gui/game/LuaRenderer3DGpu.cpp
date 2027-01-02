@@ -59,6 +59,15 @@ static int    s_w = 0, s_h = 0;
 struct Cell { int x = 0, y = 0, w = 0, h = 0; };
 static Cell   s_cell;                        // hier wird gerade gezeichnet
 static int    s_cellNo = 0, s_wantW = 0, s_wantH = 0, s_wantX = 0, s_wantY = 0;
+// Geteiltes Bild: Jedes Fenster rechnet in Bildzielen seiner eigenen Groesse (s_w, s_h, s_fbo und alle Zwischenbilder) und kommt
+// fertig in das ganze Bild s_pic. Im grossen Bildziel muesste die Grafikeinheit bei jedem Durchgang auch die anderen Haelften
+// anfassen. s_onPic: s_fbo und s_w meinen gerade das ganze Bild, die des Fensters liegen solange in s_win.
+struct Target { GLuint fbo = 0, tex = 0; int w = 0, h = 0; };
+static Target s_pic, s_win;
+static bool   s_windowed = false, s_onPic = false, s_winOpen = false, s_picClear = false;
+static Cell   s_winAt;                        // Platz des laufenden Fensters im ganzen Bild
+static int    s_picW = 0, s_picH = 0;        // Masse des laufenden Bildes
+static int    s_mixedFor = 0;                 // Bild mit so vielen Punkten hat ungleiche Fenster, dort lohnt es nicht
 static bool   s_clearDue = false;             // das Bildziel muss vor dem ersten Malen noch geleert werden
 static bool   s_open = false;                // in diesem Bild steht schon etwas im Bildziel
 static bool   s_canvas = false;              // was jetzt gezeichnet wird, gehoert ins Bildziel
@@ -393,6 +402,51 @@ static GLuint target2D(GLenum fmt, int w, int h) {
     return t;
 }
 
+static void toWindow() {
+    if (!s_onPic) return;
+    s_onPic = false;
+    s_fbo = s_win.fbo; s_colorTex = s_win.tex; s_w = s_win.w; s_h = s_win.h;
+}
+static void toPicture() {
+    if (s_onPic || !s_windowed) return;
+    s_onPic = true;
+    s_win = { s_fbo, s_colorTex, s_w, s_h };
+    s_fbo = s_pic.fbo; s_colorTex = s_pic.tex; s_w = s_pic.w; s_h = s_pic.h;
+    glBindFramebuffer(GL_FRAMEBUFFER, s_fbo);
+    glViewport(0, 0, s_w, s_h);
+    glDisable(GL_SCISSOR_TEST);
+    if (s_picClear) { glClearColor(0.0f, 0.0f, 0.0f, 1.0f); glClear(GL_COLOR_BUFFER_BIT); s_picClear = false; }
+}
+// Das fertige Fenster an seinen Platz im ganzen Bild
+static void closeWindow() {
+    if (!s_winOpen) return;
+    s_winOpen = false;
+    const GLuint from = s_colorTex;
+    const Cell at = s_winAt;
+    toPicture();
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glViewport(at.x, at.y, at.w, at.h);
+    glUseProgram(s_progShow);
+    glUniform4f(s_uShowRect, -1.0f, 1.0f, 1.0f, -1.0f);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, from);
+    glBindVertexArray(s_emptyVao);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glViewport(0, 0, s_w, s_h);
+}
+static bool ensurePicture(int w, int h) {
+    if (s_pic.w == w && s_pic.h == h) return true;
+    if (s_pic.fbo) { glDeleteFramebuffers(1, &s_pic.fbo); glDeleteTextures(1, &s_pic.tex); }
+    s_pic.tex = target2D(GL_RGBA8, w, h);
+    glGenFramebuffers(1, &s_pic.fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, s_pic.fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_pic.tex, 0);
+    s_pic.w = w; s_pic.h = h;
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
 static bool ensureTarget(int w, int h) {
     if (s_w == w && s_h == h) return true;
     if (s_fbo) { glDeleteFramebuffers(1, &s_fbo); glDeleteTextures(1, &s_colorTex); glDeleteTextures(1, &s_depthTex); }
@@ -546,11 +600,20 @@ void target(int w, int h, int x, int y, int cell) {
 }
 
 // Zieht das Bildziel dieses Bildes auf: erst aufraeumen, dann leeren
-static bool openTarget() {
-    if (s_open && (s_w != s_wantW || s_h != s_wantH)) abandon();
-    if (s_open) { flushQuads(); return true; }
+static bool openTarget(int w, int h) {
+    if (s_open && (s_picW != s_wantW || s_picH != s_wantH)) abandon();
+    if (s_open && s_windowed && (w != (s_onPic ? s_win : Target{ 0, 0, s_w, s_h }).w || h != (s_onPic ? s_win : Target{ 0, 0, s_w, s_h }).h)) { s_mixedFor = s_picW * s_picH; abandon(); }
+    if (s_open) {
+        flushQuads();
+        if (s_windowed) { closeWindow(); toWindow(); s_clearDue = s_winOpen = true; }
+        return true;
+    }
     tidyCanvas();
-    if (!ensureTarget(s_wantW, s_wantH)) return fail("Bildziel");
+    toWindow();
+    s_picW = s_wantW; s_picH = s_wantH;
+    s_windowed = (w < s_picW || h < s_picH) && s_mixedFor != s_picW * s_picH;
+    s_winOpen = s_picClear = s_windowed;
+    if (!ensureTarget(s_windowed ? w : s_picW, s_windowed ? h : s_picH) || (s_windowed && !ensurePicture(s_picW, s_picH))) return fail("Bildziel");
     for (Depth& d : s_depths) d.fresh = false;
     if (s_hasQuery) {
         s_queryAt = (s_queryAt + 1) % RING;
@@ -582,9 +645,10 @@ static bool ensureDepthLater(Depth& d, const Frame& f) {
 bool scene(const Frame& f) {
     if (!ready()) return false;
     dropChanged();
-    if (!openTarget()) return false;
+    if (!openTarget(f.w, f.h)) return false;
     sendDepths();                                             // vom Fenster davor, seine Tiefe wird gleich geloescht
-    s_cell = { s_wantX, s_wantY, f.w, f.h };
+    s_winAt = { s_wantX, s_wantY, f.w, f.h };
+    s_cell = s_windowed ? Cell{ 0, 0, f.w, f.h } : s_winAt;
     Depth& d = s_depths[s_cellNo];
     d.fresh = ensureDepthLater(d, f);
     if (f.texIdx && f.texPal) uploadAtlas(f);
@@ -773,8 +837,17 @@ bool scene(const Frame& f) {
 
     // Wasser und Edelsteine lesen, was hinter ihnen steht
     glDepthFunc(GL_GREATER);
+    const auto below = [&](uint8_t image) {                   // nur die Zeilen, in denen davon etwas steht
+        float y0 = 1e9f, y1 = -1e9f;
+        for (int i = 0; i < prims; i++) {
+            if (s_prims[i].image != image) continue;
+            for (int k = 0; k < s_prims[i].n; k++) { const float y = s_verts[s_prims[i].first + k].y; y0 = std::min(y0, y); y1 = std::max(y1, y); }
+        }
+        const int a = (int)std::max(0.0f, std::min(y0 - 1.0f, (float)s_cell.h)), b = (int)std::min((float)s_cell.h, std::max(y1 + 2.0f, 0.0f));
+        copyBelow(into, a, b > a ? b : a + 1);
+    };
     if (count(P_WATER) > 0) {
-        copyBelow(into);
+        below(P_WATER);
         glBindVertexArray(s_vao[s_ring]);
         glDepthMask(GL_TRUE);
         liquids(P_WATER);
@@ -790,7 +863,7 @@ bool scene(const Frame& f) {
         glBlendFunc(GL_ONE, GL_SRC_ALPHA);
         if (glassBack > 0) glDrawElements(GL_TRIANGLES, (GLsizei)glassBack, GL_UNSIGNED_INT, (const void*)(size_t)(start[P_GLASS] * sizeof(uint32_t)));
         glDisable(GL_BLEND);
-        copyBelow(into);
+        below(P_GLASS);
         glDrawElements(GL_TRIANGLES, count(P_GLASS) - (GLsizei)glassBack, GL_UNSIGNED_INT, (const void*)(size_t)((start[P_GLASS] + glassBack) * sizeof(uint32_t)));
         glDrawBuffers(2, BOTH);
     }
@@ -838,11 +911,13 @@ void worldEnd() { if (s_canvas) worldDone(); }
 
 void endCell() {
     if (s_canvas) { worldDone(); flushQuads(); }
+    closeWindow();
     s_canvas = false;
 }
 
 void whole() {
     if (!s_open) return;
+    if (s_windowed) { if (s_canvas) { worldDone(); flushQuads(); } closeWindow(); toPicture(); }
     s_cell = { 0, 0, s_w, s_h };
     glDisable(GL_SCISSOR_TEST);
     s_canvas = true;
@@ -852,7 +927,7 @@ void abandon() {
     s_q.clear();
     s_batches.clear();
     if (s_open && s_hasQuery) { glEndQuery(GL_TIME_ELAPSED_EXT); s_queryUsed[s_queryAt] = true; }
-    s_open = s_canvas = false;
+    s_open = s_canvas = s_winOpen = false;
 }
 
 // Der kleine Tiefenpuffer des vorletzten Bildes, falls er da ist
@@ -901,6 +976,8 @@ bool finish(uint16_t* fb, Times& t) {
     if (!s_open) return false;
     worldDone();
     flushQuads();
+    closeWindow();
+    toPicture();
     sendDepths();
     if (s_hasQuery) { glEndQuery(GL_TIME_ELAPSED_EXT); s_queryUsed[s_queryAt] = true; }
     s_open = s_canvas = false;

@@ -117,6 +117,7 @@ return function(G)
   local camX, camZ, fx, fz, nowT, decals
   local wait, waiting = {}, 0         -- schwebende Zeichen dieses Bilds
   local spot = {}                     -- Anfrage an K3GROUND.at
+  local known, knownN = {}, 0         -- Streckenlage -> { Zeit, Querlage, Abkuerzung, Tor, Hoehe }
 
   --- Ein Ding an Streckenlage z und Querlage lane anmelden. r = Radius am Boden, h = Hoehe des schwebenden Zeichens
   local function put(kind, z, lane, r, h, route, reach)
@@ -125,8 +126,19 @@ return function(G)
     local dx, dz = x - camX, wz - camZ
     local d = sqrt(dx * dx + dz * dz)
     if d > (reach or SIGHT) or dx * fx + dz * fz < BEHIND then return end
-    spot.route = route
-    local y = G.K3GROUND.at(spot, z, lane)
+    local key = z * 16 + lane
+    local m = known[key]                  -- die meisten Dinge stehen still: Boden nur alle halbe Sekunde neu suchen
+    if not m or nowT - m[1] > .5 or nowT < m[1] or m[2] ~= lane or m[3] ~= route or m[4] ~= G.viewDoor then
+      if not m then
+        knownN = knownN + 1
+        if knownN > 600 then known, knownN = {}, 1 end
+        m = {}
+        known[key] = m
+      end
+      spot.route = route
+      m[1], m[2], m[3], m[4], m[5] = nowT, lane, route, G.viewDoor, G.K3GROUND.at(spot, z, lane)
+    end
+    local y = m[5]
     local pools = G.trackIdx == 15 and G.S15 and G.S15.natur
     if pools then y = max(y, pools.waterOver(x, wz) or y) end         -- im Becken schwimmt das Zeichen oben
     if decals then

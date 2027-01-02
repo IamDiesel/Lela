@@ -75,6 +75,12 @@ int  defineMesh(const float* verts, int vertCnt, const MeshFace* faces, int face
 void clearMeshes(bool onlyKarts = false);
 bool pushMesh(int id, float wx, float wy, float wz, float yaw, float scale,
               float pitch = 0.0f, float roll = 0.0f, float shade = 0.0f, const DecodedPng* paint = nullptr);
+#ifndef ESP_PLATFORM
+// Alle Kart-Teile ab jetzt unter slot merken (slot < 0: aufhoeren). at = x, y, z, Gieren, Nicken, Rollen des Karts
+constexpr int MAX_KEPT = 16;
+void keepMeshes(int slot, const float at[6]);
+bool againMeshes(int slot, const float at[6]);     // die gemerkten Teile mit dem Kart an dieser Lage noch einmal aufstellen
+#endif
 // Aufbau eines gemalten Bildes: oben die volle Fassung (zwei Drittel der Hoehe), darunter links die halbe, rechts daneben
 // die viertel Fassung. Der Zeichner nimmt je Flaeche die passende, sonst flimmert die Zeichnung in der Ferne.
 // Dasselbe Mesh fest in die Strecke einbauen (Baeume, Huetchen): vor finalize() aufrufen

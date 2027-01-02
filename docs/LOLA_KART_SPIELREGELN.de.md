@@ -461,7 +461,7 @@ Die Strecken stellen Hindernisse weiter als einfache Kästen auf. Bei „3D-Deta
 
 ### Zeichnen mit: Prozessor oder Grafikeinheit (`render/gpu.lua`, `src/gui/game/LuaRenderer3DGpu.cpp`)
 
-Schalter „Zeichnen mit“ unter Optionen, Bild, nur in der Android-App (Übersetzungsschalter `R3D_GPU`), ab Werk „Prozessor“, KV `gpu`. Reine Anzeige: Fahrverhalten, WLAN und PROTO sind nicht berührt. Das Tab5 kennt den Schalter nicht.
+Schalter „Zeichnen mit“ unter Optionen, Bild, nur in der Android-App (Übersetzungsschalter `R3D_GPU`), ab Werk „Grafikeinheit“ (auf den RG-Handhelds „Prozessor“, dort nie gemessen), KV `gpu`. Wer den Schalter selbst benutzt hat, behält seine Wahl. Beim ersten Start mit der neuen Vorgabe vergisst „Automatisch“ seine alten Werte (KV `gpudef`). Reine Anzeige: Fahrverhalten, WLAN und PROTO sind nicht berührt. Das Tab5 kennt den Schalter nicht.
 
 Der Prozessor rechnet in beiden Fällen Spiel, Gegner und Ton. Die Lage der Dreiecke rechnet er nur noch auf dem Weg „Prozessor“ und für Wasser, Lava, Edelsteine und Bewegliches. Die feste Strecke, Karts und Fahrer liegen sonst auf der Grafikeinheit, der Prozessor sucht nur die sichtbaren Stücke heraus. Die Grafikeinheit (OpenGL ES 3) malt Strecke, Karts, Figuren, Rauch und Anzeigen und zeigt das Bild selbst an, auch am Fernseher und im geteilten Bild. Zurückgeholt wird es nur für Bildschirmfotos.
 
@@ -478,6 +478,7 @@ Der Prozessor rechnet in beiden Fällen Spiel, Gegner und Ton. Die Lage der Drei
 - Der Prozessor springt von selbst ein bei Räumen und Minispielen mit eigenen 3D-Körpern und wenn die Grafikeinheit nicht bereit ist. `r3d.gpu()` liefert den Grund, leer heißt Grafikeinheit.
 - Beim Umschalten beginnen „Effekte“ und „Wetter“ auf „Automatisch“ wieder mit der höchsten Stufe.
 - **Feste Strecke**: Was `projectQuad` für feste Flächen entscheidet (abgewandt, zu weit weg, Nebel, Wind), steht noch einmal in `VS_STATIC`. **Beides zusammen ändern.** Krumme Flächen dicht vor der Kamera (Blätter) rechnet weiter der Prozessor, sonst liegen ihre Rückseiten quer im Bild.
+- **Geteiltes Bild**: Jedes Fenster rechnet in Bildzielen seiner eigenen Größe (`s_windowed`) und kommt in einem Schritt mit Leuchten, Strahlen und Unschärfe ins ganze Bild (`lightPost`, `closeWindow`). Im großen Bildziel müsste die Grafikeinheit bei jedem Durchgang auch die andere Hälfte anfassen. Hinter Wasser und Edelsteinen werden nur die Zeilen kopiert, in denen sie stehen (`copyBelow`).
 - **Punkte der Streckenkarte**: `gfx.dots(liste, radius, farbe)` malt viele runde Punkte auf einmal. Gibt es nur in der App, sonst nimmt das Spiel `gfx.round`.
 - **Tempo**: Spiegelung und Eckenschatten werden halb so fein gesucht und dann scharf eingerechnet. Die Zeitmessung der Grafikeinheit (`GL_TIME_ELAPSED`) läuft nur im Messprogramm (`R3D_GPU_AB`): In der App hielt sie das S21 bei niedrigem Takt, das Freibad lief mit allem nur mit rund 42 statt 53 Bildern. Bildziele (Framebuffer) nie im laufenden Bild umbauen: Das An- und Abhängen der Tiefe samt Kopie des Bildes drückte den Strand von 60 auf 25 Bilder. Stattdessen tauschen zwei feste Bildziele (`otherPicture`).
 
@@ -745,6 +746,7 @@ an der Weltposition und bewegt sich von selbst.
 - Gemessen am S21 (Burg, zu zweit, 2048 x 922, Effekte Alles, Gerät warm, Testprogramm): vorher 34,6 ms je Bild, nachher 29,9 ms. Wärme drosselt die schnellen Kerne, deshalb nur bei gleich warmem Gerät vergleichen.
 - **Wasser, Spiegelung, Sonne** (`LuaRenderer3D.cpp`, `LuaRenderer3DFx.h`, `LuaRenderer3DAtmo.h`, nicht im Tab5-Bau): Blendflecke der Sonne laufen über alle Kerne (`flareSpotsDraw`), klares Wasser und die Strahlen der Spiegelung werden in Gruppen gerechnet, ganz verdeckter Himmel wird ausgelassen. Das Bild bleibt gleich. Strahlen nicht über mehrere Bildpunkte teilen, das gibt Streifen auf dem Wasser.
 - Gemessen am S21 (Freibad, zu zweit, 2048 x 922, Effekte Alles, Gerät warm, Testprogramm, sieben Stellen): im Mittel 38,2 auf 34,8 ms je Bild, Wellenbad 48 auf 41 ms.
+- **3D-Karts**: Ein Kart wird je Bild nur einmal zusammengesetzt. `r3d.mesh_keep` merkt sich die Teile, `r3d.mesh_again` stellt sie im nächsten Fenster an die neue Lage (`place` in `render/kart3d.lua`). Braucht ein Fenster die feine Fassung, nehmen die anderen sie mit. **Kommt ein neuer Wert hinzu, von dem die Haltung abhängt, gehört er in die Liste `AGAIN`**, sonst zeigt das zweite Fenster die alte Haltung. Die Lagen rechnet in der App die Engine (`r3d.pose_on`, `pose_mul`, `pose_frame`, `mesh_at`), auf dem Tab5 weiter `kart3d_kit.lua`. Beides gleich halten.
 
 ## Spaß zu mehreren (`core/fun.lua`)
 

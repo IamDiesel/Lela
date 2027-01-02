@@ -236,6 +236,7 @@ struct KartInst {
     int           id;
     float         x, y, z, yaw, scale, pitch, roll, shade;
     uint8_t       paintTex;
+    const DecodedPng* paint;
 };
 static std::vector<KartInst> s_kartInst;
 #ifdef R3D_GPU
@@ -4144,6 +4145,9 @@ int defineMesh(const float* verts, int vertCnt, const MeshFace* faces, int faceC
 #include "LuaRenderer3DGpuLife.h"
 #endif
 
+#ifndef ESP_PLATFORM
+static void dropKept();
+#endif
 void clearMeshes(bool onlyKarts) {
 #ifdef R3D_GPU
     R3dGpu::furClear();
@@ -4152,6 +4156,9 @@ void clearMeshes(bool onlyKarts) {
     if (!onlyKarts) s_meshCnt = s_meshVCnt = s_meshFCnt = 0;
     s_kartCnt = s_kartVCnt = s_kartFCnt = 0;
     s_kartInst.clear();
+#ifndef ESP_PLATFORM
+    dropKept();
+#endif
     s_dynCnt = 0;
 }
 
@@ -4242,7 +4249,7 @@ bool pushMesh(int id, float wx, float wy, float wz, float yaw, float scale, floa
 #ifndef ESP_PLATFORM
     if (id > MAX_MESHES) {
         const int slot = (paint && paint->rgb && m.hasUv) ? sprTexSlot(paint) : -1;
-        s_kartInst.push_back({ id, wx, wy, wz, yaw, scale, pitch, roll, shade, (uint8_t)(slot >= 0 ? 128 + slot : 0) });
+        s_kartInst.push_back({ id, wx, wy, wz, yaw, scale, pitch, roll, shade, (uint8_t)(slot >= 0 ? 128 + slot : 0), slot >= 0 ? paint : nullptr });
         return true;
     }
 #endif
@@ -4252,6 +4259,62 @@ bool pushMesh(int id, float wx, float wy, float wz, float yaw, float scale, floa
     s_dynCnt += m.fCnt;
     return true;
 }
+
+#ifndef ESP_PLATFORM
+// Im geteilten Bild steht dasselbe Kart in jedem Fenster. Seine Teile werden nur beim ersten Mal gesammelt (keepMeshes) und fuer
+// die anderen Fenster samt der neuen Lage des Karts wieder aufgestellt (againMeshes).
+struct KeptKart { std::vector<KartInst> parts; float at[6] = {}; };
+static KeptKart s_kept[MAX_KEPT];
+static int      s_keepSlot = -1;
+static size_t   s_keepFrom = 0;
+
+static void dropKept() { for (KeptKart& k : s_kept) k.parts.clear(); }
+
+static void rotOf(float yaw, float pitch, float roll, float m[9]) {       // wie in transformMesh
+    const float sy = sinf(yaw), cy = cosf(yaw), sp = sinf(pitch), cp = cosf(pitch), sr = sinf(roll), cr = cosf(roll);
+    m[0] = cy * cr + sy * sp * sr;  m[1] = -cy * sr + sy * sp * cr; m[2] = sy * cp;
+    m[3] = cp * sr;                 m[4] = cp * cr;                 m[5] = -sp;
+    m[6] = -sy * cr + cy * sp * sr; m[7] = sy * sr + cy * sp * cr;  m[8] = cy * cp;
+}
+
+void keepMeshes(int slot, const float at[6]) {
+    if (s_keepSlot >= 0) {
+        KeptKart& k = s_kept[s_keepSlot];
+        k.parts.clear();
+        if (s_kartInst.size() > s_keepFrom) k.parts.assign(s_kartInst.begin() + (ptrdiff_t)s_keepFrom, s_kartInst.end());
+    }
+    s_keepSlot = slot >= 0 && slot < MAX_KEPT ? slot : -1;
+    s_keepFrom = s_kartInst.size();
+    if (s_keepSlot >= 0) memcpy(s_kept[s_keepSlot].at, at, sizeof(s_kept[0].at));
+}
+
+bool againMeshes(int slot, const float at[6]) {
+    if (slot < 0 || slot >= MAX_KEPT || s_kept[slot].parts.empty() || !s_quads) return false;
+    const KeptKart& k = s_kept[slot];
+    const bool same = memcmp(k.at, at, sizeof(k.at)) == 0;
+    float a[9], b[9], d[9];                                                // d = b * a^-1: dreht vom ersten Fenster in dieses
+    rotOf(k.at[3], k.at[4], k.at[5], a);
+    rotOf(at[3], at[4], at[5], b);
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) d[i * 3 + j] = b[i * 3] * a[j * 3] + b[i * 3 + 1] * a[j * 3 + 1] + b[i * 3 + 2] * a[j * 3 + 2];
+    for (const KartInst& p : k.parts) {
+        KartInst q = p;
+        const int tex = p.paint ? sprTexSlot(p.paint) : -1;
+        q.paintTex = (uint8_t)(tex >= 0 ? 128 + tex : 0);
+        if (!same) {
+            const float x = p.x - k.at[0], y = p.y - k.at[1], z = p.z - k.at[2];
+            q.x = at[0] + d[0] * x + d[1] * y + d[2] * z;
+            q.y = at[1] + d[3] * x + d[4] * y + d[5] * z;
+            q.z = at[2] + d[6] * x + d[7] * y + d[8] * z;
+            float r[9], m[9];
+            rotOf(p.yaw, p.pitch, p.roll, r);
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) m[i * 3 + j] = d[i * 3] * r[j] + d[i * 3 + 1] * r[3 + j] + d[i * 3 + 2] * r[6 + j];
+            q.yaw = atan2f(m[2], m[8]); q.pitch = atan2f(-m[5], sqrtf(m[3] * m[3] + m[4] * m[4])); q.roll = atan2f(m[3], m[4]);
+        }
+        s_kartInst.push_back(q);
+    }
+    return true;
+}
+#endif
 
 void setBuildInterior(bool on) { s_buildFlags = on ? FLAG_INTERIOR : 0; }
 
