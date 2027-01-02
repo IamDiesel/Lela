@@ -36,7 +36,7 @@ static std::vector<ShadowSprite> s_spritesNow[SHADOW_CELLS], s_spritesLast[SHADO
 static LightView s_lv = {};
 static bool      s_lvOn = false;                   // s_lv gehoert zum Fenster, das gerade gezeichnet wird
 
-static GLuint s_progShadow, s_progShadowSprite, s_progGather, s_progHalo, s_progFinal, s_progBlur, s_progAdd;
+static GLuint s_progShadow, s_progShadowSprite, s_progGather, s_progHalo, s_progFinal, s_progBlur, s_progOver, s_progAdd;
 static GLint  s_uShRows, s_uShTop, s_uSsRows;
 static GLuint s_smooth, s_lightUbo, s_tileTex, s_geoVao, s_geoVbo, s_dynVao, s_dynVbo, s_sprVao, s_sprVbo;
 static int    s_geoVerts = 0;
@@ -169,9 +169,11 @@ mediump vec4 gfxLit(mediump vec3 raw, mediump vec3 day, mediump int mat, highp v
                 highp float l = sqrt(dot(v, v)) + 0.001;
                 f *= f * (0.45 + 0.55 * max(dot(n, -v) / l, 0.0));
             }
-            add += lLampCol[i].rgb * f;
+            add += lLampCol[i].rgb * lLampCol[i].rgb * (f * f);
         }
-        m = max(m, min(m + add, vec3(1.35)));
+        add = sqrt(add);                                                 // wie Betraege: eine Lampe zaehlt voll, viele uebereinander werden nicht weiss
+        mediump vec3 s = m + add;
+        m = max(m, s * min(1.08 / max(max(s.r, s.g), max(s.b, 0.1)), 1.0));   // hoechstens knapp ueber Tageslicht, der Farbton bleibt
         raw += add * 0.02;
     }
     mediump vec3 c = raw * mix(m, vec3(1.0), ember);
@@ -329,6 +331,18 @@ void main() {
     }
     oCol = vec4(sum / n, k);
 })";
+// Unschaerfe ueber das Bild legen. Ohne Flimmern genuegt das: Das Bild muss dafuer weder kopiert noch gewechselt werden, was
+// das S21 allein im Turbo von 60 auf 40 Bilder gedrueckt hat.
+static const char* FS_OVER = R"(#version 300 es
+precision highp float;
+uniform mediump sampler2D uBlur;
+in vec2 vUv;
+in vec2 vAt;
+out mediump vec4 oCol;
+void main() {
+    mediump vec4 b = textureLod(uBlur, vAt, 0.0);
+    oCol = vec4(b.rgb, smoothstep(0.02, 0.14, b.a));
+})";
 static const char* FS_FINAL = R"(#version 300 es
 precision highp float;
 uniform mediump sampler2D uImage, uBloom, uBlur;
@@ -394,8 +408,9 @@ static bool setupLight() {
     s_progHalo         = program(VS_POST, FS_HALO);
     s_progAdd          = program(VS_POST, FS_ADD);
     s_progFinal        = program(VS_POST, FS_FINAL);
+    s_progOver         = program(VS_POST, FS_OVER);
     s_progBlur         = program(VS_POST, FS_BLUR);
-    if (!s_progShadow || !s_progShadowSprite || !s_progGather || !s_progHalo || !s_progAdd || !s_progFinal || !s_progBlur) return false;
+    if (!s_progShadow || !s_progShadowSprite || !s_progGather || !s_progHalo || !s_progAdd || !s_progFinal || !s_progOver || !s_progBlur) return false;
     lightLinked(s_progGather);
     for (GLuint p : { s_progAdd, s_progFinal, s_progGather }) {
         glUseProgram(p);
@@ -412,6 +427,8 @@ static bool setupLight() {
     glUniform1i(uni(s_progBlur, "uDepth"), 3);
     glUseProgram(s_progFinal);
     glUniform1i(uni(s_progFinal, "uBlur"), 2);
+    glUseProgram(s_progOver);
+    glUniform1i(uni(s_progOver, "uBlur"), 2);
     s_uShRows = uni(s_progShadow, "uRows");
     s_uShTop  = uni(s_progShadow, "uTop");
     s_uSsRows = uni(s_progShadowSprite, "uRows");
@@ -647,6 +664,7 @@ static void renderShadows(const LightView& v, const WorldGeo& g, ShadowCell& S) 
         glUniform1f(s_uShTop, 1e6f);
         glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(dyn.size() / 3));
     }
+    shadowKarts(S.rowsD);
     drawShadowSprites(S, s_spritesLast[v.cell]);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(0.0f, 0.0f);
@@ -835,7 +853,7 @@ static void lightPost(const LightView& v) {
         glBindSampler(0, 0);
     }
 
-    const bool copy = blur || (heat && embers);
+    const bool copy = heat && embers;
     const bool whole = copy && v.w == v.tw && v.h == v.th;       // geteiltes Bild: die anderen Fenster muessen stehen bleiben
     if (copy && !whole) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, v.fbo);
@@ -848,6 +866,13 @@ static void lightPost(const LightView& v) {
     glBindFramebuffer(GL_FRAMEBUFFER, copy ? noDepth() : v.fbo);     // die Tiefe wird gleich gelesen
     if (whole) { dropOld(); glBindSampler(0, s_smooth); }
     glViewport(v.x, v.y, v.w, v.h);
+    if (blur && !copy) {
+        glUseProgram(s_progOver);
+        glActiveTexture(GL_TEXTURE0 + 2); glBindTexture(GL_TEXTURE_2D, P.tex[POST_BLUR]);
+        glEnable(GL_BLEND); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        if (!needBloom && !shaft) { glDisable(GL_BLEND); glBindTexture(GL_TEXTURE_2D, 0); glActiveTexture(GL_TEXTURE0); glViewport(0, 0, v.tw, v.th); return; }
+    }
     glUseProgram(prog);
     glUniform4fv(uni(prog, "uSrc"), 1, rect);
     if (copy) glUniform4f(uni(prog, "uMove"), heat && embers ? 1.0f : 0.0f, blur ? L.turbo : 0.0f, L.kartZ, fmodf(v.time, 600.0f));

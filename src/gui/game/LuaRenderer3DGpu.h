@@ -85,10 +85,43 @@ struct Look {
     const DomeIn* dome = nullptr;
 };
 
+//! Ecke einer festen Flaeche in der Welt, siehe LuaRenderer3DStatic.h und LuaRenderer3DGpuStatic.h
+struct StaticVert {
+    float    x, y, z, u, v;
+    uint16_t mid[4];         // Mitte der Flaeche im Kasten der Strecke, Sichtweite in 1/16
+    int16_t  n[4];           // Richtung, Nummer des Baums + 1
+    int8_t   t[4], b[4];     // Achsen der Textur
+    uint16_t col;
+    uint8_t  tex, flags;     // flags: 1 Boden, 2 zweiseitig, 4 ohne Nebel, 8 Aufkleber, 16 gemalt, 32 krumm
+    uint8_t  lum, rad, pad[2];
+};
+struct StaticRun { uint32_t first, count; uint8_t image; bool both; };      // Teil von StaticGeo::index, nach image geordnet, darin zweiseitige und krumme (both) hinten
+struct StaticGeo {
+    const StaticVert* verts = nullptr; size_t vertCount = 0; uint32_t rev = 0;
+    const uint32_t* index = nullptr; const StaticRun* runs = nullptr; int runCount = 0;
+    const float* trees = nullptr; int treeCount = 0;             // je Baum: Ort, Hoehe, Takt, Biegsamkeit, 0, 0
+    float org[3], step[3], fog[4], sun[3], day[3], wind = 0, fovY = 1, texFar = 0, tex[16][4], shift[16][4];
+};
+//! Ecke eines Kart-Teils im eigenen Mass: Ort, Platz im Bild, Flaeche, Rundung, Farbe, Mitte der Flaeche
+struct KartVert { float x, y, z, u, v; int16_t n[4]; int8_t r[4]; uint16_t col, pad; float mid[3]; };
+static constexpr int KART_PARTS = 120;
+//! Aufgestelltes Teil: m = drei Zeilen Lage (mit Groesse), dann Schattenstaerke, Klarlack, Licht auf dem Bild, Groesse.
+//! Ecken: erst flat einfarbige, dann painted gemalte (mit image = Nummer in Frame::images + 1)
+struct KartPart { float m[16]; uint32_t first, flat, painted; float rad; int image; bool seen; };
+struct KartGeo {
+    const KartVert* verts = nullptr; const uint32_t* index = nullptr; size_t vertCount = 0, indexCount = 0;
+    uint32_t epoch = 0;                                          // zaehlt, wenn alles neu ist; sonst kommt nur hinten etwas dazu
+    const KartPart* parts = nullptr; int partCount = 0;
+};
+//! Gehen die festen Flaechen den kurzen Weg? Richtet ihn beim ersten Aufruf ein.
+bool staticReady();
+
 struct Frame {
     Camera    cam = {};
     const Look* look = nullptr;
     const WorldGeo* world = nullptr;   // nur gefuellt, wenn lightOn()
+    const KartGeo* karts = nullptr;    // Karts und Fahrer, nur zusammen mit fixed
+    const StaticGeo* fixed = nullptr;  // feste Flaechen der Strecke, nullptr = stecken schon in reserve()
     int       w = 0, h = 0;
     int       zw = 0, zh = 0, zStepX = 1, zStepY = 1;      // kleiner Tiefenpuffer: jeder zStep-te Bildpunkt
     // Texturplaetze: Palettenbilder aller Stufen, siehe buildPalettedTex
@@ -126,6 +159,8 @@ bool depth(int cell, int zw, int zh, uint16_t* out);
 
 //! Gehoert, was jetzt gezeichnet wird, auf die Grafikeinheit? Dann die Funktionen unten statt des Bildpuffers nehmen.
 bool canvas();
+//! In diesem Bild ist schon ein anderes Fenster gezeichnet
+bool opened();
 int  canvasW();
 int  canvasH();
 void endCell();                               // Fenster fertig

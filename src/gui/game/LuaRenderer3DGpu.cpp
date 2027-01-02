@@ -59,6 +59,7 @@ static int    s_w = 0, s_h = 0;
 struct Cell { int x = 0, y = 0, w = 0, h = 0; };
 static Cell   s_cell;                        // hier wird gerade gezeichnet
 static int    s_cellNo = 0, s_wantW = 0, s_wantH = 0, s_wantX = 0, s_wantY = 0;
+static bool   s_clearDue = false;             // das Bildziel muss vor dem ersten Malen noch geleert werden
 static bool   s_open = false;                // in diesem Bild steht schon etwas im Bildziel
 static bool   s_canvas = false;              // was jetzt gezeichnet wird, gehoert ins Bildziel
 
@@ -274,6 +275,7 @@ int g_gpuSkip = 0;
 #define SKIP(bit) false
 #endif
 #include "LuaRenderer3DGpuCanvas.h"
+static void shadowKarts(const float* rows);
 #if __has_include("LuaRenderer3DGpuLight.h")
 #define R3D_GPU_LIGHT
 #include "LuaRenderer3DGpuLight.h"
@@ -286,6 +288,8 @@ bool lightOn() { return false; }
 static GLuint imageTex(const DecodedPng* p);
 #include "LuaRenderer3DGpuFur.h"
 #include "LuaRenderer3DGpuGrass.h"
+#include "LuaRenderer3DGpuStatic.h"
+#include "LuaRenderer3DGpuKart.h"
 void worldView(const View& v) { s_view = v; }
 
 static bool setup() {
@@ -559,17 +563,11 @@ static bool openTarget() {
     }
     glDisable(GL_DITHER);
     glDisable(GL_CULL_FACE);
-    glBindFramebuffer(GL_FRAMEBUFFER, s_fbo);
-    glViewport(0, 0, s_w, s_h);
-    glDisable(GL_SCISSOR_TEST);
-    glDepthMask(GL_TRUE);
-    glClearDepthf(0.0f);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
-    s_open = true;
+    s_open = s_clearDue = true;                               // geleert wird erst beim ersten Malen, das spart einen Durchgang
     return true;
 }
 
+static void sendDepths();
 static bool ensureDepthLater(Depth& d, const Frame& f) {
     const bool resize = d.w != f.zw || d.h != f.zh;
     if (resize) {
@@ -584,8 +582,8 @@ static bool ensureDepthLater(Depth& d, const Frame& f) {
 bool scene(const Frame& f) {
     if (!ready()) return false;
     dropChanged();
-    const bool first = !s_open;
     if (!openTarget()) return false;
+    sendDepths();                                             // vom Fenster davor, seine Tiefe wird gleich geloescht
     s_cell = { s_wantX, s_wantY, f.w, f.h };
     Depth& d = s_depths[s_cellNo];
     d.fresh = ensureDepthLater(d, f);
@@ -618,13 +616,24 @@ bool scene(const Frame& f) {
         });
         for (int i : s_glass) { fan(s_prims[i]); if (s_verts[s_prims[i].first].flags & VF_BACK) glassBack = at[P_GLASS] - start[P_GLASS]; }
     }
-    s_tris = (int)(indices / 3);
+    // Feste Flaechen dahinter: nur die Nummern der Ecken, die selbst liegen schon auf der Grafikeinheit
+    uint32_t fixedAt[257] = {}, fixedOne[256] = {};              // fixedOne: so viele davon sind einseitig, sie kommen zuerst
+    const StaticGeo* F = f.fixed;
+    if (F) {
+        for (int i = 0; i < F->runCount; i++) { const StaticRun& r = F->runs[i]; fixedAt[r.image + 1] += r.count; if (!r.both) fixedOne[r.image] += r.count; }
+        fixedAt[0] = indices;
+        for (int i = 0; i < 256; i++) fixedAt[i + 1] += fixedAt[i];
+        s_index.resize(fixedAt[256]);
+        uint32_t* d = s_index.data() + indices;
+        for (int i = 0; i < F->runCount; i++) { memcpy(d, F->index + F->runs[i].first, F->runs[i].count * sizeof(uint32_t)); d += F->runs[i].count; }
+    }
+    s_tris = (int)(s_index.size() / 3);
 
     s_ring = (s_ring + 1) % RING;
     glBindVertexArray(s_vao[s_ring]);
     glBindBuffer(GL_ARRAY_BUFFER, s_vbo[s_ring]);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(verts * sizeof(Vert)), s_verts, GL_STREAM_DRAW);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(indices * sizeof(uint32_t)), s_index.data(), GL_STREAM_DRAW);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(s_index.size() * sizeof(uint32_t)), s_index.data(), GL_STREAM_DRAW);
 
     // Effekte, Wetter und Licht brauchen die Szene erst einmal wie gemalt, sonst geht es gleich ins Bildziel
     static Look NONE;
@@ -645,6 +654,10 @@ bool scene(const Frame& f) {
         uploadLook(L);
         fillView(f, L, pano);
     }
+    s_kaNow = nullptr;
+    const float vx = 2.0f / (float)s_w, vy = 2.0f / (float)s_h, ox = (float)s_cell.x * vx - 1.0f, oy = (float)s_cell.y * vy - 1.0f;
+    const float view[4] = { vx, vy, ox, oy };
+    if (F && f.karts) kartUpload(*f.karts, f, view);
 #ifdef R3D_GPU_LIGHT
     lit = lit && s_pResolveLit;
     lightShadow(lightView(), f.world ? *f.world : WorldGeo{});       // auch ohne Licht, es raeumt dann auf
@@ -661,16 +674,40 @@ bool scene(const Frame& f) {
     glDepthFunc(GL_GREATER);
     glClearDepthf(0.0f);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    if (s_cell.w == s_w && s_cell.h == s_h) {
-        forget(s_lookOn ? 2 : 1, true);
-        glDisable(GL_SCISSOR_TEST);                        // ganz loeschen ist auf dem Handy umsonst, ein Ausschnitt nicht
+    if (s_lookOn || s_clearDue || (s_cell.w == s_w && s_cell.h == s_h)) {
+        // Ganz loeschen ist auf dem Handy umsonst, ein Ausschnitt nicht. Die Szene darf das auch im geteilten Bild: Ein
+        // Fenster ist schon fertig gerechnet, bevor das naechste anfaengt
+        forget(s_lookOn ? 2 : 1, true, s_lookOn || s_clearDue);
+        glDisable(GL_SCISSOR_TEST);
         glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
         glEnable(GL_SCISSOR_TEST);
-    } else if (!first || s_lookOn) glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
+        if (!s_lookOn) s_clearDue = false;
+    } else glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
 
-    const float vx = 2.0f / (float)s_w, vy = 2.0f / (float)s_h, ox = (float)s_cell.x * vx - 1.0f, oy = (float)s_cell.y * vy - 1.0f;
     if (L.coat && s_coatTex) bindTex(4, GL_TEXTURE_2D, s_coatTex);
     glActiveTexture(GL_TEXTURE0);
+    const auto drawFixed = [&](int k, GLuint prog) {
+        if (fixedAt[k + 1] == fixedAt[k]) return false;
+        glUseProgram(prog);
+        glBindVertexArray(s_stVao[s_ring]);
+        const auto part = [](uint32_t from, uint32_t n) { if (n) glDrawElements(GL_TRIANGLES, (GLsizei)n, GL_UNSIGNED_INT, (const void*)(size_t)(from * sizeof(uint32_t))); };
+        glEnable(GL_CULL_FACE);
+        part(fixedAt[k], fixedOne[k]);
+        glDisable(GL_CULL_FACE);
+        part(fixedAt[k] + fixedOne[k], fixedAt[k + 1] - fixedAt[k] - fixedOne[k]);
+        glBindVertexArray(s_vao[s_ring]);
+        return true;
+    };
+    if (F) {
+        staticUpload(*F, f, view);
+        drawKarts(f);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, s_atlas);
+        drawFixed(0, s_stAtlas);
+        for (int i = 0; i < f.imageCount && i + 1 < P_SURFACE; i++) {
+            const GLuint tex = fixedAt[i + 2] > fixedAt[i + 1] ? imageTex(f.images[i]) : 0;
+            if (tex) { glBindTexture(GL_TEXTURE_2D, tex); drawFixed(i + 1, s_stImage); }
+        }
+    }
     if (count(0) > 0) {
         glUseProgram(s_progAtlas);
         glUniform4f(s_uAtlasView, vx, vy, ox, oy);
@@ -686,16 +723,19 @@ bool scene(const Frame& f) {
         glBindTexture(GL_TEXTURE_2D, tex);
         draw(i + 1);
     }
-    if (count(P_SURFACE) > 0 && s_lookOn && s_surfTex) {
-        glUseProgram(s_pSurface);
-        glUniform4f(s_uSurfaceView, vx, vy, ox, oy);
+    if (count(P_SURFACE) + (fixedAt[P_SURFACE + 1] - fixedAt[P_SURFACE]) > 0 && s_lookOn && s_surfTex) {
         bindTex(1, GL_TEXTURE_2D_ARRAY, s_slopeTex);
         bindTex(2, GL_TEXTURE_2D, s_macroTex);
         bindTex(3, GL_TEXTURE_2D, s_poolTex);
         bindTex(4, GL_TEXTURE_2D, s_rippleTex);
         bindTex(9, GL_TEXTURE_2D, s_cloudTex);
         bindTex(0, GL_TEXTURE_2D_ARRAY, s_surfTex);
-        draw(P_SURFACE);
+        drawFixed(P_SURFACE, s_stSurface);
+        if (count(P_SURFACE) > 0) {
+            glUseProgram(s_pSurface);
+            glUniform4f(s_uSurfaceView, vx, vy, ox, oy);
+            draw(P_SURFACE);
+        }
     }
     const auto liquids = [&](int k) {
         glUseProgram(s_pLiquid);
@@ -790,6 +830,7 @@ static void worldDone() {
 }
 
 bool canvas() { return s_canvas; }
+bool opened() { return s_open; }
 int  canvasW() { return s_cell.w; }
 int  canvasH() { return s_cell.h; }
 
@@ -823,8 +864,8 @@ bool depth(int cell, int zw, int zh, uint16_t* out) {
     glDeleteSync(d.sent);
     d.sent = nullptr;
     glBindBuffer(GL_PIXEL_PACK_BUFFER, d.pbo);
-    const uint8_t* p = (const uint8_t*)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)zw * zh * 4, GL_MAP_READ_BIT);
-    if (p) for (int i = 0, n = zw * zh; i < n; i++) out[i] = (uint16_t)(p[i * 4] | (p[i * 4 + 1] << 8));
+    const uint32_t* p = (const uint32_t*)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)zw * zh * 4, GL_MAP_READ_BIT);
+    if (p) for (int i = 0, n = zw * zh; i < n; i++) out[i] = (uint16_t)p[i];            // Rot und Gruen, mehrere auf einmal
     glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     return p != nullptr;
@@ -834,7 +875,9 @@ static void sendDepths() {
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_DEPTH_TEST);
     for (Depth& d : s_depths) {
-        if (!d.fresh || d.sent) continue;                     // die letzte Antwort steht noch aus
+        const bool due = d.fresh && !d.sent;                  // sonst steht die letzte Antwort noch aus
+        d.fresh = false;
+        if (!due) continue;
         glBindFramebuffer(GL_FRAMEBUFFER, d.fbo);
         glViewport(0, 0, d.w, d.h);
         glBindVertexArray(s_emptyVao);

@@ -216,24 +216,42 @@ return function(G)
     return box
   end
 
+  -- Die Linie aus dichten Punkten (x, y abwechselnd) fuer jede Stelle, an der gerade eine Karte steht: Sie liegt das ganze
+  -- Rennen gleich, und je Bild waeren es mehrere hundert Punkte zu rechnen.
+  local dots = setmetatable({}, { __mode = "k" })
+  local function mapDots(b, ox, oy, k)
+    local of = dots[b]
+    if not of then of = {}; dots[b] = of end
+    local key = ox .. "|" .. oy .. "|" .. k
+    local L = of[key]
+    if L then return L end
+    L = {}
+    of[key] = L
+    local pts, step = b.pts, math.max(1, G.NUM_SEGS // 150)
+    for i = 1, G.NUM_SEGS, step do
+      local p, q = pts[i], pts[(i + step - 1) % G.NUM_SEGS + 1]
+      if p and q then
+        local n = math.max(1, math.ceil(math.max(math.abs(q.x - p.x), math.abs(q.y - p.y)) * k / 2))
+        for j = 0, n - 1 do
+          L[#L + 1] = ox + (p.x + (q.x - p.x) * j / n) * k
+          L[#L + 1] = oy + (p.y + (q.y - p.y) * j / n) * k
+        end
+      end
+    end
+    return L
+  end
+
   function HUD.map(x, y, size)
     local b, pts = mapBox(), G.mapPts
     if b.x0 > 1e8 then return end
     local k = (size - 12) / math.max(b.w, b.h)
     local ox, oy = x + (size - b.w * k) / 2 - b.x0 * k, y + (size - b.h * k) / 2 - b.y0 * k
-    -- Linie aus dichten Punkten: erst dunkel und breit, dann weiss
-    local step = math.max(1, G.NUM_SEGS // 150)
+    -- erst dunkel und breit, dann weiss
+    local L, round = mapDots(b, ox, oy, k), gfx.round
     for pass = 1, 2 do
       local r, col = pass == 1 and 3.5 or 2, pass == 1 and KIT.INK or KIT.WHITE
-      for i = 1, G.NUM_SEGS, step do
-        local p, q = pts[i], pts[(i + step - 1) % G.NUM_SEGS + 1]
-        if p and q then
-          local n = math.max(1, math.ceil(math.max(math.abs(q.x - p.x), math.abs(q.y - p.y)) * k / 2))
-          for j = 0, n - 1 do
-            KIT.panel(ox + (p.x + (q.x - p.x) * j / n) * k - r, oy + (p.y + (q.y - p.y) * j / n) * k - r, r * 2, r * 2, r, col)
-          end
-        end
-      end
+      if gfx.dots then gfx.dots(L, r, col)
+      else for i = 1, #L, 2 do round(L[i] - r, L[i + 1] - r, r * 2, r * 2, r, col) end end
     end
     if G.PARTY and G.PARTY.on then G.PARTY.GATE.onMap(function(p) return ox + p.x * k, oy + p.y * k end, 15) end
     for ri = #G.racers, 1, -1 do

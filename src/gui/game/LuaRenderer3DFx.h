@@ -508,28 +508,41 @@ static void coatPrepare() {
     const bool sun = s_sunStrength > 0.0f;
     float L[3] = { sun ? s_sunX : -0.35f, sun ? s_sunY : 0.86f, sun ? s_sunZ : -0.36f };
     const float lx = L[0] * s_rx + L[1] * s_ry + L[2] * s_rz, ly = L[0] * s_ux + L[1] * s_uy + L[2] * s_uz, lz = L[0] * s_fx + L[1] * s_fy + L[2] * s_fz;
-    for (int y = 0; y < COAT_SZ; y++)
-        for (int x = 0; x < COAT_SZ; x++) {
-            const float nx = ((float)x + 0.5f) / (COAT_SZ / 2) - 1.0f, ny = ((float)y + 0.5f) / (COAT_SZ / 2) - 1.0f;
-            const float r2 = nx * nx + ny * ny, nz = -sqrtf(fmaxf(0.0f, 1.0f - r2));       // zur Kamera
-            // Blick (0, 0, 1) an der Flaeche gespiegelt
-            const float rx = -2.0f * nz * nx, ry = -2.0f * nz * ny, rz = 1.0f - 2.0f * nz * nz;
-            const float up = ry * s_uy + rz * s_fy;
-            const float edge = 1.0f + nz, fres = 0.10f + 0.62f * edge * edge * edge;
-            float a, c[3];
-            if (up > 0.0f) {
-                split565(sky[(int)(fminf(up, 1.0f) * 7.0f)], c);
-                a = fres + 0.16f * smooth01(0.02f, 0.12f, up) * (1.0f - smooth01(0.45f, 0.75f, up));   // heller Streifen am Horizont
-            } else {
-                c[0] = c[1] = c[2] = 0.16f;
-                a = fres * 0.75f;
-            }
-            const float d = clampRangeF(rx * lx + ry * ly + rz * lz, 0.0f, 1.0f), d2 = d * d, d4 = d2 * d2, d8 = d4 * d4, d32 = d8 * d8 * d8 * d8;
-            const float spec = clampRangeF(d32 * 1.1f + d8 * 0.16f, 0.0f, 0.95f);
-            for (float& q : c) q = (q * a + spec) / (a + spec + 1e-6f);
-            a = clampRangeF(a + spec, 0.0f, 0.95f);
-            s_coatEnv[y * COAT_SZ + x] = (uint32_t)join565(c, 1.0f, 0.5f) | ((uint32_t)(a * 32.0f + 0.5f) << 16);
+    // Was nur an der Neigung haengt, steht fest
+    static float RX[COAT_SZ * COAT_SZ], RY[COAT_SZ * COAT_SZ], RZ[COAT_SZ * COAT_SZ], FR[COAT_SZ * COAT_SZ];
+    static bool made = false;
+    for (int i = 0; !made && i < COAT_SZ * COAT_SZ; i++) {
+        const float nx = ((float)(i % COAT_SZ) + 0.5f) / (COAT_SZ / 2) - 1.0f, ny = ((float)(i / COAT_SZ) + 0.5f) / (COAT_SZ / 2) - 1.0f;
+        const float nz = -sqrtf(fmaxf(0.0f, 1.0f - nx * nx - ny * ny)), edge = 1.0f + nz;       // zur Kamera
+        RX[i] = -2.0f * nz * nx; RY[i] = -2.0f * nz * ny; RZ[i] = 1.0f - 2.0f * nz * nz;       // Blick (0, 0, 1) an der Flaeche gespiegelt
+        FR[i] = 0.10f + 0.62f * edge * edge * edge;
+    }
+    made = true;
+    float col[9][3];                                  // 8: nach unten gespiegelt, der dunkle Boden
+    for (int i = 0; i < 8; i++) split565(sky[i], col[i]);
+    col[8][0] = col[8][1] = col[8][2] = 0.16f;
+    const float uy = s_uy, fy = s_fy;
+    for (int y = 0; y < COAT_SZ; y++) {
+        const float *qx = RX + y * COAT_SZ, *qy = RY + y * COAT_SZ, *qz = RZ + y * COAT_SZ, *fr = FR + y * COAT_SZ;
+        float A[COAT_SZ], S[COAT_SZ], W[COAT_SZ];
+        int   at[COAT_SZ];
+        const auto lim = [](float v) { v = v < 0.0f ? 0.0f : v; return v > 1.0f ? 1.0f : v; };
+        for (int x = 0; x < COAT_SZ; x++) {           // ohne Spruenge, damit der Uebersetzer mehrere auf einmal rechnet
+            const float up = qy[x] * uy + qz[x] * fy, e0 = lim((up - 0.02f) * 10.0f), e1 = lim((up - 0.45f) * (1.0f / 0.30f));
+            const float band = 0.16f * e0 * e0 * (3.0f - 2.0f * e0) * (1.0f - e1 * e1 * (3.0f - 2.0f * e1));       // heller Streifen am Horizont
+            const float d = lim(qx[x] * lx + qy[x] * ly + qz[x] * lz), d2 = d * d, d4 = d2 * d2, d8 = d4 * d4, d16 = d8 * d8;
+            const float spec = d16 * d16 * 1.1f + d8 * 0.16f, sp = spec > 0.95f ? 0.95f : spec;
+            const float a = up > 0.0f ? fr[x] + band : fr[x] * 0.75f, both = a + sp;
+            at[x] = up > 0.0f ? (int)(lim(up) * 7.0f) : 8;
+            W[x] = 1.0f / (both + 1e-6f); S[x] = sp * W[x]; W[x] *= a;
+            A[x] = both > 0.95f ? 0.95f : both;
         }
+        for (int x = 0; x < COAT_SZ; x++) {
+            const float* k = col[at[x]];
+            const float c[3] = { k[0] * W[x] + S[x], k[1] * W[x] + S[x], k[2] * W[x] + S[x] };
+            s_coatEnv[y * COAT_SZ + x] = (uint32_t)join565(c, 1.0f, 0.5f) | ((uint32_t)(A[x] * 32.0f + 0.5f) << 16);
+        }
+    }
 }
 
 // Lack ueber das schon Gemalte legen, wo dieselbe Flaeche noch zu sehen ist

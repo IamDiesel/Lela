@@ -634,10 +634,10 @@ static void uploadLook(const Look& L) {
     if (L.coat) {
         if (!s_coatTex) { s_coatTex = map2D(GL_RGBA8, 1, 64, 64); texMode(GL_TEXTURE_2D, GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE); }
         buf.resize(64 * 64 * 4);
-        for (int i = 0; i < 64 * 64; i++) {
+        uint32_t* px = (uint32_t*)buf.data();
+        for (int i = 0; i < 64 * 64; i++) {                 // (x * 1053) >> 7 und so weiter: dasselbe wie x * 255 / 31, 63 und 32
             const uint32_t c = L.coat[i];
-            buf[i * 4] = (uint8_t)(((c >> 11) & 31) * 255 / 31); buf[i * 4 + 1] = (uint8_t)(((c >> 5) & 63) * 255 / 63);
-            buf[i * 4 + 2] = (uint8_t)((c & 31) * 255 / 31);     buf[i * 4 + 3] = (uint8_t)((c >> 16) * 255 / 32);
+            px[i] = (((c >> 11) & 31) * 1053u >> 7) | (((c >> 5) & 63) * 4145u >> 10) << 8 | ((c & 31) * 1053u >> 7) << 16 | ((c >> 16) * 510u >> 6) << 24;
         }
         glBindTexture(GL_TEXTURE_2D, s_coatTex);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
@@ -746,8 +746,9 @@ static void copyBelow(GLuint from) {
 }
 
 // Was in diesem Bildziel steht, wird gleich ganz uebermalt: Die Grafikeinheit muss es nicht erst aus dem Speicher holen
-static void forget(int colors, bool depth) {
-    if (s_cell.w != s_w || s_cell.h != s_h || SKIP(4)) return;
+// own: gehoert nur dem Fenster, das gerade gemalt wird. Das gemeinsame Bildziel nicht, dort stehen auch die anderen.
+static void forget(int colors, bool depth, bool own = false) {
+    if ((!own && (s_cell.w != s_w || s_cell.h != s_h)) || SKIP(4)) return;
     GLenum a[3]; int n = 0;
     for (int i = 0; i < colors; i++) a[n++] = GL_COLOR_ATTACHMENT0 + (GLenum)i;
     if (depth) a[n++] = GL_DEPTH_ATTACHMENT;
@@ -795,7 +796,7 @@ static void resolveLook(const Look& L, bool lit) {
     const bool ao = (L.fx & 2) != 0 && !SKIP(2);
     if (L.fx & 6) {
         glBindFramebuffer(GL_FRAMEBUFFER, s_halfZFbo);
-        forget(1, false);
+        forget(1, false, true);
         halfCell();
         glUseProgram(s_pHalfZ);
         bindTex(0, GL_TEXTURE_2D, s_depthTex);
@@ -803,7 +804,7 @@ static void resolveLook(const Look& L, bool lit) {
     }
     if (ao) {
         glBindFramebuffer(GL_FRAMEBUFFER, s_aoFbo);
-        forget(1, false);
+        forget(1, false, true);
         halfCell();
         glUseProgram(s_pAo);
         bindTex(0, GL_TEXTURE_2D, s_halfZ);
@@ -811,8 +812,15 @@ static void resolveLook(const Look& L, bool lit) {
     }
     if (L.lampCnt > 0 && !lit) drawLamps(L);
     glBindFramebuffer(GL_FRAMEBUFFER, s_plainFbo);
-    forget(1, false);
+    forget(1, false, s_clearDue);
     fullCell();
+    if (s_clearDue && (s_cell.w != s_w || s_cell.h != s_h)) {
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_SCISSOR_TEST);
+    }
+    s_clearDue = false;
     glUseProgram(lit ? s_pResolveLit : s_pResolve);
     glUniform1i(lit ? s_uResolveLitUse : s_uResolveUse, (ao ? 1 : 0) | (L.atmo && !SKIP(8) ? 2 : 0));
     bindTex(1, GL_TEXTURE_2D, s_aoTex);
@@ -833,7 +841,7 @@ static void mirrorLook(GLuint pano) {
     glUseProgram(s_pCopy);
     for (int i = 0; i < 2; i++) {
         glBindFramebuffer(GL_FRAMEBUFFER, s_softFbo[i]);
-        forget(1, false);
+        forget(1, false, true);
         halfCell(i == 1);
         const GLuint from = i ? s_softTex : s_colorTex;
         glBindTexture(GL_TEXTURE_2D, from);
@@ -845,7 +853,7 @@ static void mirrorLook(GLuint pano) {
     }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1);
     glBindFramebuffer(GL_FRAMEBUFFER, s_lampFbo);           // das Lampenbild wird um diese Zeit nicht mehr gebraucht
-    forget(1, false);
+    forget(1, false, true);
     halfCell();
     glUseProgram(s_pReflect);
     bindTex(1, GL_TEXTURE_2D, s_look.dome ? s_domeTex[s_look.dome->last] : pano);
@@ -854,7 +862,7 @@ static void mirrorLook(GLuint pano) {
     bindTex(4, GL_TEXTURE_2D, s_infoTex);
     bindTex(0, GL_TEXTURE_2D, s_look.dome ? s_domeTex[s_look.dome->front] : pano);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindFramebuffer(GL_FRAMEBUFFER, s_plainFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, s_fbo);               // gleich das Ziel, in dem es weitergeht: spart einen Durchgang
     fullCell();
     glUseProgram(s_pReflectMix);
     bindTex(0, GL_TEXTURE_2D, s_lampTex);

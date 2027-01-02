@@ -183,21 +183,71 @@ static void domeStart() {                                                // neue
     }
 }
 
+static void domeRowsDone(int rows) {
+    Dome& D = s_dome;
+    D.row += rows;
+    D.rows[D.build()] = D.row;
+    if (D.row < DOME_H) return;
+    const int done = D.build();
+    D.last = D.ready ? D.front : done;                                   // der erste Himmel steht sofort
+    D.row = 0; D.front = done; D.ready = true;
+    s_skyPano = &D.png[D.front];
+}
+
+// Die naechsten Zeilen rechnet ein eigener Faden, waehrend das Bild gemalt wird. Sichtbar werden sie erst im naechsten
+// Schritt, so aendert sich waehrend eines Bildes nichts. Wer s_dome sonst anfasst, ruft vorher domeWait().
+struct DomeHelper {
+    std::mutex m;
+    std::condition_variable go, idle;
+    int  from = 0, rows = 0;                                             // Auftrag, rows > 0: wird gerade gerechnet
+    int  ready = 0;                                                      // fertig, aber noch nicht uebernommen
+    bool up = false;
+};
+static DomeHelper& domeHelper() { static DomeHelper* h = new DomeHelper; return *h; }    // lebt laenger als der Faden
+
+static void domeLoop() {
+    DomeHelper& H = domeHelper();
+    std::unique_lock<std::mutex> lk(H.m);
+    while (true) {
+        H.go.wait(lk, [&]() { return H.rows > 0; });
+        const int from = H.from, n = H.rows;
+        lk.unlock();
+        for (int i = 0; i < n; i++) domeBuildRow(from + i);
+        lk.lock();
+        H.rows = 0; H.ready = n;
+        H.idle.notify_one();
+    }
+}
+
+// Wartet auf den Faden. Rueckgabe: so viele Zeilen sind dazugekommen (und werden verworfen, wenn sie keiner nimmt)
+static int domeWait() {
+    DomeHelper& H = domeHelper();
+    std::unique_lock<std::mutex> lk(H.m);
+    H.idle.wait(lk, [&]() { return H.rows == 0; });
+    const int n = H.ready;
+    H.ready = 0;
+    return n;
+}
+
 // Je gezeichnetem Bild ein Stueck weiterbauen, fertige Kuppel nach vorn holen
 static void domeStep(int rows) {
     Dome& D = s_dome;
+    const int came = domeWait();
     if (!D.on) return;
-    while (rows-- > 0) {
-        if (D.row == 0) domeStart();
-        domeBuildRow(D.row);
-        D.rows[D.build()] = D.row + 1;
-        if (++D.row >= DOME_H) {
-            const int done = D.build();
-            D.last = D.ready ? D.front : done;                           // der erste Himmel steht sofort
-            D.row = 0; D.front = done; D.ready = true;
-            s_skyPano = &D.png[D.front];
-        }
+    if (!D.ready) {                                                      // Rennstart: sofort ganz
+        D.row = 0;
+        domeStart();
+        for (int y = 0; y < DOME_H; y++) domeBuildRow(y);
+        domeRowsDone(DOME_H);
+        return;
     }
+    if (came > 0) domeRowsDone(came);
+    if (D.row == 0) domeStart();
+    DomeHelper& H = domeHelper();
+    std::lock_guard<std::mutex> lk(H.m);
+    if (!H.up) { H.up = true; std::thread(domeLoop).detach(); }
+    H.from = D.row; H.rows = std::min(rows, DOME_H - D.row);
+    H.go.notify_one();
 }
 
 // Sterne: feste Plaetze am Himmel. Unten liegen mehr, weil man dort hinsieht.

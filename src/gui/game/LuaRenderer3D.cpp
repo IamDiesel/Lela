@@ -238,6 +238,9 @@ struct KartInst {
     uint8_t       paintTex;
 };
 static std::vector<KartInst> s_kartInst;
+#ifdef R3D_GPU
+static uint32_t s_kartRev = 1;                            // zaehlt, wenn die Nummern der Teile neu vergeben werden
+#endif
 #ifndef ESP_PLATFORM
 struct KartRange { int start, count; };                    // Flaechen eines Teils in s_quads
 static std::vector<KartRange> s_kartRange;
@@ -3824,6 +3827,7 @@ void setEffects(int mask) {
 #ifndef ESP_PLATFORM
 void setSkyDome(const DecodedPng* png, const char* skyline) {
     waitPipelineIdle();
+    domeWait();
     Dome& D = s_dome;
     D.on = D.ready = false; D.row = 0;
     if (!png || !png->rgb || !s_skyPano) return;
@@ -3870,7 +3874,7 @@ void setAtmo(const AtmoParams& P) {
     s_wetness = P.wet;
     s_sunGlint = P.discHalo * (1.0f - 0.85f * P.cloud);
     s_sunGlintCol = join565(P.discCol, 1.0f, 0.5f);
-    if (jump) { s_dome.ready = false; s_dome.row = 0; }          // Rennstart: Himmel sofort ganz rechnen
+    if (jump) { domeWait(); s_dome.ready = false; s_dome.row = 0; }          // Rennstart: Himmel sofort ganz rechnen
 }
 
 void clearAtmo() {
@@ -4143,6 +4147,7 @@ int defineMesh(const float* verts, int vertCnt, const MeshFace* faces, int faceC
 void clearMeshes(bool onlyKarts) {
 #ifdef R3D_GPU
     R3dGpu::furClear();
+    s_kartRev++;
 #endif
     if (!onlyKarts) s_meshCnt = s_meshVCnt = s_meshFCnt = 0;
     s_kartCnt = s_kartVCnt = s_kartFCnt = 0;
@@ -4444,8 +4449,15 @@ void addBoxTex(float x0, float y0, float z0,
     }
 }
 
+#ifdef R3D_GPU
+static uint32_t s_worldRev = 1;              // zaehlt, wenn sich an der festen Strecke etwas aendert
+#endif
+
 void finalize() {
     ensureQuads();
+#ifdef R3D_GPU
+    s_worldRev++;
+#endif
     s_gridRefCnt = 0;
     s_globalCnt  = 0;
     for (int c = 0; c <= GRID_CELLS; c++) s_cellOff[c] = 0;
@@ -5320,7 +5332,7 @@ static bool prepareSprite3D(int outW, int outH, const DecodedPng& png,
 #ifdef R3D_GPU
 // ----- Fuer die Schatten der Grafikeinheit: Dreiecke der Strecke (nur neu, wenn sie sich aendert) und der Karts (jedes Bild) -----
 static std::vector<float> s_worldTris, s_dynTris;
-static uint32_t s_worldRev = 1, s_worldTrisRev = 0;
+static uint32_t s_worldTrisRev = 0;
 
 static void pushTris(std::vector<float>& out, const Quad3D& q) {
     if (q.texId && q.texId <= MAX_TEX && s_liq[q.texId - 1].kind != LIQ_NONE) return;
@@ -5328,10 +5340,11 @@ static void pushTris(std::vector<float>& out, const Quad3D& q) {
     for (int i = 0; i < ((q.flags & 4) ? 3 : 6); i++) { const int c = AT[i]; out.insert(out.end(), { q.x[c], q.y[c], q.z[c] }); }
 }
 
-static void collectDyn() {
+static void collectDyn(bool karts) {
     s_dynTris.clear();
     if (!s_gpuFrame || !R3dGpu::lightOn()) return;
     for (int i = s_quadCnt; i < s_quadCnt + s_dynCnt; i++) pushTris(s_dynTris, s_quads[i]);
+    if (!karts) return;
     std::vector<float> at;
     for (const KartInst& k : s_kartInst) {
         const MeshDef& m = s_meshes[k.id - 1];
@@ -5437,16 +5450,23 @@ static void kartWork() {
     }
 }
 
+#ifdef R3D_GPU
+#include "LuaRenderer3DStatic.h"
+static bool s_kaOn = false;                                    // dieses Fenster: Karts rechnet die Grafikeinheit
+#endif
+
 //! Alle Teile der 3D-Karts dieses Bildes hinter die bewegten Meshes stellen. Wo sie liegen, steht danach in s_kartRange:
 //! Jedes Teil hat seinen eigenen Abschnitt, so gross wie alle seine Flaechen. Deshalb koennen die Threads sich nicht stoeren.
 static void placeKarts(float camX, float camY, float camZ) {
     s_kartRange.clear();
 #ifdef R3D_GPU
-    collectDyn();
+    s_kaOn = s_gpuFrame && !s_onlyMeshes && !s_kartInst.empty() && R3dGpu::staticReady() && pickKarts();
+    collectDyn(!s_kaOn);
 #endif
     if (s_kartInst.empty()) return;
 #ifdef R3D_GPU
     if (s_gpuFrame && R3dGpu::furOn()) pushFur();
+    if (s_kaOn) { s_kartInst.clear(); return; }
 #endif
     const int first = s_quadCnt + s_dynCnt, end = std::min(MAX_QUADS, s_quadCnt + MAX_DYN_QUADS);
     int at = first;
@@ -5480,9 +5500,6 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
     s_fx = sy * cp;  s_fy = sp; s_fz = cy * cp;
     s_rx = cy;       s_ry = 0;  s_rz = -sy;
     s_ux = -sy * sp; s_uy = cp; s_uz = -cy * sp;
-#ifndef ESP_PLATFORM
-    placeKarts(camX, camY, camZ);
-#endif
     s_halfW = (float)outW * 0.5f;
     s_halfH = (float)outH * 0.5f;
     s_fov   = outFov;
@@ -5495,11 +5512,18 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
     const float tanX    = halfWR / fovRX;
     const float tanY    = halfHR / fovRY;
     setViewCone(tanX, tanY);
+#ifndef ESP_PLATFORM
+    placeKarts(camX, camY, camZ);
+#endif
     const float timeSec = (float)millis() * 0.001f;
 
 #ifndef ESP_PLATFORM
     s_atmoNow = timeSec;
-    if (!s_onlyMeshes && s_dome.on) domeStep(s_dome.ready ? (s_atmo.level >= 2 ? 6 : 3) : DOME_H);
+    bool sameSky = false;                                      // geteiltes Bild: die Wolken ruecken einmal je Bild vor, nicht je Fenster
+#ifdef R3D_GPU
+    sameSky = s_gpuFrame && s_dome.ready && R3dGpu::opened();
+#endif
+    if (!s_onlyMeshes && s_dome.on && !sameSky) domeStep(s_atmo.level >= 2 ? 6 : 3);
 #endif
     if (!s_onlyMeshes && s_skyPano && s_skyPano->rgb && s_skyPano->w > 0 && s_skyPano->h > 0) {
         const float horizF = halfHR + tanf(pitch) * fovRY + s_skyHorizonBias * (float)rh;
@@ -5538,6 +5562,11 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
     ensureWorker();
     if (s_portal.on && (s_onlyMeshes || !prepareDoor(camX, camY, camZ))) s_portal.on = false;      // Kamera schon durch
     // Mit Tor zuerst der andere Raum mit umgerechneter Kamera, dann der Raum der Karts und alles Bewegliche
+#ifdef R3D_GPU
+    s_stOn = s_gpuFrame && !s_portal.on && s_gridReady && s_quadCnt > 0 && !s_onlyMeshes && R3dGpu::staticReady();
+    if (s_stOn) buildStatic();
+    if (s_stOn || s_kaOn) pickStatic(fovRY, s_stOn);
+#endif
     const float homeX = camX, homeY = camY, homeZ = camZ;
     for (int pass = s_portal.on ? 0 : 1; pass < 2 && s_visQuads; pass++) {
         s_visQuadCnt = 0;
@@ -5557,14 +5586,26 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
             // nur, was gleich unten angehaengt wird
         } else if (s_gridReady && s_quadCnt > 0 && s_gridRefs) {
             uint32_t seen[(MAX_QUADS + 31) >> 5] = {};
-            for (int g = 0; g < s_globalCnt; g++) {
+#ifdef R3D_GPU
+            const int* cellOff = s_stOn ? s_restOff : s_cellOff;
+            const uint16_t* gridRefs = s_stOn ? s_restRefs.data() : s_gridRefs;
+            const int gridRefCnt = s_stOn ? (int)s_restRefs.size() : s_gridRefCnt;
+            for (size_t g = 0; s_stOn && g < s_restGlobal.size(); g++) s_visQuads[s_visQuadCnt++] = s_restGlobal[g];
+            for (size_t g = 0; s_stOn && g < s_nearBent.size() && s_visQuadCnt < MAX_QUADS; g++) s_visQuads[s_visQuadCnt++] = s_nearBent[g];
+            const int globalCnt = s_stOn ? 0 : s_globalCnt;
+#else
+            const auto& cellOff = s_cellOff;
+            const auto& gridRefs = s_gridRefs;
+            const int gridRefCnt = s_gridRefCnt, globalCnt = s_globalCnt;
+#endif
+            for (int g = 0; g < globalCnt; g++) {
                 const int qi = s_globalIdx[g];
                 seen[qi >> 5] |= (1u << (qi & 31));
                 if (s_visQuadCnt < MAX_QUADS) s_visQuads[s_visQuadCnt++] = (QuadRef)qi;
             }
             for (int ci = 0; ci < GRID_CELLS; ci++) {
-                const int i0 = s_cellOff[ci];
-                const int i1 = s_cellOff[ci + 1];
+                const int i0 = cellOff[ci];
+                const int i1 = cellOff[ci + 1];
                 if (i0 >= i1) continue;
                 const float cyMid = 0.5f * (s_cellMinY[ci] + s_cellMaxY[ci]);
                 const float cdx = s_cellCx[ci] - camX;
@@ -5577,8 +5618,8 @@ static void runPhase1Setup(int rw, int rh, int bandH, int outW, int outH,
                 const float cvy = cdx * s_ux + cdy * s_uy + cdz * s_uz;
                 if (outsideView(cvx, cvy, cvz, rad)) continue;
 
-                for (int ri = i0; ri < i1 && ri < s_gridRefCnt; ri++) {
-                    const int qi = s_gridRefs[ri];
+                for (int ri = i0; ri < i1 && ri < gridRefCnt; ri++) {
+                    const int qi = gridRefs[ri];
                     const uint32_t bit = 1u << (qi & 31);
                     if (seen[qi >> 5] & bit) continue;
                     seen[qi >> 5] |= bit;
@@ -5875,6 +5916,8 @@ static bool gpuDraw(int w, int h, uint16_t bgCol) {
     }
     R3dGpu::worldView({ { s_camX, s_camY, s_camZ }, { s_rx, s_ry, s_rz }, { s_ux, s_uy, s_uz }, { s_fx, s_fy, s_fz }, s_fov });
     growGrass();
+    if (s_stOn || s_kaOn) f.fixed = &s_stGeo;
+    if (s_kaOn) f.karts = &s_kaGeo;
     R3dGpu::WorldGeo world;
     if (R3dGpu::lightOn()) { world = worldGeo(); f.world = &world; }
     const bool ok = R3dGpu::scene(f);

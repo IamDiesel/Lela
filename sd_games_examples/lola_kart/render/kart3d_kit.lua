@@ -459,12 +459,14 @@ return function(G)
 
   --- Lage b, angegeben innerhalb von a
   function K.mul(a, b)
-    local f = fresh()
-    for r = 0, 6, 3 do
-      local p, q, s = a[r + 1], a[r + 2], a[r + 3]
-      f[r + 1], f[r + 2], f[r + 3] = p * b[1] + q * b[4] + s * b[7], p * b[2] + q * b[5] + s * b[8], p * b[3] + q * b[6] + s * b[9]
-      f[10 + r // 3] = p * b[10] + q * b[11] + s * b[12] + a[10 + r // 3]
-    end
+    local f = fresh()                                          -- ohne Schleife: laeuft je Bild einige hundert Mal
+    local b1, b2, b3, b4, b5, b6, b7, b8, b9, bx, by, bz = b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12]
+    local p, q, s = a[1], a[2], a[3]
+    f[1], f[2], f[3], f[10] = p * b1 + q * b4 + s * b7, p * b2 + q * b5 + s * b8, p * b3 + q * b6 + s * b9, p * bx + q * by + s * bz + a[10]
+    p, q, s = a[4], a[5], a[6]
+    f[4], f[5], f[6], f[11] = p * b1 + q * b4 + s * b7, p * b2 + q * b5 + s * b8, p * b3 + q * b6 + s * b9, p * bx + q * by + s * bz + a[11]
+    p, q, s = a[7], a[8], a[9]
+    f[7], f[8], f[9], f[12] = p * b1 + q * b4 + s * b7, p * b2 + q * b5 + s * b8, p * b3 + q * b6 + s * b9, p * bx + q * by + s * bz + a[12]
     return f
   end
 

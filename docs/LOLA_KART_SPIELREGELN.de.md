@@ -463,19 +463,22 @@ Die Strecken stellen Hindernisse weiter als einfache Kästen auf. Bei „3D-Deta
 
 Schalter „Zeichnen mit“ unter Optionen, Bild, nur in der Android-App (Übersetzungsschalter `R3D_GPU`), ab Werk „Prozessor“, KV `gpu`. Reine Anzeige: Fahrverhalten, WLAN und PROTO sind nicht berührt. Das Tab5 kennt den Schalter nicht.
 
-Der Prozessor rechnet in beiden Fällen Spiel, Gegner, Ton und die Lage der Dreiecke. Die Grafikeinheit (OpenGL ES 3) malt Strecke, Karts, Figuren, Rauch und Anzeigen und zeigt das Bild selbst an, auch am Fernseher und im geteilten Bild. Zurückgeholt wird es nur für Bildschirmfotos.
+Der Prozessor rechnet in beiden Fällen Spiel, Gegner und Ton. Die Lage der Dreiecke rechnet er nur noch auf dem Weg „Prozessor“ und für Wasser, Lava, Edelsteine und Bewegliches. Die feste Strecke, Karts und Fahrer liegen sonst auf der Grafikeinheit, der Prozessor sucht nur die sichtbaren Stücke heraus. Die Grafikeinheit (OpenGL ES 3) malt Strecke, Karts, Figuren, Rauch und Anzeigen und zeigt das Bild selbst an, auch am Fernseher und im geteilten Bild. Zurückgeholt wird es nur für Bildschirmfotos.
 
 | Datei (`src/gui/game/`) | Was darin steht |
 |---|---|
 | `LuaRenderer3DGpu.cpp` | Ablauf je Fenster, Strecke, Himmel, Anzeigen auf dem Bildschirm |
 | `LuaRenderer3DGpuCanvas.h` | alles Gemalte: Figuren, Rauch, Schrift, Lampen, Regen, Anzeigen |
 | `LuaRenderer3DGpuLook.h` | Beläge, Wasser, Lava, Edelsteine, Eckenschatten, Tageslicht, Dunst, Spiegelung, Himmelskuppel |
+| `LuaRenderer3DStatic.h`, `LuaRenderer3DGpuStatic.h`, `LuaRenderer3DGpuKart.h` | feste Strecke, Karts und Fahrer: Stücke auswählen und auf der Grafikeinheit umrechnen |
 | `LuaRenderer3DGpuLight.h`, `LuaRenderer3DGpuParticles.h`, `…Fur.h`, `…Grass.h` | Licht, Partikel, Fell und Gras, siehe unten |
 
 - Ablauf je Fenster: Schattenkarten; Strecke und Karts in ein Zwischenbild, dazu Glätte, Neigung und Texturplatz; Himmel; Wasser und Edelsteine; dann in einem Durchgang Eckenschatten, Licht und Dunst; Sterne, Fenster und Laternen; Spiegelung; Partikel und Figuren; Leuchten; Anzeigen. Sind Effekte, Wetter und Licht aus, entfällt das Zwischenbild.
 - Effekte und Wetter sehen auf beiden Wegen gleich aus. **Wer eine Formel in `LuaRenderer3DFx.h` oder `LuaRenderer3DAtmo.h` ändert, ändert sie auch in `LuaRenderer3DGpuLook.h`.** Wasser ist mit der Grafikeinheit immer fein gerechnet.
 - Der Prozessor springt von selbst ein bei Räumen und Minispielen mit eigenen 3D-Körpern und wenn die Grafikeinheit nicht bereit ist. `r3d.gpu()` liefert den Grund, leer heißt Grafikeinheit.
 - Beim Umschalten beginnen „Effekte“ und „Wetter“ auf „Automatisch“ wieder mit der höchsten Stufe.
+- **Feste Strecke**: Was `projectQuad` für feste Flächen entscheidet (abgewandt, zu weit weg, Nebel, Wind), steht noch einmal in `VS_STATIC`. **Beides zusammen ändern.** Krumme Flächen dicht vor der Kamera (Blätter) rechnet weiter der Prozessor, sonst liegen ihre Rückseiten quer im Bild.
+- **Punkte der Streckenkarte**: `gfx.dots(liste, radius, farbe)` malt viele runde Punkte auf einmal. Gibt es nur in der App, sonst nimmt das Spiel `gfx.round`.
 - **Tempo**: Spiegelung und Eckenschatten werden halb so fein gesucht und dann scharf eingerechnet. Die Zeitmessung der Grafikeinheit (`GL_TIME_ELAPSED`) läuft nur im Messprogramm (`R3D_GPU_AB`): In der App hielt sie das S21 bei niedrigem Takt, das Freibad lief mit allem nur mit rund 42 statt 53 Bildern. Bildziele (Framebuffer) nie im laufenden Bild umbauen: Das An- und Abhängen der Tiefe samt Kopie des Bildes drückte den Strand von 60 auf 25 Bilder. Stattdessen tauschen zwei feste Bildziele (`otherPicture`).
 
 ### Partikel, Flauschfell, Gras und Palmen (`render/gpu_particles.lua`)

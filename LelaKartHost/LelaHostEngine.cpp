@@ -24,6 +24,7 @@ extern "C" {
 #define R3D_PARTICLE_LUA
 #endif
 
+#include <unordered_map>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -688,6 +689,48 @@ static int l_gfx_ftext_width(lua_State* L) {
     return 1;
 }
 
+// Kleine runde Flaeche als eine einzige Maske statt vier Ecken und drei Streifen, Bildpunkt fuer Bildpunkt dieselbe
+static const uint8_t* wholeRound(int w, int h, int r) {
+    struct Alpha {
+        uint8_t* d; int stride;
+        void rect(int x, int y, int cw, int ch, uint16_t, uint8_t) { for (int j = 0; j < ch; j++) for (int i = 0; i < cw; i++) d[(y + j) * stride + x + i] = 255; }
+        void mask(int x, int y, int cw, int ch, const uint8_t* a, uint16_t, uint8_t) { for (int j = 0; j < ch; j++) memcpy(d + (y + j) * stride + x, a + j * cw, (size_t)cw); }
+    };
+    static std::unordered_map<uint32_t, std::vector<uint8_t>> made;
+    std::vector<uint8_t>& m = made[(uint32_t)w | (uint32_t)h << 8 | (uint32_t)r << 16];
+    if (m.empty()) {
+        m.assign((size_t)w * h, 0);
+        Alpha out = { m.data(), w };
+        GameUiKit::drawRound(out, 0, 0, w, h, r, 0, 255);
+    }
+    return m.data();
+}
+static void roundShape(int x, int y, int w, int h, int r, uint16_t col, uint8_t alpha) {
+#ifdef R3D_GPU
+    if (alpha == 255 && onGpu() && w >= 4 && h >= 4 && w <= 40 && h <= 40 && r >= 2) { R3dGpu::mask(wholeRound(w, h, r), w, h, (float)x, (float)y, col, 255); return; }
+#endif
+    UiSink out;
+    GameUiKit::drawRound(out, x, y, w, h, r, col, alpha);
+}
+
+//! gfx.dots(liste, radius, farbe): runde Punkte, liste = { x1, y1, x2, y2, ... } sind die Mitten. Wie lauter gfx.round, nur ohne
+//! den Weg ueber Lua je Punkt. Gibt es nur hier, am Tab5 nimmt das Spiel gfx.round.
+static int l_gfx_dots(lua_State* L) {
+    if (!s_fb) return 0;
+    luaL_checktype(L, 1, LUA_TTABLE);
+    const float k = uiScale(), r = (float)luaL_checknumber(L, 2);
+    const uint16_t col = (uint16_t)luaL_checkinteger(L, 3);
+    const int n = (int)lua_rawlen(L, 1), pr = (int)lrintf(r * k);
+    for (int i = 1; i < n; i += 2) {
+        lua_rawgeti(L, 1, i); lua_rawgeti(L, 1, i + 1);
+        const float x = (float)(lua_tonumber(L, -2) - r) + s_viewX, y = (float)(lua_tonumber(L, -1) - r);
+        lua_pop(L, 2);
+        const int px = (int)lrintf(x * k), py = (int)lrintf(y * k);
+        roundShape(px, py, (int)lrintf((x + r * 2.0f) * k) - px, (int)lrintf((y + r * 2.0f) * k) - py, pr, col, 255);
+    }
+    return 0;
+}
+
 //! gfx.round(x, y, w, h, radius, farbe[, alpha])
 static int l_gfx_round(lua_State* L) {
     if (!s_fb) return 0;
@@ -696,10 +739,9 @@ static int l_gfx_round(lua_State* L) {
     const int px = (int)lrintf(x * k), py = (int)lrintf(y * k);
     int alpha = (int)luaL_optinteger(L, 7, 255);
     if (alpha < 0) alpha = 0; if (alpha > 255) alpha = 255;
-    UiSink out;
-    GameUiKit::drawRound(out, px, py, (int)lrintf((x + (float)luaL_checknumber(L, 3)) * k) - px,
-                         (int)lrintf((y + (float)luaL_checknumber(L, 4)) * k) - py,
-                         (int)lrintf((float)luaL_checknumber(L, 5) * k), (uint16_t)luaL_checkinteger(L, 6), (uint8_t)alpha);
+    roundShape(px, py, (int)lrintf((x + (float)luaL_checknumber(L, 3)) * k) - px,
+               (int)lrintf((y + (float)luaL_checknumber(L, 4)) * k) - py,
+               (int)lrintf((float)luaL_checknumber(L, 5) * k), (uint16_t)luaL_checkinteger(L, 6), (uint8_t)alpha);
     return 0;
 }
 
@@ -1898,7 +1940,7 @@ static void registerLuaApi(lua_State* L) {
         { "split_begin", l_gfx_split_begin }, { "split_capture", l_gfx_split_capture },
         { "split_end", l_gfx_split_end }, { "screen_aspect", l_gfx_screen_aspect },
         { "begin_ui", l_gfx_begin_ui }, { "font", l_gfx_font }, { "ftext", l_gfx_ftext },
-        { "ftext_width", l_gfx_ftext_width }, { "round", l_gfx_round }, { "sprite_smooth", l_gfx_sprite_smooth },
+        { "ftext_width", l_gfx_ftext_width }, { "round", l_gfx_round }, { "dots", l_gfx_dots }, { "sprite_smooth", l_gfx_sprite_smooth },
         { nullptr, nullptr }
     };
     luaL_newlib(L, gfxLib); lua_setglobal(L, "gfx");
