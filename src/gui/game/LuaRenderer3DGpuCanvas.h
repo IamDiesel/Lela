@@ -369,12 +369,14 @@ void image(const DecodedPng& p, const float x[4], const float y[4], float iz, bo
 }
 
 void halo(float cx, float cy, float r, uint16_t col, float power, int shape, bool add) {
+    if (SKIP(16)) return;
     Quad2* q = addQuad(0, false);
     place(q, cx - r, cy - r, cx + r, cy + r, NEAR, -1, -1, 1, 1);
     paint(q, col, to255(power * 0.5f), shape == 0 ? K_HALO : shape == 1 ? K_SHINE : K_RING, add ? 1 : 0);
 }
 
 void shaded(const float x[4], const float y[4], const float iz[4], uint16_t col, const uint8_t alpha[4], int look, bool pane) {
+    if (SKIP(32)) return;
     Quad2* q = addQuad(0, false);
     paint(q, col, 255, pane ? K_PANE : K_SOLID, (uint8_t)look);
     for (int i = 0; i < 4; i++) {

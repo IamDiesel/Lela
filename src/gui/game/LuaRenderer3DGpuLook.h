@@ -248,23 +248,29 @@ void main() {
 // ===== Nachbearbeitung =====
 
 // Umgebungsverdeckung, wie fxAoRows
-static const char* FS_AO = R"(
+// Tiefe in halber Aufloesung: Verdeckung und Spiegelung lesen sie oft und weit verstreut, das ginge in voller Groesse langsam
+static const char* FS_HALFZ = R"(
 uniform highp sampler2D uDepth;
+out highp uint oZ;
+void main() { oZ = uint(izOf(texelFetch(uDepth, ivec2(gl_FragCoord.xy) * 2, 0).r)); })";
+
+static const char* FS_AO = R"(
+uniform highp usampler2D uHalfZ;
 out mediump vec4 oCol;
-float at(ivec2 p) { return izOf(texelFetch(uDepth, p, 0).r); }
+float at(ivec2 p) { return float(texelFetch(uHalfZ, p, 0).r); }
 void main() {
-    ivec2 h = ivec2(gl_FragCoord.xy), o = cCell.xy, p = h * 2;
-    float zc = at(p);
+    ivec2 h = ivec2(gl_FragCoord.xy), o = cCell.xy / 2, size = (cCell.zw + 1) / 2;
+    float zc = at(h);
     oCol = vec4(0.0);
     if (zc < 720.0 || zc > 40000.0) return;
     const int ORDER[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
     int k = ((h.y & 3) << 2) | (h.x & 3);
     float ang = float(ORDER[k]) * 0.09817477, rs = 0.35 + 0.65 * float(ORDER[(k * 7 + 3) & 15]) / 15.0;
     float r = clamp(0.9 * rs / cUp.w * zc / 54000.0, 2.0, 60.0), inv = 1.0 / zc, rel = 27000.0 * inv * inv / (0.9 * rs), occ = 0.0;
-    vec2 d = vec2(cos(ang), sin(ang)) * r;
+    vec2 d = vec2(cos(ang), sin(ang)) * r * 0.5;
     for (int s = 0; s < 2; s++) {
-        ivec2 e = ivec2(round(s == 0 ? d : vec2(-d.y, d.x))), q1 = p + e, q2 = p - e, lo = min(q1, q2) - o, hi = max(q1, q2) - o;
-        if (lo.x < 0 || lo.y < 0 || hi.x >= cCell.z || hi.y >= cCell.w) continue;
+        ivec2 e = ivec2(round(s == 0 ? d : vec2(-d.y, d.x))), q1 = h + e, q2 = h - e, lo = min(q1, q2) - o, hi = max(q1, q2) - o;
+        if (lo.x < 0 || lo.y < 0 || hi.x >= size.x || hi.y >= size.y) continue;
         float z1 = at(q1), z2 = at(q2);
         if (z1 == 0.0 || z2 == 0.0) continue;
         float c = (z1 + z2 - 2.0 * zc - 2.0) * rel - 0.10;
@@ -352,29 +358,31 @@ void main() {
     oCol = vec4(c + noise(gl_FragCoord.xy) / 255.0, a);
 })";
 
-// Spiegelung im nassen Boden, wie fxReflectRows; jeder Bildpunkt sucht selbst
+// Spiegelung im nassen Boden, wie fxReflectRows. Gesucht wird nur an jedem zweiten Bildpunkt je Richtung (das Teuerste am ganzen Bild),
+// FS_REFLECT_MIX legt das Ergebnis in voller Schaerfe darueber. Ergebnis: Farbe * Gewicht, Gewicht (halb = nur Himmel).
 static const char* FS_REFLECT = R"(
 uniform sampler2D uSoft;                 // verkleinertes Bild
 uniform mediump sampler2D uInfo;
-uniform highp sampler2D uDepth;
+uniform highp usampler2D uHalfZ;
 out mediump vec4 oCol;
-float at(vec2 p) { return izOf(texelFetch(uDepth, ivec2(p) + cCell.xy, 0).r); }
+float at(vec2 p) { return float(texelFetch(uHalfZ, (ivec2(p) + cCell.xy) / 2, 0).r); }
 void main() {
-    ivec2 px = ivec2(gl_FragCoord.xy);
+    oCol = vec4(0.0);
+    ivec2 px = ivec2(gl_FragCoord.xy) * 2;
     vec4 g = texelFetch(uInfo, px, 0);
     float smoothness = floor(g.r * 31.0 + 0.5);
-    if (smoothness < 1.0) discard;
-    vec2 p = inCell();
+    if (smoothness < 1.0) return;
+    vec2 p = vec2(px - cCell.xy) + 0.5;
     float f = 1.0 / cUp.w, Y = (cRight.w - p.y) * cUp.w, dy = cFwd.y + Y * cUp.y;
-    if (dy > -0.004) discard;
+    if (dy > -0.004) return;
     float kf = 1.0 - 2.0 * dy * cFwd.y;
-    if (kf < 0.05) discard;
+    if (kf < 0.05) return;
     float one = 1.0 + dy / sqrt(1.0 + Y * Y), fres = sunCol.w + 0.80 * one * one * one;
-    if (smoothness * fres < 1.2) discard;
+    if (smoothness * fres < 1.2) return;
     bool hitsOnly = g.a > 0.5;
     vec2 tilt = floor((g.gb - 0.5) * 32.0 + 0.5) * (32.0 - smoothness) * f * 0.00042;
     vec2 v = vec2(cPos.w + (p.x - cPos.w) / kf, cRight.w - f * (Y - 2.0 * dy * cUp.y) / kf) + tilt;
-    float iz = izOf(texelFetch(uDepth, px, 0).r), hit = -1.0, prev = 0.0;
+    float iz = float(texelFetch(uHalfZ, px / 2, 0).r), hit = -1.0, prev = 0.0;
     vec2 d = v - p, size = vec2(cCell.zw);
     const float T[15] = float[15](0.0, 0.012, 0.03, 0.055, 0.085, 0.12, 0.165, 0.22, 0.285, 0.36, 0.445, 0.54, 0.65, 0.78, 0.92);
     float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 0.5;
@@ -391,7 +399,7 @@ void main() {
         float t = (prev + hit) * 0.5;
         if (at(p + d * t) > iz * (1.0 - t) * 1.004 + 2.0) hit = t; else prev = t;
     }
-    if (hit < 0.0 && hitsOnly) discard;                     // Wasser kennt den Himmel schon
+    if (hit < 0.0 && hitsOnly) return;                     // Wasser kennt den Himmel schon
     vec3 c;
     if (hit < 0.0 && skyRange.w != 0) c = skyAt(v);
     else {
@@ -399,8 +407,30 @@ void main() {
         vec2 q = clamp(p + d * t, vec2(2.0), size - 2.0);
         c = textureLod(uSoft, (q + vec2(cCell.xy)) * cSize.xy, smoothness < 22.0 || hit < 0.0 ? 1.0 : 0.0).rgb;
     }
+    oCol = vec4(c, hit < 0.0 ? 0.5 : 1.0);
+    oCol.rgb *= oCol.a;
+})";
+
+static const char* FS_REFLECT_MIX = R"(
+uniform sampler2D uHalf;
+uniform mediump sampler2D uInfo;
+out mediump vec4 oCol;
+void main() {
+    vec4 g = texelFetch(uInfo, ivec2(gl_FragCoord.xy), 0);
+    float smoothness = floor(g.r * 31.0 + 0.5);
+    if (smoothness < 1.0) discard;
+    vec4 m = textureLod(uHalf, gl_FragCoord.xy * cSize.xy, 0.0);
+    if (m.a < 0.02) discard;
+    vec2 p = inCell();
+    float f = 1.0 / cUp.w, Y = (cRight.w - p.y) * cUp.w, dy = cFwd.y + Y * cUp.y, kf = max(1.0 - 2.0 * dy * cFwd.y, 0.05);
+    float one = 1.0 + dy / sqrt(1.0 + Y * Y), fres = sunCol.w + 0.80 * one * one * one;
+    if (smoothness * fres < 1.2) discard;
+    vec3 c = m.rgb / m.a;
     float a = min(smoothness * fres * 1.03, 30.0) / 32.0;
-    if (hit < 0.0 && sunAt.z > 0.0) {
+    if (g.a > 0.5) a *= min(m.a, 1.0);                      // Wasser kennt den Himmel schon, hier zaehlen nur Treffer
+    else if (sunAt.z > 0.0 && m.a < 0.75) {
+        vec2 tilt = floor((g.gb - 0.5) * 32.0 + 0.5) * (32.0 - smoothness) * f * 0.00042;
+        vec2 v = vec2(cPos.w + (p.x - cPos.w) / kf, cRight.w - f * (Y - 2.0 * dy * cUp.y) / kf) + tilt;
         float w = f * (0.10 + 0.012 * (32.0 - smoothness)), e = 1.0 - dot((v - sunAt.xy) / vec2(w, w * 2.2), (v - sunAt.xy) / vec2(w, w * 2.2));
         if (e > 0.0) {                                      // erst Spiegelbild, dann Sonne darueber: zusammen ein Mischwert
             float b = min(e * e * smoothness * 0.62 * sunAt.z / 32.0, 1.0), all = 1.0 - (1.0 - a) * (1.0 - b);
@@ -431,7 +461,8 @@ struct ViewBlock {                           // Abbild von "View" oben (std140)
 };
 
 static bool   s_lookReady = false, s_lookTried = false;
-static GLuint s_pSurface, s_pLiquid, s_pGlass, s_pSky, s_pAo, s_pLamp, s_pResolve, s_pResolveLit, s_pReflect, s_pCopy;
+static GLuint s_halfZ = 0, s_halfZFbo = 0, s_pHalfZ;
+static GLuint s_pSurface, s_pLiquid, s_pGlass, s_pSky, s_pAo, s_pLamp, s_pResolve, s_pResolveLit, s_pReflect, s_pReflectMix, s_pCopy;
 static GLint  s_uSurfaceView, s_uLiquidView, s_uGlassView, s_uResolveUse, s_uResolveLitUse, s_uCopyPx;
 static GLuint s_viewUbo[RING * MAX_CELLS];
 static GLuint s_surfTex, s_slopeTex, s_macroTex, s_poolTex, s_rippleTex, s_cloudTex, s_coatTex, s_liqSlopeTex, s_webTex, s_domeTex[3];
@@ -481,12 +512,14 @@ static bool setupLook() {
     s_pLiquid  = lookProgram(VS_LOOK, FS_LIQUID);
     s_pGlass   = lookProgram(VS_LOOK, FS_GLASS);
     s_pSky     = lookProgram(VS_FULL, sky + FS_SKYDOME);
+    s_pHalfZ   = lookProgram(VS_FULL, FS_HALFZ);
     s_pAo      = lookProgram(VS_FULL, FS_AO);
     s_pLamp    = lookProgram(VS_LAMP, FS_LAMP);
     s_pResolve = lookProgram(VS_FULL, plain);
     s_pReflect = lookProgram(VS_FULL, sky + FS_REFLECT);
+    s_pReflectMix = lookProgram(VS_FULL, FS_REFLECT_MIX);
     s_pCopy    = program(VS_FULL, FS_COPY);
-    if (!s_pSurface || !s_pLiquid || !s_pGlass || !s_pSky || !s_pAo || !s_pLamp || !s_pResolve || !s_pReflect || !s_pCopy) return false;
+    if (!s_pSurface || !s_pLiquid || !s_pGlass || !s_pSky || !s_pHalfZ || !s_pAo || !s_pLamp || !s_pResolve || !s_pReflect || !s_pReflectMix || !s_pCopy) return false;
 #ifdef R3D_GPU_LIGHT
     lit.replace(mark, 10, LIGHT_GLSL);
     s_pResolveLit = lookProgram(VS_FULL, "#define HAS_LIGHT\n" + lit);
@@ -496,10 +529,12 @@ static bool setupLook() {
     units(s_pLiquid,  { { "uSlopes", 0 }, { "uWeb", 1 }, { "uBelow", 2 }, { "uBelowZ", 3 } });
     units(s_pGlass,   { { "uBelow", 2 }, { "uBelowZ", 3 } });
     units(s_pSky,     { { "uPano", 0 }, { "uPanoOld", 1 } });
-    units(s_pAo,      { { "uDepth", 0 } });
+    units(s_pHalfZ,   { { "uDepth", 0 } });
+    units(s_pAo,      { { "uHalfZ", 0 } });
     units(s_pLamp,    { { "uDepth", 0 } });
     for (GLuint p : { s_pResolve, s_pResolveLit }) if (p) units(p, { { "uScene", 0 }, { "uAo", 1 }, { "uLamp", 2 }, { "uDepth", 3 }, { "uInfo", 4 } });
-    units(s_pReflect, { { "uPano", 0 }, { "uPanoOld", 1 }, { "uSoft", 2 }, { "uDepth", 3 }, { "uInfo", 4 } });
+    units(s_pReflect, { { "uPano", 0 }, { "uPanoOld", 1 }, { "uSoft", 2 }, { "uHalfZ", 3 }, { "uInfo", 4 } });
+    units(s_pReflectMix, { { "uHalf", 0 }, { "uInfo", 4 } });
     s_uSurfaceView = glGetUniformLocation(s_pSurface, "uView");
     s_uLiquidView  = glGetUniformLocation(s_pLiquid, "uView");
     s_uGlassView   = glGetUniformLocation(s_pGlass, "uView");
@@ -537,9 +572,9 @@ static GLuint newFbo(std::initializer_list<GLuint> cols, GLuint depthTex) {
 static bool ensureLookTargets() {
     if (s_lookW == s_w && s_lookH == s_h) return true;
     if (s_lookW) {
-        const GLuint f[] = { s_sceneFbo, s_copyFbo, s_aoFbo, s_lampFbo, s_softFbo[0], s_softFbo[1] }, t[] = { s_sceneTex, s_infoTex, s_copyTex, s_copyZ, s_aoTex, s_lampTex, s_softTex };
-        glDeleteFramebuffers(6, f);
-        glDeleteTextures(7, t);
+        const GLuint f[] = { s_sceneFbo, s_copyFbo, s_aoFbo, s_lampFbo, s_softFbo[0], s_softFbo[1], s_halfZFbo }, t[] = { s_sceneTex, s_infoTex, s_copyTex, s_copyZ, s_aoTex, s_lampTex, s_softTex, s_halfZ };
+        glDeleteFramebuffers(7, f);
+        glDeleteTextures(8, t);
     }
     const int hw = (s_w + 1) / 2, hh = (s_h + 1) / 2;
     s_sceneTex = target2D(GL_RGBA8, s_w, s_h);
@@ -558,6 +593,8 @@ static bool ensureLookTargets() {
     s_copyFbo  = newFbo({ s_copyTex }, s_copyZ);
     s_aoFbo    = newFbo({ s_aoTex }, 0);
     s_lampFbo  = newFbo({ s_lampTex }, 0);
+    s_halfZ    = target2D(GL_R16UI, hw, hh);
+    s_halfZFbo = newFbo({ s_halfZ }, 0);
     for (int i = 0; i < 2; i++) {
         glGenFramebuffers(1, &s_softFbo[i]);
         glBindFramebuffer(GL_FRAMEBUFFER, s_softFbo[i]);
@@ -708,6 +745,15 @@ static void copyBelow(GLuint from) {
     bindTex(3, GL_TEXTURE_2D, s_copyZ);
 }
 
+// Was in diesem Bildziel steht, wird gleich ganz uebermalt: Die Grafikeinheit muss es nicht erst aus dem Speicher holen
+static void forget(int colors, bool depth) {
+    if (s_cell.w != s_w || s_cell.h != s_h || SKIP(4)) return;
+    GLenum a[3]; int n = 0;
+    for (int i = 0; i < colors; i++) a[n++] = GL_COLOR_ATTACHMENT0 + (GLenum)i;
+    if (depth) a[n++] = GL_DEPTH_ATTACHMENT;
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, n, a);
+}
+
 static void halfCell(bool quarter = false) {
     const int d = quarter ? 4 : 2, x = s_cell.x / d, y = s_cell.y / d, x1 = (s_cell.x + s_cell.w + d - 1) / d, y1 = (s_cell.y + s_cell.h + d - 1) / d;
     glViewport(0, 0, quarter ? std::max(1, (s_w + 1) / 2 / 2) : (s_w + 1) / 2, quarter ? std::max(1, (s_h + 1) / 2 / 2) : (s_h + 1) / 2);
@@ -746,19 +792,29 @@ static void resolveLook(const Look& L, bool lit) {
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glBindVertexArray(s_emptyVao);
-    const bool ao = (L.fx & 2) != 0;
+    const bool ao = (L.fx & 2) != 0 && !SKIP(2);
+    if (L.fx & 6) {
+        glBindFramebuffer(GL_FRAMEBUFFER, s_halfZFbo);
+        forget(1, false);
+        halfCell();
+        glUseProgram(s_pHalfZ);
+        bindTex(0, GL_TEXTURE_2D, s_depthTex);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
     if (ao) {
         glBindFramebuffer(GL_FRAMEBUFFER, s_aoFbo);
+        forget(1, false);
         halfCell();
         glUseProgram(s_pAo);
-        bindTex(0, GL_TEXTURE_2D, s_depthTex);
+        bindTex(0, GL_TEXTURE_2D, s_halfZ);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
     if (L.lampCnt > 0 && !lit) drawLamps(L);
     glBindFramebuffer(GL_FRAMEBUFFER, s_plainFbo);
+    forget(1, false);
     fullCell();
     glUseProgram(lit ? s_pResolveLit : s_pResolve);
-    glUniform1i(lit ? s_uResolveLitUse : s_uResolveUse, (ao ? 1 : 0) | (L.atmo ? 2 : 0));
+    glUniform1i(lit ? s_uResolveLitUse : s_uResolveUse, (ao ? 1 : 0) | (L.atmo && !SKIP(8) ? 2 : 0));
     bindTex(1, GL_TEXTURE_2D, s_aoTex);
     bindTex(2, GL_TEXTURE_2D, s_lampTex);
     bindTex(3, GL_TEXTURE_2D, s_depthTex);
@@ -777,6 +833,7 @@ static void mirrorLook(GLuint pano) {
     glUseProgram(s_pCopy);
     for (int i = 0; i < 2; i++) {
         glBindFramebuffer(GL_FRAMEBUFFER, s_softFbo[i]);
+        forget(1, false);
         halfCell(i == 1);
         const GLuint from = i ? s_softTex : s_colorTex;
         glBindTexture(GL_TEXTURE_2D, from);
@@ -787,14 +844,20 @@ static void mirrorLook(GLuint pano) {
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1);
-    glBindFramebuffer(GL_FRAMEBUFFER, s_plainFbo);
-    fullCell();
+    glBindFramebuffer(GL_FRAMEBUFFER, s_lampFbo);           // das Lampenbild wird um diese Zeit nicht mehr gebraucht
+    forget(1, false);
+    halfCell();
     glUseProgram(s_pReflect);
     bindTex(1, GL_TEXTURE_2D, s_look.dome ? s_domeTex[s_look.dome->last] : pano);
     bindTex(2, GL_TEXTURE_2D, s_softTex);
-    bindTex(3, GL_TEXTURE_2D, s_depthTex);
+    bindTex(3, GL_TEXTURE_2D, s_halfZ);
     bindTex(4, GL_TEXTURE_2D, s_infoTex);
     bindTex(0, GL_TEXTURE_2D, s_look.dome ? s_domeTex[s_look.dome->front] : pano);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindFramebuffer(GL_FRAMEBUFFER, s_plainFbo);
+    fullCell();
+    glUseProgram(s_pReflectMix);
+    bindTex(0, GL_TEXTURE_2D, s_lampTex);
     glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
     glDrawArrays(GL_TRIANGLES, 0, 3);

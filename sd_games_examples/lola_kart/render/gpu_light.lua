@@ -8,12 +8,14 @@ return function(G)
   G.LIGHT = L
   local sin, cos, sqrt, min, max, abs = math.sin, math.cos, math.sqrt, math.min, math.max, math.abs
 
-  -- Schluessel im Spielstand (KV), Name, Stufen, Hinweis, Vorgabe
+  -- Schluessel im Spielstand (KV), Name, Stufen, Hinweis, Vorgabe. auto = Stufe, mit der "Automatisch" beginnt:
+  -- Nur dort wird gespart, wenn es stockt. Was fest gewaehlt ist, bleibt auch so.
+  local AUTO = "Automatisch"
   local ROWS = {
-    { "gfxbloom", "Leuchten", { [0] = "Aus", "Dezent", "Kräftig" }, "Lava, Turbo, Fackeln und Lampen strahlen", 1 },
-    { "gfxshad", "Schatten", { [0] = "Aus", "Einfach", "Weich" }, "Karts und Bäume werfen Schatten, die mit der Sonne wandern", 2 },
+    { "gfxbloom", "Leuchten", { [0] = "Aus", "Dezent", "Kräftig", AUTO }, "Lava und Turbo strahlen. Automatisch spart, wenn es stockt", 3, auto = 1 },
+    { "gfxshad", "Schatten", { [0] = "Aus", "Einfach", "Weich", AUTO }, "Wandern mit der Sonne. Automatisch spart, wenn es stockt", 3, auto = 2 },
     { "gfxlight", "Lichter", { [0] = "Aus", "Wenige", "Viele" }, "Fackeln und Laternen huschen über die Karts", 2 },
-    { "gfxfog", "Nebel und Strahlen", { [0] = "Aus", "Nebel", "Mit Strahlen" }, "Bodennebel, dazu Strahlen durch Bäume und Ruinen", 2 },
+    { "gfxfog", "Nebel und Strahlen", { [0] = "Aus", "Nebel", "Mit Strahlen", AUTO }, "Mit Sonnenstrahlen. Automatisch spart, wenn es stockt", 3, auto = 2 },
     { "gfxheat", "Hitzeflimmern", { [0] = "Aus", "An" }, "Über der Lava flimmert die Luft", 1 },
     { "gfxblur", "Bewegungsunschärfe", { [0] = "Aus", "An" }, "Beim Turbo verwischt der Rand des Bildes", 1 },
   }
@@ -24,21 +26,26 @@ return function(G)
   function L.available() return r3d and r3d.gl_light and true or false end
   function L.get(key) return L.mode[key] end
 
-  -- Stockt das Bild laenger, faellt von selbst weg, was am wenigsten fehlt. Jede Aenderung an den Schaltern versucht es wieder voll.
+  -- Stockt das Bild laenger, faellt bei den Schaltern auf "Automatisch" weg, was am wenigsten fehlt. Jede Aenderung an den
+  -- Schaltern versucht es wieder voll.
   local SAVE = { { "gfxfog", 1 }, { "gfxbloom", 0 }, { "gfxfog", 0 }, { "gfxshad", 1 } }      -- der Reihe nach: Schluessel, hoechste Stufe
   local KEY = { "gfxau", "gfxas" }                       -- KV: so viele Schritte sind gespart, ein Bild und geteiltes Bild
   local saved, view = { 0, 0 }, 1
 
+  local function isAuto(key) return BY[key].auto and L.mode[key] == #BY[key][3] end
   --- Was gerade wirklich gezeichnet wird
   local function level(key)
-    local n = L.mode[key]
+    if not isAuto(key) then return L.mode[key] end
+    local n = BY[key].auto
     for i = 1, saved[view] do if SAVE[i][1] == key then n = min(n, SAVE[i][2]) end end
     return n
   end
 
+  --- Spart "Automatisch" gerade, steht dabei, was noch uebrig ist
   function L.label(key)
-    local names, now = BY[key][3], level(key)
-    return now == L.mode[key] and names[now] or names[now] .. " (spart)"
+    local row, now = BY[key], level(key)
+    if isAuto(key) and now < row.auto then return AUTO .. ": " .. row[3][now] end
+    return row[3][L.mode[key]]
   end
   function L.cycle(key, dir)
     L.mode[key] = (L.mode[key] + (dir or 1)) % (#BY[key][3] + 1)
@@ -54,7 +61,7 @@ return function(G)
     local now = G.isSplit(G.splitViews()) and 2 or 1
     if now ~= view then view, slowT, avgDt = now, 0, 1 / 60 end
     local nxt = saved[view] + 1
-    while SAVE[nxt] and level(SAVE[nxt][1]) <= SAVE[nxt][2] do nxt = nxt + 1 end      -- ist schon aus
+    while SAVE[nxt] and (not isAuto(SAVE[nxt][1]) or level(SAVE[nxt][1]) <= SAVE[nxt][2]) do nxt = nxt + 1 end      -- fest gewaehlt oder schon weg
     if not SAVE[nxt] then return false end
     avgDt = avgDt + (min(dt, 0.1) - avgDt) * 0.05
     slowT = avgDt > G.slowDt(SLOW_FPS) and slowT + dt or 0
@@ -207,7 +214,7 @@ return function(G)
     local d = sky and sky.discCol or { 1, 0.94, 0.78 }
     set(P.shaftCol, d[1], d[2] * mix(1, 0.92, low), d[3] * 0.85)
 
-    P.glow = (M.gfxbloom == 2 and 0.80 or 0.45) * mix(0.8, 1.15, night)
+    P.glow = (P.bloom == 2 and 0.80 or 0.45) * mix(0.8, 1.15, night)
     P.glowFrom = mix(0.86, 0.66, night)
 
     local want = pl and (pl.boostTimer or 0) > 0 and G.state == "race" and 1 or 0

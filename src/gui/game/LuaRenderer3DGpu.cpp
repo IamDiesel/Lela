@@ -263,6 +263,13 @@ static constexpr EGLint WINDOW_BIT = 0;
 #endif
 static GLuint target2D(GLenum fmt, int w, int h);
 static void   dropChanged();
+// Messprogramm: Teile im laufenden Bild abschalten und die Zeiten vergleichen (g_gpuSkip)
+#ifdef R3D_GPU_AB
+int g_gpuSkip = 0;
+#define SKIP(bit) ((g_gpuSkip & (bit)) != 0)
+#else
+#define SKIP(bit) false
+#endif
 #include "LuaRenderer3DGpuCanvas.h"
 #if __has_include("LuaRenderer3DGpuLight.h")
 #define R3D_GPU_LIGHT
@@ -341,7 +348,10 @@ static bool setup() {
     for (GLuint p : { s_progAtlas, s_progImage }) { glUseProgram(p); glUniform1i(glGetUniformLocation(p, "uCoat"), 4); }
     const char* ext = (const char*)glGetString(GL_EXTENSIONS);
     s_getQuery64 = (PFNGLGETQUERYOBJECTUI64VEXTPROC)eglGetProcAddress("glGetQueryObjectui64vEXT");
+#ifdef R3D_GPU_AB
+    // Nur im Messprogramm: Die Zeitmessung bremst das S21 stark (Freibad mit allem 42 statt 55 Bilder je Sekunde)
     s_hasQuery = ext && strstr(ext, "GL_EXT_disjoint_timer_query") && s_getQuery64;
+#endif
     if (s_hasQuery) glGenQueries(RING, s_query);
     if (glGetError() != GL_NO_ERROR) return fail("Puffer");
     s_verts = (Vert*)malloc(sizeof(Vert) * MAX_VERTS);
@@ -599,7 +609,7 @@ bool scene(const Frame& f) {
     const auto draw = [&](int k) { glDrawElements(GL_TRIANGLES, count(k), GL_UNSIGNED_INT, (const void*)(size_t)(start[k] * sizeof(uint32_t))); };
     bool lit = false;
 #ifdef R3D_GPU_LIGHT
-    lit = lightOn();
+    lit = lightOn() && !SKIP(64);
 #endif
     s_lookOn = lit || L.fx || L.atmo || L.dome;
     const bool liquid = count(P_LAVA) > 0 || count(P_WATER) > 0;
@@ -627,7 +637,12 @@ bool scene(const Frame& f) {
     glDepthFunc(GL_GREATER);
     glClearDepthf(0.0f);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    if (!first || s_lookOn) glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
+    if (s_cell.w == s_w && s_cell.h == s_h) {
+        forget(s_lookOn ? 2 : 1, true);
+        glDisable(GL_SCISSOR_TEST);                        // ganz loeschen ist auf dem Handy umsonst, ein Ausschnitt nicht
+        glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
+        glEnable(GL_SCISSOR_TEST);
+    } else if (!first || s_lookOn) glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
 
     const float vx = 2.0f / (float)s_w, vy = 2.0f / (float)s_h, ox = (float)s_cell.x * vx - 1.0f, oy = (float)s_cell.y * vy - 1.0f;
     if (L.coat && s_coatTex) bindTex(4, GL_TEXTURE_2D, s_coatTex);
@@ -717,7 +732,7 @@ bool scene(const Frame& f) {
     }
     glDepthMask(GL_FALSE);
     if (s_lookOn) resolveLook(L, lit);
-    s_mirrorDue = s_lookOn && (L.fx & 4);
+    s_mirrorDue = s_lookOn && (L.fx & 4) && !SKIP(1);
     s_mirrorPano = pano;
     s_look.dome = L.dome;
     glBindFramebuffer(GL_FRAMEBUFFER, s_fbo);
@@ -832,7 +847,7 @@ bool finish(uint16_t* fb, Times& t) {
         for (size_t i = 0, n = (size_t)s_w * s_h; i < n; i++)
             fb[i] = (uint16_t)(((px[i * 4] >> 3) << 11) | ((px[i * 4 + 1] >> 2) << 5) | (px[i * 4 + 2] >> 3));
     }
-    if (s_window[0] == EGL_NO_SURFACE && s_window[1] == EGL_NO_SURFACE) glFlush();                // sonst schickt show() alles ab
+    glFlush();                                               // gleich losschicken: show() wartet erst auf einen freien Puffer
     const GLenum err = glGetError();
     if (err != GL_NO_ERROR) { snprintf(s_info, sizeof(s_info), "geht nicht: GL %x", (unsigned)err); s_state = State::Broken; return false; }
     t = { t1 - t0, 0, nowUs() - t1, s_gpuUs };

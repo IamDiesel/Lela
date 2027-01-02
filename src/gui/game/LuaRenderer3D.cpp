@@ -1770,6 +1770,8 @@ static bool  s_coverOn  = false;
 static bool     s_gpuWanted = false;          // r3d.gpu(true)
 static bool     s_gpuFrame  = false;          // dieses Bild fuellt die Grafikeinheit
 static R3dGpu::Times s_gpuTimes = {};
+#else
+static constexpr bool s_gpuFrame = false;
 #endif
 #else
 static constexpr bool isHdSurface(uint8_t) { return false; }
