@@ -24,18 +24,23 @@ Pfade ohne Ordner davor liegen in `sd_games_examples/lola_kart/`.
 - [D] Steigungen wirken nur leicht auf das Tempo.
 - [D] Die Touch-Steuerung bleibt, wie sie ist. Mit Controller gibt man selbst Gas.
 - [D] Kein Geist- und kein Zeitfahrmodus.
+- [D] Umdrehen und Rückwärtsfahren gibt es als Option „Freies Fahren“, ab Werk aus. [C] Eine neue Karte muss sich damit auch von hinten befahren lassen.
 
 **Einheitliche Bedienung**
 
 - [D] Drift löst immer die Taste aus, die für Drift festgelegt ist, auch bei gehaltenem Gas. Hüpfen im Minispiel liegt auf einer Schultertaste.
 - [D] Belegt wird nur, was wirklich gedrückt wurde: je Aufgabe zwei Tasten (oder leer), keine Taste doppelt.
+- [D] Türen und Tore öffnet eine Triggertaste. [C] Es ist L2, dazu Y wie bisher; R2 bleibt Gas.
 - [D] Touch ist eine eigene Eingabe wie ein Controller. Spieler lassen sich auch wieder entfernen.
 - [D] **Gut funktionierende Mechaniken, Hinweise und Textpositionen werden für eine neue Karte nicht ohne Rücksprache geändert.**
   Menüs und allgemeine Hinweise sehen auf allen Karten gleich aus und verhalten sich gleich.
 - [D] Ist ein Weg zu, muss man das sehen. Rot heißt gesperrt, Blau heißt: lässt sich öffnen.
+- [D] Kein Streckenrand ohne Zaun, an dem man trotzdem hängen bleibt: Entweder darf man darüber hinausfahren, oder dort steht ein Zaun. Kein Zaun endet ohne Pfosten.
 - [D] Bei Abkürzungen steht Rot **nur** für gesperrt. Schwierigkeit: 1 Pfote grün, 2 Pfoten gelb, 3 Pfoten violett.
 - [D] Texte und Sprüche verdecken nie die Sicht auf die Strecke.
 - [D] Jedes Item hat ein eigenes Symbol.
+- [D] Gut und Schlecht auf der Strecke unterscheidet man an der Form: rund und Türkis = gut, Zacken und Orange = schlecht, halb und halb
+  = hat einen Haken. Schlaglöcher und Pfützen bleiben ohne Zeichen. In den Einstellungen abschaltbar.
 
 **Geräte**
 
@@ -96,6 +101,7 @@ Pfade ohne Ordner davor liegen in `sd_games_examples/lola_kart/`.
 - [ ] Auf dem Tab5 höchstens rund 5900 feste Flächen. Streckenbau dort testen, er hat eine Zeitgrenze.
 - [ ] Höchstens 512 Segmente
 - [ ] Abkürzungstabelle und Rundenevents in den Spielregeln ergänzen
+- [ ] Strecken-Info: Eintrag in `data/track_info.lua` (zwei bis vier Karten, Mitte, letzte Runde), Bilder in `sprites/info/` und `klein/`
 
 ## 4. Neue Figur, neues Kostüm, neues Kart
 
@@ -172,7 +178,7 @@ Für die übrigen Figuren gibt es noch keinen bestätigten Steckbrief.
 - [ ] Name: `KIT.ITEMS` in `render/kit.lua`. Symbol: `tools/build_item_symbols.py`, danach `tools/gen_raw_sprites.py`
 - [ ] Testmenü: `DEV_ITEM_IDS` und `DEV_ITEM_NAMES` in `core/progress.lua`, gleiche Reihenfolge
 - [ ] Fallen: `TRAP_MESH` in `render/models3d.lua` und das gemalte Bild in `render/renderer3d.lua`
-- [ ] Das Tab5 fasst nur 96 Modelle und ist voll. Neue Modelle vor `defineScenery()`.
+- [ ] Das Tab5 fasst nur 96 Modelle und ist seit der Schleuder der Burg (29.12.2026) ganz voll. Für ein neues Modell muss dort ein anderes weichen.
 - [ ] WLAN: Über einen Treffer entscheidet das Gerät des Getroffenen.
 - [ ] Item in den Spielregeln beschreiben
 
@@ -185,7 +191,10 @@ Für die übrigen Figuren gibt es noch keinen bestätigten Steckbrief.
 | Anleitung für Abkürzungen | Tafel unter dem Funk-Banner, dazu der Pfeil am Bildrand (`ROUTES.guide`) |
 | Treffer mit Namen | links unter der Anzeige |
 | Gespräch von Krachkauz und Frau Einhorn | klein links unter den Meldungen, im geteilten Bild gar nicht |
+| Rennstart | immer eine Ampel [D], nie eine Zahl: oben in der Mitte jedes Bilds, auch auf dem Handy als Lenkrad (`RACEHUD.lamps`) |
 | Hinweise im geteilten Bild | am Himmel oder unter dem Kart, nie auf der Straße davor (`HUD.hints`) |
+| Felder im geteilten Bild | alle gleich groß [D]; bei 3, 5 und 7 Spielern zeigt das freie Feld Rangliste und Karte |
+| Item im geteilten Bild | nur oben rechts im Feld des Spielers, nie über dem Kart [D] |
 
 - [D] Höchstens **ein** Wortwechsel von Krachkauz und Frau Einhorn je Rennen.
 - [C] Für weitere Paare gilt dieselbe Grenze, zusammen höchstens einer je Rennen.
@@ -218,12 +227,18 @@ Für die übrigen Figuren gibt es noch keinen bestätigten Steckbrief.
 - Neue Fahrer (Krachkauz, Frau Einhorn, Frettchen) sind sofort frei, dazu ihre Lieblingsitems, Karts und Angriffe
 - Freischaltung: Falsches Küken (8 Hupen-Treffer oder 7 Aufgaben), Dino-Baby (10 Stunt-Tricks oder 8 Leckerlis),
   Formel 1 (3 Siege oder 1 Aufgabe im Katzen-GP)
+- Zwölf Kostüme (Entwurf am 29.12.2026 von Daniel freigegeben): Namen, Rückentexte und die Bedingungen in `SKIN_RULES`. Lola und
+  Snuggles bekommen ihr Detektivkostüm gleichzeitig (9 Aufgaben oder 5 Leckerlis), weil sie ein Duo sind
+- Seite „Belohnungen“: Kostüme stehen je Fahrer in einer Zeile (Punkte und das nächste fehlende), 27 einzelne passen nicht mehr
 - Fährt Krachkauz oder Frau Einhorn mit, kommt der andere als Computergegner dazu
 - Burg: Name, Pfotenstufen und Aufgaben der drei Wege, Abenteuer-Cup
+- Freibad Wasserscheu: Name, Bademeister Kralle, Sprung-Jury, „Badeschluss“ in der letzten Runde, Pfotenstufen der drei Rutschen, drei Aufgaben
 - Schnurrstrand: Name, Musik, Strand-Items nur dort, Möwenschreck für alle frei
 - Kaiserwanne für alle Fahrer frei
 - Mods: Heck als vierte Art, drei Teile je Art sofort frei
 - Verschleiß: 6 Sekunden Schonzeit, drei Werkzeugkisten je Runde, nach der ersten Panne hält das Kart länger
+- Drehen bei Treffern (Stufen und Vorgabe 1/2 von Daniel): gilt auch für Pfützen, Motorplatzer und Computergegner, Tempoverlust und
+  Schutzzeit bleiben in jeder Stufe gleich, im WLAN zählt der Host
 - Karts sind ab Werk gemalt, 3D ist eine Option
 - Der Name „Pfotenparty“
 - Alle Regeln mit [C] in dieser Datei

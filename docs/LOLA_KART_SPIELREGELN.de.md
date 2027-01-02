@@ -16,10 +16,13 @@ Grundsätze, Ablauf und Checklisten für neue Karten, Figuren und Items: `LOLA_K
 | | Touch | Controller |
 |---|---|---|
 | Gas | von allein | **A** oder R2 (abschaltbar: „GAS (CONTROLLER)“) |
-| Bremse | BREMSE | B oder L2 |
+| Bremse | BREMSE | B |
 | Drift und Hüpfen | DRIFT | R1 |
 | Item | ITEM | X oder L1 |
-| Miau | Tipp aufs eigene Kart | Y |
+| Miau, Türen öffnen | Tipp aufs eigene Kart | **L2** oder Y |
+
+Bis App 95 bremste L2. Beim ersten Start danach stellt `moveL2` in `core/pads.lua` auch gespeicherte Belegungen um, wenn L2 noch auf
+seinem alten Platz liegt, B oder eine andere Taste bremst und Miau ein Feld frei hat. Alles selbst Geänderte bleibt.
 
 In den Minispielen gilt ein eigener Tastenblock:
 
@@ -37,12 +40,13 @@ In den Minispielen gilt ein eigener Tastenblock:
   mitspielen“. Nicht am Gastgeber mit Fernseher und nicht auf Geräten mit eingebauten Tasten.
   Neigung gibt es nur für den Touch-Spieler; teilen sich mehrere das Handybild, ist sie zuerst aus.
 - **Bild am Handy mit Touch-Spieler:** Zeigt der Fernseher die anderen, gehört das Handybild ihm allein. Sonst ist es geteilt, seine
-  Knöpfe liegen an den gewohnten Stellen über dem ganzen Bild. Gemeinsame Minispiele: ein Bild und seine Knöpfe.
+  Knöpfe liegen an den gewohnten Stellen über dem ganzen Bild. Sein Item steht wie bei allen oben rechts in seinem Fenster,
+  benutzt wird es mit einem Tipp unten in der Bildmitte. Gemeinsame Minispiele: ein Bild und seine Knöpfe.
 - Lenken durch Neigen ruht, solange ein Controller benutzt wird (`IN.tilting` in `core/input.lua`). Es kommt
   mit dem Wechsel zu Touch zurück.
 - „Nullen“ (Knopf über BREMSE, solange die Neigung lenkt; auch STEUERUNG > „Neigung nullen“): Die jetzige Haltung ist
   geradeaus. Das gilt bis zum Neustart des Spiels. Ohne eigenes Nullen misst jeder Rennstart die Haltung selbst.
-- Raketenstart mit Controller: Gas bei Gelb.
+- Raketenstart: mit Controller Gas bei Gelb, sonst die Item-Taste. Bei Rot platzt der Motor, siehe „Startampel“.
 - Tab5-Tastatur: Lenken mit ← → oder A D, Bremsen ↓ oder S, Drift/Springen Leertaste oder Strg, Item Enter, E, M oder
   Alt, Miau Q, Menü Esc oder P, Zurück Rücktaste. Gas von allein. Tasten lassen sich halten und kombinieren.
 - „STEUERUNG“ hat am Tab5 zwei Zeilen mehr: „Tastatur“ (Wie Lela OS, An, Aus) und „Bildschirm drehen“ (Wie Lela OS,
@@ -67,11 +71,34 @@ In den Minispielen gilt ein eigener Tastenblock:
   eigenen Controller-Namen zeigt auch das Schild vor dem Start (`G.PADS.ownName(fahrer)`).
 - Bei zwei Spielern liegen die Bilder nebeneinander, auf Wunsch untereinander (GRAFIK > „BEI 2 SPIELERN“).
 
+### Freies Fahren (Option, ab Werk aus, `core/free_drive.lua`)
+
+**Optionen > Rennen und Regeln > „Freies Fahren“** (`G.freeDrive`, im Spielstand `freedrive`). Aus fährt das Spiel genau wie ohne diese Datei:
+Das Kart dreht sich höchstens 66° von der Straße weg und kommt deshalb immer voran. An:
+
+- **Umdrehen:** Bremse halten und lenken. Unter 45 % des Höchsttempos dreht das Kart fast auf der Stelle, einmal herum in gut einer
+  Sekunde. Schnell und ohne Bremse bleibt es bei höchstens 83°, damit sich niemand aus Versehen umdreht.
+- **Rückwärtsgang:** Bremse nach dem Stillstand weiter halten. Höchstens 28 % des Höchsttempos, die Anzeige zeigt „R“. Im Code ist das
+  `r.rev`, `r.speed` bleibt dabei 0.
+- **Kamera** folgt der Nase ganz statt zu 55 %, in Tunneln rückt sie beim Wenden näher heran.
+- **Falsche Richtung:** nur ein Hinweis, niemand wird zurückgesetzt. Rückwärts über die Ziellinie zählt eine Runde zurück.
+  Turbofelder, Rampen, Ringe, Windschatten, Ansagen und die Tafel für Abkürzungen gelten nur in Rennrichtung.
+- **Lücken und Tore:** Springen geht nur vorwärts, gegen die Richtung hält das Kart an der Kante. Tore bleiben von hinten zu.
+- Die flachen Strecken 1 bis 4 kennen keinen Winkel, dort gibt es nur den Rückwärtsgang.
+- Gilt je Gerät, weitere Controller übernehmen den Schalter des ersten. Computergegner fahren wie immer. Im WLAN sind keine neuen Pakete nötig
+  (`MP.PROTO` bleibt), flüssig zeigen den Geisterfahrer aber nur Geräte mit diesem Stand (`core/glide.lua`).
+- Beim Bauen: Wer mit `r.relYaw` rechnet, nimmt `G.FREE.fold`/`unfold`, und was nur in Rennrichtung gelten soll, prüft
+  `G.FREE.against(r)`.
+
 ## Fahren
 
 - **Drift-Turbo** in drei Stufen (`G.DRIFT_TIERS`), auch die KI nutzt ihn.
 - **Ein Drift ist immer eine Kurve** (`DRIFT_TURN`, `DRIFT_TIGHTEN`, `DRIFT_WIDEN` in `core/physics.lua`): Einlenken macht sie
   enger, Gegenlenken weiter, geradeaus geht es nicht. Wer trotzdem geradeaus rutscht, lädt nichts auf und verliert den Drift.
+- **Drifttaste zu früh gedrückt** (`G.driftWaits`): Wer sie schon vor dem Start, beim Anfahren oder nach einem Rempler hält,
+  driftet, sobald Tempo und Lenkung reichen. Loslassen und neu drücken ist nicht nötig.
+- **Fehlersuche Drift** (`core/pad_trace.lua`, `KeyLog.java`): Bleibt der Drift trotz Taste, Tempo und Lenkung aus, zählt der
+  Spielstand mit (`driftnix`, `driftnixa`). `tasten.txt` neben `takt.txt` enthält, welche Tasten Android meldet. Nur vorübergehend.
 - **Zieleinlauf** (`core/finish.lua`): Das Kart rollt von allein weiter, der Fahrer jubelt, rechts füllt sich die Zielliste.
   Nach 1,7 Sekunden erscheint „WEITER / BEENDEN“ und wartet. Im Cup zählt das Rennen auch bei „BEENDEN“.
   Im WLAN bleibt es beim bisherigen Ablauf.
@@ -105,8 +132,28 @@ In den Minispielen gilt ein eigener Tastenblock:
 ## Treffer und Hindernisse
 
 - Nach einem Treffer ist das Kart während des Drehers und danach 0,3 Sekunden unverwundbar (`SAFE_AFTER_HIT`).
+- **Drehen bei Treffern: Aus, 1/3, 1/2, Voll** (`core/spin.lua`, KV `spin`, ab Werk 1/2) in den Optionen und in der Pause unter
+  Einstellungen. Anteil der vollen Drehzeit für alles, was ein Kart dreht: Items, Hindernisse, Pfützen, Fallen, Rammen mit Stern und
+  Motorplatzer am Start. Bei Aus fährt man sofort weiter. Der Tempoverlust durch den Treffer selbst und die Dauer der Unverwundbarkeit
+  bleiben in jeder Stufe gleich. Gilt auch für Computergegner und ab dem nächsten Rennstart. Im WLAN zählt die Wahl des Hosts.
+- **Pfützen, Schlaglöcher und Wassernäpfe** (`PUDDLE` in `core/physics.lua`), auf allen Strecken und auch für Computerfahrer:
+  Jede dreht ein Kart höchstens einmal, erst ganz draußen (`inPuddle`, `inBowl`) kann sie es wieder erwischen. Unter 30 % der
+  Höchstgeschwindigkeit gibt es keinen Dreher, das Kart holpert durch und verliert 15 % Tempo. Es zählt das Tempo beim Hineinfahren.
+- **Wurfgeschosse** (Wollknäuel, Schneeball, Fußball, Wasserball; `core/physics.lua`): Das Wollknäuel fliegt gut doppelt so schnell
+  wie das Höchsttempo der Klasse. Auf Nebenstrecken bekommen Geschosse denselben Streckenfaktor (`seg.zMul`) wie die Karts
+  (`throwRate`), sonst hängen die Karts sie dort ab. Neue Geschosse ebenso bewegen.
+- **Reichweiten auf Nebenwegen**: Hupe und andere Druckwellen, Lasso, Rempeln, Fallen (Auslösung und Ablageabstand) und die Monsterwelle nehmen
+  ihre Reichweite mit demselben Faktor mal (`PHYS.roadRate`), reichen also überall gleich viele Meter weit.
 - **HINDERNISSE: WENIG, NORMAL, VIEL** (`core/obstacles.lua`) in den Optionen und in der Pause unter Einstellungen. Gilt ab dem
   nächsten Rennstart. Wenig lässt jedes zweite Hindernis weg, Viel stellt weitere dazu. Im WLAN zählt die Wahl des Hosts.
+
+- **Zeichen gut und schlecht** (`render/signs.lua`, ab Werk an) in den Optionen und in der Pause unter Einstellungen. Nur Anzeige, jedes
+  Gerät für sich. Gut = runder Ring in Türkis (Item-Boxen, Geschenke, Gold-Leckerlis, Werkzeug). Schlecht = Zackenkranz in Orange, aus
+  der Nähe mit schwebendem Ausrufezeichen über den nächsten drei Gefahren (Fallen, Hindernisse). Haken = halb und halb (Eis und Pommes im
+  Freibad). Die Köderbox zeigt ihre Zacken erst aus nächster Nähe. Ohne Zeichen: Pfützen, Schlaglöcher, Wassernäpfe, Geschosse. Turbofelder
+  sind auf allen Strecken türkis-weiß, auf 3D-Strecken wechselt ihre Farbe beim Umschalten mit dem nächsten Rennstart. Hindernisse aus
+  `G.dynObs`, `G.traps` und `G.vacuums` bekommen das Zeichen von selbst, Eigenes einer Strecke steht in `OWN`. Das Tab5 kennt `r3d.decal`
+  nicht und zeigt auf 3D-Strecken nur die schwebenden Zeichen. Bilder: `sprites/info/zeichen_*.png`.
 
 ## Strand-Items (`core/beach_items.lua`)
 
@@ -166,9 +213,19 @@ Gilt in der Partyregel „Schrottkart“ und mit dem Schalter „Verschleiß“ 
 - **Zweite Skins** behalten Kopf, Fell und Gesicht des ersten, nur Kleidung und Zubehör wechseln. Gebaut werden sie mit
   `tools/build_costume_skins.py` aus den Originalen und den Kleidungsteilen in `tools/costume_parts/`.
 - **Kostüme** stehen je Fahrer in `skins` (`data/drivers.lua`). Überall gilt dieselbe Angabe: `false` = Original, sonst die
-  Nummer in dieser Liste, `G.skinSuffix` macht daraus die Nachsilbe der Bilder und Modelle (`_skin`, `_skin2`). Bedingungen
-  stehen in `SKIN_RULES` (`core/progress.lua`), gespeichert wird in zwei Bitmasken (`prg_sk`, `prg_sk2`). Im WLAN hat `look`
+  Nummer in dieser Liste, `G.skinSuffix` macht daraus die Nachsilbe der Bilder und Modelle (`_skin`, `_skin2`, `_skin3`). Bedingungen
+  stehen in `SKIN_RULES` (`core/progress.lua`), gespeichert wird in drei Bitmasken (`prg_sk`, `prg_sk2`, `prg_sk3`). Im WLAN hat `look`
   zwei Bit für das Kostüm, mehr als drei Kostüme je Fahrer passen nicht hinein.
+- **Zwölf Kostüme vom 29.12.2026:** Meisterdetektivin (Lola), Meisterdetektiv (Snuggles), Bademeister und Falscher Fuchs
+  (Entenküken), Don Lachs (Oranger Kater), Disco-Dobby, Hawaiiurlaub (Herr Pinguin), Rockstar (Frau Pinguin), Zauberschülerin
+  (Girl), Ritter Kochtopf (Boy), Nachtschicht (Krachkauz), Spielleiterin (Frau Einhorn). Die Teile stehen in
+  `render/kart3d_costumes.lua`, die Stoffe malt `tools/figure_art/costume_art.py` auf das Original (Kopf und Fell bleiben), die
+  gemalten Fahrerbilder sind Aufnahmen des Modells in Größe und Lage der alten Bilder.
+- **Podium und Katzbalgerei** zeigen ein Kostüm nur, wenn es in `stage` (`data/drivers.lua`) steht, sonst das Original
+  (`G.stageId`). Bisher hat das nur Formel 1: `build_podium.py ferret_skin` und `build_fight_sprites.py ferret_skin`.
+- **Bildplätze:** Im Rennen ist je Fahrer nur das getragene Kostüm geladen. Drehende Räder, Jubelpfoten und Blinzeln lädt
+  `ANIM.prepare` nur für gemalte Karts, 3D-Karts machen das selbst (rund 25 Plätze weniger). Deshalb kommt es nach
+  `K3D.prepareRace` und noch einmal, wenn jemand die Karts mitten im Rennen umschaltet.
 - **Krachkauz** (Eule, Fahrer 12): Informatiker mit Bandshirt, hört Metal, weiß alles besser, trägt keine Brille. Zieht oft
   Zauberbuch oder Gewitter. Er hebt immer den ganzen Flügel mit vier Federn, nie eine einzelne Feder.
 - **Frau Einhorn** (Fahrer 13): Kinderpädagogin, schlau, spielt Gesellschaftsspiele und zockt, mit Krachkauz verheiratet. Zieht oft
@@ -222,6 +279,32 @@ Gilt in der Partyregel „Schrottkart“ und mit dem Schalter „Verschleiß“ 
 - Einzelrennen und erstes Cup-Rennen: ausgelost (`PHYS.drawGrid`).
 - Danach startet im Cup jeder auf dem Platz, auf dem er zuletzt ins Ziel kam.
 - Im WLAN lost der Host einmal und schickt die Aufstellung mit dem Startpaket.
+- Zwei versetzte Reihen, 170 zwischen zwei Plätzen (`GRID_STEP`); Karts rempeln erst unter 95.
+- **Computergegner am Start** (Daniel, 30.12.2026: „intelligent aggressiv“; `core/ai.lua`): Sie zocken an der Ampel mit
+  (`AI.launch`, bei Normal rund 30 % Raketenstart, 6 % Motorplatzer) und suchen 8 s lang Lücken (`findGap`), statt alle auf
+  dieselbe Spur zu ziehen. Drängler lassen weniger Luft.
+- **Rempler:** Das leichtere Kart wird weiter zur Seite geschoben, wer auffährt, verliert Tempo. Drehen kann nur ein Kart mit Stern.
+
+## Startampel
+
+- Rot bei 0,8 s, Gelb bei 1,8 s, Grün bei 2,8 s, dann leuchtet Grün noch 0,8 s mit „Los!“ (`PHYS.updateCountdown`).
+- Überall dieselbe Ampel (`RACEHUD.lamps`): im ganzen Bild, in jedem Feld des geteilten Bilds und auf dem Handy als Lenkrad.
+- **Zocken** (Daniel, 30.12.2026; `PHYS.startGrade`): Der erste Druck ab Rot zählt, Gas am Controller genauso wie die Item-Taste.
+  Bei Rot platzt der Motor: Er zieht 0,9 s nicht, egal wie „Drehen bei Treffern“ steht. Bei Gelb gibt es Turbo, je schneller
+  gedrückt, desto länger: von 2,4 s bis 0,45 s (ab 0,8 s nach Gelb). Bis 0,45 s nach Gelb zählt es als Raketenstart für die Aufgaben.
+- Solange die Ampel dunkel ist, zählt nichts, auch nicht, wenn man die Taste von da an gedrückt hält.
+- Im geteilten Bild steht der Hinweis dazu auf dem Namensschild (`render/split_who.lua`).
+
+## Strecken-Info vor dem Start (`core/track_info.lua`, `render/track_info.lua`)
+
+Eine Tafel erklärt vor dem Rennen, was es auf der Strecke gibt: zwei bis vier Karten (Bild, Zeichen, Name, ein Satz) und je eine Zeile für „Ab der Mitte“ und „Letzte Runde“. Texte und Zeichen stehen in `data/track_info.lua`, Bilder in `sprites/info/` (288 x 150, für das Tab5 dieselben in `klein/`, 200 x 104).
+
+- **Allein:** Beim ersten Mal auf einer Strecke wartet die Tafel auf einen Druck. Danach kommt nur der Kameraflug, „Was gibt's hier?“ (Y oder Tippen) holt sie zurück. Gemerkt wird das je Gerät (`tinfo_seen`).
+- **Mehrere:** Kennt ein Gerät die Strecke nicht, sehen alle eine große Tafel. Los geht es, wenn alle „Bereit“ gedrückt haben, der Gastgeber ein zweites Mal drückt oder nach 20 Sekunden.
+- **Pfotenparty:** Die Karten stehen auf der Seite vor dem Rennen, neben den Minispiel-Toren. Keine eigene Tafel.
+- **Pause > „Strecken-Info“** zeigt sie jederzeit. **Optionen > Rennen und Regeln > „Strecken-Info“**: Nur neue (ab Werk), Immer, Aus (`tinfo`).
+- **Tab5:** Die Tafel liegt auf dem Streckenbild statt über dem Kameraflug.
+- **WLAN:** `LKM|TINFO|Rennen|Platz|will|bereit` zum Gastgeber, `LKM|TINFO|Rennen|an|Bereit-Maske|Rest` an alle.
 
 ## Abkürzungen (`core/routes.lua`)
 
@@ -253,6 +336,8 @@ Hauptstrecke, damit Runden, Plätze und Items unverändert gelten. Auf der kürz
 - Die Computergegner wagen und schaffen die Wege je nach Schwierigkeitsgrad (`AI_TAKE`, `AI_OK`).
 - Tafel, Pfeil am Bildrand, Bogen, Farbstreifen und Kurventafeln sind auf allen Strecken gleich (Wunsch von Daniel). Neue Strecken
   benutzen sie unverändert, Änderungen daran nur nach Rücksprache.
+- **Offenes Tor ist offen für alle**: Steht ein Tor sichtbar offen (`doorT` > 0,45), weil gerade jemand hindurch ist, fährt man ohne eigene Aufgabe mit durch.
+- Fallen und Geschosse (`G.traps`, `G.yarns`) liegen auf dem Belag (`K3GROUND.at` in `render/models3d.lua`), nicht auf der tieferen Streckenlinie `seg.wy`.
 - Neue Abkürzung: in der Strecke `G.ROUTES.add{...}` nach dem Bau der Segmente aufrufen.
   Vorbilder: `tracks/track7_supermarkt.lua` und `tracks/track9_catgp.lua`.
 
@@ -267,6 +352,8 @@ Hauptstrecke, damit Runden, Plätze und Items unverändert gelten. Auf der kürz
 | 11 Tierarzt | Express-Laufband | Miau-Tür zum OP | Röntgenröhre: Sprung durch die offene Röhre |
 | 12 Schnurrstrand | – | Pommesbude: ein Item als Pfand abgeben; Sandbank (offen bei Ebbe); Sandburg: Miau rufen | Walrücken: von Wal zu Wal hüpfen; Schatzgleis im Vulkan (nur letzte Runde): schmal, ohne Geländer, über Lava |
 | 13 Burg Schnurrstein | Hühnerhof: Miau rufen | Geheimgang: ein Item als Wegezoll (ab Runde 2) | Mutprobe: vom Biketrail über Straße und Bach springen |
+| 14 Schnurrtempel | Katzenklappe: Miau rufen | Opfergabe: ein Item abgeben | Pendelsteg: schmal, durch drei schwingende Fischgräten |
+| 15 Freibad Wasserscheu | Raupentunnel: mit Schwung ins Maul hüpfen | Schwarzes Loch: dunkle, kurvige Röhrenrutsche | Kamikatze: steile, schmale Rutsche ohne Rand |
 | 1 bis 4 (2D) | Turbo-Gasse: schmale Randspur mit zwei Pfeilen | Drift-Tor: öffnet nur, wenn der Drift funkelt | – |
 
 ### Schwierigkeit messen
@@ -311,7 +398,9 @@ bergab über die Kante), `camMinY` und `camMaxY` (Grenzen der Kamera, zum Beispi
 - Burg Schnurrstein (`tracks/track13_*.lua`): Runde 1 führt über eine Umleitung durch die Ruine und den Biketrail. Sobald der Führende
   auf dem Weinberg ist, schließt die Umleitung (`REBUILD_AT`). Die Burg wächst auf jedem Gerät erst aus der Staubwolke, wenn der
   eigene Spieler auf sie zufährt (`RAISE_AT`). Danach geht es durch Rittersaal, Küche und Schatzturm. Am Schluss Belagerung: Drei Katapulte
-  werfen Kohlköpfe und Wolle, Takt nach der Rennzeit.
+  werfen Kohlköpfe und Wolle, Takt nach der Rennzeit. Auf dem Wehrgang schießt man zurück: Drei Platten lösen je eine Schleuder aus,
+  jede gehört zu einem Katapult. Es wirft dann 52 Sekunden lang nichts, das gilt für alle Fahrer. Zwischen den Platten passiert nichts,
+  Computergegner schießen nicht.
 - 2D-Strecken (`tracks/classic_life.lua`), jeweils Mitte und Schluss: 1 Rasensprenger und Maulwurfshügel,
   2 Gartenschlauch und Bienen, 3 Licht aus und freies Parkett als Innenspur, 4 Schornsteinrauch und Windböen.
 - Bei zwei Runden rutscht das Ereignis der Mitte mit in die letzte Runde.
@@ -370,6 +459,14 @@ Die Strecken stellen Hindernisse weiter als einfache Kästen auf. Bei „3D-Deta
 - Entfernung: Jede Fläche hat eine eigene Grenze, der Schalter „Sichtweite“ vervielfacht sie (1, 1,5 oder 2,2). Bei „Sehr weit“ verschwindet auf den Strecken nichts sichtbar, bei „Normal“ fehlen ferne Bäume und Rasen.
 - Wände an Abkürzungen (`ROUTES.paint`, `wall`): ohne `thick` nur von innen zu sehen, mit `thick` ein Körper mit Oberseite, Außenwand und Stirnseiten (nicht auf dem Tab5).
 
+### Zeichnen mit: Prozessor oder Grafikeinheit (`render/gpu.lua`, `src/gui/game/LuaRenderer3DGpu.cpp`)
+
+Schalter „Zeichnen mit“ in den Bildoptionen, nur in der Android-App (Übersetzungsschalter `R3D_GPU`), ab Werk „Prozessor“, KV `gpu`. Probe: Der Prozessor rechnet weiter Spiel, Gegner, Ton und die Lage der Dreiecke. Die Grafikeinheit füllt das 3D-Bild (OpenGL ES 3), danach malt der Prozessor Figuren und Anzeigen darüber.
+
+- Bei „Grafikeinheit“ sind Effekte und Wetter aus und ihre Zeilen ausgeblendet, die eigenen Einstellungen bleiben gespeichert.
+- Der Prozessor springt von selbst ein bei Strecken mit Wasser oder Lava (6, 7, 8, 9, 12, 14, 15), Räumen und Minispielen mit eigenen 3D-Körpern. `r3d.gpu()` liefert den Grund, leer heißt Grafikeinheit. Mit ihr laufen 5, 10, 11 und 13.
+- Fahrverhalten und WLAN sind davon nicht berührt. Das Tab5 kennt den Schalter nicht.
+
 ### Beläge und Effekte (`render/surfaces.lua`, `src/gui/game/LuaRenderer3DFx.h`)
 
 Schalter „Effekte“ in den Bildoptionen, nur auf Android und Linux und nur bei „3D-Details: Voll“ (dort auch bei „Automatisch“). Auf dem Tab5 bleiben leere Aufrufe. Fahrverhalten und WLAN sind davon nicht berührt, auch nasser Asphalt fährt sich wie trockener.
@@ -382,6 +479,7 @@ Schalter „Effekte“ in den Bildoptionen, nur auf Android und Linux und nur be
 | Alles | Nässe und Politur mit Spiegelungen, Klarlack auf 3D-Karts |
 
 - „Automatisch“ (ab Werk) beginnt mit „Alles“ und geht eine Stufe zurück, wenn das Rennen zwei Sekunden lang unter 52 Bildern je Sekunde bleibt. Erst danach sinkt die Sichtweite. Gemerkt wird das für ein Bild und für das geteilte Bild getrennt (KV `fxau`, `fxas`). „Automatisch“ neu anwählen fängt wieder oben an.
+- Bei „Gleichmäßig 30 Bilder“ (nächster Abschnitt) liegt die Grenze von „Automatisch“ bei 27 statt 52 Bildern je Sekunde, ebenso bei Wetter und Sichtweite (`G.slowDt` in `main.lua`).
 - Neue Bodentextur: Eintrag in `FILES` (Datei) oder `PRESETS` (Muster von `r3d.gen_tex`) mit Belag, Stärke des Reliefs, Politur 0 bis 31 und Anteil nasser Stellen 0 bis 1. Ohne Eintrag bleibt die Textur wie sie ist.
 - Beim Laden wird jede 32er-Textur auf 256 x 256 vergrößert und mit Rauschen versehen (rund 350 KB je Platz). Wo es nass ist, sagt eine Karte in Weltkoordinaten, daher wiederholen sich die Pfützen nicht mit den Kacheln.
 - Spiegelungen entstehen aus dem fertigen Bild: Gespiegelt wird, was gerade zu sehen ist, sonst der Himmel. Gemalte Karts und Sprites kommen erst danach ins Bild und fehlen deshalb in der Spiegelung, 3D-Karts sind dabei.
@@ -408,7 +506,7 @@ Schalter „Drift und Spuren“ in den Bildoptionen, nur auf Android und Linux. 
 
 - Gilt für die Strecken im Freien: 6 Ausflug, 8 Schnurrstüble (es schneit statt zu regnen), 9 Katzen-GP und 12 Strand. Liste: `W.TRACKS`.
   Strecken 1 bis 4 (gemaltes 2D), drinnen und die Traumwelt bleiben, wie sie sind.
-- Vor dem Rennen wählbar direkt bei der Streckenwahl (auch im Raum, in der Party unter „Strecken“) und unter Optionen, „Tageszeit und Wetter“: Morgen, Mittag, Abendrot, Nacht; Klar, Wolkig, Regen, Sonnenfinsternis.
+- Vor dem Rennen wählbar direkt bei der Streckenwahl (auch im Raum, in der Party unter „Strecken“) und unter Optionen, Rennen und Regeln, „Tageszeit und Wetter“: Morgen, Mittag, Abendrot, Nacht; Klar, Wolkig, Regen, Sonnenfinsternis.
   Ab Werk beides Zufall, die Sonnenfinsternis kommt dann in rund jedem zehnten Rennen. Sie findet immer mittags statt.
   Bei Strecken und Cups ohne Wetter steht dort statt der beiden Zeilen, wo man es wählen kann (`hasSky` in track_picker.lua).
 - **Das Wetter ändert nur das Aussehen.** Nasser Boden fährt sich wie trockener. Schlagloch und Pfütze liegen an derselben Stelle und wirken gleich,
@@ -445,9 +543,11 @@ Schalter „Drift und Spuren“ in den Bildoptionen, nur auf Android und Linux. 
   Höhenmodell DGM1. Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0. Maßstab 1 m = 3,5 Einheiten, -z ist Osten.
 - Dateien: `data/track13_burg_data.lua` (Anmeldung, Zonen, Sprüche), `tracks/track13_burg.lua` (Verlauf, Wege, Laufzeit),
   `track13_castle.lua` (Gelände, Ruine, Burg), `track13_halle.lua` (Innenräume), `track13_leben.lua` (Figuren, Hühner, Belagerung, Fackeln),
-  `track13_deko.lua` (Schmuck am Trail), `track13_kit.lua` (Zeichenhilfen), `render/folk_castle.lua` (Figuren), `render/models3d_castle.lua` (Huhn, Kohl, Staub).
+  `track13_deko.lua` (Schmuck am Trail), `track13_kit.lua` (Zeichenhilfen), `render/folk_castle.lua` (Figuren), `render/models3d_castle.lua` (Huhn, Kohl, Staub, Schleudern).
 - Alles, was nur zur fertigen Burg gehört, steht zwischen `r3d.interior(true)` und `r3d.interior(false)`; in Runde 1 blendet
   `r3d.view_group(0)` es aus. Die Innenräume liegen 1000 Einheiten tiefer. An `trackCuts` springt die Strecke dorthin.
+- **Ruine oder Burg gilt je Fahrer** (`S13.raised`, `S13.eye`): Im geteilten Bild kann einer schon in der Burg sein, während der andere noch
+  durch die Ruine fährt. Vorher galt für alle, was Fahrer 1 sah: War der Zweite weit voraus, endete sein Weg an einer schwarzen Tür.
 - Verlauf: Die Bahn holt auf der Ebene aus und führt dann schnurgerade auf die Burg zu. In dieser Blickrichtung stehen die
   Katapulte, dort sieht man den Wiederaufbau (`VIEW`), und jeder Wurf trifft auch die Mauer (`WALL` in `track13_leben.lua`, nur zum
   Ansehen). Zwischen Gerade und Burg keine Bäume, Zelte oder Palisaden setzen. Mehr als 512 Segmente fasst die Engine nicht.
@@ -456,6 +556,9 @@ Schalter „Drift und Spuren“ in den Bildoptionen, nur auf Android und Linux. 
   mündet kurz vor der letzten Kehre in den Trail, die Mutprobe zweigt dort ab und springt an einer schmaleren Stelle über denselben Bach.
 - Bach: `B.bach(x)` ist seine Mitte, `B.bachW(x)` seine halbe Breite. Unter beiden Sprüngen wird er zum Weiher, dort reicht das Wasser bis an
   die Bahn. Vor den Absprüngen muss die Bahn rund 30 Einheiten gerade sein, sonst landet man ohne Lenken daneben.
+- Zurückschießen: `BAT` in `track13_leben.lua` (Segment, Querlagen, Zeiten), `S13.shoot`, `L.step`, Zeichnen in `battery`. Platten und
+  Schleudern sind ein Modell (`schleuder`), das nur in der Belagerung zu sehen ist. Ausfallende Würfe regelt `quiet` in `EVENTS.drop`.
+  Spruch je Fahrer: Schlüssel `treff`.
 - Schmuck (`track13_deko.lua`): Torbogen, Kurventafeln (`SHAPES.curveSign`), Fahnen und der Hasenbrunnen. Nur zum Ansehen, nichts davon berührt die Bahn.
 - In der Küche zeigen Kurventafeln über dem Herd und vor den Regalen nach rechts zum Schatz (`signs()` in `track13_halle.lua`).
 - Tempo: `WORLD_PER_Z` legt fest, wie viel Weg ein Schritt `z` ist, daraus folgt `G.SEG_LEN`. Mit 0,0073 fährt man auf der Burg so schnell wie
@@ -480,7 +583,57 @@ Schalter „Drift und Spuren“ in den Bildoptionen, nur auf Android und Linux. 
 - Tab5: Auf der Ebene verkürzt `S13.pushMeshes` die Sichtweite (`set_dist_scale`), weil dort Burg, Graben und Wiese zugleich im Bild sind.
 - `G.ROUTES.compact(segs, from, to)` (`core/routes.lua`) legt Werte, die viele Segmente gemeinsam haben, nur einmal ab und spart
   so Lua-Speicher. Erst aufrufen, wenn der Weg fertig ist, danach solche Felder nicht mehr auf `nil` setzen.
+- Der Geheimgang endet in einem weiten Rechtsbogen quer durch die Küche (`KITCHEN_X`, `endLane`).
+- **Freier Raum** (`seg.room`, `ROUTES.roomStep` in `core/routes.lua`): In der Burgküche fährt der eigene Fahrer frei über den ganzen Boden,
+  die weiße Linie hält ihn nicht auf. Grenzen sind nur die Wände aus `SOLID` in `track13_halle.lua`; wer dort etwas umstellt, ändert beides.
+  Computergegner bleiben auf ihrer Linie. In Ecken dreht sich das Kart von selbst heraus (`goal`), die Kamera rückt vor Wänden heran (`roomSight`).
+- Wo die Hauptstrecke beim Ein- oder Ausfahren über einer Nebenbahn liegt, steht das Kart auf dem oberen Belag (`s.deck`, `ROUTES.eval`).
+- Zäune der Burg: `borders` lässt das Geländer nur dort weg, wo wirklich eine andere Bahn daneben liegt (`noRailL`, `noRailR`), Grenze und Bild kommen aus denselben Werten. `paintRoad` setzt an jedes Zaunende einen Pfosten. Auf dem Tab5 sind jetzt 5897 von 5900 festen Flächen belegt.
+- Miau-Tor am Hühnerhof: `rise` am Weg lässt die Klappe wie ein Fallgitter senkrecht in den Rahmen hochfahren. Ohne `rise` schwingt sie wie bisher nach vorn auf.
+- Steilkurven: Die Erdwälle außen in den Kehren des Biketrails sind befahrbar, ohne Schub. `s.berm` ist die Höhe (0 bis 1, Vorzeichen = Seite), `S13.bermAt` das Profil, `G.bermAt` hebt die Karts in `G.evalTrack3D`.
 - Aufgaben: Sieg, Mutprobe geschafft (`PROG.run.brook`), Geheimgang gefunden und Sieg (`PROG.run.secret`).
+
+### Schnurrtempel (Strecke 14)
+
+- Dateien: `data/track14_tempel_data.lua` (Anmeldung, Zonen, Sprüche), `tracks/track14_tempel.lua` (Ablauf), `track14_wege.lua` (Verlauf,
+  Abkürzungen, Umleitungen), `track14_natur.lua` (Gelände, Wald), `track14_hoehle.lua` (Höhlen), `track14_bauten.lua` (Statue, Säulen, Brücken),
+  `track14_leben.lua` (Fallen, Lichter, Figuren, Umbau), `render/models3d_tempel.lua`, `render/folk_tempel.lua`, Bilder aus `tools/build_tempel_art.py`.
+- Der Code wird erst beim Start der Strecke geladen (`load()`) und beim Verlassen vergessen. Nach dem Bau gibt `dropPlans()` die Baupläne frei.
+- Wald, Berge und Höhlen entstehen aus festen Regeln mit festem Startwert, damit im WLAN alle dieselbe Karte sehen. Der Verlauf ist von Hand gelegt.
+- Umbau an der Rennzeit: Ab der Mitte liegt der Urwaldriese über der Schlucht (Umleitung `S14.riese`), in der letzten Runde steht Hochwasser am
+  Dschungelufer (Umleitung `S14.wipfel`). Bei zwei Runden kommt beides in der zweiten. Umleitungen haben `detour = true`: Alle nehmen sie, der alte Weg bekommt die Schranke.
+- Fallen treffen über `PHYS.trip`; das entscheidet nur das Gerät, dem das Kart gehört, im WLAN wird nichts gesendet.
+- Vor den drei Sprüngen muss die Bahn rund 30 Einheiten gerade sein, dahinter lang und gerade.
+- Farbiges Höhlenlicht: Lampenarten 5 bis 10 (türkis, blau, violett, rosa, grün, Feuer) in `LuaRenderer3DAtmo.h`, gemeldet im Haken `lights` der Strecke.
+- Tab5: höchstens rund 5900 feste Flächen. Waldwände sind gemalt, Höhlen ohne Bild und nur mit Farbe (eine Fläche mit Bild zeigt ihre Farbe nicht),
+  die Statue ist ab 130 Einheiten ein Bild (`S14.drawFar`, erzeugt mit `tools/build_statue_art.py`).
+
+### Freibad Wasserscheu (Strecke 15)
+
+- Dateien: `data/track15_freibad_data.lua` (Anmeldung, Zonen, Sprüche), `tracks/track15_freibad.lua` (Verlauf, Abkürzungen, Ablauf),
+  `track15_rand.lua` (Zäune und Grenzen aus einer Messung), `track15_natur.lua` (Gelände, Becken, Pflanzen), `track15_bauten.lua` (alles Gebaute),
+  `track15_leben.lua` (Hindernisse, Ereignisse, Figuren), `render/models3d_freibad.lua`, `render/folk_freibad.lua`. Bahnen und Bauteile kommen aus
+  `track14_wege.lua` und `track13_kit.lua`.
+- Ablauf: Drehkreuz am Start (eine Spur ist zu), Fußbecken, Babybecken mit Wassereimer, Rutschenberg, Strömungskanal (in der Mitte schiebt es), Kiosk,
+  Liegewiese, Volleyballfeld, Spielplatz, Wellenbad, Zehner mit Sprung ins Becken. In der Mitte des Rennens kommen Wellen, in der letzten Runde ist
+  das Wellenbad leer: Dann fahren alle durch das Becken (Umleitung `S15.leer`).
+- Zehner: Wer durch den schwimmenden Ring (`LEBEN.ringLane`) eintaucht, bekommt Turbo, sonst bremst der Bauchplatscher.
+- Salto: Absprung kurz vor der Kante oder im Flug drücken, nochmal drücken für den nächsten. Ein Salto dauert `PHYS.FLIP` = 0,62 s, der Flug je nach
+  Tempo 2,3 bis 4 s. Sauber gelandet gibt jeder Salto mehr Turbo, auch neben dem Ring. Wer noch kopfüber eintaucht, macht einen Bauchplatscher.
+  Die Strecke meldet sich mit `airTrick(pl, gedrückt, jetzt)` und `canFlip(r)`, `r.flipAt` ist der Beginn, gedreht wird in `render/kart3d.lua`.
+  Im WLAN sehen ihn die anderen über das vorhandene Zeichen für Stunt-Tricks.
+- Die Rampe vor dem Raupentunnel ist angehobene Fahrbahn (`W.kicker`, `solidKick` an der Abkürzung), das Kart rollt also wirklich hinauf. Auf den
+  Strecken 8, 10 und 11 ist die Rampe ein schmaler Keil auf der Bahn: `ROUTES.rampLift` hebt dort jedes Kart an, das auf ihm fährt.
+- Bewohner mit eigenen Bewegungen: schiebt Gläser vom Tisch, Karton, Schwanzjagd, Kratzbaum, Schmetterling, fünf Minuten, Pommesdieb, Pfote ins
+  Wasser, Arschbombe (`render/folk_freibad.lua`, aufgestellt in `LEBEN.folk`).
+- Musik: `audio/bgm_freibad.wav`, eigene Komposition aus `tools/build_freibad_bgm.py`, gespielt mit FluidSynth und der freien Klangsammlung
+  FluidR3 GM (MIT-Lizenz, Frank Wen). Format wie die anderen Stücke: 22050 Hz, mono, 16 Bit, 32,5 s, ohne Naht.
+- Eis und Pommes geben Turbo, locken aber Wespen an. Der Rasensprenger vertreibt sie. Bademeister Kralle pfeift, wer mit Turbo vorbeifährt, und wirft einen Rettungsring.
+- Gras neben der Bahn bremst. `s.fenced` am Segment: Am Zaun ist auch in der Luft Schluss. `s.airLim` begrenzt, wie weit man über dem Rand fliegen darf.
+- `aiLane(r, seg)` der Strecke nennt Computergegnern die Spur, auf der sie ausweichen.
+- Aufgaben: sauber vom Zehner (`PROG.run.diveClean`), Kamikatze und Sieg (`PROG.run.kamikatze`), Sieg ohne Rettungsring (`PROG.run.ringHit`).
+  Leckerlis ab Strecke 15 stehen in `prg_t2`, weil `prg_t1` voll ist.
+- Tab5: rund 3800 von 5900 festen Flächen, Bäume und Schirme sind dort Bilder.
 
 ### Innenräume (`r3d.interior`, `r3d.view_group`)
 
@@ -525,6 +678,15 @@ an der Weltposition und bewegt sich von selbst.
 - Beim Bauen: nie zwei Flächen an dieselbe Stelle legen. Der Tiefenpuffer trennt Flächen im Abstand d nur bis
   etwa √(36000 · d) Einheiten Entfernung (0,15 → 73). Kästen lieber stapeln als ineinanderstecken.
 
+## Geteiltes Bild: Tempo
+
+- **Gleichmäßig 30 Bilder** (Optionen, Bild; KV `calm30`, ab Werk aus): Im geteilten Bild zeigt das Gerät jedes zweite Bild des Bildschirms, dafür in gleichen Abständen. Das ist ruhiger als ein Wechsel zwischen 30 und 60. Einzelrennen bleiben bei 60. Den Takt hält `FramePacer.java` (`game.frame_cap(n)`, 0 = frei). Die Zeile erscheint nur, wo es `game.frame_cap` gibt, also nicht auf dem Tab5.
+- **Karts auf mehreren Kernen** (`placeKarts` in `LuaRenderer3D.cpp`): Jedes Teil eines Karts bekommt vorab seinen festen Platz in der Flächenliste, dadurch bleibt die Reihenfolge gleich. Auf dem Tab5 läuft weiter der alte Weg.
+- **Weniger Kopien** (`LelaHostEngine.cpp`): Das fertige geteilte Bild wird mit dem Bildspeicher getauscht, nicht zurückkopiert. Das Bild für Bildschirmfotos entsteht nur auf Anfrage.
+- Gemessen am S21 (Burg, zu zweit, 2048 x 922, Effekte Alles, Gerät warm, Testprogramm): vorher 34,6 ms je Bild, nachher 29,9 ms. Wärme drosselt die schnellen Kerne, deshalb nur bei gleich warmem Gerät vergleichen.
+- **Wasser, Spiegelung, Sonne** (`LuaRenderer3D.cpp`, `LuaRenderer3DFx.h`, `LuaRenderer3DAtmo.h`, nicht im Tab5-Bau): Blendflecke der Sonne laufen über alle Kerne (`flareSpotsDraw`), klares Wasser und die Strahlen der Spiegelung werden in Gruppen gerechnet, ganz verdeckter Himmel wird ausgelassen. Das Bild bleibt gleich. Strahlen nicht über mehrere Bildpunkte teilen, das gibt Streifen auf dem Wasser.
+- Gemessen am S21 (Freibad, zu zweit, 2048 x 922, Effekte Alles, Gerät warm, Testprogramm, sieben Stellen): im Mittel 38,2 auf 34,8 ms je Bild, Wellenbad 48 auf 41 ms.
+
 ## Spaß zu mehreren (`core/fun.lua`)
 
 - **Miau**: Jeder Fahrer hat seinen eigenen Ruf; KI-Fahrer in der Nähe antworten manchmal.
@@ -540,8 +702,17 @@ an der Weltposition und bewegt sich von selbst.
 
 - **Startbild** (`render/menu.lua`): Grand Prix, Einzelrennen, Mehrspieler, Garage, Aufgaben, Optionen und Beenden
   (fragt nach, erst der zweite Druck beendet). Danach Fahrer, Kart und Strecke. "Garage" zeigt nur Fahrer und Kart und führt zurück zum Start.
+  Die Figuren stehen hier fast viermal so groß wie in ihren Bildern. Deshalb lädt das Startbild eigene, vierfach große Bilder
+  aus `sprites/big/` (gleicher Name, nur von vorn; `GARAGE.look` mit `big`, gebaut mit `tools/big_sprites`). Ein neuer Fahrer,
+  ein Kostüm, ein Kart oder ein Mod braucht dort auch sein Bild. Das Tab5 nimmt weiter die kleinen und braucht den Ordner nicht.
 - **Streckenwahl** (`render/track_picker.lua`): Strecken oder Cups mit Bild. Tempo, Gegner und Runden stehen daneben.
   Dieselbe Seite öffnet der Gastgeber im letzten Schritt des Raums (`render/flow_game.lua`). `render/lobby.lua` ist nur noch die Raumsuche.
+- **Einstellungen** (`core/settings.lua`): alle Seiten von Optionen und Pause an einer Stelle. Oben stehen Bild, Ton, Steuerung, Rennen
+  und Regeln. Bild hat die Unterseiten Schärfe und Tempo, Strecke und Figuren, Licht und Wetter, Partikel und Bewegung, Geteiltes Bild.
+  Passt alles auf eine Tafel (Tab5), stehen die Zeilen ohne Unterseiten da. Höchstens acht Zeilen, längere Seiten lassen sich schieben,
+  „Zurück“ bleibt dabei stehen. Unter dem Titel steht, was die angewählte Zeile tut. Zurück führt auf die Zeile, von der man kam.
+  Eine neue Einstellung trägt ihr eigenes Modul mit `G.SET.add(seite, { ... })` ein, Beispiel im Kopf der Datei. Mit `needs = G.SET.NEEDS_GPU`
+  ist sie beim Zeichnen mit dem Prozessor grau und fehlt, wo es die Grafikeinheit nicht gibt.
 - **Tafeln** (`render/overlays.lua`): Optionen, Pause, Aufgaben und Belohnungen, eigener Cup, Streckenvorstellung, Meldungen.
 - **Rennen** (`render/race_hud.lua`): Rang, Runde, Tempo, Drehzahl, Karte und Abstände. Die Touch-Tasten liegen, wo sie immer
   lagen. Mit Controller bleiben nur Item und Driftladung.
@@ -601,13 +772,48 @@ Der Schirm hat je Form ein eigenes Bild in jedem Motiv; die Rundkappe ist das bi
   bleibt, wird zugelost, Computer füllen auf.
 - **Wahl vor dem Rennen:** Der Sieger wählt aus allen zu Beginn erlaubten Strecken; schon gefahrene sind gesperrt, bis keine mehr
   übrig ist. Danach wählt er getrennt davon die verrückte Regel oder "Ohne Sonderregel".
-  Ein Veto des Letzten trifft nur die Strecke, die Regel bleibt.
+  Danach wird der Letzte gefragt: "Veto einlegen?", Ja oder Nein. Nur er kann antworten; rührt er sich 40 Sekunden nicht, gilt Nein.
+  Ein Ja trifft nur die Strecke, die Regel bleibt, und geht einmal je Party. Ein Nein verbraucht das Veto nicht.
+- **Minispiele üben** (`party/guide.lua`): "Ausprobieren" spielt sofort allein. "Zusammen üben" (Y) öffnet einen Raum nur mit "Figur"
+  und "Spiel" (`PARTY.tryRoom`); dort steigen Controller und andere Geräte ein wie zur Party. Der Gastgeber sucht das Spiel aus, nach
+  jeder Runde geht es dorthin zurück, Punkte gibt es keine. Torspiele laufen dabei nebeneinander, jeder in seinem Kasten
+  (`S.solo`). Intern ist das eine Party mit null Rennen (`PARTY.trying()`).
+- **Weitere Controller am selben Gerät:** Ihr Torspiel zeichnet `party/gates.lua` direkt aus dem Spiel des Sitzes (`shownAt`), nicht
+  aus den Netzmeldungen (15-mal je Sekunde, das sah man als Verzögerung). In der Party rechnet `core/duo.lua` die Sitze vor dem
+  Gastgeber, damit ihr Druck im selben Bild zählt.
+- **Jubel nach der Katzbalgerei** (`party/fight_finale.lua`): "K.o.!", die Sieger hüpfen in die Mitte und jubeln, die anderen klatschen
+  vorn im Publikum (nur die Ente schimpft), dann wird es dunkel und die Tabelle erscheint. Reine Anzeige auf jedem Gerät. Ein
+  Minispiel bekommt so ein Ende mit `outro` (Sekunden bis zur Tabelle); es zeichnet nach `st.done` selbst weiter.
+- **Rückstoß des Kükens** (`party/fight_moves.lua`): Schießt es in der Luft, fliegt es weiter zurück und höher als am Boden
+  (`air` statt `recoil`). Computergegner schießen dort nur, wenn sie danach noch auf dem Boden landen.
 - **Tasten** (`TOUCH.keys` in `party/touch.lua`): Wer mit Controller oder Tastatur spielt, sieht in jedem Minispiel, welche Taste
   was tut; in der Katzbalgerei je Spieler mit den Angriffen seiner Figur.
-- **Mathrunner** (`party/game_mathe.lua`, am Tor): Sechs Paare Rechentore, für alle dieselben. Am Ende futtert ein Kater die
-  Leckerlis; je mehr man hat (gemessen am bestmöglichen Weg), desto schneller ist er satt. Knopf halten heißt rennen.
+- **Mathrunner** (`party/game_mathe.lua`, 3D-Bild `party/mathe_view.lua`, am Tor): Sechs Paare Rechentore, für alle dieselben. Knopf
+  halten heißt rennen. Am Ende versperrt ein Kater den Weg, bis er satt ist. Scheitern kann man nicht, zu wenig kostet nur Zeit: Mit
+  dem bestmöglichen Weg dauert es 0,5 s, mit fast nichts knapp 6 s. Die Leckerlis füllen seine Bauchanzeige sofort, was fehlt, ist
+  Trockenfutter und dauert. Das 3D-Bild kommt, wenn "Karts" in den Optionen auf 3D steht, sonst (und auf dem Tab5) ist die Bahn gemalt.
 - **Der Boden ist Lava** (`party/game_lava.lua`, in der Pause): Von Möbel zu Möbel springen. Was wackelt, geht unter. Die äußeren
   Möbel bleiben weg, die vier letzten tauchen immer wieder auf, wackeln aber immer kürzer vorher. Drei Leben.
+- **Stechen ums Leckerli** (`party/duel.lua`, Bild `party/duel_view.lua`, für jedes gemeinsame Minispiel bei Gleichstand): Unter einer
+  Servierglocke kommen in zufälligen Abständen 2 bis 5 Dinge, die Katzen nicht mögen, erst dann ein Leckerli. Wer bei etwas Falschem
+  drückt, scheidet aus (die Pause danach zählt noch zum Ding davor). Haben alle beim gleichen Ding falsch gedrückt, wird wiederholt;
+  bleibt einer übrig, gewinnt er. Beim Leckerli gewinnt der Schnellste, im WLAN gemessen auf dem eigenen Gerät. Name, Ton und Rahmen sind
+  bei allen Dingen gleich, damit nur das Ding selbst die Antwort verrät.
+- **Katzenstrand** (`party/game_strand.lua`, Bild `party/strand_view.lua`, in der Pause, bis 6 Spieler): Minesweeper auf dem größten
+  Katzenklo, jeder auf seiner eigenen Bahn (7 x 14 Felder, jeder ein anderes, aber alle ähnlich schwer). Laufen geht nur über offene Felder, auf ein neues
+  kommt man nur mit Hüpfen, auch schräg. Mine getroffen: angeekelt 5 Reihen zurück, der Sand deckt dort alles wieder zu. Wer zuerst
+  drüben ist, gewinnt. Nach 150 s zählen der Reihe nach: weiteste Reihe, weniger Minen, zuerst dort, sonst das Stechen ums
+  Leckerli. Die 80 geprüften Felder (`party/strand_fields.lua`) starten alle gleich: nur Reihe 1 offen, danach gehen höchstens 12 Felder und 4 Reihen auf einmal auf. Ohne 3D Ansicht von oben.
+  Neben der Bahn (`party/strand_deco.lua`) rollt die dicke Schiedsrichterkatze mit, pfeift bei jeder Mine und zeigt die rote Karte; bei
+  schmalen Bildern sitzt sie hinter dem Ziel. Gemalte Figuren bekommen ab Schattenstärke 0,5 (`r3d.mesh`) Licht und Schatten.
+- **Wo ist die Maus?** (`party/game_huetchen.lua`, Bild `party/huetchen_view.lua`, in der Pause): Hütchenspiel mit vier Kartons, die orange
+  Katze mischt, fünf Runden mit immer mehr Tricks. Danach stehen X, Y, A und B von links nach rechts vor den Kartons, ein Druck wählt
+  sofort und geheim; per Touch tippt man den Karton an. Bis die 5 s um sind, darf man beliebig oft wechseln, es zählen der letzte Karton
+  und die Zeit dieses Wechsels. Wer richtig liegt, bekommt nach Tempo 4, 3, 2, 1 Punkte, bei Gleichstand an der
+  Spitze folgt das Stechen ums Leckerli. Das Mischtempo folgt der Stärke der Computergegner. Der ganze Mischplan entsteht aus dem
+  Startwert, im WLAN läuft nur die Uhr mit. `letters = true` heißt: Es zählt der Buchstabe auf der Taste, nicht die eigene Belegung.
+- **Reihenfolge der Pausenspiele** (`BREAKS` in `party/session.lua`): läuft über mehrere Partys weiter (gespeichert als `party_break`),
+  sonst kämen in kurzen Partys immer nur die ersten beiden dran.
 - **Schrottkart** (`party/schrott.lua`, verrückte Regel): In diesem Rennen gilt der Verschleiß, auch wenn er in den Optionen aus ist.
 - **Party-Ende** (`party/honors.lua`): eine Ehrung je Spieler aus den Zahlen der Party, danach das Siegertreppchen.
 
@@ -643,6 +849,9 @@ sich dort mit `FLOW.screen` an.
 - **Splitscreen** (`render/split_hud.lua`): Rang, Runde, Item-Symbol, Tempo, Driftladung und Abstand je Fenster, eine gemeinsame
   Karte für alle. Der Abstand gilt zum Vordermann, beim Führenden zum Verfolger. Hinweise stehen am Himmel oder unter dem Kart
   (`HUD.hints`), nie auf der Straße davor.
+- **Gleich große Felder** (`HUD.layout`): Ab drei Spielern liegen gleich große Felder in zwei Reihen, damit alle gleich viel sehen
+  (3 und 4: zwei je Reihe, 5 und 6: drei, 7 und 8: vier). Bei 3, 5 und 7 zeigt das freie Feld Rangliste und Karte. Zurzeit
+  fahren höchstens sechs mit.
 - **Fernseher per HDMI (Android, `TvScreen.java`):** Der Fernseher bekommt ein eigenes Bild in seinem Format statt der
   Handy-Spiegelung. Beim ersten Anschließen fragt das Spiel, ob alle vier Ecken zu sehen sind, und merkt sich den Rand je
   Bildschirm. Später im App-Menü unter "Bild am Fernseher anpassen".
@@ -664,8 +873,9 @@ sich dort mit `FLOW.screen` an.
 
 ## WLAN-Protokoll
 
-- UDP, Pakete `LKM|…`. `MP.PROTO` = 30: Nur gleiche Stände spielen zusammen, ältere werden mit
+- UDP, Pakete `LKM|…`. `MP.PROTO` = 43: Nur gleiche Stände spielen zusammen, ältere werden mit
   einem Hinweis abgewiesen. Bei Änderungen am Paketformat oder am Verlauf einer Strecke erhöhen.
+- `ITEM` mit der Art `schleuder`: Schuss vom Wehrgang der Burg, z = Rennzeit des Einschlags, Ziel = Nummer der Platte. Wird zweimal gesendet.
 - `EMO|slot|duo|nummer`: Gespräch von Krachkauz und Frau Einhorn, der Host sucht es aus.
-- `WEAR|slot|abschnitt|zustand %|schläge|x Kart|x Fahrer`: Verschleiß und Reparatur, jedes Gerät meldet seine eigenen Karts. Der Schalter des Hosts steht in Feld 15 von `START`. Feld 16 ist das Wetter (`core/weather.lua`): Startwert mal 100, Tageszeit mal 10, Wetter.
+- `WEAR|slot|abschnitt|zustand %|schläge|x Kart|x Fahrer`: Verschleiß und Reparatur, jedes Gerät meldet seine eigenen Karts. Der Schalter des Hosts steht in Feld 15 von `START`. Feld 16 ist das Wetter (`core/weather.lua`): Startwert mal 100, Tageszeit mal 10, Wetter. Feld 17 ist „Drehen bei Treffern“ (1 Aus bis 4 Voll).
 - Über einen Treffer entscheidet immer das Gerät, dem das getroffene Kart gehört; KI-Karts gehören dem Host.
