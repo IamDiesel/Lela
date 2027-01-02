@@ -158,7 +158,7 @@ return function(G)
           local frac = (pSeg - 426) / 20.0
           maxCamY = -3.6 + frac * frac * 42.0
         end
-      elseif pTun == 1 or pTun == 2 then
+      elseif (pTun == 1 or pTun == 2) and not seg.camMaxY then           -- eigene Deckenhoehe der Strecke geht vor
         maxCamY = 16.0
       end
       if seg and seg.camMaxY and seg.camMaxY < maxCamY then maxCamY = seg.camMaxY end

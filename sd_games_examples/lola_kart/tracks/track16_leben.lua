@@ -2,9 +2,10 @@
 --
 -- Hindernisse:  Schirmkatzen an der Katzenampel, Sushi-Band quer ueber der Neongasse (Lachs = Turbo, Wasabi bremst), Lieferwagen auf
 --               der Autobahn (blinken vor dem Spurwechsel, geben Windschatten), Haarball vor der Flussbruecke (erst nach der Mitte).
--- Nur nett:     Oma Drift ueberholt quer in den Haarnadeln, wer dranbleibt, faehrt in ihrem Windschatten.
--- Catzilla:     Anfang: badet weit hinten im Kanal. Mitte: huepft neben die Autobahn und schubst ein Stueck herunter (L.shove).
---               Finale: huepft auf die Kreuzung und schlaeft ein (L.sleep), sein Schwanz wird zur Schanze vor dem Ziel.
+-- Nur nett:     Oma Drift kommt am Pass von hinten, ueberholt den ersten Mitspieler und driftet vor ihm die Haarnadeln hinab.
+-- Catzilla:     Anfang: ragt hinter der Skyline auf, springt dann ueber die Stadt hinweg neben die Autobahn und haut dort mit der Pfote.
+--               Mitte: schubst ein Stueck Autobahn herunter (L.shove). Finale: huepft auf die Kreuzung und schlaeft ein (L.sleep),
+--               sein Schwanz wird zur Schanze vor dem Ziel. Beides wartet, bis ein Mitspieler (kein Computer) nahe genug ist, es zu sehen.
 -- Alles haengt an G.raceTime. Ob etwas trifft, entscheidet nur das Geraet, dem das Kart gehoert (PHYS.trip).
 return function(G, S16, K)
   local L = {}
@@ -22,7 +23,7 @@ return function(G, S16, K)
   local function boost(r, t) r.boostTimer = max(r.boostTimer or 0, t) end
   local function smooth(u) u = G.clamp(u, 0, 1) return u * u * (3 - 2 * u) end
 
-  local sushi, walk, vans, oma, haar, hump, Z             -- Z = Catzilla: { at, from, to, t0, shoveAt, fallAt, sleepAt }
+  local sushi, walk, vans, oma, haar, hump, Z             -- Z = Catzilla: { at, from, to, t0, dur, want, wantBed (bestellt), shoveAt, fallAt, sleepAt }
   function L.release() sushi, walk, vans, oma, haar, hump, Z = nil, nil, nil, nil, nil, nil, nil end
   function L.begin() sushi = nil end
 
@@ -101,15 +102,28 @@ return function(G, S16, K)
     end
     vans[1] = add({ kind = "s16van", seg = S16.parkOut + 20, phase = .1, lanes = { -.5, .45 }, half = .30, h = 3.4, model = "s16vanA", pose = vanPose, hitKey = "vanHit", hitTxt = "RUMMS! LIEFERWAGEN!", okTxt = "VORBEI AM LIEFERWAGEN!" })
     vans[2] = add({ kind = "s16van", seg = S16.parkOut + 50, phase = .6, lanes = { .5, 0, .5, -.45 }, half = .30, h = 3.4, model = "s16vanB", pose = vanPose, hitKey = "vanHit", hitTxt = "RUMMS! LIEFERWAGEN!", okTxt = "VORBEI AM LIEFERWAGEN!" })
-    oma = { a = (S16.pass + 6) * G.SEG_LEN, b = (S16.at(1068, 462, S16.pass)) * G.SEG_LEN, speed = 1750, period = 47 }
+    oma = { a = (S16.pass + 6) * G.SEG_LEN, b = (S16.at(1068, 462, S16.pass)) * G.SEG_LEN }
   end
 
   ---------------------------------------------------------------------------
   -- Catzilla
   ---------------------------------------------------------------------------
-  local BATH, STAND, BED = { 262, -19, -117 }, { S16.ZILLA[1], 0, S16.ZILLA[2] }, { S16.BETT[1], 0, S16.BETT[2] }
+  local SKY, STAND, BED = { -330, 0, -172 }, { S16.ZILLA[1], 0, S16.ZILLA[2] }, { S16.BETT[1], 0, S16.BETT[2] }
   local S = 1.35                                         -- Groesse im Stehen, rund 46 Einheiten hoch
-  local JUMP = 1.7                                       -- Sekunden fuer einen Huepfer
+  local JUMP, LEAP, WAKE = 1.7, 2.8, 6                   -- Sekunden: Huepfer, Sprung ueber die Stadt, Rennzeit dafuer
+
+  --- Ist ein Mitspieler (kein Computergegner) zwischen Segment a und b? Faehrt keiner mehr, gilt es auch.
+  local function seen(a, b)
+    local any
+    for _, r in ipairs(G.racers or {}) do
+      if (r.isPlayer or r.isRemote) and not r.finished then
+        any = true
+        local i = r.z // G.SEG_LEN + 1
+        if i >= a and i <= b then return true end
+      end
+    end
+    return not any
+  end
 
   --- Gibt es noch jemanden auf dem Stueck, das gleich faellt (oder kurz davor)?
   local function busy(a, b)
@@ -121,7 +135,7 @@ return function(G, S16, K)
   end
 
   function L.restart()
-    Z = { at = BATH }
+    Z = { at = SKY }
     haar = nil
     if S16.unten then S16.unten.open = false end
     L.lower(0)
@@ -130,29 +144,32 @@ return function(G, S16, K)
   function L.where() if not Z then return end local p = L.place() return p[1], p[3] end
 
   function L.shove()
-    if not Z or Z.shoveAt then return end
-    Z.shoveAt, Z.from, Z.to, Z.t0 = clock(), BATH, STAND, clock()
-    S16.unten.open = true
+    if not Z or Z.want then return end
+    Z.want = clock()
     G.EVENTS.rain = true
+  end
+  local function push(t)                                 -- jetzt wirklich: ab hier fahren alle unten weiter
+    Z.shoveAt, Z.at, Z.from = t, STAND, nil
+    S16.unten.open = true
     G.camShake = max(G.camShake or 0, .2)
     sfx.play("homing_warn")
     local r = G.MP.localPlayer()
-    if r then Z.quip = clock() + 3.4 end
+    if r and not r.finished then say(r, "CATZILLA SCHUBST DIE AUTOBAHN RUNTER!", G.C.gold, 2.4) end
     haar = G.EVENTS.drop({ kind = "s16haar", seg = S16.haar, lanes = { -.5, .5, 0, .5, -.5 }, period = 7.5, phase = 0, warn = 1.7, lie = 1.5, h = 2.5, half = .32, hitKey = "haarHit", hitTxt = "IGITT! EIN HAARBALL!", okTxt = "AM HAARBALL VORBEI!", quiet = function(n) return n < 1 or Z == nil or Z.sleepAt ~= nil end })
   end
   function L.sleep()
     if not Z then return end
-    if not Z.shoveAt then L.shove() Z.then_ = clock() + 9 return end      -- nur 2 Runden: erst schubsen, dann schlafen
-    Z.then_ = clock() + .01
+    L.shove()                                            -- nur 2 Runden: erst schubsen, dann schlafen
+    Z.wantBed = clock()
   end
 
   --- Ort in diesem Augenblick und der Huepfer dazwischen (0..1)
   function L.place()
     if Z.from and clock() >= Z.t0 then
-      local u = min(1, (clock() - Z.t0) / JUMP)
+      local u = min(1, (clock() - Z.t0) / Z.dur)
       local a, b, v = Z.from, Z.to, smooth(u)
       if u >= 1 then Z.at, Z.from = b, nil return b, 0 end
-      return { a[1] + (b[1] - a[1]) * v, a[2] + (b[2] - a[2]) * v + 46 * 4 * u * (1 - u), a[3] + (b[3] - a[3]) * v }, u
+      return { a[1] + (b[1] - a[1]) * v, a[2] + (b[2] - a[2]) * v + (Z.dur > JUMP and 62 or 46) * 4 * u * (1 - u), a[3] + (b[3] - a[3]) * v }, u
     end
     return Z.at, 0
   end
@@ -244,18 +261,33 @@ return function(G, S16, K)
   end
 
   local function zilla(t)
-    if Z.from and t - Z.t0 >= JUMP and not Z.landed then Z.landed = Z.t0 thump(Z.to, .5, "stomp") L.place() end
-    if Z.quip and t > Z.quip then Z.quip = nil local r = G.MP.localPlayer() if r and not r.finished then say(r, G.trackQuip(r.drv, "zilla", "CATZILLA!"), G.C.orange, 1.8) end end
-    if Z.shoveAt and not Z.fallAt and t > Z.shoveAt + JUMP + 1.6 and not busy(S16.unten.from, S16.fall[2] + 1) then
+    local me = G.MP.localPlayer()
+    if Z.at == SKY and not Z.from and (t > WAKE or Z.want) then
+      Z.from, Z.to, Z.t0, Z.dur = SKY, STAND, t, LEAP
+      if me then say(me, "DA! HINTER DER SKYLINE! CATZILLA!", G.C.orange, 2.0) end
+    end
+    if Z.from and t - Z.t0 >= Z.dur and not Z.landed then Z.landed = Z.t0 thump(Z.to, .5, "stomp") L.place() end
+    local d0 = S16.unten.from
+    if Z.at == STAND and not Z.from and not Z.sleepAt and me and not me.finished then      -- wer vorbeifaehrt, bekommt einen Pfotenhieb neben die Bahn
+      local i = me.z // G.SEG_LEN + 1
+      if i >= d0 - 6 and i < d0 + 6 and Z.slapLap ~= me.lap and not Z.shoveAt then
+        Z.slapLap, Z.slap = me.lap, t
+        say(me, G.trackQuip(me.drv, "zilla", "CATZILLA!"), G.C.orange, 1.8)
+      end
+      if Z.slap and not Z.slapped and t > Z.slap + .55 then Z.slapped = true thump(STAND, .55, "stomp") end
+      if Z.slap and t > Z.slap + 1.5 then Z.slap, Z.slapped = nil, nil end
+    end
+    if Z.want and not Z.shoveAt and Z.at == STAND and not Z.from and seen(d0 - 21, d0 - 6) then push(t) end
+    if Z.shoveAt and not Z.fallAt and t > Z.shoveAt + 2.2 and not busy(S16.unten.from, S16.fall[2] + 1) then
       Z.fallAt = t
       thump(STAND, .6, "stomp")
     end
     if Z.fallAt and not Z.boomed and t > Z.fallAt + 1.0 then Z.boomed = true thump(STAND, .7, "bump") end
-    if Z.then_ and not Z.sleepAt and t > Z.then_ and (Z.fallAt and t > Z.fallAt + 3) then
-      Z.sleepAt, Z.from, Z.to, Z.t0, Z.landed = t, STAND, BED, t, nil
+    if Z.wantBed and not Z.sleepAt and Z.fallAt and t > Z.fallAt + 3 and seen(S16.tail - 31, S16.tail - 20) then
+      Z.sleepAt, Z.from, Z.to, Z.t0, Z.dur, Z.landed = t, STAND, BED, t, JUMP, nil
     end
     if Z.sleepAt then
-      local u = smooth((t - Z.sleepAt - JUMP - .6) / 1.8)
+      local u = smooth((t - Z.sleepAt - JUMP - .2) / 1.2)
       if u > 0 and (not hump or hump.u < 1) then L.lower(u) end
       if u >= 1 and not Z.zzz then Z.zzz = true local r = G.MP.localPlayer() if r and not r.finished then say(r, "PSSST! SCHWANZ LIEGT VOR DEM ZIEL!", G.C.gold, 1.6) end end
     end
@@ -280,24 +312,54 @@ return function(G, S16, K)
     local d = z - r.z
     if r.route or d < 1.2 * G.SEG_LEN or d > 7 * G.SEG_LEN or abs(r.x - x) > .30 then r[key] = nil return end
     r[key] = (r[key] or 0) + 1
-    if r[key] == 24 then boost(r, 1.1) say(r, txt, G.C.green) G.PHYS.playAt("boost", r) end
+    if r[key] == 24 then
+      r[key] = -220
+      boost(r, 1.1) G.PHYS.playAt("boost", r)
+      if r.s16Said ~= key .. r.lap then r.s16Said = key .. r.lap say(r, txt, G.C.green) end     -- der Schub kommt oefter, der Spruch nur einmal je Runde
+    end
   end
-  local function omaAt(t)
-    if t < 20 then return end
-    local p = ((t - 20) % oma.period) * oma.speed
-    if p > oma.b - oma.a then return end
-    local z = oma.a + p
-    local i = min(G.NUM_SEGS, z // G.SEG_LEN + 1)
-    local s = G.segs[min(G.NUM_SEGS, i + 3)]
-    oma.bend = (oma.bend or 0) + ((s.dYaw or 0) * 9 - (oma.bend or 0)) * .06
-    return z, G.clamp(-oma.bend * .55, -.5, .5), min(1, p / 2500, (oma.b - oma.a - p) / 2500)
+  --- Oma Drift haengt sich an den ersten Mitspieler, der am Pass ankommt: Sie kommt von hinten, zieht vorbei und bleibt
+  --- dann knapp vor ihm, bis zum Kirschwald. Je Runde einmal.
+  local AHEAD, BEHIND = 5.5, 6                           -- Segmente: so weit vor ihm faehrt sie, so weit hinter ihm taucht sie auf
+  local function stepOma(t)
+    local dt = G.clamp(t - (oma.t or t), 0, .1)
+    oma.t = t
+    local top = G.SPEED_TIERS[G.speedTier].maxSpd
+    if not oma.who then
+      for _, r in ipairs(G.racers) do
+        if (r.isPlayer or r.isRemote) and not r.finished and oma.lap ~= r.lap and r.z > oma.a and r.z < oma.a + 8 * G.SEG_LEN then
+          oma.who, oma.lap, oma.z, oma.x, oma.v, oma.t0, oma.out = r, r.lap, r.z - BEHIND * G.SEG_LEN, r.x > 0 and -.6 or .6, top * 1.25, t, nil
+          if r.isPlayer then say(r, "OMA DRIFT VON HINTEN! PLATZ DA!", G.C.pink, 1.6) G.PHYS.playAt("homing_warn", r) end
+          break
+        end
+      end
+      return
+    end
+    local r = oma.who
+    local gap = oma.z - r.z
+    if oma.z > oma.b or abs(gap) > 30 * G.SEG_LEN then oma.out = oma.out or t end
+    local want = oma.out and top * 1.4 or G.clamp(max(r.speed or 0, top * .6) + (AHEAD * G.SEG_LEN - gap) * 1.1, top * .55, top * 1.5)
+    oma.v = oma.v + (want - oma.v) * min(1, dt * 5)
+    oma.z = oma.z + oma.v * dt
+    if oma.out and t > oma.out + .8 or oma.z > G.TRACK_LEN - G.SEG_LEN then oma.who = nil return end
+    local s = G.segs[min(G.NUM_SEGS, oma.z // G.SEG_LEN + 4)]
+    oma.bend = (oma.bend or 0) + ((s.dYaw or 0) * 9 - (oma.bend or 0)) * min(1, dt * 4)
+    local lane = G.clamp(-oma.bend * .55, -.5, .5)
+    if abs(gap) < 2.5 * G.SEG_LEN then lane = oma.x < r.x and max(-.85, r.x - .75) or min(.85, r.x + .75) end      -- daneben vorbei
+    oma.x = oma.x + (lane - oma.x) * min(1, dt * 3.5)
+  end
+  local function omaNow()
+    if not (oma and oma.who) then return end
+    local t = clock()
+    return oma.z, oma.x, min(1, (t - oma.t0) / .3, oma.out and 1 - (t - oma.out) / .8 or 1)
   end
 
   function L.step()
     if not (walk and Z and G.racers) or G.state ~= "race" then return end
     local t = clock()
     zilla(t)
-    local oz, ox = omaAt(t)
+    stepOma(t)
+    local oz, ox = omaNow()
     for _, r in ipairs(G.racers) do
       local last = r.s16Z
       if last and not r.finished and not r.route then
@@ -455,10 +517,17 @@ return function(G, S16, K)
       yaw = pi * 2 - .05                                     -- zur Autobahn im Norden
       local c = G.segs[(S16.fall[1] + S16.fall[2]) // 2]
       local face = atan(c.wx - x, c.wz - z)
-      if not Z.fallAt then yaw = face push = .5 + .12 * sin(now * 9) lean = .04 * sin(now * 9)
+      if not Z.shoveAt then
+        yaw = atan(cx - x, cz - z)
+        local u = Z.slap and (t - Z.slap) / 1.5 or 1
+        if u < 1 then push, lean = 1.1 * sin(min(1, u * 1.8) * pi), .18 * sin(u * pi) end
+      elseif not Z.fallAt then yaw = face push = .5 + .12 * sin(now * 9) lean = .04 * sin(now * 9)
       elseif t < Z.fallAt + 2.2 then yaw = face push = max(0, 1 - max(0, t - Z.fallAt - .6)) lean = .16 * push
       else yaw = atan(cx - x, cz - z) end
     elseif air > 0 then yaw = atan(Z.to[1] - Z.from[1], Z.to[3] - Z.from[3]) lean = (.5 - air) * -.8 end
+    -- Aus der Ferne waechst er mit dem Abstand: So ragt er vom Pass und vom Start aus ueber die Skyline
+    local far = 1 + 1.1 * smooth((sqrt((cx - x) ^ 2 + (cz - z) ^ 2) - 120) / 110)
+    local S = S * far
     local b = S * (1 + .012 * sin(now * 2))
     local sy, cy = sin(yaw), cos(yaw)
     local function at(ox, oy, oz)                            -- Punkt am Koerper, Neigung nach vorn um die Fuesse
@@ -483,7 +552,7 @@ return function(G, S16, K)
       for k, q in ipairs(SPIKES) do
         local fx, fy, fz = at(q[1], q[2], q[3])
         local on = warn and ((now * 3 + k) % 2 < 1 and 1 or .25) or .7 + .2 * sin(now * 2 + k)
-        r3d.flare(fx, fy, fz, warn and 2.2 or 1.5, BULBS[(k + (warn and floor(now * 3) or 0)) % 4 + 1], on)
+        r3d.flare(fx, fy, fz, (warn and 2.2 or 1.5) * far * far, BULBS[(k + (warn and floor(now * 3) or 0)) % 4 + 1], on)
       end
     end
   end
@@ -560,7 +629,7 @@ return function(G, S16, K)
       end
     end
     -- Oma Drift
-    local oz, ox, osz = omaAt(t)
+    local oz, ox, osz = omaNow()
     if oz and id.s16oma and osz > .02 then
       local x, y, z, tx, _, tz = G.evalTrack3D(oz, ox)
       if near(x, y, z, 190) then r3d.mesh(id.s16oma, x, y + .32 + .04 * sin(now * 30), z, atan(tx, tz) + G.clamp(oma.bend * 1.5, -.95, .95), 1.15 * osz, 0, G.clamp(oma.bend * .1, -.08, .08)) end

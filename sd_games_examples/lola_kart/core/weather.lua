@@ -175,7 +175,7 @@ return function(G)
       local rain, pl = W.state().rain, G.MP.localPlayer()
       if rain > 0 then
         local seg = pl and G.ROUTES.segFor(pl)
-        sfx.rain(rain, seg and (seg.tunnel or 0) > 0 and 1 or 0)
+        sfx.rain(rain, seg and ((seg.tunnel or 0) > 0 or seg.dry) and 1 or 0)
       end
     end
     if W.eclipseAt and G.ATMO.level() > 0 then

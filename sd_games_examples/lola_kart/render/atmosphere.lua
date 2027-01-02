@@ -320,7 +320,7 @@ return function(G)
     refresh(now, level)
     -- Unter Dach: kein Regen, neutrales Licht. Das Auge gewoehnt sich in einer halben Sekunde um.
     local seg = pl and G.ROUTES.segFor(pl)
-    local roof = ((seg and seg.tunnel or 0) > 0 or inCave and G.trackIdx == 12) and 1 or 0
+    local roof = ((seg and seg.tunnel or 0) > 0 or seg and seg.dry or inCave and G.trackIdx == 12) and 1 or 0
     cs.roof = cs.roof and cs.roof + clamp(roof - cs.roof, -0.05, 0.05) or roof
     local open = 1 - cs.roof
     local cave = G.TRACKS[G.trackIdx].caveLight                            -- Strecke mit echten Hoehlen: dort ist es daemmrig (Strecke 14)

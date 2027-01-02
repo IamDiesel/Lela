@@ -364,6 +364,7 @@ return function(G, S16, K, W, B, N)
       if i % 2 == 0 then K.quad(q3(s, -1.4, 5.76), q3(s, 1.4, 5.76), q3(q, 1.4, 5.76), q3(q, -1.4, 5.76), { 255, 250, 224 }, T.NEON, 1, 1, { 0, -1, 0 }) end
       K.solid = false
       s.camMaxY = s.wy + 5.3
+      for k = i, min(b, i + 2) do rs[k].dry = true end                 -- unterm Dach des Ladens regnet es nicht
       if i % 2 == 0 then N.take(s.wx - OX, s.wz - OZ, 8) end
     end
     rs[b].camMaxY = rs[b].wy + 5.3

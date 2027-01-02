@@ -212,6 +212,7 @@ return function(G)
       if s.zone == Z.PARK and i > floor0 + 2 then s.camMaxY, s.air, s.deck16 = s.wy + 5.9, s.wy > 2, true end
       if s.zone == Z.AUTO then s.air = true end
       if i >= S16.tunA and i <= S16.tunB then s.tunnel, s.camMaxY = 1, s.wy + 7.6 end
+      s.dry = s.deck16 and s.wy < PARK.top - 8.5 or abs(i - S16.under) < 7 or nil      -- unter der naechsten Etage regnet es nicht
       if abs(i - S16.under) < 14 then s.camMaxY = s.wy + 6.6 + max(0, abs(i - S16.under) - 8) * .8 end
     end
     for i = top - 20, top do segs[i].camMaxY = nil end            -- auf dem Dach ist Platz nach oben
@@ -235,6 +236,7 @@ return function(G)
     S16.haar = at(1168, 668, pass)
   end
 
+  local function ease(u) u = G.clamp(u, 0, 1) return u * u * (3 - 2 * u) end
   local function pts(list) local o = {} for i, p in ipairs(list) do local x, z = P(p[1], p[2]) o[i] = { x + OX, z + OZ, p[3] } end return o end
 
   local function addRoutes(segs)
@@ -248,7 +250,7 @@ return function(G)
       endBoost = .6, winTxt = "DING-DONG! VIELEN DANK FUER DEN EINKAUF!", missTxt = "BORDSTEIN! ERST HUEPFEN!", pts = pts(LADEN_PTS) })
     finish(S16.laden)
     local b0, b1 = at(874, 182, pass), at(874, 314, pass)
-    S16.rinne = G.ROUTES.add({ name = "Regenrinne", paws = 2, from = b0, to = b1, side = 1, sideB = 1, hw = 2.9, lead = .8, zone = Z.RINNE, archUp = .6, aheadTxt = "Raeder in die Rinne!",
+    S16.rinne = G.ROUTES.add({ name = "Regenrinne", paws = 2, from = b0, to = b1, side = 1, sideB = 1, hw = 3.3, lead = .8, slideOff = true, zone = Z.RINNE, archUp = .6, aheadTxt = "Raeder in die Rinne!",
       edge = { b0 + 9, b1 - 9 }, endBoost = 1.2, winTxt = "WIE AUF SCHIENEN! PASSKOENIG!", missTxt = "RAUS AUS DER RINNE! LAUB IM FELL!", pts = pts(RINNE_PTS) })
     finish(S16.rinne)
     for i = b0, b1 do local s = S16.rinne.segs[i] s.curve = s.curve * .5 end                       -- die Rinne haelt die Raeder
@@ -258,9 +260,13 @@ return function(G)
     local c1 = at(800, 577, top, pass)
     local lk = c0 + floor((c1 - c0) * .30)
     S16.dach = G.ROUTES.add({ name = "Daechersprung", paws = 3, from = c0, to = c1, side = 1, sideB = -1, hw = 3.9, lead = .5, zone = Z.DACH, archUp = -1.2, aheadTxt = "Gerade auf die Rampe!",
-      leap = { kick = lk, from = lk + 2, to = lk + 6 }, kickHalf = 1.3, solidKick = true, kickTxt = "SPRUNG UEBER DIE DAECHER!", edge = { lk + 8, c1 - 15 },
+      leap = { kick = lk, from = lk + 2, to = lk + 6, grace = 3 }, kickHalf = 1.3, solidKick = true, kickTxt = "SPRUNG UEBER DIE DAECHER!",
       endBoost = 1.7, winTxt = "NEUN LEBEN, EIN DAECHERSPRUNG!", missTxt = "MARKISE! WEICH GEFALLEN!", pts = pts(DACH_PTS) })
     finish(S16.dach)
+    for i = lk + 2, c1 do                                                                         -- breite Landeflaeche, erst kurz vor der Autobahn wieder schmal
+      local s = S16.dach.segs[i]
+      s.hw = s.hw + 1.7 * min(1, (i - lk - 1) / 4) * G.clamp((c1 - 14 - i) / 8, 0, 1)
+    end
     local d0, d1 = at(848, 577, top, pass), at(1366, 498, top, pass)
     S16.unten = G.ROUTES.add({ name = "Untere Etage", paws = 1, detour = true, open = false, from = d0, to = d1, side = -1, sideB = -1, hw = 7.4, walls = true, lead = 0, zone = Z.UNTEN, pts = pts(UNTEN_PTS) })
     finish(S16.unten)
@@ -355,9 +361,7 @@ return function(G)
       for i = l[2], l[3] do local s = l[1][i] s.eL, s.eR = W.rim(s, -1) + 1.2, W.rim(s, 1) + 1.2 end
     end
     for i = 1, NUM_SEGS do local s = segs[i] s.curbH = .1 s.fenced = true end      -- fenced: auch huepfend kommt man nicht ueber den Zaun
-    for _, rt in ipairs({ S16.rinne, S16.dach }) do
-      for i = rt.edge[1], rt.edge[2] do local s = rt.segs[i] s.wallL, s.wallR, s.closed = nil, nil, nil s.eL, s.eR, s.noRailL, s.noRailR = nil, nil, true, true end
-    end
+    for i = S16.rinne.edge[1], S16.rinne.edge[2] do local s = S16.rinne.segs[i] s.wallL, s.wallR, s.closed = nil, nil, nil s.eL, s.eR, s.noRailL, s.noRailR = nil, nil, true, true end
     local lp = S16.dach.leap
     for i = lp.from - 1, lp.to do local s = S16.dach.segs[i] s.noRailL, s.noRailR = true, true end
     local rt = S16.unten
@@ -394,6 +398,11 @@ return function(G)
       W.slopes(rs, lip - q[2] - 1, lip)
     end
     W.measureFree(S16.unten, segs) W.settle(S16.unten, segs, floor((S16.unten.from + S16.unten.to) / 2), S16.unten.to)
+    -- Abfahrt: Erst wenn die Umleitung ganz neben der oberen Fahrbahn liegt, geht es hinunter. Sonst taucht das Kart durch die Strasse.
+    local us, dip, low = S16.unten.segs, S16.unten.from, S16.fall[2]
+    while us[dip].free < .3 do dip = dip + 1 end
+    for i = S16.unten.from, low do us[i].wy = segs[i].wy + (us[low].wy - segs[i].wy) * ease((i - dip) / (low - dip)) end
+    W.slopes(us, S16.unten.from, low + 1)
     for _, rt in ipairs(RTS) do
       W.taper(rt, segs)
       for side, key in pairs({ [-1] = "outL", [1] = "outR" }) do  -- der Rand laeuft sanft zu, sonst steckt man am Ende kurz im Zaun
@@ -461,8 +470,8 @@ return function(G)
     S16.setSky()
     LEBEN.restart()
     G.EVENTS.plan({
-      mid = { say = "CATZILLA SCHUBST DIE AUTOBAHN RUNTER! UNTEN WEITER!", run = LEBEN.shove },
-      final = { say = "PSSST! CATZILLA SCHLAEFT AUF DER KREUZUNG!", sayShort = "AUTOBAHN UNTEN! CATZILLA SCHLAEFT AM ZIEL!", run = LEBEN.sleep },
+      mid = { say = "CATZILLA HAT LANGEWEILE! SCHAU ZUR AUTOBAHN!", run = LEBEN.shove },
+      final = { say = "CATZILLA GAEHNT! ER SUCHT EIN BETT AM ZIEL!", sayShort = "CATZILLA AN DER AUTOBAHN! DANN WIRD ER MUEDE!", run = LEBEN.sleep },
     })
   end
 

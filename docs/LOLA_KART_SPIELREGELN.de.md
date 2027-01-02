@@ -771,12 +771,21 @@ Nur wenn die Grafikeinheit zeichnet. Reine Anzeige: Fahren, Regeln und WLAN wiss
   `render/models3d_miaukyo.lua`, `render/folk_miaukyo.lua`. Bahnen und Bauteile kommen aus `track14_wege.lua` und `track13_kit.lua`.
 - Ablauf: große Kreuzung, Neongasse mit Sushi-Band, Parkhausspirale, Stadtautobahn, Tunnel, Katzentor-Allee, Teehaus, drei Haarnadeln, Kirschwald,
   unter der Autobahn hindurch, Flussbrücke, Ziel. Jedes Rennen startet im Abendrot, im Rennen wird es Nacht (`nightfall` in `core/weather.lua`).
-- Catzilla (`LEBEN.shove`, `LEBEN.sleep`): badet anfangs im Kanal. In der Mitte hüpft er neben die Autobahn, es regnet, und alle fahren auf der unteren
-  Etage (Umleitung `S16.unten`). Das Stück fällt erst, wenn niemand mehr darauf fährt. In der letzten Runde schläft er an der Kreuzung, sein Schwanz
-  hebt die Fahrbahn vor dem Ziel an (`LEBEN.lower`, im laufenden Rennen, danach `r3d.set_track_spline`). Bei zwei Runden schubst er zu Beginn der
-  letzten und schläft rund neun Sekunden später ein.
+- Catzilla (`LEBEN.shove`, `LEBEN.sleep`): ragt anfangs hinter der Skyline auf (`SKY`) und wirkt von weitem größer. In der Mitte hüpft er neben die
+  Autobahn und wartet, bis ein Mitspieler kurz davor ist. Erst dann holt er aus, es regnet, und alle fahren auf der unteren Etage (Umleitung
+  `S16.unten`). Das Stück fällt erst, wenn niemand mehr darauf fährt. In der letzten Runde hüpft er vor den Augen der Mitspieler an die Kreuzung und
+  schläft ein, sein Schwanz hebt die Fahrbahn vor dem Ziel an (`LEBEN.lower`, im laufenden Rennen, danach `r3d.set_track_spline`). Beide Befehle
+  merken sich nur den Wunsch (`Z.want`, `Z.wantBed`), ausgeführt wird er, wenn `seen(von, bis)` einen Menschen in der Nähe meldet.
+- Oma Drift: taucht je Runde einmal am Pass hinter dem ersten Mitspieler auf, überholt ihn und bleibt bis zum Kirschwald knapp vor ihm. Sie richtet
+  sich nach seinem Tempo, trifft niemanden und gibt Windschatten.
+- Untere Etage: Die Umleitung bleibt auf Höhe der Autobahn, bis sie seitlich ganz frei liegt, und fällt erst dann ab. Sonst sinkt man durch die Straße.
+- Trocken unter Dach: `s.dry` an einem Segment (Strecke oder Abkürzung) heißt, hier regnet es nicht und der Regen klingt gedämpft. Gilt für alle
+  Strecken, in Röhren (`s.tunnel`) ist es ohnehin so.
+- Abkürzungen: `slideOff = true` (Regenrinne) setzt beim Herausfallen zurück auf die Hauptstrecke darunter, ohne Platschen und ohne Zurücksetzen, nur
+  langsamer. `leap.grace = n` (Dächersprung) lässt auch n Segmente zu kurze Sprünge gelten. Beides steht in `core/routes.lua`.
+- Baumkronen und hängende Dinge brauchen Abstand zur Kamera: Kirschen 9,4 neben dem Fahrbahnrand, Laternen über der Gasse in 11,6 Höhe.
 - Hindernisse: Schirmkatzen (alle 12 s, an der Ampel zu sehen), Sushi-Band (Lachs = Turbo, Wasabi bremst), zwei Lieferwagen (blinken 1,2 s vor dem
-  Spurwechsel, Windschatten dahinter), Haarball hinter der Flussbrücke (erst nach der Mitte). Oma Drift am Pass trifft niemanden und gibt Windschatten.
+  Spurwechsel, Windschatten dahinter), Haarball hinter der Flussbrücke (erst nach der Mitte).
 - `s.fenced` gilt auf der ganzen Strecke: Auch hüpfend kommt man nicht über den Zaun.
 - Neonfarben: Eine Fläche mit Bild zeigt ihre Farbe nicht. `S16.neon(farbe)` wählt deshalb eines von vier leuchtenden Bildern.
 - Aufgaben: Lachs und Sieg (`PROG.run.lachs`), Dächersprung (`PROG.run.dach`), Sieg ohne Schirmkatze (`PROG.run.schirmHit`). Damit ist `prg_m2` voll,

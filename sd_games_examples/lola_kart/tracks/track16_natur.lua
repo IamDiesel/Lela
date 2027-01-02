@@ -278,7 +278,7 @@ return function(G, S16, K)
       local s = segs[i]
       for sd = -1, 1, 2 do
         for ring = 0, full() and 1 or 0 do
-          local o = sd * (s.hw + 5.2 + ring * 8 + 2.5 * K.rnd())
+          local o = sd * (s.hw + 9.4 + ring * 8 + 2.5 * K.rnd())       -- Krone (bis 7 breit) bleibt neben der Kamera
           local x, z = s.wx - OX + s.rx * o, s.wz - OZ + s.rz * o
           if N.free(x, z, 2.6) then sakura(x, z, 11 + 5 * K.rnd()) cnt[1] = cnt[1] + 1 end
         end

@@ -154,6 +154,7 @@ return function(G)
   --   walls (seitliche Begrenzung), gate + task oder pads + missTxt
   --   leap = { kick, from, to } (Segmente: Rampe, erstes und letztes Segment der Luecke), kickHalf (halbe Rampenbreite)
   --   brittle (so viele Ueberfahrten haelt die Bahn), edge = { von, bis } (Segmente, auf denen man neben der Bahn einbricht)
+  --   slideOff (neben edge liegt gleich hoch die Hauptstrecke: dort weiter statt zurueckgesetzt), leap.grace (so viele Segmente darf man zu kurz springen)
   --   detour (Umleitung fuer alle), parent (Route, von der diese abzweigt), zone (eigene Zonennummer), missSplash ("lava")
   --   boxes = { Segmente mit Item-Boxen }
   --   pts[k].cut = true: Hinter diesem Punkt geht es an einem anderen Ort weiter (Tor in einen Innenraum, Strecke 13)
@@ -759,7 +760,30 @@ return function(G)
     if si < rt.leap.from or si > rt.leap.to then return end
     local over
     if r.isPlayer then over = (G.airAlt or 0) > 0 or (G.hopZ or 0) > 3 else over = not r.rtDoomed end
-    if not over then ROUTES.fail(r, rt.missTxt) end
+    if over then return end
+    if r.isPlayer and si > rt.leap.to - (rt.leap.grace or 0) then      -- nur knapp zu kurz: die Vorderpfoten erwischen die Kante
+      G.hopZ, G.hopVz, r.squashY = 6, 240, 0.16
+      r.speed = r.speed * 0.85
+      sfx.play("hop")
+      G.showBubble("KRALLEN RAUS! GERADE NOCH!", 1.3, G.C.green)
+      return
+    end
+    ROUTES.fail(r, rt.missTxt)
+  end
+
+  --- Seitlich von einer Bahn gerutscht, neben der gleich hoch die Hauptstrecke liegt (slideOff): weiter auf der Hauptstrecke,
+  --- langsamer, aber ohne Zuruecksetzen.
+  local function slideOff(r, rt, si)
+    local x, _, z = G.evalTrack3D(r.z, r.x, rt)
+    local i, t, d = locate(mainSeg, si - NEAR, si + NEAR, x, z)
+    if not i then return ROUTES.fail(r, rt.missTxt, "hop") end
+    moveTo(r, rt.segs[si], mainSeg(i), nil, i, t, d, x, z)
+    ROUTES.done(r, rt, false)
+    r.landLim, r.landRate = 0.85, 2.6                    -- PHYS schiebt das Kart damit sanft ganz auf die Fahrbahn
+    r.speed, r.boostTimer, r.squashY = min(r.speed, G.SPEED_TIERS[G.speedTier].maxSpd * 0.6), 0, 0.16
+    G.hopZ, G.hopVz = 4, 200
+    sfx.play("hop")
+    G.showBubble(rt.missTxt, 1.5, G.C.orange)
   end
 
   --- Nach jedem Fortschritt von r.z: abzweigen, Aufgaben pruefen, einmuenden.
@@ -821,6 +845,7 @@ return function(G)
         stepLeap(r, rt, si)
       elseif rt.edge and r.isPlayer and abs(r.x) > EDGE and si >= rt.edge[1] and si <= rt.edge[2]
              and (G.airAlt or 0) <= 0 and (G.hopZ or 0) <= 3 then
+        if rt.slideOff then return slideOff(r, rt, si) end
         G.SPLASH.start(r, function() ROUTES.fail(r, rt.missTxt, "hop") end)
       elseif not r.isPlayer and r.rtDoomed and not rt.detour and si >= rt.from + floor((rt.to - rt.from) * 0.6) then
         ROUTES.fail(r, nil, "spin")

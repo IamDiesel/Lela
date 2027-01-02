@@ -211,11 +211,11 @@ return function(G, S16, K, W)
     for i = 26, S16.parkIn - 14, full() and 5 or 14 do         -- rote Laternen quer ueber der Gasse
       local e = segs[i]
       if not e.mouth then
-        local a, b = A.q3(e, -(e.hw + 4), 9.4), A.q3(e, e.hw + 4, 9.4)
+        local a, b = A.q3(e, -(e.hw + 4), 11.6), A.q3(e, e.hw + 4, 11.6)
         local last = a
         for k = 1, 6 do
           local t = k / 6
-          local p = { a[1] + (b[1] - a[1]) * t, a[2] - 2.2 * sin(pi * t), a[3] + (b[3] - a[3]) * t }
+          local p = { a[1] + (b[1] - a[1]) * t, a[2] - 1.7 * sin(pi * t), a[3] + (b[3] - a[3]) * t }
           K.maxD = 200
           if full() then B.limb(last, .05, p, .05, 3, DARK) end
           if k < 6 then A.lantern(p[1], p[2] - .9, p[3], .72, (i // 5 + k) % 3 == 0 and { 255, 236, 200 } or nil) end
