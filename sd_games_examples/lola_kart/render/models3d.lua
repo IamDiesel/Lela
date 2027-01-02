@@ -139,6 +139,7 @@ return function(G)
   local function def(name, mesh)
     local id = r3d.mesh_def(mesh.v, mesh.f)
     M3.id[name] = (id and id > 0) and id or nil
+    if G.PARTS and G.PARTS.plant then G.PARTS.plant(name, id) end
   end
 
   --- Wuerfel mit farbigen Raendern oben und unten (Mitte = Ursprung)

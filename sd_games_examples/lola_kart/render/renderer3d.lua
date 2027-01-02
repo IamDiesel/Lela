@@ -429,6 +429,7 @@ return function(G)
           if mesh then vis, sx, sy, sc = G.K3D.anchor(r, it.wx, wyMod, it.wz)
           else vis, sx, sy, sc = r3d.sprite(spB, it.wx, wyMod, it.wz, kH, lean, flip, rollDeg, wide) end
           if vis then
+            if r == pl and not mesh then G.PARTS.behind(it.wx, it.wy, it.wz) end
             FX.setKartPose(r, angKey, flip, lean, rollDeg, abs(rollDeg) > 0.5 and 1 or wide)
             local wheels = not mesh and G.ANIM.wheels(r, angKey)
             if wheels then r3d.sprite(wheels, it.wx, wyMod, it.wz, kH, lean, flip, rollDeg, wide) end
@@ -666,6 +667,7 @@ return function(G)
       end
     end
 
+    G.PARTS.draw()
     G.ATMO.after()
     G.SPLASH.draw(lastPlX, lastPlY - 72)
     if tMeta.drawDecorScreen then tMeta.drawDecorScreen(now) end

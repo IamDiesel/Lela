@@ -52,7 +52,7 @@ return function(G)
   local slicing = false                -- true: nach jedem gebauten Teil eine Pause (K3D.show baut ueber mehrere Bilder)
   local mute = false                   -- Standbild des Fahrers: das Kart selbst auslassen
 
-  local function store(key, make, lod)
+  local function store(key, make, lod, born)
     if still then
       K.fine, K.tiny = false, true
       local m = make()
@@ -70,6 +70,7 @@ return function(G)
       id = r3d.mesh_def(m.v, m.f, K.uvDone(m), true)
       id = id and id > 0 and id or false
       if id and r3d.mesh_coat and key:find("^[kat]") then r3d.mesh_coat(id) end      -- Karosserie und Heck glaenzen wie Lack
+      if id and born then born(id) end
       if id then used[1], used[2], used[3] = used[1] + 1, used[2] + m.n, used[3] + #m.f // 5 else K3D.full = true end
       count[key] = #m.f // 5
     end
@@ -81,7 +82,7 @@ return function(G)
   local function suffix(lod) return lod and "-" or "+" end
   local driverIds, kartIds = {}, {}                   -- kurze Wege im Rennen: Tabelle Teil -> Mesh
 
-  local function driverPart(id, name, lod) return store("d" .. id .. name .. suffix(lod), function() return DRV.build(id, name) end, lod) end
+  local function driverPart(id, name, lod) return store("d" .. id .. name .. suffix(lod), function() return DRV.build(id, name) end, lod, r3d.mesh_fur and function(mesh) DRV.fur(mesh, id, name) end) end
   local function kartPart(id, name, col, lod) return store("k" .. id .. name .. suffix(lod) .. col, function() return KART.build(id, name, col) end, lod) end
   local function tailPart(art, col, lod) return store("t" .. art .. suffix(lod) .. col, function() return MOD.tail(col, art) end, lod) end
   local function motorPart(art, col, lod) return store("m" .. art .. suffix(lod) .. col, function() return MOD.motor(col, art) end, lod) end

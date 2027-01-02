@@ -206,7 +206,10 @@ return function(G, S14, K)
     local new, rgb = G.M3.newMesh, gfx.rgb
     local g = { rgb(44, 118, 54), rgb(70, 156, 66), rgb(32, 92, 50), rgb(112, 188, 80), rgb(150, 206, 92) }
     local bark = { rgb(112, 86, 64), rgb(132, 104, 76), rgb(96, 74, 60) }
-    local function add(name, m) mesh[name] = { r3d.mesh_def(m.v, m.f), #m.f // 5 } end
+    local function add(name, m)
+      mesh[name] = { r3d.mesh_def(m.v, m.f), #m.f // 5 }
+      if G.PARTS and G.PARTS.plant then G.PARTS.plant(name, mesh[name][1]) end
+    end
     local function sheet(m, col, a, b, c, d)                      -- beidseitiges Blatt
       local i = m:vert(a[1], a[2], a[3]) m:vert(b[1], b[2], b[3]) m:vert(c[1], c[2], c[3]) m:vert(d[1], d[2], d[3])
       local f = m.f

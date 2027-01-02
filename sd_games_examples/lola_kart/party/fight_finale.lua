@@ -105,6 +105,38 @@ return function(G)
     end
   end
 
+  --- Nach der Rauferei segelt herab, was alle verloren haben: Federn, Fellbueschel und Kruemel (nur mit Partikeln der Grafikeinheit)
+  local function scraps(st, f, pen)
+    if not (G.PARTS and G.PARTS.coat) then return end
+    local sin, cos, floor = math.sin, math.cos, f.floor[1][2]
+    for i, p in ipairs(st.p) do
+      local kind, cols, level = G.PARTS.coat(p.drv)
+      if not kind then return end
+      for n = 1, math.min(14, 72 // #st.p) * level // 2 do
+        -- jedes Stueck hat seinen festen Weg: hochgewirbelt, dann langsam schaukelnd zu Boden
+        local a, b = (n * 0.618 + i * 0.37) % 1, (n * 0.414 + i * 0.73) % 1
+        local c = 0.35 + 0.65 * ((n * 0.275 + i * 0.19) % 1)
+        local heavy = kind == "crumb"
+        local fall = (heavy and 34 or 13) * (0.75 + 0.5 * b)
+        local t, up = f.t + 0.25, 1 - math.exp(-(f.t + 0.25) * 4)
+        local y = MID * 0.62 - 34 * up * c + fall * t
+        local rest = y >= floor + 1 + b * 3
+        if rest then y, t = floor + 1 + b * 3, (floor + 1 + b * 3 - MID * 0.62 + 34 * up * c) / fall end
+        local x = MID + (a - 0.5) * 150 * up * (0.5 + 0.5 * b) + (heavy and 0 or sin(t * 2.6 + n * 2.1) * 4.5)
+        local col, turn = cols[(n - 1) % #cols + 1], sin(t * 2.6 + n * 2.1) * 0.9 + b * 6.28
+        if kind == "feather" then
+          local dx, dy = cos(turn), sin(turn)
+          for k = -3, 3 do                                   -- schmal am Kiel, breit in der Mitte, leicht gebogen
+            local bow = (k * k - 9) * 0.05
+            pen.dot(x + dx * k * 0.62 - dy * bow, y + dy * k * 0.62 + dx * bow, 1.25 - math.abs(k - 0.6) * 0.27, col)
+          end
+        elseif kind == "fur" then
+          for k = 0, 4 do pen.dot(x + cos(turn + k * 1.257) * 0.8, y + sin(turn + k * 1.257) * 0.65, 0.85, col, 205) end
+        else pen.dot(x, y, 0.55 + 0.3 * b, col) end
+      end
+    end
+  end
+
   local function headline(st, f)
     if not st.tags then return st.live and f.best ~= 1 and "Knapp verloren!" or "Gewonnen!" end
     if #f.wins > 1 then return PARTY.TEAMS[st.team[f.best]] .. " gewinnt!" end
@@ -113,6 +145,7 @@ return function(G)
 
   --- figure = Zeichner aus fight_art.lua; pen = Welt, hud = ganzes Bild
   function FIN.draw(st, f, pen, hud, c, figure)
+    scraps(st, f, pen)
     confetti(f, pen)                                      -- hinter den Figuren, damit die Gesichter frei bleiben
     loser(st, f, pen, figure)
     for n, i in ipairs(f.wins) do winner(st, f, pen, c, n, i, figure) end

@@ -33,6 +33,7 @@ return function(G)
     if #fx >= 4 then table.remove(fx, 1) end
     fx[#fx + 1] = { x = x, y = y, z = z, at = game.time(), power = power or 1,
                     lava = r.route ~= nil and r.route.missSplash == "lava" }
+    fx[#fx].parts = G.PARTS.fountain and G.PARTS.fountain(fx[#fx])
     G.PHYS.playAt("splash", r)
   end
 
@@ -111,7 +112,7 @@ return function(G)
             lx, ly = x, y
           end
         end
-        for k = 1, DROPS do                     -- Tropfen: aussen flach, innen hoch
+        for k = 1, f.parts and 0 or DROPS do                     -- Tropfen: aussen flach, innen hoch
           local a, inner = k * 2.399, (k % 3 == 0)
           local out, up = (inner and 1.2 or 3.4) * f.power, (inner and 9.5 or 6.4) * f.power * (0.8 + 0.4 * ((k * 7) % 5) / 4)
           local h = up * t - 0.5 * GRAVITY * t * t

@@ -1081,6 +1081,7 @@ return function(G)
     G.FIN.stop()
     G.FUN.reset()
     G.TRAIL.reset()
+    G.PARTS.reset()
     G.applyLaps(G.MP.active and G.MP.role == "client" and G.MP.hostLaps or nil)
     G.MP.paused = false
     G.MP.menuQuitConfirm = false

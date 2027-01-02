@@ -64,6 +64,7 @@ game.load_module("render/atmosphere.lua")(G)
 game.load_module("render/kit.lua")(G)
 game.load_module("render/kart_anim.lua")(G)
 game.load_module("render/drift_fx.lua")(G)
+game.load_module("render/gpu_particles.lua")(G)
 game.load_module("render/signs.lua")(G)
 game.load_module("render/kart_show.lua")(G)
 game.load_module("render/name_editor.lua")(G)
@@ -146,6 +147,7 @@ function on_init()
   G.GPU.init()
   G.SURF.init()
   G.TRAIL.init()
+  G.PARTS.init()
   G.ATMO.init()
   G.pipeOn     = G.pipeAvail and (r3d.set_pipeline(true) ~= false) or false
 
@@ -460,6 +462,7 @@ function on_update(dt)
     end
     G.ANIM.update(dt)
     G.TRAIL.update(dt)
+    G.PARTS.update(dt)
     if G.drsOn and G.use3d and r3d and r3d.set_res then
       G.drsTimer = (G.drsTimer or 0) + dt
       if G.drsTimer >= 0.50 then

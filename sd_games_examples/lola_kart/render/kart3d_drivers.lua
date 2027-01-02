@@ -756,6 +756,24 @@ return function(G)
   local PAINTED = { head = true, torso = true, earL = true, earR = true, gear = true }
   function DRV.painted(id, name) local base = RIG[id].id return base ~= "dobby" and (PAINTED[name] and (name ~= "gear" or base == "duck") or RIG[id].capeArt and name:sub(1, 4) == "cape" or RIG[id].skirt and name == "extra") or false end
 
+  -- Flauschfell (nur Grafikeinheit, siehe render/gpu_particles.lua): Laenge in Metern je Teil. Fell haben die bemalten Flaechen und
+  -- die einfarbigen in den Farben von Arm und Schwanz. Kleidung, Schnabel, Nase und Ballen bleiben glatt, Kinder und Dobby auch.
+  local HAIR = { head = 0.060, torso = 0.058, earL = 0.034, earR = 0.034, tail1 = 0.085, tail2 = 0.085, tail3 = 0.085, tail4 = 0.085, upper = 0.040, lower = 0.032, thumb = 0.018 }
+  local PLUME = { duck = 0.55, owl = 0.75, peng_m = 0.45, peng_f = 0.45, unicorn = 0.5 }      -- Gefieder und Ponyfell liegen an
+  local BALD = { baby = true, girl = true, boy = true, dobby = true }
+  function DRV.fur(mesh, id, name)
+    local r, long = RIG[id], HAIR[name]
+    if not long or BALD[r.id] then return end
+    local base = RIG[r.id] or r
+    if name == "torso" and r ~= base then return end                                  -- der Rumpf eines Kostuems ist Stoff
+    local cols = {}
+    if name ~= "head" and name ~= "torso" then
+      local t = base.tail or {}
+      for _, c in pairs({ base.upper, base.lower, base.tip, base.ring or base.upper, t[1], t[2], t[3] }) do if type(c) == "number" then cols[#cols + 1] = c end end
+    end
+    r3d.mesh_fur(mesh, long * (PLUME[r.id] or 1), name == "head" or name:sub(1, 3) == "ear", table.unpack(cols))
+  end
+
   -- In der einfachen Fassung stecken Teile, die sich nicht gegeneinander bewegen, in einem Mesh. Das spart Rechenzeit je Bild.
   local INTO = { collar = "torso", gear = "head", tail2 = "tail1", tail4 = "tail3", thumb = "lower" }
   local WITH = { torso = "collar", head = "gear", tail1 = "tail2", tail3 = "tail4" }

@@ -371,7 +371,10 @@ return function(G, S15, K)
     mesh = {}
     G.S15Plants = mesh
     local new, rgb = G.M3.newMesh, gfx.rgb
-    local function add(name, m) mesh[name] = { r3d.mesh_def(m.v, m.f), #m.f // 5 } end
+    local function add(name, m)
+      mesh[name] = { r3d.mesh_def(m.v, m.f), #m.f // 5 }
+      if G.PARTS and G.PARTS.plant then G.PARTS.plant(name, mesh[name][1]) end
+    end
     local g = { rgb(70, 150, 62), rgb(98, 178, 76), rgb(50, 122, 56), rgb(140, 202, 88) }
     local bark = { rgb(132, 100, 72), rgb(112, 84, 62) }
     for v = 1, 3 do                                            -- Linden mit runder Krone

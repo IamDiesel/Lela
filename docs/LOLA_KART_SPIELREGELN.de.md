@@ -467,6 +467,15 @@ Schalter „Zeichnen mit“ in den Bildoptionen, nur in der Android-App (Überse
 - Der Prozessor springt von selbst ein bei Strecken mit Wasser oder Lava (6, 7, 8, 9, 12, 14, 15), Räumen und Minispielen mit eigenen 3D-Körpern. `r3d.gpu()` liefert den Grund, leer heißt Grafikeinheit. Mit ihr laufen 5, 10, 11 und 13.
 - Fahrverhalten und WLAN sind davon nicht berührt. Das Tab5 kennt den Schalter nicht.
 
+### Partikel, Flauschfell, Gras und Palmen (`render/gpu_particles.lua`)
+
+Nur mit „Zeichnen mit: Grafikeinheit“, reine Anzeige, PROTO bleibt gleich. Mit „Prozessor“ und auf dem Tab5 ist das Modul leer. Drei Schalter in den Bildoptionen: „Partikel“ (Aus, Einfach, Voll; KV `gpuparts`), „Flauschfell“ (Aus, An; KV `gpufur`, nur mit Karts in 3D), „Gras und Palmen“ (Aus, Einfach, Voll; KV `gpusway`).
+
+- **Partikel** (`LuaRenderer3DGpuParticles.h`): Konfetti im Ziel, Federn, Fell oder Krümel bei Remplern und Drehern, Laub, Schnee, Sand und Staub hinter den Rädern, Tropfen in Pfützen und beim Sturz ins Wasser. Jedes Teilchen wird einmal abgeschickt, seinen Weg rechnet die Grafikeinheit. Was auf einer Strecke herumliegt, steht in `GROUND`, was eine Figur verliert, in `COAT`. **Neue Strecke und neue Figur dort eintragen.** Nach der Katzbalgerei segelt dasselbe herab (`party/fight_finale.lua`).
+- **Fell** (`LuaRenderer3DGpuFur.h`): dünne Schalen über den Teilen der Figur, die Farbe kommt Punkt für Punkt von der Fläche darunter, im Gesicht ist es kurz. Längen in `DRV.fur` (`render/kart3d_drivers.lua`). Kinder, Dobby und Kleidung bleiben glatt.
+- **Gras** (`LuaRenderer3DGpuGrass.h`, `LuaRenderer3DGpuLife.h`) wächst von selbst auf jeder Textur, die in `render/surfaces.lua` „grass“ heißt, nicht auf Hecken und nicht unter Fahrbahn und Platten. Halmhöhe je Strecke in `BLADES`. Karts drücken es beiseite.
+- **Bäume und Palmen**: Feste Modelle, deren Name in `LIMBER` steht, biegen sich im Wind. Gemalte Bäume stehen still.
+
 ### Beläge und Effekte (`render/surfaces.lua`, `src/gui/game/LuaRenderer3DFx.h`)
 
 Schalter „Effekte“ in den Bildoptionen, nur auf Android und Linux und nur bei „3D-Details: Voll“ (dort auch bei „Automatisch“). Auf dem Tab5 bleiben leere Aufrufe. Fahrverhalten und WLAN sind davon nicht berührt, auch nasser Asphalt fährt sich wie trockener.
